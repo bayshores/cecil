@@ -216,6 +216,7 @@ pub mod side_call;
 pub mod signal;
 mod skeleton;
 mod snap;
+mod song_cut_fit;
 pub mod song_parts;
 mod sound_code;
 mod sound_heard;
