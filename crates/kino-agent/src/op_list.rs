@@ -97,6 +97,7 @@ const OPS: &[(Runner, &[&str])] = &[
             "match_references",
             "board",
             "match_color",
+            "match_shot",
             "match_cut",
             "isolate_voice",
             // Footage, measured on this computer.

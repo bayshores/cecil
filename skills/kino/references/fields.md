@@ -133,6 +133,7 @@ An `easing` is a name (CSS `ease-in-out`, `easeOutCubic`, `backOut`), `cubic-bez
 - `place_sounds {scene?, at, under?, pump?, swell?, song?} or {from:"dna", ref?, scene?}`
 - `song_move {scene?, layer?, move, at, beats?, slice?} or {moves} or {move:"auto"}`
 - `match_color {scene?, layer? | layers?, to: layer | "dna" | "yt:<id>" | "file:<hash>", at?, optics?:true}` (alias `color_match`)
+- `match_shot {scene?, layer | layers, to: layer, at?, light?, blur?, grain?, remove?}`
 - `match_cut {scene?, pair:"C1", at} or {from:{clip | layer, t?}, to:{clip | layer, t?}, at?}` (a cut where one shot carries into the next: [match-cuts](match-cuts.md))
 - `track {scene?, layer, at, point | box | surface: [x, y] | corners: [[x, y] x4] | camera: true, name?}` (`surface` and `corners`: flat ground, a wall, a sign, in perspective; `camera`: how the real camera moved, no `at`: [cutout](cutout.md))
 - `pin {scene?, layer, to, offset?, scale?, fill?}`, and on a camera track `spot: [x, y], at?, lies?`

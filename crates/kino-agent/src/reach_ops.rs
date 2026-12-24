@@ -718,6 +718,7 @@ pub async fn apply(
         "lip_sync" => Box::pin(crate::lip_sync_op::apply(svc, doc, op)).await,
         "pose" => crate::pose_op::apply(svc, doc, op, fonts),
         "match_color" => crate::color_match::apply(svc, doc, op),
+        "match_shot" => crate::match_shot::apply(svc, doc, op),
         "match_cut" => Box::pin(crate::match_cut_op::apply(svc, doc, op, fonts)).await,
         "isolate_voice" => Box::pin(crate::voice_op::apply(svc, doc, op)).await,
         t if crate::shot_fix_ops::help(t).is_some() => {

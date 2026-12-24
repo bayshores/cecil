@@ -42,6 +42,21 @@ A lamp lights what faces it: about 0.2 nearer than a face lights its front, the 
 edge, farther only the room behind. `lamp` gives light only: draw the flame yourself, hidden where something is nearer than it is
 (`step(at.z, depth(uv) + 0.02)`).
 
+## Added things that belong in the shot
+
+A person cut from another clip, a word or a drawing looks pasted on because another camera made it. One op
+measures the shot and gives the added layers its light, blur and grain:
+
+```json
+{"op":"match_shot","layers":["man","word"],"to":"clip"}
+```
+
+- The receipt says what was measured. `light`, `blur` or `grain` takes `false`, or 0 to 2 for weaker or stronger.
+- A cut-out is compared by the clip it was cut from: leave that layer in the scene, hidden.
+- `at` is the second that is measured: pick the one where the added thing is seen best. Again replaces it.
+- It does not know where the light comes from. The shadow on the ground is `stand` ([places](places.md)); what
+  walks in front needs a cut-out above.
+
 ## Something standing in the shot
 
 A `visible:false` text layer as the input `words` stands 0.6 deep: what is nearer passes in front.

@@ -125,6 +125,7 @@ pub mod manage_files;
 mod mask_parts;
 mod match_cut_op;
 mod match_cuts;
+mod match_shot;
 pub mod media_import;
 mod mesh_files;
 mod mix_peaks;
