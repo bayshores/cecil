@@ -10,6 +10,7 @@ This becomes 0.2.3.
 
 ### Added
 - cecil films a web page or a Mac app: the agent opens it, clicks through it and records it, and the clips land in the video. It asks before it opens a Mac app. A red frame shows when the camera runs, and the person can pause it, stop it, send it to another address or have a clip filmed again (#243).
+- `fit_music {plan:"phrases"}` cuts a song by whole phrases for a drawn video: it starts where a phrase starts, has one join at most, and ends on the song's own last chord, which rings out. The song plays as recorded; the picture's length and speed change a little to follow it (#324).
 - Notes sent while a team of agents works reach every agent right away. Pause all and Stop all act on the whole team.
 - `/swarm` before a request starts a team of three agents on it, on Home and in the chat, each on the picked agent, model and effort (#435).
 - `/` in the note box lists every command, and Auto mode lets the agent ask less often. Permission questions have Allow, Always allow and Deny.
@@ -28,6 +29,8 @@ This becomes 0.2.3.
 - The README, the UI doc and the other docs describe cecil as it is now (#268).
 
 ### Fixed
+- A song whose last chord rings out was read as a fade-out, so an ending on that chord was called a bad cut (34 of 212 songs tried) (#324).
+- The answer to `fit_music` shows its notes and the other plans; before, an agent never saw them (#324).
 - The first beat of a bar is found by where the chord and the bass note change, not by the hardest kick. Against a reference beat tracker it agreed on 61% of 84 songs, now on 90% of songs kept out of the tuning (#324). Songs measured before are measured once more.
 - A no to a song or a sound effect counts only in the video where it was said. It used to push that one, and others like it, down in every later video, and two noes closed a whole kind of music for good. A use still counts everywhere (#318).
 - An agent's song and undo answers no longer go in circles: `fit_music` takes a strong drop whose cut `check` accepts or names a payoff that passes, `check {fix:"auto"}` turns sounds down instead of making a song's level go up and down, and `history {action:"undo", rev}` takes back one edit.
