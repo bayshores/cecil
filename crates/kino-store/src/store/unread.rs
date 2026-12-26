@@ -31,7 +31,7 @@ pub(super) struct KeptProject {
     /// Its place in the file's list.
     pub(super) at: usize,
     /// Its undo history, which a copy in the same file may share.
-    pub(super) history_id: Option<String>,
+    history_id: Option<String>,
     pub(super) history_revisions: Vec<u64>,
     folder_id: Option<String>,
     pub(super) text: Arc<Box<RawValue>>,
@@ -74,6 +74,17 @@ impl KeptProject {
 
     pub(super) fn is(&self, id: &str) -> bool {
         self.shown.id.as_deref() == Some(id)
+    }
+
+    pub(super) fn shares(&self, history: &str) -> bool {
+        self.history_id.as_deref() == Some(history)
+    }
+
+    /// Where it goes among the projects of `ids`: its own place, but of two with one id the first
+    /// in the file opens, so it stays behind that one.
+    pub(super) fn place(&self, ids: &[Option<&str>]) -> usize {
+        let same = (ids.iter()).position(|id| id.is_some_and(|id| self.is(id)));
+        self.at.max(same.map_or(0, |at| at + 1)).min(ids.len())
     }
 
     pub(super) fn error(&self) -> StoreError {
