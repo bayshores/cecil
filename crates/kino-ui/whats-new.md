@@ -36,6 +36,7 @@ A note you send while the team works reaches every agent right away.
 - kino warns you if a video could set off a seizure.
 - Song cuts land on the first beat of a bar.
 - A no to a song or sound stays in that video.
+- The seizure warning now checks every frame at 60 fps.
 - Moves can land on a song's drums, bass or voice.
 - Your app icon stays when kino is closed.
 - Drawn characters are cut out with cleaner edges.
