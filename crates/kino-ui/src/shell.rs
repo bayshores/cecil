@@ -4914,6 +4914,9 @@ impl KinoWorkspaceView {
             ProjectsEvent::ClearSearch => {
                 self.state.projects_query.clear();
             }
+            // Its card says why nothing happens.
+            ProjectsEvent::OpenProject(id)
+                if self.state.projects.iter().any(|p| p.id == id && p.broken) => {}
             ProjectsEvent::OpenProject(id) => {
                 // The video's picture flies from its card (or the menu row, `SwitchProject`).
                 self.page_opening.get_or_insert(Opening::Card);

@@ -197,6 +197,7 @@ struct Placed {
     title: String,
     day: String,
     trashed: bool,
+    broken: bool,
     rect: Bounds<Pixels>,
     straight: Option<Arc<RenderImage>>,
     tilted: Option<Arc<RenderImage>>,
@@ -503,11 +504,15 @@ impl HomeShelf {
             {
                 continue;
             }
-            let straight = crate::projects::poster_on_screen(project).or_else(|| {
-                crate::projects::has_nothing_to_show(project)
-                    .then(empty_picture)
-                    .flatten()
-            });
+            let straight = if project.broken {
+                empty_picture()
+            } else {
+                crate::projects::poster_on_screen(project).or_else(|| {
+                    crate::projects::has_nothing_to_show(project)
+                        .then(empty_picture)
+                        .flatten()
+                })
+            };
             let tilted = item.slot.zip(straight.as_ref()).and_then(|(slot, image)| {
                 let key = (image.id.0, slot);
                 let kept = self.tilts.get(key);
@@ -526,6 +531,7 @@ impl HomeShelf {
                 title: project.title.clone(),
                 day: day_words(project),
                 trashed: project.trashed,
+                broken: project.broken,
                 rect: here,
                 straight,
                 tilted,
@@ -707,6 +713,9 @@ impl HomeShelf {
 
 /// The line under a project's name: the day it was last opened, its length and its folder.
 fn day_words(project: &ProjectMeta) -> String {
+    if project.broken {
+        return "Won't open, but your work is safe".to_string();
+    }
     let day = crate::projects::last_opened_day(&project.updated_label);
     // A video that was not read yet stands at one second: its length is not known.
     let length = Some(project.duration_secs).filter(|secs| *secs > 1.0);
@@ -812,5 +821,7 @@ mod tests {
         // The length of a video that was not read yet is not known.
         video.duration_secs = 1.0;
         assert_eq!(day_words(&video), "Today, in Ads");
+        video.broken = true;
+        assert_eq!(day_words(&video), "Won't open, but your work is safe");
     }
 }

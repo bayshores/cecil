@@ -304,6 +304,21 @@ fn derive_project_title(prompt: &str, starter: Option<&str>) -> String {
     }
 }
 
+/// The projects kino could not read, after the others. Their ids are made up here: the ones in the
+/// file may be missing or belong to another project too.
+pub(super) async fn broken_videos(service: &AgentService) -> Vec<ProjectMeta> {
+    let unread = service.store().list_unread_projects().await;
+    let unread = unread.unwrap_or_default();
+    (unread.iter().enumerate())
+        .map(|(at, project)| ProjectMeta {
+            id: format!("broken-{at}"),
+            title: project.name.clone(),
+            broken: true,
+            ..ProjectMeta::default()
+        })
+        .collect()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

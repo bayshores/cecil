@@ -141,7 +141,7 @@ pub fn newest_videos(state: &AppState, count: usize) -> Vec<&ProjectMeta> {
     let mut mine: Vec<&ProjectMeta> = state
         .projects
         .iter()
-        .filter(|p| !p.trashed && !is_test_project(p))
+        .filter(|p| p.opens() && !is_test_project(p))
         .collect();
     open_one_first(&mut mine, &state.project.id);
     mine.truncate(count);

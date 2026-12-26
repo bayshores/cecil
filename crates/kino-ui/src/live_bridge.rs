@@ -2051,6 +2051,7 @@ pub fn project_meta_for_scene(doc: &Document, rev: u64, scene_index: usize) -> P
         aspect_label,
         trashed: false,
         folder: None,
+        broken: false,
     }
 }
 
@@ -2842,6 +2843,7 @@ async fn build_workspace_snapshot_inner(
             aspect_label: "16:9 1080p".to_string(),
             trashed: false,
             folder: folder_name(&summary.folder_id),
+            broken: false,
         };
         if let Some(cached) = bridge_state.get_cached_project_dims(&summary.id, summary.revision) {
             meta.width = cached.width;
@@ -2872,19 +2874,16 @@ async fn build_workspace_snapshot_inner(
         }
         projects.push(meta);
     }
+    projects.extend(self::projects::broken_videos(service).await);
     for summary in &trashed_summaries {
         projects.push(ProjectMeta {
             id: summary.id.clone(),
             title: summary.name.clone(),
-            width: 1920,
-            height: 1080,
-            fps: 30,
-            duration_secs: 1.0,
             rev: summary.revision,
             updated_label: friendly_updated_label(&summary.updated_at, now_epoch_ms() / 1000),
-            aspect_label: "16:9 1080p".to_string(),
             trashed: true,
             folder: folder_name(&summary.folder_id),
+            ..ProjectMeta::default()
         });
     }
 
@@ -6259,6 +6258,52 @@ mod tests {
     #[test]
     fn bridge_is_clone_send_sync() {
         assert_send_sync_clone::<LiveDesktopBridge>();
+    }
+
+    /// A project with a broken layer stands on Home by its name, opens nowhere and is never opened
+    /// by itself, also when it was the one left open.
+    #[tokio::test(flavor = "multi_thread")]
+    async fn a_project_that_does_not_read_is_shown_and_never_opened() {
+        let temp = TempDir::new("broken");
+        let mut cfg = ServiceConfig::new(&temp.path);
+        cfg.no_outside = true;
+        let service = AgentService::open(cfg).expect("service");
+        for name in ["Fine", "Party"] {
+            let mut document = kino_schema::create_document();
+            (document.id, document.name) = (name.to_lowercase(), name.to_string());
+            let made = service.store().create_project(document, None).await;
+            made.expect("project");
+        }
+        let file = service.store().store_path().to_path_buf();
+        drop(service);
+        let mut store: serde_json::Value =
+            serde_json::from_slice(&std::fs::read(&file).expect("store")).expect("json");
+        for project in store["projects"].as_array_mut().expect("projects") {
+            if project["document"]["id"] == "party" {
+                project["document"]["scenes"][0]["duration"] = json!("long");
+            }
+        }
+        std::fs::write(&file, store.to_string()).expect("write");
+
+        let mut cfg = ServiceConfig::new(&temp.path);
+        cfg.no_outside = true;
+        let service = AgentService::open(cfg).expect("service");
+        let left_open = service.current_project().set(Some("party".to_string()));
+        left_open.expect("open one");
+        let mut runtime = BridgeRuntimeState::new();
+        let (patch, document) = build_workspace_snapshot_inner(&service, &mut runtime).await;
+        assert_eq!(document.expect("the other one").id, "fine");
+        let shown = |p: &ProjectMeta| (p.title.clone(), p.opens());
+        let shown: Vec<_> = patch.projects.iter().map(shown).collect();
+        assert_eq!(
+            shown,
+            [("Fine".to_string(), true), ("Party".to_string(), false)]
+        );
+        assert_ne!(patch.projects[1].id, "party");
+        let mut state = AppState::demo_empty_1s();
+        state.projects = patch.projects;
+        assert_eq!(crate::projects::listed_videos(&state).len(), 2);
+        assert_eq!(crate::projects::newest_videos(&state, 8).len(), 1);
     }
 
     #[test]

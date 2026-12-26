@@ -33,6 +33,7 @@ A note you send while the team works reaches every agent right away.
 ![team 1072 394 350](whats-new/2026-12-23-team.jpg)
 
 - Khmer and Hindi text no longer shows empty boxes.
+- A project that won't open now stays on Home.
 - A broken project won't stop the others from opening.
 - kino warns you if a video could set off a seizure.
 - Song cuts land on the first beat of a bar.
