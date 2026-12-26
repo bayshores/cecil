@@ -2163,6 +2163,7 @@ pub fn add_layer_animation_with_context(
     op: &Map<String, Value>,
     timing: &TimingContext<'_>,
 ) -> Result<Option<Value>, OpsError> {
+    let op = &*crate::programs::with_goal(op);
     let mut report: Option<Value> = None;
     let raw_anim_opt = op.get("animation");
     let anim_id = op

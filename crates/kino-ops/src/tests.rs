@@ -3375,6 +3375,36 @@ fn waive_check_allows_specific_layer_targets_and_caps_wildcard_waivers() {
 }
 
 #[test]
+fn an_effect_moves_to_the_settings_in_to() {
+    let mut doc = doc_with_scene("s1");
+    doc.scenes[0].layers = vec![rect_layer("a", "Card", 0.0, 0.0, 200.0, 100.0)];
+    let add = |fields: Value| {
+        let mut op = json!({"type": "add_animation", "sceneId": "s1", "layerId": "a", "id": "p", "duration": 1});
+        (op.as_object_mut().unwrap()).extend(fields.as_object().unwrap().clone());
+        let made = apply_operations(&doc, &[op], &OperationContext::default()).expect("added");
+        match &made.document.scenes[0].layers[0].animations[0] {
+            kino_schema::Animation::Effect(e) => e.clone(),
+            other => panic!("{other:?}"),
+        }
+    };
+    let code = "//! param shown 0..1 = 1\n//! param heat 0..4 = 2\nfn paint(uv: vec2f) -> vec4f { return layer(uv) * shown * heat; }";
+    let ends = |effect: &kino_schema::EffectAnimation, name: &str| {
+        let from = effect.from.as_ref().and_then(|from| from.get(name));
+        (from.and_then(Value::as_f64), effect.to[name].as_f64())
+    };
+    let program = add(json!({"effect": "program", "code": code,
+        "params": {"shown": 0, "heat": 3}, "to": {"shown": 1}}));
+    assert_eq!(ends(&program, "shown"), (Some(0.0), Some(1.0)));
+    assert_eq!(
+        ends(&program, "heat"),
+        (None, Some(3.0)),
+        "it is not in to, so it stays"
+    );
+    let glow = add(json!({"effect": "glow", "from": {"strength": 4}, "to": {"strength": 0}}));
+    assert_eq!(ends(&glow, "strength"), (Some(4.0), Some(0.0)));
+}
+
+#[test]
 fn a_program_is_added_changed_copied_and_checked() {
     let mut doc = doc_with_scene("s1");
     doc.scenes[0].layers = vec![

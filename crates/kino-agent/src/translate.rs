@@ -1249,9 +1249,10 @@ fn shape_animation_fields(
             ));
         }
         obj.remove("kind");
-        // `to` is what an effect calls its settings.
-        if let Some(to) = obj.remove("to")
-            && !obj.contains_key("parameters")
+        // `to` alone is what an effect calls its settings; beside settings it is where they end.
+        if !obj.contains_key("parameters")
+            && !obj.contains_key("params")
+            && let Some(to) = obj.remove("to")
         {
             obj.insert("parameters".to_string(), to);
         }
@@ -3016,6 +3017,15 @@ mod tests {
         assert_eq!(kind.as_deref(), Ok("effect"));
         assert_eq!(op["parameters"]["intensity"], 2);
         assert!(!op.contains_key("duration"), "the engine picks the length");
+        for settings in ["params", "parameters"] {
+            let moved =
+                json!({ "effect": "glow", settings: { "strength": 0 }, "to": { "strength": 4 } });
+            let (op, _) = shaped(moved);
+            assert_eq!(
+                (&op[settings]["strength"], &op["to"]["strength"]),
+                (&json!(0), &json!(4))
+            );
+        }
 
         let (op, kind) = shaped(json!({ "preset": "move", "to": { "x": 10 } }));
         assert_eq!(kind.as_deref(), Ok("custom"));
