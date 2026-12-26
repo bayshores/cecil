@@ -737,6 +737,15 @@ pub struct ProjectMeta {
     /// The name of the folder the video is kept in, set by agents.
     #[serde(default)]
     pub folder: Option<String>,
+    /// kino could not read it from the file. It is shown by name and nothing can be done with it.
+    #[serde(default)]
+    pub broken: bool,
+}
+
+impl ProjectMeta {
+    pub fn opens(&self) -> bool {
+        !self.trashed && !self.broken
+    }
 }
 
 impl Default for ProjectMeta {
@@ -753,6 +762,7 @@ impl Default for ProjectMeta {
             aspect_label: "16:9 1080p".to_string(),
             trashed: false,
             folder: None,
+            broken: false,
         }
     }
 }
@@ -2336,6 +2346,7 @@ impl AppState {
             aspect_label: "16:9 1080p".to_string(),
             trashed: false,
             folder: None,
+            broken: false,
         };
 
         let mut state = Self::demo_empty_1s();
@@ -2650,6 +2661,7 @@ impl AppState {
                 aspect_label: "16:9 1080p".to_string(),
                 trashed: false,
                 folder: None,
+                broken: false,
             },
             ProjectMeta {
                 id: "vertical-cut".to_string(),
@@ -2663,6 +2675,7 @@ impl AppState {
                 aspect_label: "9:16 Vertical".to_string(),
                 trashed: false,
                 folder: None,
+                broken: false,
             },
         ];
         state

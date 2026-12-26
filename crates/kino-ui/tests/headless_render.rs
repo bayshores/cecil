@@ -170,6 +170,11 @@ fn main() {
             {
                 let mut s = AppState::demo_new_video(DockLayout::TahoeGlass);
                 s.home_vault_open = true;
+                // One that kino could not read stands last, with nothing to do on it.
+                let mut party = s.projects[0].clone();
+                (party.id, party.title) = ("broken-0".to_string(), "Party".to_string());
+                party.broken = true;
+                s.projects.push(party);
                 s
             },
             1280,

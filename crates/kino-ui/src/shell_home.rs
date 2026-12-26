@@ -402,7 +402,7 @@ impl KinoWorkspaceView {
                 let Some(id) = self.home_shelf.focused().map(str::to_string) else {
                     return false;
                 };
-                if self.state.projects.iter().any(|p| p.id == id && p.trashed) {
+                if self.state.projects.iter().any(|p| p.id == id && !p.opens()) {
                     return false;
                 }
                 self.handle_projects_event(ProjectsEvent::OpenProject(id), cx);
@@ -525,6 +525,18 @@ mod tests {
         cx.simulate_resize(gpui::size(gpui::px(1440.0), gpui::px(940.0)));
         cx.refresh().ok();
         (view, cx)
+    }
+
+    #[gpui::test]
+    fn a_video_that_does_not_read_opens_from_nowhere(cx: &mut gpui::TestAppContext) {
+        let (view, cx) = editor(cx);
+        view.update_in(cx, |v, _, cx| {
+            v.state.projects[3].broken = true;
+            v.handle_projects_event(ProjectsEvent::OpenProject("row-3".into()), cx);
+            assert_eq!(v.state.project.id, "row-0");
+            v.handle_projects_event(ProjectsEvent::OpenProject("row-4".into()), cx);
+            assert_eq!(v.state.project.id, "row-4");
+        });
     }
 
     #[gpui::test]

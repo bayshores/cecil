@@ -1298,7 +1298,7 @@ where
     let mut recent: Vec<&ProjectMeta> = state
         .projects
         .iter()
-        .filter(|p| !p.trashed)
+        .filter(|p| p.opens())
         .take(6)
         .collect();
     // Always keep the currently open active project visible in the switcher even if you opened
@@ -1307,7 +1307,7 @@ where
         && let Some(current) = state
             .projects
             .iter()
-            .find(|p| !p.trashed && p.id == state.project.id)
+            .find(|p| p.opens() && p.id == state.project.id)
     {
         if recent.len() >= 6 {
             recent.pop();

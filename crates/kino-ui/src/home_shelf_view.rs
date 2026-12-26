@@ -164,7 +164,9 @@ impl HomeShelf {
                     .child(crate::motion::remember_place(place)),
             );
         }
-        if let Some(on_event) = on_event.filter(|_| !placed.trashed) {
+        if let Some(on_event) =
+            on_event.filter(|_| !placed.trashed && !(placed.broken && self.open))
+        {
             let (open, id) = (self.open, placed.id.clone());
             let click = on_event.clone();
             let ink = cinema::ink(theme);
@@ -255,7 +257,7 @@ impl HomeShelf {
                             .child(placed.day.clone()),
                     ),
             );
-        if let Some(on_event) = on_event.filter(|_| placed.focused && self.open) {
+        if let Some(on_event) = on_event.filter(|_| placed.focused && self.open && !placed.broken) {
             let stands = ((placed.line - 0.97) / 0.03).clamp(0.0, 1.0);
             let shown = ((placed.big - 0.5) / 0.5).clamp(0.0, 1.0) * stands;
             if shown > 0.01 {
