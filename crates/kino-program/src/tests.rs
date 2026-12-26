@@ -335,6 +335,7 @@ fn every_program_in_the_guide_compiles() {
         include_str!("../../../skills/kino/references/programs-examples.md"),
         include_str!("../../../skills/kino/references/data-lists.md"),
         include_str!("../../../skills/kino/references/inside-a-shot.md"),
+        include_str!("../../../skills/kino/references/any-effect.md"),
         include_str!("../../../skills/kino/references/drawn-places.md"),
         include_str!("../../../skills/kino/references/loops.md"),
         include_str!("../../../skills/kino/references/models.md")

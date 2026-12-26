@@ -8,6 +8,7 @@ macro_rules! guides {
 
 /// Name and text.
 pub(super) const GUIDES: &[(&str, &str)] = guides![
+    "any-effect",
     "behaviors",
     "blind-row",
     "blur",
