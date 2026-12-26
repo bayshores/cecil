@@ -1978,10 +1978,7 @@ async fn a_project_that_does_not_read_locks_only_itself() {
 
     // Nothing takes away what a broken project needs, and a call to it says why it fails.
     let used = store.project_media_references().await.unwrap();
-    assert!(
-        used.iter()
-            .any(|p| p.id == "layer" && p.media_ids == [media])
-    );
+    assert!(used.iter().any(|p| p.media_ids == [media]));
     for refused in [
         store.get_project("large").await.map(|_| ()),
         store.trash_project("large").await.map(|_| ()),
@@ -1999,4 +1996,57 @@ async fn a_project_that_does_not_read_locks_only_itself() {
         .unwrap_err()
         .to_string();
     assert!(why.contains("The layer film"), "{why}");
+}
+
+/// Two projects with one id in the file, such as a backup pasted back in: the first opens, and
+/// nothing done to it touches the other one's place, pictures or undo history.
+#[tokio::test]
+async fn a_project_never_harms_another_with_its_id() {
+    let temp = TempDir::new("same-id");
+    let store = ProjectStore::open(&temp.0).unwrap();
+    let made = store.create_project(sample_doc("x", "Mine"), None).await;
+    store
+        .update_project(
+            "x",
+            sample_doc("x", "Mine now"),
+            made.unwrap().revision,
+            Default::default(),
+        )
+        .await
+        .unwrap();
+    let history = || fs::read_dir(temp.0.join("project-history")).map_or(0, Iterator::count);
+    assert_eq!(history(), 1);
+    let media = "8f14e45f-ceea-467f-a8f5-1b2c3d4e5f60.png";
+    let mut file: Value =
+        serde_json::from_str(&fs::read_to_string(store.store_path()).unwrap()).unwrap();
+    let whole = file["projects"][0].clone();
+    let mut broken = whole.clone();
+    broken["document"]["name"] = json!("Broken backup");
+    broken["document"]["scenes"][0]["duration"] = json!("long");
+    broken["document"]["note"] = json!(format!("/api/media/{media}"));
+    let mut backup = whole.clone();
+    backup["document"]["name"] = json!("Old backup");
+    file["projects"] = json!([broken, whole, backup]);
+    fs::write(store.store_path(), file.to_string()).unwrap();
+
+    // A new project goes to the front: the one that was open still opens after a restart.
+    let opened = async || {
+        let store = ProjectStore::open(&temp.0).unwrap();
+        let entry = store.get_project("x").await.unwrap().unwrap();
+        (store, entry.document.name.clone())
+    };
+    let (store, name) = opened().await;
+    assert_eq!(name, "Mine now");
+    store.duplicate_project("x", Some("Copy")).await.unwrap();
+    let (store, name) = opened().await;
+    assert_eq!(name, "Mine now");
+
+    // Its pictures are its own, not those of the project with its id.
+    let used = store.project_media_references().await.unwrap();
+    let user = used.iter().find(|p| p.media_ids == [media]).unwrap();
+    assert_ne!(user.id, "x");
+
+    store.trash_project("x").await.unwrap();
+    store.delete_project_forever("x").await.unwrap();
+    assert_eq!(history(), 1);
 }

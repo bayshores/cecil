@@ -30,8 +30,9 @@ pub(super) struct KeptProject {
     pub(super) shown: UnreadProject,
     /// Its place in the file's list.
     pub(super) at: usize,
-    /// The id belongs to a project that does read.
-    twin: bool,
+    /// Its undo history, which a copy in the same file may share.
+    pub(super) history_id: Option<String>,
+    pub(super) history_revisions: Vec<u64>,
     folder_id: Option<String>,
     pub(super) text: Arc<Box<RawValue>>,
 }
@@ -48,7 +49,7 @@ fn word(fields: &Fields, key: &str) -> Option<String> {
 }
 
 impl KeptProject {
-    pub(super) fn new(text: Box<RawValue>, at: usize, twin: bool, reason: String) -> Self {
+    pub(super) fn new(text: Box<RawValue>, at: usize, reason: String) -> Self {
         let project = fields(text.get());
         let document = project
             .get("document")
@@ -62,7 +63,10 @@ impl KeptProject {
                 reason,
             },
             at,
-            twin,
+            history_id: word(&project, "historyId"),
+            history_revisions: (project.get("historyRevisions"))
+                .and_then(|list| serde_json::from_str(list.get()).ok())
+                .unwrap_or_default(),
             folder_id: word(&project, "folderId"),
             text: Arc::new(text),
         }
@@ -86,9 +90,10 @@ impl KeptProject {
                 Some(&rest[..end]).filter(|id| is_valid_media_id(id))
             })
             .collect();
-        let id = (self.shown.id.clone()).filter(|_| !self.twin);
+        // Never under its own id: a project that does read may have the same one, and what that one
+        // leaves behind when it is deleted is not this one's.
         MediaProjectRef {
-            id: id.unwrap_or_else(|| format!("unread:{}", self.at)),
+            id: format!("unread:{}", self.at),
             media_ids: ids.into_iter().map(str::to_string).collect(),
         }
     }
@@ -125,7 +130,7 @@ pub(super) fn read_project(
     match read() {
         Ok((record, _)) if seen.contains(&record.document.id) => {
             let reason = "Another project in the file has the same id.".to_string();
-            Stored::Unread(KeptProject::new(text, at, true, reason))
+            Stored::Unread(KeptProject::new(text, at, reason))
         }
         Ok((record, old)) => {
             seen.insert(record.document.id.clone());
@@ -138,7 +143,7 @@ pub(super) fn read_project(
                 document,
             }
         }
-        Err(why) => Stored::Unread(KeptProject::new(text, at, false, why.to_string())),
+        Err(why) => Stored::Unread(KeptProject::new(text, at, why.to_string())),
     }
 }
 
