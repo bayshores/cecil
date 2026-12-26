@@ -1,6 +1,7 @@
 //! `effect: "program"`: an effect whose GPU code the agent writes. Adding, changing and copying
 //! one, and the check that its code compiles and the layers it reads are there.
 
+use std::borrow::Cow;
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::sync::Arc;
 
@@ -316,6 +317,37 @@ fn check_lists(
         }
     }
     Ok(())
+}
+
+/// An effect's op with `to` read as every other motion reads it: where its settings end. They start
+/// at `from`, or at the value given for them when there is no `from`.
+pub(crate) fn with_goal(op: &Map<String, Value>) -> Cow<'_, Map<String, Value>> {
+    let Some(goal) = op.get("to").and_then(Value::as_object) else {
+        return Cow::Borrowed(op);
+    };
+    if !op.contains_key("effect") {
+        return Cow::Borrowed(op);
+    }
+    let given = settings(op);
+    let mut from = Map::new();
+    for name in goal.keys() {
+        if let Some(value) = given.get(name) {
+            from.insert(name.clone(), value.clone());
+        }
+    }
+    if let Some(named) = op.get("from").and_then(Value::as_object) {
+        from.extend(named.clone());
+    }
+    let mut ends: Map<String, Value> = given.into_iter().collect();
+    ends.extend(goal.clone());
+    let mut out = op.clone();
+    out.remove("to");
+    out.remove("params");
+    out.insert("parameters".into(), Value::Object(ends));
+    if !from.is_empty() {
+        out.insert("from".into(), Value::Object(from));
+    }
+    Cow::Owned(out)
 }
 
 /// Builds the effect of one `add_animation {effect:"program", code, params?, inputs?}`.

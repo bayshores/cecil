@@ -12,7 +12,7 @@ picture does in this film; do not start from a named effect.
 - `update_animation {animation, properties:{params:{heat:4}}}` changes a setting (with `layer`,
   `animation:"program"` means that layer's; unnamed ones are called `<layer word> program`); `code` swaps the
   program and keeps the settings it still declares. A mistake is refused with its line.
-- `from:{heat:0}` with `params:{heat:4}`, `duration` and `easing` moves a setting over time.
+- `params:{heat:0}` with `to:{heat:4}`, `duration` and `easing` moves a setting over time (or `from` and `params`).
 - A program given a `duration` ends there and the layer is plain again. `hold:true` keeps it on: settings keep
   their last values, `progress` stays 1 and `time` runs on. The receipt says when one ends early.
 - In `compose`, a beat takes `program:{code, params}` and `transition:{type:"program", code}`; reduced motion
