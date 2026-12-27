@@ -122,6 +122,25 @@ A piece of an app screenshot (a tile, a logo, a settings row) keeps the app's ba
 {"op":"pin","layer":"label","to":"phone","offset":[0,-120]}
 ```
 
+### Name tags on people
+
+`track` with `people:true` (or the most people, 1 to 12; `true` is 8) finds everyone near the camera and follows each head as a track of its own, also through crossings: no `at`, no box. "person 1" is the leftmost at the moment most of them show, and `name` changes the word. The receipt says where each head is and when someone is hidden or away. `pin` with `above:true` makes any layer that person's tag.
+
+```json
+{"op":"track","layer":"walk","people":true}
+{"op":"add_layer","layerType":"rectangle","name":"plate","properties":{"x":100,"y":100,"width":220,"height":64,"cornerRadius":32,"fill":"#0b0e16"}}
+{"op":"add_layer","layerType":"text","name":"name","properties":{"text":"Sara","x":100,"y":106,"width":220,"height":52,"fontSize":36,"fill":"#ffffff","textAlign":"center"}}
+{"op":"group_layers","name":"Sara","layers":["plate","name"]}
+{"op":"pin","layer":"Sara","to":"person 1","above":true}
+```
+
+- The tag sits over the head, goes higher or under the chin while others stand close, and fades out while the person is hidden or mostly out of the shot. Places are worked out again after every edit, so a longer name still fits. `offset` shifts it.
+- White letters straight on footage are hard to read: give them a plate, and pin the group.
+- Match names to people by eye: `look {mode:"source", layer, t}` at the second the receipt gives. Ask who is who if the person did not say.
+- It takes about 3 s for each person and second of film, up to 30 s of film. An answer "still being followed" saved nothing: send the same edit again.
+- People dressed alike can swap names when they cross behind something, or come back as someone new: watch the clip. A second tag with the same name can go on the new track.
+- macOS 15 and the model that follows a selection (fetched once).
+
 ### Lay a layer on the ground, a wall or a sign
 
 `track` with `surface` [x, y], one spot on flat ground, a road or a wall, or with `corners`, the four corners of a flat rectangle (sign, screen, door, page; top left first, clockwise), follows the surface itself in perspective: up to 30 s, a few seconds of work. What you `pin` to it lies on it as if painted there while the camera moves. Its size, `offset`, rotation and moves run along the surface, so a word can slide down the road or a drawn crack can grow across the wall; `fill:true` stretches a layer to the corners. A layer with a paint program works too. Put the `cut_out` of whoever walks there above it, and use `blendMode` `multiply` or `overlay` for paint that keeps the ground's own texture. Pick a frame where the surface is large and clear, and look at the first, middle and last second: a plain surface slides, and one that leaves the picture leaves its layer hanging (`track_lost`), so end the layer there.

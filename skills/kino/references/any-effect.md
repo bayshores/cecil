@@ -12,6 +12,7 @@ a ready one that is nearly it: take the effect apart, then build each part. Thre
 | The area | How |
 |---|---|
 | One person or thing | `cut_out {layer, points:[{point:[x, y], at}], name:"who"}`; `part:true` in the spot for a piece of it |
+| Each person's head | `track {layer, people:true}` and `pin {above:true}` for a name tag ([cutout](cutout.md)) |
 | Everyone | `cut_out {layer, engine:"person"}`, before any cut-out of one person: after it, it replaces that one |
 | Everything nearer than a place | `depth {layer}`, then `depth(uv)` in a program ([inside-a-shot](inside-a-shot.md)) |
 | The ground, a wall, a sign, a screen | `track {surface \| corners}` and `pin` ([cutout](cutout.md)) |

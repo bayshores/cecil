@@ -319,6 +319,10 @@ pub struct LayerPin {
     pub offset: [f64; 2],
     #[serde(default)]
     pub scale: bool,
+    /// A name tag: `path` is where the layer goes, not the person, and it shows as surely as the
+    /// person is seen.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub above: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub base: Option<[f64; 2]>,
     /// Samples `[t, cx, cy, w, h, confidence]`.

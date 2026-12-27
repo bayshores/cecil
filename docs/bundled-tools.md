@@ -139,4 +139,9 @@ People add and remove these models as **mods** in Settings > Mods, agents with
 - **EdgeTAM** (`facebookresearch/EdgeTAM`, Apache-2.0) from the community's Core ML build
   `AhmadYarAI/EdgeTAM-CoreML-Video` (Apache-2.0, 55 MB), downloaded once on first use into
   `<data>/models/edgetam` to follow what `cut_out {points}` points at. It is the mod
-  "Point at anything" (`point`). Set `KINO_FOLLOW_DOWNLOAD=0` to skip downloading.
+  "Point at anything" (`point`). Set `KINO_FOLLOW_DOWNLOAD=0` to skip downloading. `track {people}` uses
+  it too.
+
+The Core ML models run on the Mac's graphics chip, two of them (reading each picture for
+`track {people}`, and depth) on the Neural Engine where there is one, which is faster. Set
+`KINO_MODELS_ON=gpu` to keep them all on the graphics chip.

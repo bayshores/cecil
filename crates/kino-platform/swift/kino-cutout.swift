@@ -7,6 +7,7 @@
 //        kino-cutout --version
 //        kino-cutout --track --width <w> --height <h> --box <x,y,w,h> [--level accurate|fast]
 //        kino-cutout --follow --models <folder> --spots <frame,x,y,add|drop,whole|part;...> --width <w> --height <h> [--others]
+//        kino-cutout --people --models <folder> --fps <n> --most <n> --width <w> --height <h>
 //        kino-cutout --depth --model <mlpackage> --width <w> --height <h>
 //        kino-cutout --drawn --width <w> --height <h>
 //        kino-cutout --run --model <mlpackage>
@@ -61,6 +62,11 @@
 // kino fetched) follows it. All pictures are read before the first answer, which has the form of
 // --instances: label 1 is the selection, label 2 (with --others) whoever else is in the picture.
 //
+// --people finds everyone who matters in the pictures (Vision, once a second of film, in enlarged
+// pieces too) and follows each of them with the same models, all in one pass. The answer is one JSON
+// line: {"people":[[[x, y, w, h, c], ...], ...]}, for each person where the head is on each picture
+// (fractions of the picture, top left first) and 1 where it was seen, 0 where it was not.
+//
 // Engines:
 //   subject  VNGenerateForegroundInstanceMaskRequest (macOS 14 and later): every salient object
 //            that stands out from the background (a person, an animal, a product, a cup), all
@@ -100,7 +106,7 @@ if arguments == ["--engines"] {
     if #available(macOS 15.0, *) { follow = true }
     var person = false
     if #available(macOS 12.0, *) { person = true }
-    print("{\"version\":\"\(version)\",\"macOS\":\"\(osVersion())\",\"subject\":\(subject),\"person\":\(person),\"track\":true,\"stabilize\":true,\"pick\":true,\"depth\":true,\"run\":true,\"follow\":\(follow)}")
+    print("{\"version\":\"\(version)\",\"macOS\":\"\(osVersion())\",\"subject\":\(subject),\"person\":\(person),\"track\":true,\"stabilize\":true,\"pick\":true,\"depth\":true,\"run\":true,\"follow\":\(follow),\"people\":\(follow)}")
     exit(0)
 }
 
@@ -316,6 +322,15 @@ func renderSteadied(input: String, output outPath: String, transformsPath: Strin
     guard writer.status == .completed else { fail("could not finish \(outPath): \(writer.error?.localizedDescription ?? "")") }
     print("{\"frames\":\(frames)}")
 }
+
+/// Where a model runs that is right on both chips: the Neural Engine, which is several times
+/// faster, else the graphics chip. KINO_MODELS_ON=gpu keeps every model on the graphics chip.
+let quickest: MLComputeUnits = {
+    if ProcessInfo.processInfo.environment["KINO_MODELS_ON"]?.lowercased() == "gpu" { return .cpuAndGPU }
+    guard #available(macOS 14.0, *) else { return .cpuAndNeuralEngine }
+    let hasEngine = MLModel.availableComputeDevices.contains { if case .neuralEngine = $0 { true } else { false } }
+    return hasEngine ? .cpuAndNeuralEngine : .cpuAndGPU
+}()
 
 /// The model at `path`, compiled once into a folder beside it.
 func openModel(_ path: String, on units: MLComputeUnits) -> MLModel {
@@ -683,7 +698,7 @@ func peopleIn(_ picture: UnsafePointer<UInt8>, _ labels: UnsafePointer<UInt8>, _
 
 if measuringDepth {
     guard let path = option("--model") else { fail("--depth needs --model <mlpackage>", code: 2) }
-    let model = openModel(path, on: .cpuAndNeuralEngine)
+    let model = openModel(path, on: quickest)
     guard let input = model.modelDescription.inputDescriptionsByName.keys.first,
           let output = model.modelDescription.outputDescriptionsByName.keys.first else { fail("the depth model has no picture input") }
     while readExactly(picture, pictureBytes) {
@@ -809,13 +824,16 @@ final class Follower {
     private let frames: UnsafePointer<UInt8>, width: Int, height: Int
     private let square: CVPixelBuffer
     private var times = [Float16]()
-    var region = CGRect.zero
+    private var looked: (frame: Int, seen: [String: MLFeatureValue])?
+    var region = CGRect.zero { didSet { looked = nil } }
     var known = [Int: Remembered]()
 
-    init(_ folder: String, _ frames: UnsafePointer<UInt8>, _ width: Int, _ height: Int) {
+    /// `quick` looks on the Neural Engine where there is one: about ten times faster, and masks that differ by some 2%
+    /// at the edges. The other models give wrong masks there.
+    init(_ folder: String, _ frames: UnsafePointer<UInt8>, _ width: Int, _ height: Int, quick: Bool = false) {
         let settings = MLModelConfiguration()
-        settings.computeUnits = .cpuAndGPU
         func open(_ name: String) -> MLModel {
+            settings.computeUnits = quick && name == "ImageEncoder" ? quickest : .cpuAndGPU
             let source = URL(fileURLWithPath: folder).appendingPathComponent("EdgeTAMVideo\(name).mlpackage")
             let compiled = source.deletingPathExtension().appendingPathExtension("mlmodelc")
             do {
@@ -863,8 +881,9 @@ final class Follower {
         return MLFeatureValue(multiArray: map)
     }
 
-    /// What the model sees in the region of a frame.
+    /// What the model sees in the region of a frame (kept for the next one followed through it).
     private func look(_ frame: Int) -> [String: MLFeatureValue] {
+        if let looked, looked.frame == frame { return looked.seen }
         CVPixelBufferLockBaseAddress(square, [])
         let start = frames + ((frame * height + Int(region.minY)) * width + Int(region.minX)) * 4
         var from = vImage_Buffer(data: UnsafeMutableRawPointer(mutating: start), height: vImagePixelCount(region.height), width: vImagePixelCount(region.width), rowBytes: width * 4)
@@ -872,7 +891,9 @@ final class Follower {
         vImageScale_ARGB8888(&from, &to, nil, vImage_Flags(kvImageHighQualityResampling))
         CVPixelBufferUnlockBaseAddress(square, [])
         let seen = answer(encoder, ["image": MLFeatureValue(pixelBuffer: square)])
-        return Dictionary(uniqueKeysWithValues: seen.featureNames.map { ($0, seen.featureValue(for: $0)!) })
+        let all = Dictionary(uniqueKeysWithValues: seen.featureNames.map { ($0, seen.featureValue(for: $0)!) })
+        looked = (frame, all)
+        return all
     }
 
     /// Remembers a frame someone pointed at: `start` (what was followed up to there) with each
@@ -929,7 +950,7 @@ final class Follower {
         }
     }
 
-    private func next(_ frame: Int, _ start: Int, _ recent: inout [Remembered]) -> Logits {
+    func next(_ frame: Int, _ start: Int, _ recent: inout [Remembered]) -> Logits {
         let seen = look(frame), row = Follower.latents * Follower.depth
         // The nearest known frames, the one this started from first; then the frames just passed.
         let sure = known.keys.sorted { abs($0 - start) < abs($1 - start) }.prefix(4).map { known[$0]! }
@@ -1018,11 +1039,9 @@ func othersIn(_ labels: [UInt8], _ found: [UInt8], _ selection: [UInt8], _ width
     }
 }
 
-/// --follow: reads every picture, follows the spots through them and answers as --instances does:
-/// label 1 is the selection, label 2 whoever else is there (with --others).
-@available(macOS 15.0, *)
-func followAll(_ models: String, _ spots: [Spot], others: Bool) {
-    // The pictures wait in a file, as a spot may be anywhere in them. Its name is gone at once.
+/// Every picture of the input, and how many. They wait in a file, as any of them may be needed at any
+/// time. Its name is gone at once.
+func keptPictures() -> (UnsafePointer<UInt8>, Int)? {
     let path = NSTemporaryDirectory() + "kino-follow-\(UUID().uuidString)"
     let file = open(path, O_RDWR | O_CREAT | O_EXCL, 0o600)
     unlink(path)
@@ -1041,8 +1060,15 @@ func followAll(_ models: String, _ spots: [Spot], others: Bool) {
         }
         count += 1
     }
-    guard count > 0, let map = mmap(nil, count * pictureBytes, PROT_READ, MAP_PRIVATE, file, 0), map != MAP_FAILED else { return }
-    let frames = UnsafePointer(map.assumingMemoryBound(to: UInt8.self))
+    guard count > 0, let map = mmap(nil, count * pictureBytes, PROT_READ, MAP_PRIVATE, file, 0), map != MAP_FAILED else { return nil }
+    return (UnsafePointer(map.assumingMemoryBound(to: UInt8.self)), count)
+}
+
+/// --follow: reads every picture, follows the spots through them and answers as --instances does:
+/// label 1 is the selection, label 2 whoever else is there (with --others).
+@available(macOS 15.0, *)
+func followAll(_ models: String, _ spots: [Spot], others: Bool) {
+    guard let (frames, count) = keptPictures() else { return }
     let spots = spots.map { Spot(frame: min($0.frame, count - 1), x: $0.x, y: $0.y, add: $0.add, part: $0.part) }
 
     // Core ML writes notes of its own to standard output, where the answer goes: not there.
@@ -1124,7 +1150,248 @@ func followAll(_ models: String, _ spots: [Spot], others: Bool) {
             writeExactly(labels, matteBytes)
         }
     }
-    munmap(map, count * pictureBytes)
+}
+
+// --- Everyone in the shot (--people) ------------------------------------------------------------
+
+/// Someone Vision found: the head and the whole body, in pixels, and how many parts of the face show.
+struct Found { var head: CGRect, body: CGRect, sure: Int }
+
+/// One person followed: what is remembered of them, their shape on every picture they were seen on,
+/// and the head where Vision found it.
+struct Someone {
+    let first: Int
+    var known: [Int: Remembered], recent: [Remembered] = [], masks: [Int: [Bool]] = [:], heads: [Int: CGRect]
+    /// A head's usual height.
+    var size: CGFloat { heads.values.map(\.height).sorted()[heads.count / 2] }
+}
+
+/// How much of the smaller of two shapes lies in the other.
+func shared(_ a: [Bool], _ b: [Bool]) -> Double {
+    var (both, ours, theirs) = (0, 0, 0)
+    for i in a.indices { both += a[i] && b[i] ? 1 : 0; ours += a[i] ? 1 : 0; theirs += b[i] ? 1 : 0 }
+    return Double(both) / Double(max(1, min(ours, theirs)))
+}
+
+/// The middle one of the numbers around each number, `reach` to both sides.
+func steadied(_ line: [Double], _ reach: Int) -> [Double] {
+    line.indices.map { i in
+        let near = line[max(0, i - reach)...min(line.count - 1, i + reach)].sorted()
+        return near[near.count / 2]
+    }
+}
+
+/// The people of a picture. Vision misses small ones, so it also looks at enlarged pieces.
+@available(macOS 15.0, *)
+func findPeople(_ picture: UnsafePointer<UInt8>) -> [Found] {
+    var found = [Found]()
+    func search(_ x: Int, _ y: Int, _ w: Int, _ h: Int) {
+        let piece = pixelBuffer(from: picture + (y * width + x) * 4, w, h, row: width * 4)
+        let bodies = VNDetectHumanRectanglesRequest(), pose = VNDetectHumanBodyPoseRequest()
+        bodies.upperBodyOnly = false
+        try? VNImageRequestHandler(cvPixelBuffer: piece, options: [:]).perform([bodies, pose])
+        func placed(_ p: CGPoint) -> CGPoint { CGPoint(x: CGFloat(x) + p.x * CGFloat(w), y: CGFloat(y) + (1 - p.y) * CGFloat(h)) }
+        let boxes = (bodies.results ?? []).map { found in
+            let a = placed(CGPoint(x: found.boundingBox.minX, y: found.boundingBox.maxY)), b = placed(CGPoint(x: found.boundingBox.maxX, y: found.boundingBox.minY))
+            return CGRect(x: a.x, y: a.y, width: b.x - a.x, height: b.y - a.y)
+        }
+        for one in pose.results ?? [] {
+            let points = ((try? one.recognizedPoints(.all)) ?? [:]).filter { $0.value.confidence > 0.3 }.mapValues { placed($0.location) }
+            let face = [VNHumanBodyPoseObservation.JointName.nose, .leftEye, .rightEye, .leftEar, .rightEar].compactMap { points[$0] }
+            guard let left = face.map(\.x).min(), let right = face.map(\.x).max(), let up = face.map(\.y).min(), let down = face.map(\.y).max() else { continue }
+            let middle = CGPoint(x: (left + right) / 2, y: (up + down) / 2)
+            // Half the head's width: the ears' reach, or the way down to the neck.
+            let r = max((right - left) * 0.9, points[.neck].map { abs($0.y - middle.y) * 0.6 } ?? 0, 3)
+            let head = CGRect(x: middle.x - r, y: middle.y - 1.4 * r, width: 2 * r, height: 2.4 * r)
+            // A head fits its body and is on top of it.
+            let fits = boxes.filter { body in
+                body.insetBy(dx: -r, dy: -r).contains(middle) && abs(head.minY - body.minY) < head.height * 0.7 && (0.06...0.45).contains(head.height / body.height)
+            }
+            if let body = fits.min(by: { abs($0.midX - middle.x) + abs($0.minY - head.minY) < abs($1.midX - middle.x) + abs($1.minY - head.minY) }) {
+                found.append(Found(head: head, body: body, sure: face.count))
+            }
+        }
+    }
+    search(0, 0, width, height)
+    for part in [1, 0.6] where part < 1 || width != height {
+        let side = Int(CGFloat(min(width, height)) * part)
+        func starts(_ whole: Int) -> [Int] {
+            let n = Int((Double(whole - side) / (Double(side) * 0.6)).rounded(.up))
+            return n == 0 ? [0] : (0...n).map { (whole - side) * $0 / n }
+        }
+        for y in starts(height) { for x in starts(width) { search(x, y, side, side) } }
+    }
+    // The same person seen in several pieces: the head nearest the body's middle, the largest body.
+    func aside(_ one: Found) -> CGFloat { abs(one.head.midX - one.body.midX) / one.head.width - CGFloat(one.sure) * 0.1 }
+    var people = [Found]()
+    for one in found.sorted(by: { aside($0) < aside($1) }) {
+        let own = one.body.width * one.body.height
+        if let same = people.firstIndex(where: { shared($0.head, one.head) > 0.35 || (shared($0.body, one.body) > 0.8 && (0.7...1.4).contains($0.body.width * $0.body.height / own)) }) {
+            if one.body.height > people[same].body.height { people[same].body = one.body }
+        } else { people.append(one) }
+    }
+    return people
+}
+
+/// How much of the smaller of two boxes lies in the other.
+func shared(_ a: CGRect, _ b: CGRect) -> CGFloat {
+    let both = a.intersection(b)
+    return both.isNull ? 0 : both.width * both.height / max(1, min(a.width * a.height, b.width * b.height))
+}
+
+/// Where a person's head is on each picture, as --people answers it.
+@available(macOS 15.0, *)
+func headLine(_ one: Someone, _ count: Int, _ fps: Int, _ wide: CGFloat, _ tall: CGFloat) -> [[Double]] {
+    let low = Follower.low, size = one.size, frames = one.masks.keys.sorted()
+    // The top of each shape, and the middle of what is just under it.
+    let tops = frames.map { frame -> CGPoint in
+        let mask = one.masks[frame]!
+        let sums = (0..<low).map { y in (0..<low).reduce(0) { $0 + (mask[y * low + $1] ? 1 : 0) } }
+        let top = sums.indices.first { sums[$0] > 1 && $0 + 1 < low && sums[$0 + 1] > 1 } ?? sums.firstIndex { $0 > 0 } ?? 0
+        var (sum, n) = (0, 0)
+        for y in top..<min(low, top + max(2, Int(size * 0.8 / tall))) { for x in 0..<low where mask[y * low + x] { sum += x; n += 1 } }
+        return CGPoint(x: (CGFloat(sum) / CGFloat(max(1, n)) + 0.5) * wide, y: CGFloat(top) * tall)
+    }
+    // Without the moments an arm is up or a head is hidden: half a second around each picture.
+    let x = steadied(tops.map { Double($0.x) }, fps / 4), y = steadied(tops.map { Double($0.y) }, fps / 4)
+    let w = Double(size) / 1.2
+    return (0..<count).map { frame in
+        // Not seen: on the way from the last place to the next one.
+        let next = frames.firstIndex { $0 >= frame } ?? frames.count - 1, last = frames[next] > frame ? max(0, next - 1) : next
+        let gap = frames[next] - frames[last], part = gap > 0 ? min(1, max(0, Double(frame - frames[last]) / Double(gap))) : 0
+        let px = x[last] + (x[next] - x[last]) * part, py = y[last] + (y[next] - y[last]) * part
+        // A blink of a third of a second is no absence.
+        let seen = frames[next] == frame || (gap > 1 && gap * 3 <= fps)
+        return [(px - w / 2) / Double(width), py / Double(height), w / Double(width), Double(size) / Double(height), seen ? 1 : 0].map { ($0 * 100_000).rounded() / 100_000 }
+    }
+}
+
+/// --people: finds everyone who matters and follows them all through every picture.
+@available(macOS 15.0, *)
+func followPeople(_ models: String, fps: Int, most: Int) {
+    guard let (frames, count) = keptPictures() else { return }
+    let answers = dup(1)
+    dup2(2, 1)
+    let follower = Follower(models, frames, width, height, quick: true), low = Follower.low
+    follower.region = CGRect(x: 0, y: 0, width: width, height: height)
+    let wide = CGFloat(width) / CGFloat(low), tall = CGFloat(height) / CGFloat(low)
+    var everyone = [Someone]()
+
+    /// The share of a box that a mask fills.
+    func filled(_ mask: [Bool], _ box: CGRect) -> CGFloat {
+        let xs = max(0, Int(box.minX / wide))..<max(1, min(low, Int(box.maxX / wide) + 1)), ys = max(0, Int(box.minY / tall))..<max(1, min(low, Int(box.maxY / tall) + 1))
+        guard xs.lowerBound < xs.upperBound, ys.lowerBound < ys.upperBound else { return 0 }
+        var inside = 0
+        for y in ys { for x in xs where mask[y * low + x] { inside += 1 } }
+        return CGFloat(inside) / CGFloat(xs.count * ys.count)
+    }
+    func solid(_ mask: Logits) -> [Bool]? { mask.seen ? mask.low.map { $0 > 0 } : nil }
+    /// Starts to follow someone: the pieces under the hair, the face and the chest.
+    func meet(_ one: Found, _ frame: Int) {
+        func spot(_ y: CGFloat) -> Spot { Spot(frame: frame, x: min(width - 1, max(0, Int(one.head.midX))), y: min(height - 1, max(0, Int(y))), add: true, part: true) }
+        // Dark hair is often a piece of its own.
+        let top = one.head.minY + one.head.height * 0.3, chest = one.head.maxY + one.head.height * 0.8
+        let around = one.body.union(one.head).insetBy(dx: -one.body.width * 0.2, dy: -one.head.height * 0.5)
+        for spots in [[spot(top), spot(one.head.midY), spot(chest)], [spot(one.head.midY), spot(chest)], [spot(one.head.midY)]] {
+            follower.known = [:]
+            guard let mask = solid(follower.point(frame, spots, from: nil, whole: { _ in nil })) else { continue }
+            // A piece that goes far past the body is the street or someone else too.
+            let all = mask.reduce(0) { $0 + ($1 ? 1 : 0) }, own = filled(mask, around) * around.width * around.height / wide / tall
+            if all == 0 || own < CGFloat(all) * 0.6 { continue }
+            everyone.append(Someone(first: frame, known: follower.known, masks: [frame: mask], heads: [frame: one.head]))
+            return
+        }
+    }
+    /// Follows someone to the next picture, `from` the one before. A shape that leapt there from
+    /// nowhere is someone else's: they are not seen then, and it is not remembered.
+    func step(_ who: Int, _ frame: Int, from: Int) {
+        autoreleasepool {
+            follower.known = everyone[who].known
+            var recent = everyone[who].recent
+            guard let mask = solid(follower.next(frame, everyone[who].first, &recent)) else { return }
+            if let last = everyone[who].masks[from], shared(last, mask) < 0.1 { return }
+            everyone[who].masks[frame] = mask
+            before[who] = everyone[who].recent
+            everyone[who].recent = recent
+        }
+    }
+    /// What each person's `recent` was before the last step, to forget a wrong one.
+    var before = [Int: [Remembered]]()
+    /// Two people are never one shape: whoever moved there from farther away was not seen.
+    func part(_ frame: Int, from: Int) {
+        for a in everyone.indices { for b in everyone.indices where a < b {
+            guard let mine = everyone[a].masks[frame], let theirs = everyone[b].masks[frame], shared(mine, theirs) > 0.5 else { continue }
+            func stayed(_ who: Int, _ mask: [Bool]) -> Double { everyone[who].masks[from].map { shared($0, mask) } ?? 0 }
+            let wrong = stayed(a, mine) < stayed(b, theirs) ? a : b
+            everyone[wrong].masks[frame] = nil
+            if let was = before[wrong] { everyone[wrong].recent = was }
+        } }
+    }
+
+    let looks = Array(Set(stride(from: 0, to: count, by: max(1, fps)) + [count - 1])).sorted()
+    let found = Dictionary(uniqueKeysWithValues: looks.map { look in (look, autoreleasepool { findPeople(frames + look * pictureBytes) }) })
+    // People far behind are not who the shot is about.
+    let tallest = found.values.joined().map(\.body.height).max() ?? 0
+    for frame in 0..<count {
+        before = [:]
+        for who in everyone.indices { step(who, frame, from: frame - 1) }
+        part(frame, from: frame - 1)
+        for one in (found[frame] ?? []).sorted(by: { $0.body.height > $1.body.height }) where one.body.height > max(tallest * 0.6, CGFloat(height) * 0.12) {
+            let chest = one.head.union(one.head.offsetBy(dx: 0, dy: one.head.height))
+            let same = everyone.indices.max { filled(everyone[$0].masks[frame] ?? [Bool](repeating: false, count: low * low), chest) < filled(everyone[$1].masks[frame] ?? [Bool](repeating: false, count: low * low), chest) }
+            if let same, let mask = everyone[same].masks[frame], filled(mask, chest) > 0.25 {
+                // Of two heads near one person, the one more inside their shape is theirs.
+                let old = everyone[same].heads[frame].map { filled(mask, $0) } ?? 0.2
+                if filled(mask, one.head) > old { everyone[same].heads[frame] = one.head }
+            } else if everyone.count < most + 2 { meet(one, frame) }
+        }
+    }
+    // Back in time, for whoever was found later: until they are gone for a second.
+    var gone = [Int](repeating: 0, count: everyone.count)
+    for who in everyone.indices { everyone[who].recent = [] }
+    for frame in stride(from: (everyone.map(\.first).max() ?? 0) - 1, through: 0, by: -1) {
+        for who in everyone.indices where frame < everyone[who].first && gone[who] <= fps {
+            step(who, frame, from: frame + 1)
+            gone[who] = everyone[who].masks[frame] == nil ? gone[who] + 1 : 0
+        }
+    }
+    // Two that are one: the one found later goes, and fills the gaps of the other.
+    var kept = [Someone]()
+    for one in everyone {
+        func same(_ other: Someone) -> Bool {
+            let both = one.masks.filter { other.masks[$0.key] != nil }
+            let met = both.filter { shared($0.value, other.masks[$0.key]!) > 0.6 }
+            return met.count >= 3 && met.count * 2 > both.count
+        }
+        if let at = kept.firstIndex(where: same) {
+            kept[at].masks.merge(one.masks) { mine, _ in mine }
+            kept[at].heads.merge(one.heads) { mine, _ in mine }
+        } else {
+            var one = one
+            for other in kept { one.masks = one.masks.filter { frame, mask in other.masks[frame].map { shared($0, mask) <= 0.5 } ?? true } }
+            kept.append(one)
+        }
+    }
+    // Who is large and long in the shot comes first.
+    func weight(_ one: Someone) -> CGFloat { CGFloat(one.masks.count) * one.size }
+    let largest = kept.map(\.size).max() ?? 0
+    kept = kept.filter { $0.masks.count * 4 >= fps && $0.size > largest * 0.4 }.sorted { weight($0) > weight($1) }
+
+    let people = kept.prefix(most).map { headLine($0, count, fps, wide, tall) }
+    fflush(stdout)
+    dup2(answers, 1)
+    close(answers)
+    let text = try! JSONSerialization.data(withJSONObject: ["people": people])
+    FileHandle.standardOutput.write(text + Data("\n".utf8))
+}
+
+if arguments.contains("--people") {
+    guard #available(macOS 15.0, *) else { fail("following people needs macOS 15 or later", code: 3) }
+    guard let models = option("--models"), let fps = Int(option("--fps") ?? ""), fps > 0, let most = Int(option("--most") ?? ""), most > 0 else {
+        fail("--people needs --models <folder> --fps <n> --most <n>", code: 2)
+    }
+    followPeople(models, fps: fps, most: most)
+    exit(0)
 }
 
 if arguments.contains("--follow") {

@@ -714,6 +714,7 @@ fn motion_path_auto_orient_pin_last_and_inactive_box_styles() {
         track: "obj".into(),
         offset: [5.0, -5.0],
         scale: true,
+        above: false,
         base: Some([100.0, 100.0]),
         path: vec![
             [0.0, 10.0, 10.0, 100.0, 100.0, 1.0],
