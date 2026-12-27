@@ -1429,6 +1429,19 @@ pub(crate) mod tests {
                     .into()
             )
         );
+        // A script too big for one range: its numbered slices are no files, the whole one is.
+        let raw = json!({
+            "id": "sans-jp", "family": "Sans JP", "subsets": ["japanese", "latin"], "weights": [400],
+            "styles": ["normal"], "defSubset": "latin", "npmVersion": "6.0.0", "license": "OFL-1.1",
+            "variants": { "400": { "normal": { "0": {}, "1": {}, "japanese": {}, "latin": {} } } },
+            "unicodeRange": { "[0]": "U+3041-3050,U+4e16", "[1]": "U+3051-3096", "latin": "U+0000-00FF" }
+        });
+        let value = crate::fontsource::normalize_api_detail(&raw, None).unwrap();
+        assert_eq!(
+            value["variants"]["400"]["normal"],
+            json!(["japanese", "latin"])
+        );
+        assert_eq!(value["unicodeRange"]["japanese"], "U+3041-3096,U+4e16-4e16");
         assert_eq!(crate::fontsource::class_word("Narrow"), Some("condensed"));
         assert_eq!(crate::fontsource::class_word("Syne"), None);
     }
