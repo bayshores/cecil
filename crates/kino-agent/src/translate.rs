@@ -654,16 +654,8 @@ fn name_changed_values(obj: &mut Map<String, Value>, of_effect: bool, fixes: &mu
         };
         if !of_effect {
             spell_animated_values(props, fixes);
-        } else if props.get("to").is_some_and(Value::is_object)
-            && let Some(Value::Object(to)) = props.remove("to")
-        {
-            // As add_animation reads it: the settings not named keep their values.
-            if let Value::Object(settings) = props.entry("parameters").or_insert_with(|| json!({}))
-            {
-                for (name, value) in to {
-                    settings.entry(name).or_insert(value);
-                }
-            }
+        } else {
+            kino_ops::read_goal(props);
         }
     }
 }
@@ -1249,8 +1241,10 @@ fn shape_animation_fields(
             ));
         }
         obj.remove("kind");
-        // `to` alone is what an effect calls its settings; beside settings it is where they end.
-        if !obj.contains_key("parameters")
+        // `to` alone is what a ready effect calls its settings; beside settings, and in a program, it
+        // is where they end.
+        if effect != PROGRAM_EFFECT
+            && !obj.contains_key("parameters")
             && !obj.contains_key("params")
             && let Some(to) = obj.remove("to")
         {
@@ -3027,6 +3021,9 @@ mod tests {
             );
         }
 
+        let (op, _) = shaped(json!({ "effect": "program", "code": "", "to": { "shown": 0 } }));
+        assert_eq!(op["to"]["shown"], 0, "a program's setting moves there");
+
         let (op, kind) = shaped(json!({ "preset": "move", "to": { "x": 10 } }));
         assert_eq!(kind.as_deref(), Ok("custom"));
         assert_eq!(op["animation"]["to"]["x"], 10);
@@ -3100,6 +3097,16 @@ mod tests {
             assert_eq!(
                 program["properties"],
                 json!({ "start": 1.5, "parameters": { "scale": 2 } })
+            );
+        }
+        // A setting given beside `to` is where it starts.
+        for settings in ["params", "parameters"] {
+            let moved = json!({ "properties": { settings: { "shown": 0, "heat": 3 }, "to": { "shown": 1 } } });
+            let mut moved = moved.as_object().cloned().expect("an op");
+            name_changed_values(&mut moved, true, &mut Vec::new());
+            assert_eq!(
+                moved["properties"],
+                json!({ "from": { "shown": 0 }, "parameters": { "shown": 1, "heat": 3 } })
             );
         }
     }
