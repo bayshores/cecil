@@ -28,6 +28,10 @@ use crate::stage_media::StageMedia;
 use crate::translate::translate_operations_all;
 use crate::types::{AgentError, CallerContext, ToolResponse};
 
+mod waiting;
+pub(crate) use waiting::deferred_receipt;
+use waiting::{Before, Waiting, starts_whole};
+
 /// How many refused edits are kept, and how large their file may grow: the oldest go first.
 const MAX_REFUSED_KEPT: usize = 32;
 const MAX_REFUSED_BYTES: usize = 2_000_000;
@@ -468,43 +472,6 @@ fn referenced_ids(op: &Value) -> Vec<&str> {
         .collect()
 }
 
-/// A cut_out put off while its cut-out is still being made: its number, the answer, and the
-/// numbers of the ops that use what it makes.
-struct Waiting {
-    number: usize,
-    message: String,
-    with: std::collections::BTreeSet<usize>,
-}
-
-/// The receipt's `deferred` (`deferredReceipt`): each cut_out put off and why, and every op
-/// number to send again, ascending.
-pub(crate) fn deferred_receipt(deferred: &[(Vec<usize>, String)]) -> (Vec<Value>, Vec<usize>) {
-    let shown = deferred
-        .iter()
-        .map(|(ops, message)| {
-            let head = message.split(';').next().unwrap_or(message);
-            let later = message
-                .split_once("Send the same edit again")
-                .and_then(|(_, rest)| rest.split_once(':'))
-                .filter(|(when, _)| when.starts_with(" in "))
-                .map_or(" in a minute", |(when, _)| when);
-            let (were, them) = if ops.len() == 1 {
-                ("This op was", "it")
-            } else {
-                ("These ops were", "them")
-            };
-            json!({
-                "ops": ops,
-                "why": format!("{head}. {were} not applied (the other ops of the edit were saved). Send {them} again{later}: the finished cut-out is kept, so it then answers at once."),
-            })
-        })
-        .collect();
-    let mut indexes: Vec<usize> = deferred.iter().flat_map(|(ops, _)| ops.clone()).collect();
-    indexes.sort_unstable();
-    indexes.dedup();
-    (shown, indexes)
-}
-
 /// Why one op of a list could not be applied: its number as the agent counted it, its type, the
 /// refusal code (`op_failed`, `block_failed`) and the words.
 pub(crate) struct OpRefusal {
@@ -634,6 +601,7 @@ pub(crate) async fn apply_agent_ops_all(
     let is_delete = |op: &Value| op.get("type").and_then(Value::as_str) == Some("delete_layer");
     let mut deleted_to = 0;
     let mut ahead = crate::ahead::Ahead::default();
+    let mut whole: Option<Before> = None;
     for (idx, op) in operations.iter().enumerate() {
         if idx < deleted_to {
             continue;
@@ -642,6 +610,15 @@ pub(crate) async fn apply_agent_ops_all(
         ahead.start(svc, &working_doc, operations, idx);
         // The number the agent used for this op, from 0, as a `fix` key counts them.
         let number = sources.get(idx).copied().unwrap_or(idx);
+        if starts_whole(operations, sources, idx) {
+            whole = Some(Before {
+                number,
+                document: working_doc.clone(),
+                applied: engine_ops_applied.len(),
+                notes: block_notes.len(),
+                reports: all_reports.len(),
+            });
+        }
         // Rows written straight into `data` are saved as lists, so every op sees names only.
         // The pieces of code its programs use come along the same way.
         let kept = kino_ops::keep_rows(&mut working_doc, op)
@@ -679,7 +656,8 @@ pub(crate) async fn apply_agent_ops_all(
         }
         let pending = referenced_ids(op)
             .into_iter()
-            .find_map(|id| waiting_ids.get(id).copied());
+            .find_map(|id| waiting_ids.get(id).copied())
+            .or_else(|| waiting.iter().position(|wait| wait.number == number));
         if let Some(wait) = pending {
             waiting[wait].with.insert(number);
             for id in created_ids(op) {
@@ -1064,6 +1042,12 @@ pub(crate) async fn apply_agent_ops_all(
                 {
                     for id in created_ids(op) {
                         waiting_ids.insert(id, waiting.len());
+                    }
+                    if let Some(before) = whole.take_if(|before| before.number == number) {
+                        working_doc = before.document;
+                        engine_ops_applied.truncate(before.applied);
+                        block_notes.truncate(before.notes);
+                        all_reports.truncate(before.reports);
                     }
                     waiting.push(Waiting {
                         number,
@@ -1463,6 +1447,40 @@ fn black_behind_first_footage(
     notes
 }
 
+/// A video layer that plays a screen recording kino made keeps its pointer, clicks and keys
+/// (layer.recording, from <media id>.recording.json), so the screen-recording move can use them.
+fn keep_recordings(svc: &AgentService, operations: &mut [Value]) {
+    for op in operations {
+        let kind = op
+            .get("type")
+            .and_then(Value::as_str)
+            .unwrap_or("")
+            .to_string();
+        let video =
+            kind == "add_layer" && op.get("layerType").and_then(Value::as_str) == Some("video");
+        if !(video || kind == "update_layer") {
+            continue;
+        }
+        let Some(props) = op.get_mut("properties").and_then(Value::as_object_mut) else {
+            continue;
+        };
+        let Some(src) = props.get("src").and_then(Value::as_str) else {
+            continue;
+        };
+        let kept = kino_ops::components::media_id_from_source(src)
+            .and_then(|id| crate::recording_data::recording_for(svc, &id));
+        match kept {
+            Some(recording) => {
+                props.insert("recording".into(), recording);
+            }
+            None if kind == "update_layer" => {
+                props.insert("recording".into(), Value::Null);
+            }
+            None => {}
+        }
+    }
+}
+
 /// Execute the `edit` verb.
 pub async fn handle_edit(
     svc: &AgentService,
@@ -1608,13 +1626,29 @@ pub async fn handle_edit(
         .or_else(|| worked_on_scene(&entry.document, &state).map(|s| s.id.clone()))
         .unwrap_or_default();
 
+    // An effect becomes the steps it is made of; `from` leads back to the op the agent sent.
+    let effects = match crate::effect_steps::expand(
+        svc,
+        &entry.document,
+        &resolver,
+        &default_scene_id,
+        std::mem::take(&mut normalized_raw_ops),
+    ) {
+        Ok(effects) => effects,
+        Err((number, why)) => {
+            let retry_code = cache_refused_edit(svc, &project_id, effective_input).await;
+            return Ok(refusal(&retry_code, "bad_op", number, "use_piece", &why));
+        }
+    };
+    let from = |index: usize| effects.sources.get(index).copied().unwrap_or(index);
+    normalized_raw_ops.clone_from(&effects.ops);
     crate::reach_ops::read_sources(svc, &entry.document, &mut normalized_raw_ops).await;
     for (index, op) in normalized_raw_ops.iter_mut().enumerate() {
         if let Err(why) = crate::program_models::resolve_models(svc.media(), &base_codes, op) {
             let name = op.get("op").or_else(|| op.get("type"));
             let name = name.and_then(Value::as_str).unwrap_or("edit").to_string();
             let retry_code = cache_refused_edit(svc, &project_id, effective_input).await;
-            return Ok(refusal(&retry_code, "bad_op", index, &name, &why));
+            return Ok(refusal(&retry_code, "bad_op", from(index), &name, &why));
         }
     }
     let given_scene = (effective_input.get("scene")).or_else(|| effective_input.get("sceneId"));
@@ -1628,7 +1662,10 @@ pub async fn handle_edit(
         &normalized_raw_ops,
     ) {
         Ok(t) => t,
-        Err(errors) => {
+        Err(mut errors) => {
+            for error in &mut errors {
+                error.index = from(error.index);
+            }
             let retry_code = cache_refused_edit(svc, &project_id, effective_input).await;
             let first = &errors[0];
             let mut fix_map = serde_json::Map::new();
@@ -1691,38 +1728,11 @@ pub async fn handle_edit(
         }
     };
 
-    // A video layer that plays a screen recording kino made keeps its pointer, clicks and keys
-    // (layer.recording, from <media id>.recording.json), so the screen-recording move can use them.
     let mut translated = translated;
-    for op in &mut translated.operations {
-        let kind = op
-            .get("type")
-            .and_then(Value::as_str)
-            .unwrap_or("")
-            .to_string();
-        let video =
-            kind == "add_layer" && op.get("layerType").and_then(Value::as_str) == Some("video");
-        if !(video || kind == "update_layer") {
-            continue;
-        }
-        let Some(props) = op.get_mut("properties").and_then(Value::as_object_mut) else {
-            continue;
-        };
-        let Some(src) = props.get("src").and_then(Value::as_str) else {
-            continue;
-        };
-        let kept = kino_ops::components::media_id_from_source(src)
-            .and_then(|id| crate::recording_data::recording_for(svc, &id));
-        match kept {
-            Some(recording) => {
-                props.insert("recording".into(), recording);
-            }
-            None if kind == "update_layer" => {
-                props.insert("recording".into(), Value::Null);
-            }
-            None => {}
-        }
+    for source in &mut translated.sources {
+        *source = from(*source);
     }
+    keep_recordings(svc, &mut translated.operations);
 
     // 2. Apply operations sequentially, expanding any high-level block ops against the live doc.
     let applied = match Box::pin(apply_agent_ops_all(
@@ -1762,6 +1772,7 @@ pub async fn handle_edit(
         format!("edit {}", json!({ "ops": ops }))
     });
 
+    block_notes.extend(effects.remember(&mut working_doc));
     block_notes.extend(translated.notes.iter().cloned());
     block_notes.extend(crate::waiver_ops::carry_waivers(
         &entry.document,

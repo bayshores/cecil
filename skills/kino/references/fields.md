@@ -157,7 +157,7 @@ An `easing` is a name (CSS `ease-in-out`, `easeOutCubic`, `backOut`), `cubic-bez
 - `board {music, shots:[{cue, dur, pacing, media, in, crop, subject, follow, text, sound, move: {kind: drawn|type|transition|camera|ui, own:"<what happens, made of what>"} | {kind, name, ref} | {none:"cut"}, why, speed?, lift?, drop?, alts?, id?}], calls?, open?} or {snap:"beats"}` (a scene with nothing built yet takes the length of a longer board)
 - `split_layer {layer, at} or {layer, from, to}`
 - `trace_image {layer|media, time?, region?, colors?:4, smooth?:1, minArea?:16, background?, as?, name?} or {layer, lines:true, detail?, frameRate?, name?}`
-- `use_piece {piece,scene?,at?:s,x?,y?,name?}`
+- `use_piece {piece,scene?,at?:s,x?,y?,name?}`, or an effect: `use_piece {piece, clip?: <layer>, values?: {setting: value}, name?}` and `use_piece {change: "<its name>", values}` ([effects](effects.md))
 - `doodle {kind: line|underline|circle|box|arrow|arc|bracket|check|cross|star|squiggle|blob, name?, x?, y?, width?, height?, color?, strokeWidth?, roughness?, passes?, seed?, scene?}`
 - `hatch {name?, x?, y?, width?, height?, angle?, spacing?, cross?, color?, seed?, scene?}`
 - `pen {points: [[x, y, pressure?], ...], name?, x?, y?, size?, color?, scene?}`

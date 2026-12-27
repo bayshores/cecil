@@ -8,12 +8,13 @@ use serde_json::Value;
 use crate::SchemaError;
 use crate::limits::{PIECE_DESCRIPTION_MAX, PIECE_FORMAT, PIECE_NAME_MAX, PIECE_VERSION};
 
-/// Whether a piece contains selected layers or a whole scene.
+/// What a piece holds: finished layers, a whole scene, or the steps that make a look on any clip.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum PieceKind {
     Layers,
     Scene,
+    Steps,
 }
 
 /// Canvas dimensions recorded with a piece.
@@ -100,10 +101,10 @@ pub fn parse_piece_value(value: &Value) -> Result<Piece, SchemaError> {
     }
 
     let kind = obj.get("kind").and_then(Value::as_str);
-    if !matches!(kind, Some("layers" | "scene")) {
+    if !matches!(kind, Some("layers" | "scene" | "steps")) {
         return Err(SchemaError::validation(
             "piece.kind",
-            "The piece's kind must be \"layers\" or \"scene\".",
+            "The piece's kind must be \"layers\", \"scene\" or \"steps\".",
         ));
     }
 

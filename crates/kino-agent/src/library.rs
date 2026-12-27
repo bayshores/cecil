@@ -611,6 +611,12 @@ fn topic_effects(name: Option<&str>, search: &str) -> Result<ToolResponse, Agent
             PROGRAMS_MD.to_string(),
         ));
     }
+    if let Some(effect) = name.and_then(crate::effect_steps::ready_named) {
+        let call =
+            json!({ "ops": [{ "op": "use_piece", "piece": effect.name, "clip": "<layer>" }] });
+        let data = json!({ "topic": "effects", "effect": effect.brief() });
+        return Ok(ToolResponse::ok(data, effect.line()).with_next(format!("edit {call}")));
+    }
     if let Some(wanted) = name {
         if let Some(def) = all
             .iter()
@@ -660,10 +666,11 @@ fn topic_effects(name: Option<&str>, search: &str) -> Result<ToolResponse, Agent
             "effectPresets": effect_presets().len(),
         }),
         format!(
-            "{} effect(s) across {} groups: {}",
+            "{} effect(s) across {} groups: {}{}",
             items.len(),
             EFFECT_GROUPS.len(),
-            keys.join(", ")
+            keys.join(", "),
+            crate::effect_steps::ready_with(&q)
         ),
     ))
 }

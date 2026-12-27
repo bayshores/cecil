@@ -11,8 +11,8 @@ a ready one that is nearly it: take the effect apart, then build each part. Thre
 
 | The area | How |
 |---|---|
-| One person or thing | `cut_out {layer, points:[{point:[x, y], at}], name:"who"}`; `part:true` for a piece of it |
-| Everyone | `cut_out {layer, engine:"person"}` |
+| One person or thing | `cut_out {layer, points:[{point:[x, y], at}], name:"who"}`; `part:true` in the spot for a piece of it |
+| Everyone | `cut_out {layer, engine:"person"}`, before any cut-out of one person: after it, it replaces that one |
 | Everything nearer than a place | `depth {layer}`, then `depth(uv)` in a program ([inside-a-shot](inside-a-shot.md)) |
 | The ground, a wall, a sign, a screen | `track {surface \| corners}` and `pin` ([cutout](cutout.md)) |
 | A word or a shape | a `visible:false` layer as an input: `word(uv).a` |
@@ -50,7 +50,8 @@ Declare every choice someone may want to change as `//! param`, with a range and
 {"op":"update_animation","layer":"who","animation":"program","properties":{"params":{"rounding":24,"width":8,"color":"#ff3d9a"}}}
 ```
 
-Offer the settings by name when you show the result.
+Offer the settings by name when you show the result. A look worth using again is saved with its
+settings and goes on any clip: [effects](effects.md). The three below are ready there.
 
 ## Neon along a body
 
@@ -94,7 +95,8 @@ fn paint(uv: vec2f) -> vec4f {
 
 ## Copies that open like a fan
 
-On the cut-out. Move `open` 0 to 1 at the top of a jump and back.
+On the cut-out. `open` goes 0 to 1 at the top of a jump and back: two programs one after the other, the first
+without `hold`, or work it out from `time` in the code.
 
 ```wgsl
 //! spill
@@ -107,13 +109,17 @@ On the cut-out. Move `open` 0 to 1 at the top of a jump and back.
 fn paint(uv: vec2f) -> vec4f {
   var c = layer(uv);
   if (open < 0.004) { return c; }
+  // Measured by the width, so the row has the same slope on a tall picture.
+  let fall = 0.0028 * size.x / size.y;
   for (var n = 1; n < 7; n++) {
     let i = f32(n);
-    let b = before(0.0667 * i * open, uv - vec2f(spread * i, 0.005 * i * i) * open);
+    let b = before(0.0667 * i * open, uv - vec2f(spread * i, fall * i * i) * open);
     let k = (i - 1.0) / 2.5;
     let hue = mix(mix(first.rgb, middle.rgb, min(k, 1.0)), last.rgb, max(k - 1.0, 0.0));
     let ink = hue * (0.72 + 0.5 * lum(b.rgb));
-    c = vec4f(mix(ink, c.rgb, c.a), max(c.a, smoothstep(0.35, 0.65, b.a)));
+    // Behind what is there: where this copy is not, nothing is tinted.
+    let back = smoothstep(0.35, 0.65, b.a) * (1.0 - c.a);
+    c = vec4f((c.rgb * c.a + ink * back) / max(c.a + back, 0.001), c.a + back);
   }
   return c;
 }
@@ -132,7 +138,7 @@ On the cut-out, above `output:"background"`. Move `gone` 0 to 1.
 fn paint(uv: vec2f) -> vec4f {
   let p = uv * size;
   let grain = noise(p / 5.0) * 0.5 + fbm(p / 70.0) * 0.5;
-  let away = clamp(gone * 2.2 - uv.y * 1.6 - grain * 0.6 + 0.35, 0.0, 1.0) * step(0.001, gone);
+  let away = clamp(gone * 3.1 - uv.y * 1.6 - grain * 0.6, 0.0, 1.0);
   let push = vec2f(wind, lift) * away * away * (0.3 + hash(floor(p / bits)));
   let c = layer(uv - push);
   let bit = step(away * 1.15, hash(floor(p / bits) + 7.0));

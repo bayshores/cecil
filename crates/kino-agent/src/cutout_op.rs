@@ -375,7 +375,10 @@ fn replaced_cut_out(
             !(v.is_null() || v == &json!(false) || v == &json!("") || v == &json!(0))
         });
         let mended = marked || named(old);
-        (text(old, output.clip_field()).as_deref() == Some(layer.id.as_str())
+        // An effect's layers change with the effect (`use_piece {change}`), not with another cut-out.
+        let part = old.recipe.as_ref().and_then(|r| r.part.as_deref());
+        (part != Some(crate::effect_steps::PART)
+            && text(old, output.clip_field()).as_deref() == Some(layer.id.as_str())
             && !made_for
             && text(old, "cutoutOutput").as_deref().unwrap_or("subject") == output.name()
             && (mended

@@ -225,6 +225,13 @@ fn entries() -> &'static [Entry] {
                 format!("{}, {}: {said}", effect.label, effect.group),
             );
         }
+        for effect in crate::effect_steps::ready() {
+            put(
+                "effects",
+                &effect.name,
+                format!("{}: {}", effect.description, effect.words),
+            );
+        }
         for (id, name, kind) in PRESETS {
             put("presets", id, format!("{name}, {kind}"));
         }

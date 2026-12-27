@@ -39,6 +39,8 @@ Copying between projects, many variants from a CSV, imports, and workspace actio
   the source project is deleted; `list` is one short line each. `edit {op:"use_piece", piece, scene?,
   at?:seconds, x?, y?, name?}` puts one in a project (one undo). `export {piece, out?}` writes a
   `.kinopiece` file; `project import /absolute/name.kinopiece` reads one into the workspace.
+- Effects (a look for any clip, with settings): the same `pieces` actions, with `steps` in place of
+  `layers`, and three that come with kino: [effects](effects.md).
 - Saved easings and text effects: `options:{resource:"easings", action:"save", name, easing:[x1,y1,x2,y2]}`
   and `options:{resource:"effects", action:"save", name, sourceAnimation}`; then
   `apply_easing {name, animationIds}` and `apply_text_effect {name, layers}` use them.
