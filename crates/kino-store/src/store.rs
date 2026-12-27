@@ -440,8 +440,13 @@ fn serialize_store_state(state: &mut CachedStoreState) -> StoreResult<String> {
         })
         .map(|project| WireEntry::Read(Box::new(project)))
         .collect();
+    // Which project each entry of the list is, so far.
+    let mut ids: Vec<Option<&str>> = (state.projects.iter())
+        .map(|p| Some(p.document.id.as_str()))
+        .collect();
     for kept in &state.unread {
-        let at = kept.at.min(wire_projects.len());
+        let at = kept.place(&ids);
+        ids.insert(at, None);
         wire_projects.insert(at, WireEntry::Unread(kept.text.as_ref().as_ref()));
     }
 
@@ -760,6 +765,9 @@ impl ProjectStore {
                             keep.insert(r.revision);
                         }
                     }
+                    // A copy that does not read may share this history.
+                    let same = (committed.unread.iter()).filter(|kept| kept.shares(hid));
+                    keep.extend(same.flat_map(|kept| &kept.history_revisions));
                     keep.remove(&project.revision);
                     let keep_vec: Vec<u64> = keep.into_iter().collect();
                     let _ = self.history.prune(hid, &keep_vec);
@@ -775,6 +783,7 @@ impl ProjectStore {
             for old in &prev_state.projects {
                 if let Some(ref hid) = old.history_id
                     && !remaining.contains(old.document.id.as_str())
+                    && !(committed.unread.iter()).any(|kept| kept.shares(hid))
                 {
                     let _ = self.history.remove(hid);
                 }
