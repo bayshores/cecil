@@ -12,7 +12,7 @@ use std::sync::{Arc, Mutex};
 use kino_anim::{PROGRAM_EFFECT, animation_tree_entries};
 use kino_schema::{Animation, Document, LayerType, Scene};
 
-use crate::check_view::{CheckView, CheckViewOptions, ViewItem, create_check_view};
+use crate::check_view::{CheckView, CheckViewOptions, DEFAULT_FPS, ViewItem, create_check_view};
 use crate::drawn_cuts::{MOST_FILLED, cuts_in, drawn_at, missing};
 use crate::flashing::{Cells, Flashes, flashes_in, swing};
 use crate::kept_pictures::{Kept, KeptPictures, PictureShelf};
@@ -33,7 +33,7 @@ const CHANGED_PIXELS: usize = 4;
 const KEPT_WHOLE: usize = 48;
 /// Moments tried after the first three before a program is said to change nothing.
 const MORE_MOMENTS: usize = 9;
-/// Tiny frames drawn at the output rate: a minute at 30 fps. A longer span is read in windows, and
+/// Tiny frames drawn at 30 fps: a minute, and as long at a higher rate. A longer span is read in windows, and
 /// what flashes between them is not found.
 const MOST_FRAMES: usize = 1800;
 /// The share of a flashing place's changes of light that is a program's own when it goes with it.
@@ -864,16 +864,18 @@ fn filled(frame: &RgbaFrame, changed: &[usize]) -> f64 {
 /// The output frames to draw between `spans`: all of them when they fit, else windows spread over
 /// the whole and one frame each [`MOTION_STEP`] between.
 fn ticks_of(on: &[usize], rate: f64) -> (BTreeSet<usize>, usize) {
-    if on.len() <= MOST_FRAMES {
+    // As many seconds of a film with more pictures a second.
+    let most = MOST_FRAMES.max((MOST_FRAMES as f64 * rate / DEFAULT_FPS) as usize);
+    if on.len() <= most {
         return (on.iter().copied().collect(), on.len());
     }
     let step = ((MOTION_STEP * rate).round() as usize).max(1);
     let sparse: Vec<usize> = on.iter().copied().step_by(step).collect();
     // A very long span keeps half the frames for the windows, its steps further apart.
-    let thin = sparse.len().div_ceil(MOST_FRAMES / 2).max(1);
+    let thin = sparse.len().div_ceil(most / 2).max(1);
     let mut ticks: BTreeSet<usize> = sparse.into_iter().step_by(thin).collect();
     let window = ((WINDOW_SECONDS * rate).ceil() as usize).max(2);
-    let windows = ((MOST_FRAMES - ticks.len()) / window).max(1);
+    let windows = ((most - ticks.len()) / window).max(1);
     let mut read = 0;
     for turn in 0..windows {
         let first = (on.len() - window) * turn / windows.saturating_sub(1).max(1);
@@ -1477,6 +1479,21 @@ pub fn probe_programs(
     for (item, indexes) in view.items.iter_mut().zip(moving) {
         for index in indexes {
             item.samples.moving.get_or_insert_with(|| vec![0u8; count])[index] = 1;
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_minute_of_programs_is_read_whole_at_any_rate() {
+        for rate in [24.0, 30.0, 60.0, 120.0] {
+            let on: Vec<usize> = (0..(60.0 * rate) as usize).collect();
+            assert_eq!(ticks_of(&on, rate).1, on.len(), "{rate} fps");
+            let longer: Vec<usize> = (0..(300.0 * rate) as usize).collect();
+            assert!(ticks_of(&longer, rate).1 < longer.len(), "{rate} fps");
         }
     }
 }
