@@ -149,13 +149,10 @@ pub async fn document_action(
                 other => other,
             };
             let mut document = parse_document_value(raw).map_err(|e| bad(e.to_string()))?;
-            // A copy of a project kino already has comes in as a new project beside it.
-            if svc
-                .store()
-                .get_project_readonly(&document.id)
-                .await?
-                .is_some()
-            {
+            // A copy of a project kino already has, or has and cannot read, comes in as a new
+            // project beside it.
+            let same = svc.store().get_project_readonly(&document.id).await;
+            if !matches!(same, Ok(None)) {
                 document.id = uuid::Uuid::new_v4().to_string();
             }
             let made = create(svc, document).await?;
