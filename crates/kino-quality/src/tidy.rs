@@ -25,8 +25,8 @@ pub(crate) fn short_numbers(text: &str) -> String {
         let long = whole + 1 + decimals;
         // Digits inside a name, a path or a version are not a measure.
         let word = |c: char| c.is_alphanumeric() || "_./\"".contains(c);
-        let named =
-            name.is_some_and(word) || rest[long.min(rest.len())..].starts_with(['.', '_', '/']);
+        let named = name.is_some_and(word)
+            || (rest.get(long..)).is_some_and(|r| r.starts_with(['.', '_', '/']));
         match rest
             .get(..long)
             .and_then(|number| number.parse::<f64>().ok())
@@ -108,6 +108,18 @@ mod tests {
         );
         assert_eq!(said("0.00042317 of it"), "0.00042 of it");
         assert_eq!(said("take_1.23456789.mp4"), "take_1.23456789.mp4");
+        for text in [
+            "Step 1\u{fe0f}\u{20e3}",
+            "20° today",
+            "50€",
+            "10–20 min",
+            "5ខែ",
+            "0.75€",
+            "7",
+        ] {
+            assert_eq!(said(text), text);
+        }
+        assert_eq!(said("0.70001°"), "0.7°");
         let mut fix = FixSpec::Move {
             item_id: "a".to_string(),
             dx: 0.1 + 0.2,
