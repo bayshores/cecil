@@ -2306,7 +2306,13 @@ pub fn add_layer_animation_with_context(
         }
     };
 
-    // Apply top-level overrides (easing, intensity, name, unit fields, optional fields, hold, anchor, from).
+    if let Animation::Effect(effect) = &mut added
+        && let Some(from) = op.get("from").and_then(Value::as_object)
+    {
+        crate::programs::start_at(effect, from)?;
+    }
+
+    // Apply top-level overrides (easing, intensity, name, unit fields, optional fields, hold, anchor).
     let mut anim_val =
         serde_json::to_value(&added).map_err(|e| OpsError::Operation(e.to_string()))?;
     if let Some(obj) = anim_val.as_object_mut() {
@@ -2381,11 +2387,6 @@ pub fn add_layer_animation_with_context(
                 ));
             }
             obj.insert("hold".to_string(), hold_val.clone());
-        }
-        if let Some(from_val) = op.get("from")
-            && matches!(added, Animation::Effect(_))
-        {
-            obj.insert("from".to_string(), from_val.clone());
         }
     }
     added = serde_json::from_value(anim_val)

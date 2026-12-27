@@ -3378,10 +3378,13 @@ fn waive_check_allows_specific_layer_targets_and_caps_wildcard_waivers() {
 fn an_effect_moves_to_the_settings_in_to() {
     let mut doc = doc_with_scene("s1");
     doc.scenes[0].layers = vec![rect_layer("a", "Card", 0.0, 0.0, 200.0, 100.0)];
-    let add = |fields: Value| {
+    let try_add = |fields: Value| {
         let mut op = json!({"type": "add_animation", "sceneId": "s1", "layerId": "a", "id": "p", "duration": 1});
         (op.as_object_mut().unwrap()).extend(fields.as_object().unwrap().clone());
-        let made = apply_operations(&doc, &[op], &OperationContext::default()).expect("added");
+        apply_operations(&doc, &[op], &OperationContext::default())
+    };
+    let add = |fields: Value| {
+        let made = try_add(fields).expect("added");
         match &made.document.scenes[0].layers[0].animations[0] {
             kino_schema::Animation::Effect(e) => e.clone(),
             other => panic!("{other:?}"),
@@ -3402,6 +3405,23 @@ fn an_effect_moves_to_the_settings_in_to() {
     );
     let glow = add(json!({"effect": "glow", "from": {"strength": 4}, "to": {"strength": 0}}));
     assert_eq!(ends(&glow, "strength"), (Some(4.0), Some(0.0)));
+
+    // No start given: it starts at the setting's own default.
+    let left_out = add(json!({"effect": "program", "code": code,
+        "params": {"heat": 1}, "to": {"shown": 0}}));
+    assert_eq!(ends(&left_out, "shown"), (Some(1.0), Some(0.0)));
+    // An effect that moves by itself still does.
+    let flip = json!({"effect": "card-flip", "parameters": {"perspective": 0.2}, "to": {"perspective": 0.6}});
+    let flip = add(flip);
+    assert_eq!(ends(&flip, "perspective"), (Some(0.2), Some(0.6)));
+    assert_eq!(ends(&flip, "rotationY").0, Some(0.0));
+    // A start is read and checked as an end is.
+    let grade = json!({"effect": "color-grade", "parameters": {"saturation": "-1"}, "to": {"saturation": "+0"}});
+    let grade = add(grade);
+    assert_eq!(ends(&grade, "saturation"), (Some(0.0), Some(1.0)));
+    let far = json!({"effect": "glow", "from": {"strength": -8}, "to": {"strength": 8}});
+    let why = try_add(far).unwrap_err().to_string();
+    assert!(why.contains("from.strength must be"), "{why}");
 }
 
 #[test]

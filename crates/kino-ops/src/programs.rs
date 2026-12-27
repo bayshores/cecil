@@ -319,35 +319,69 @@ fn check_lists(
     Ok(())
 }
 
-/// An effect's op with `to` read as every other motion reads it: where its settings end. They start
-/// at `from`, or at the value given for them when there is no `from`.
-pub(crate) fn with_goal(op: &Map<String, Value>) -> Cow<'_, Map<String, Value>> {
-    let Some(goal) = op.get("to").and_then(Value::as_object) else {
-        return Cow::Borrowed(op);
+/// Reads `to` in an effect's fields as every other motion reads it: where its settings end. A
+/// setting starts at `from`, or at the value given for it beside `to`.
+pub fn read_goal(fields: &mut Map<String, Value>) {
+    let Some(Value::Object(goal)) = fields.get("to").cloned() else {
+        return;
     };
-    if !op.contains_key("effect") {
-        return Cow::Borrowed(op);
-    }
-    let given = settings(op);
+    let mut ends = settings(fields);
     let mut from = Map::new();
-    for name in goal.keys() {
-        if let Some(value) = given.get(name) {
-            from.insert(name.clone(), value.clone());
+    for (name, end) in goal {
+        if let Some(start) = ends.insert(name.clone(), end) {
+            from.insert(name, start);
         }
     }
-    if let Some(named) = op.get("from").and_then(Value::as_object) {
+    if let Some(named) = fields.get("from").and_then(Value::as_object) {
         from.extend(named.clone());
     }
-    let mut ends: Map<String, Value> = given.into_iter().collect();
-    ends.extend(goal.clone());
-    let mut out = op.clone();
-    out.remove("to");
-    out.remove("params");
-    out.insert("parameters".into(), Value::Object(ends));
+    fields.remove("to");
+    fields.remove("params");
+    fields.insert("parameters".into(), ends.into_iter().collect());
     if !from.is_empty() {
-        out.insert("from".into(), Value::Object(from));
+        fields.insert("from".into(), Value::Object(from));
+    }
+}
+
+/// A new effect's op after [`read_goal`]. A setting with no start given is null in `from`: for
+/// [`start_at`] its default.
+pub(crate) fn with_goal(op: &Map<String, Value>) -> Cow<'_, Map<String, Value>> {
+    let goal = op.get("to").and_then(Value::as_object);
+    let Some(goal) = goal.filter(|_| op.contains_key("effect")) else {
+        return Cow::Borrowed(op);
+    };
+    let mut out = op.clone();
+    read_goal(&mut out);
+    let from = out
+        .entry("from")
+        .or_insert_with(|| Value::Object(Map::new()));
+    if let Value::Object(from) = from {
+        for name in goal.keys() {
+            from.entry(name.clone()).or_insert(Value::Null);
+        }
     }
     Cow::Owned(out)
+}
+
+/// Puts the start values of an op's `from` into `effect`, checked as its end values are, beside the
+/// starts the effect has of its own. A null is the default of that setting.
+pub(crate) fn start_at(
+    effect: &mut EffectAnimation,
+    from: &Map<String, Value>,
+) -> Result<(), OpsError> {
+    let known = definition_of(effect).map_err(|e| problem(e.to_string()))?;
+    let mut given: BTreeMap<String, Value> = BTreeMap::new();
+    for (name, value) in from {
+        let value = match value {
+            Value::Null => known.param(name).map(|setting| setting.default.clone()),
+            value => Some(value.clone()),
+        };
+        given.extend(value.map(|value| (name.clone(), value)));
+    }
+    let given = normalize_parameters_of(&known, &given, true)
+        .map_err(|e| problem(e.to_string().replace("parameters.", "from.")))?;
+    effect.from.get_or_insert_default().extend(given);
+    Ok(())
 }
 
 /// Builds the effect of one `add_animation {effect:"program", code, params?, inputs?}`.
@@ -440,6 +474,10 @@ pub(crate) fn patch(
         let known = definition_of(effect).map_err(anim)?;
         let given = normalize_parameters_of(&known, &given, true).map_err(anim)?;
         effect.to.extend(given);
+    }
+    if let Some(from) = patch.get("from").and_then(Value::as_object) {
+        start_at(effect, from)?;
+        patch.remove("from");
     }
     Ok(())
 }
