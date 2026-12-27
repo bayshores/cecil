@@ -149,4 +149,6 @@ All bundled and built-in catalog fonts are licensed under the **SIL Open Font Li
   test font (SIL OFL-1.1,
   [assets/test-fixtures/fonts/noto-sans-hebrew-LICENSE.txt](assets/test-fixtures/fonts/noto-sans-hebrew-LICENSE.txt)) and a
   few Khmer letters of Battambang (`assets/test-fixtures/fonts/battambang-khmer-subset.ttf`,
-  Copyright (c) 2013 Danh Hong, Apache-2.0, cut down from version 2.00).
+  Copyright (c) 2013 Danh Hong, Apache-2.0, cut down from version 2.00) and two emoji of Noto Color
+  Emoji (SIL OFL-1.1, cut down from version 2.055,
+  [assets/test-fixtures/fonts/noto-color-emoji-LICENSE.txt](assets/test-fixtures/fonts/noto-color-emoji-LICENSE.txt)).

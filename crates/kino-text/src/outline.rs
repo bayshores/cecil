@@ -9,6 +9,7 @@ use skrifa::instance::{LocationRef, Size};
 use skrifa::outline::{DrawSettings, OutlinePen};
 use skrifa::{FontRef, GlyphId, MetadataProvider};
 
+use crate::color_font::ColorGlyphData;
 use crate::{ShapedGlyph, TextBox, TextError};
 
 /// One segment of a glyph vector outline contour in cubic Bezier form.
@@ -212,7 +213,49 @@ pub fn extract_glyph_outline_unscaled(
 /// The box a glyph's ink fills once it is placed, `None` when it has none. Drawing asks this for
 /// every letter of every frame, so it never writes the outline out as text.
 pub fn placed_ink(glyph: &ShapedGlyph) -> Option<TextBox> {
-    contours_tight_bounds(&placed_contours(glyph))
+    let Some([x, y, width, height]) = glyph.color.as_ref().and_then(ColorGlyphData::area) else {
+        return contours_tight_bounds(&placed_contours(glyph));
+    };
+    let [a, b, c, d, e, f] = color_place(glyph);
+    let corners = [
+        (x, y),
+        (x + width, y),
+        (x + width, y + height),
+        (x, y + height),
+    ]
+    .map(|(x, y)| [a * x + c * y + e, b * x + d * y + f]);
+    let least = |i: usize| corners.iter().map(|p| p[i]).fold(f64::INFINITY, f64::min);
+    let most = |i: usize| {
+        corners
+            .iter()
+            .map(|p| p[i])
+            .fold(f64::NEG_INFINITY, f64::max)
+    };
+    Some(TextBox {
+        x: least(0),
+        y: least(1),
+        width: most(0) - least(0),
+        height: most(1) - least(1),
+    })
+}
+
+/// Where a color glyph's picture goes, as `[a, b, c, d, e, f]` from the font's units (Y down from
+/// the baseline): the same size, lift, stretch and turn as `placed_contours` gives an outline.
+pub fn color_place(glyph: &ShapedGlyph) -> [f64; 6] {
+    let (sin, cos) = glyph.rotation.to_radians().sin_cos();
+    let (sx, sy) = (glyph.stretch_x, glyph.stretch_y);
+    let middle_x = glyph.bounds.x + glyph.bounds.width / 2.0;
+    let middle_y = glyph.bounds.y + glyph.bounds.height / 2.0;
+    let (cx, cy) = (glyph.x + middle_x, glyph.y - glyph.shift + middle_y);
+    let (left, up) = (-middle_x * sx, -middle_y * sy);
+    [
+        cos * sx * glyph.scale,
+        sin * sx * glyph.scale,
+        -sin * sy * glyph.scale,
+        cos * sy * glyph.scale,
+        cx + left * cos - up * sin,
+        cy + left * sin + up * cos,
+    ]
 }
 
 /// Places a font-unit (Y-up) glyph outline into canvas (Y-down) coordinates,

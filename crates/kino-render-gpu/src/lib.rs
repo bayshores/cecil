@@ -31,6 +31,8 @@ mod text_hash;
 pub mod zip_export;
 
 #[cfg(test)]
+mod tests_emoji;
+#[cfg(test)]
 mod tests_gpu;
 #[cfg(test)]
 mod tests_ground;

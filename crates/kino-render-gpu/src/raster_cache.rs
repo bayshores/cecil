@@ -1522,8 +1522,44 @@ fn draw_aligned_stroke(
     }
 }
 
+/// Draws the picture of an emoji, `area` in the font's units, where `place` puts it.
+fn draw_color_glyph(
+    pixmap: &mut Pixmap,
+    color: &ColorGlyphData,
+    [x, y, width, height]: [f64; 4],
+    place: Transform,
+) {
+    let picture = match color {
+        ColorGlyphData::Bitmap { png, .. } => decode_image_to_rgba(png),
+        ColorGlyphData::Svg { svg, .. } => {
+            // As many pixels as it covers here, so a large or zoomed one stays sharp.
+            let [w, h] = [(width, place.sx, place.ky), (height, place.kx, place.sy)]
+                .map(|(side, a, b)| side * f64::from(a.hypot(b)))
+                .map(|side| (side.ceil() as u32).clamp(1, 2048));
+            rasterize_svg_markup(svg, w, h)
+        }
+        ColorGlyphData::Layers { .. } | ColorGlyphData::Unsupported { .. } => return,
+    };
+    let Ok(picture) = picture else {
+        return;
+    };
+    let (w, h) = (picture.width.max(1), picture.height.max(1));
+    if let Some(size) = tiny_skia::IntSize::from_wh(w, h)
+        && let Some(pixels) = Pixmap::from_vec(Arc::unwrap_or_clone(picture.rgba), size)
+    {
+        let fit = Transform::from_scale(width as f32 / w as f32, height as f32 / h as f32)
+            .post_translate(x as f32, y as f32)
+            .post_concat(place);
+        let paint = tiny_skia::PixmapPaint {
+            quality: tiny_skia::FilterQuality::Bilinear,
+            ..Default::default()
+        };
+        pixmap.draw_pixmap(0, 0, pixels.as_ref(), &paint, fit, None);
+    }
+}
+
 #[allow(clippy::too_many_arguments)]
-fn draw_glyph_slice(
+pub(crate) fn draw_glyph_slice(
     pixmap: &mut Pixmap,
     glyphs: &[kino_text::ShapedGlyph],
     fill: &Paint,
@@ -1548,75 +1584,13 @@ fn draw_glyph_slice(
         if glyph.hidden {
             continue;
         }
-        // Handle OpenType color font payloads (bitmap PNG / SVG / COLR layers).
-        if let Some(color_data) = &glyph.color {
-            match color_data {
-                ColorGlyphData::Bitmap {
-                    png,
-                    x,
-                    y,
-                    width,
-                    height,
-                    ..
-                } => {
-                    if let Ok(decoded) = decode_image_to_rgba(png)
-                        && let Some(sz) = tiny_skia::IntSize::from_wh(decoded.width, decoded.height)
-                        && let Some(pm) = Pixmap::from_vec(Arc::unwrap_or_clone(decoded.rgba), sz)
-                    {
-                        let gx = (glyph.x + *x) as f32;
-                        let gy = (glyph.y + *y) as f32;
-                        let sx = (*width as f32) / decoded.width.max(1) as f32;
-                        let sy = (*height as f32) / decoded.height.max(1) as f32;
-                        let g_xf = Transform::from_scale(sx, sy)
-                            .post_translate(gx, gy)
-                            .post_concat(xf);
-                        pixmap.draw_pixmap(
-                            0,
-                            0,
-                            pm.as_ref(),
-                            &tiny_skia::PixmapPaint::default(),
-                            g_xf,
-                            None,
-                        );
-                    }
-                    continue;
-                }
-                ColorGlyphData::Svg {
-                    svg: svg_markup,
-                    x,
-                    y,
-                    width,
-                    height,
-                    ..
-                } => {
-                    let rw = (*width as u32).clamp(16, 512);
-                    let rh = (*height as u32).clamp(16, 512);
-                    if let Ok(decoded) = rasterize_svg_markup(svg_markup, rw, rh)
-                        && let Some(sz) = tiny_skia::IntSize::from_wh(decoded.width, decoded.height)
-                        && let Some(pm) = Pixmap::from_vec(Arc::unwrap_or_clone(decoded.rgba), sz)
-                    {
-                        let gx = (glyph.x + *x) as f32;
-                        let gy = (glyph.y + *y) as f32;
-                        let sx = (*width as f32) / decoded.width.max(1) as f32;
-                        let sy = (*height as f32) / decoded.height.max(1) as f32;
-                        let g_xf = Transform::from_scale(sx, sy)
-                            .post_translate(gx, gy)
-                            .post_concat(xf);
-                        pixmap.draw_pixmap(
-                            0,
-                            0,
-                            pm.as_ref(),
-                            &tiny_skia::PixmapPaint::default(),
-                            g_xf,
-                            None,
-                        );
-                    }
-                    continue;
-                }
-                ColorGlyphData::Layers { .. } | ColorGlyphData::Unsupported { .. } => {
-                    // Fall through to vector glyph outline below with fill override.
-                }
-            }
+        if let Some(color) = &glyph.color
+            && let Some(area) = color.area()
+        {
+            let [a, b, c, d, e, f] = kino_text::outline::color_place(glyph).map(|n| n as f32);
+            let place = Transform::from_row(a, b, c, d, e, f).post_concat(xf);
+            draw_color_glyph(pixmap, color, area, place);
+            continue;
         }
 
         if glyph.outline.contours.is_empty() {

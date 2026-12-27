@@ -259,11 +259,7 @@ fn shape_face_run(run: &ItemizedRun) -> Result<ShapedRunInternal, TextError> {
                     descent: -descent_units,
                     advance_width: f64::from(pos.x_advance.max(1)),
                 };
-                color = run
-                    .face
-                    .face
-                    .color_tables
-                    .glyph(gid16, font_size, c_metrics);
+                color = run.face.face.color_glyph(gid16, font_size, c_metrics);
             }
 
             if let Some(ref c) = color {

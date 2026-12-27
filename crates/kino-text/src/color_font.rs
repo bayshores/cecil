@@ -1,7 +1,7 @@
 //! OpenType color font table reader and SVG color glyph sanitizer.
 //!
 //! Supports:
-//! - `COLR` v0 + `CPAL` layered color outlines (and detects `COLR` v1 as unsupported)
+//! - `COLR` v0 + `CPAL` layered color outlines (`COLR` v1 is drawn by `color_paint`)
 //! - `CBDT`/`CBLC` embedded PNG bitmaps (image formats 17, 18, 19; index formats 1..=5)
 //! - `sbix` Apple PNG bitmaps (including `dupe` indirection)
 //! - `SVG ` table (plain and gzip-compressed via `flate2`, safely sanitized via `roxmltree`)
@@ -84,6 +84,29 @@ pub enum ColorGlyphData {
     },
     /// Explicitly unsupported color glyph (e.g. COLR v1-only glyph or unsafe SVG).
     Unsupported { message: String },
+}
+
+impl ColorGlyphData {
+    /// `[x, y, width, height]` of its picture in the font's units, Y down from the baseline.
+    pub fn area(&self) -> Option<[f64; 4]> {
+        match self {
+            Self::Bitmap {
+                x,
+                y,
+                width,
+                height,
+                ..
+            }
+            | Self::Svg {
+                x,
+                y,
+                width,
+                height,
+                ..
+            } => Some([*x, *y, *width, *height]),
+            Self::Layers { .. } | Self::Unsupported { .. } => None,
+        }
+    }
 }
 
 fn fail_table(msg: impl Into<String>) -> TextError {

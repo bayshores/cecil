@@ -4,6 +4,7 @@
 pub mod bidi;
 mod bundled;
 pub mod color_font;
+mod color_paint;
 pub mod counter;
 pub mod easing;
 pub mod layout;
