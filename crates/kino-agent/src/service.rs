@@ -595,12 +595,12 @@ pub async fn dispatch(
         }
     }
 
-    // 7. Fill `next:` if not set by the verb handler.
-    if resp.next.is_none()
-        && let Some(n) = default_next(verb, resp.ok)
-    {
-        resp.next = Some(n);
-    }
+    // 7. Fill `next:` if not set by the verb handler, and have it mean this project.
+    let next = resp.next.take().or_else(|| default_next(verb, resp.ok));
+    resp.next = match &effective_pid {
+        Some(pid) => next.map(|n| crate::call_target::next_in_project(svc, n, pid, &caller)),
+        None => next,
+    };
 
     // 8. Enforce 8,000-token ceiling with spillover to disk while preserving `next:`.
     resp = enforce_token_budget_with_spill(
