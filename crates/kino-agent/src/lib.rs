@@ -60,6 +60,7 @@ mod drawn_finder;
 mod drawn_footage;
 mod drawn_shapes;
 pub mod edit;
+mod effect_steps;
 mod explore;
 mod explore_grow;
 mod face_at_call;

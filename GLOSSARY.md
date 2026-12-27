@@ -21,6 +21,7 @@ Use these terms across code, docs, tests, and architecture reviews.
 - **Look**: Visual inspection pictures rendered for agents (contact sheets, single frames, zooms, strips, source views, and storyboard pages) by `crates/kino-agent/src/look.rs` and `crates/kino-render-gpu/src/look.rs`.
 - **Check Rule**: One automated quality gate, warning, or info finding in `crates/kino-quality/` (170 rules: 31 errors, 93 warnings, 46 info) evaluated over a Scene's data or rendered frames; unwaived errors block a final render.
 - **Render**: A draft or final export job (MP4, WebM, MOV, GIF, APNG, PNG, JPEG, or Lottie) queued and cached per Project (`crates/kino-agent/src/render.rs`, `crates/kino-render-gpu/src/export.rs`).
+- **Effect**: A Piece that holds the steps of a look instead of finished Layers, with settings, so it can be made on any clip (`crates/kino-agent/src/effect_steps.rs`).
 - **Piece**: A saved group of Layers or a Scene stored in `<data>/pieces` (or exported as `.kinopiece`) for reuse across Projects (`crates/kino-store/src/pieces.rs`, `crates/kino-agent/src/pieces.rs`).
 - **Share Link**: An anonymous capability URL for watching or commenting on a Project without user accounts (`crates/kino-store/src/shares.rs`, `crates/kino-server/src/viewer.rs`).
 - **Crew**: Multi-agent coordination on a Project: per-agent turn budgets, lock claims over edited parts, and live step tracking (`crates/kino-agent/src/crew.rs`).

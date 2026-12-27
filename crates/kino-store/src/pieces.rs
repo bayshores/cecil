@@ -104,6 +104,9 @@ struct PieceFileManifestEntry {
 
 /// One-line summary of a piece.
 pub fn piece_line(piece: &Piece) -> String {
+    if piece.kind == PieceKind::Steps {
+        return format!("{} (effect): {}", piece.name, piece.description);
+    }
     let fonts = piece
         .media
         .iter()
@@ -123,7 +126,9 @@ pub fn piece_line(piece: &Piece) -> String {
     );
     let holds = match piece.kind {
         PieceKind::Scene => "scene".to_string(),
-        PieceKind::Layers => format!("layers {}", piece.layer_names.join(", ")),
+        PieceKind::Layers | PieceKind::Steps => {
+            format!("layers {}", piece.layer_names.join(", "))
+        }
     };
     let head = format!("{} ({holds})", piece.name);
     let room = 118usize.saturating_sub(tail.len() + 2);

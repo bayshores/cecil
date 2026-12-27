@@ -213,24 +213,30 @@ pub async fn manage(
     match action {
         "list" => {
             let saved = pieces.list()?;
-            let words = if saved.is_empty() {
-                "No pieces saved yet. Save one: options:{resource:\"pieces\", action:\"save\", name, layers:[\"title\"]} (or scene:\"s1\").".to_string()
-            } else {
-                saved
-                    .iter()
-                    .map(|p| piece_line(&p.piece))
-                    .collect::<Vec<_>>()
-                    .join("\n")
-            };
-            answer(
-                json!({ "pieces": saved.iter().map(brief).collect::<Vec<_>>() }),
-                words,
-            )
+            let ready = crate::effect_steps::ready();
+            let mut lines: Vec<String> = saved.iter().map(|p| piece_line(&p.piece)).collect();
+            if saved.is_empty() {
+                lines.push("No pieces saved yet. Save one: options:{resource:\"pieces\", action:\"save\", name, layers:[\"title\"]} (or scene:\"s1\", or steps:[..] for an effect).".into());
+            }
+            lines.push("Effects that come with kino:".into());
+            lines.extend(ready.iter().map(|effect| effect.line()));
+            let all = saved.iter().map(brief);
+            let all: Vec<Value> = all.chain(ready.iter().map(|e| e.brief())).collect();
+            answer(json!({ "pieces": all }), lines.join("\n"))
         }
         "save" => {
             let project_id =
                 project.ok_or_else(|| bad("Choose a project with id or open one first."))?;
             let name = text("name").ok_or_else(|| bad("pieces save needs name."))?;
+            if options.get("steps").is_some() {
+                let saved = crate::effect_steps::save(svc, options, name, replace)?;
+                let words = format!(
+                    "Saved effect {}. Use it on any clip: edit {{op:\"use_piece\", piece:\"{}\", clip:\"<layer>\"}}.",
+                    piece_line(&saved.piece),
+                    saved.piece.name
+                );
+                return answer(brief(&saved), words);
+            }
             let entry = svc.store().get_project(&project_id).await?.ok_or_else(|| {
                 AgentError::NotFound(format!("Project \"{project_id}\" not found."))
             })?;
@@ -320,7 +326,7 @@ pub async fn manage(
                 .collect();
             let length = match kind {
                 PieceKind::Scene => scene.duration,
-                PieceKind::Layers => layers_length(&layers),
+                PieceKind::Layers | PieceKind::Steps => layers_length(&layers),
             };
             let saved = pieces.save(SavePieceInput {
                 name,
