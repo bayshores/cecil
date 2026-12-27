@@ -845,7 +845,7 @@ fn compute_face_coverage(resolved: &ResolvedFace, text: &str) -> bool {
             return false;
         }
         let gid16 = gid.to_u32() as u16;
-        if has_color && let Some(color) = resolved.face.color_tables.glyph(gid16, 128.0, metrics) {
+        if has_color && let Some(color) = resolved.face.color_glyph(gid16, 128.0, metrics) {
             if matches!(color, ColorGlyphData::Unsupported { .. }) {
                 return false;
             }

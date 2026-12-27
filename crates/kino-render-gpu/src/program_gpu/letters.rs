@@ -13,7 +13,7 @@ use bytemuck::{Pod, Zeroable};
 use kino_anim::{RenderNode, RenderTextData, RenderTextUnit, TextPartOf};
 use kino_geom::matrix::Affine2D;
 use kino_program::{MAX_LETTERS, MAX_SOLID_LETTERS, Units};
-use kino_text::{ColorGlyphData, FontRegistry, TextUnitMode, text_units};
+use kino_text::{FontRegistry, TextUnitMode, text_units};
 use lru::LruCache;
 use tiny_skia::{Pixmap, Transform};
 use wgpu::util::{BufferInitDescriptor, DeviceExt};
@@ -269,25 +269,7 @@ fn ink_of(unit: &RenderTextUnit) -> Option<[f64; 4]> {
     let [a, b, c, d, e, f] = unit.local_matrix.0;
     let mut out: Option<[f64; 4]> = None;
     for glyph in unit.glyphs.iter().filter(|g| !g.hidden) {
-        let ink = match &glyph.color {
-            Some(
-                ColorGlyphData::Bitmap {
-                    x,
-                    y,
-                    width,
-                    height,
-                    ..
-                }
-                | ColorGlyphData::Svg {
-                    x,
-                    y,
-                    width,
-                    height,
-                    ..
-                },
-            ) => Some([glyph.x + x, glyph.y + y, *width, *height]),
-            _ => kino_text::outline::placed_ink(glyph).map(|i| [i.x, i.y, i.width, i.height]),
-        };
+        let ink = kino_text::outline::placed_ink(glyph).map(|i| [i.x, i.y, i.width, i.height]);
         let Some([x, y, w, h]) = ink.filter(|i| i[2] > 0.0 || i[3] > 0.0) else {
             continue;
         };
