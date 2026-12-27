@@ -405,7 +405,8 @@ pub(crate) fn normalize_api_detail(raw: &Value, listed: Option<&Value>) -> Resul
             }
         }
     }
-    let ranges = unicode_ranges(raw, &variant_subsets);
+    let mut ranges = unicode_ranges(raw, &variant_subsets);
+    use_whole_script(&mut ranges, &variant_subsets);
     for faces in variants.values_mut() {
         for (_, subsets) in faces.iter_mut() {
             subsets.retain(|s| ranges.contains_key(s));
@@ -471,6 +472,46 @@ pub(crate) fn normalize_api_detail(raw: &Value, listed: Option<&Value>) -> Resul
     Ok(base)
 }
 
+/// A slice of a big font, named by its number.
+fn is_slice(subset: &str) -> bool {
+    !subset.is_empty() && subset.bytes().all(|b| b.is_ascii_digit())
+}
+
+/// Chinese, Japanese, Korean and emoji fonts list numbered slices with a range each, and one subset
+/// with no range that holds all of them (`japanese`, `emoji`). Only that one is a file to download,
+/// so it takes the slices' ranges and the slices go.
+fn use_whole_script(ranges: &mut HashMap<String, String>, subsets: &[String]) {
+    let whole =
+        (subsets.iter()).find(|s| !is_slice(s) && !ranges.contains_key(*s) && *s != "extra");
+    let slices: Vec<&String> = subsets.iter().filter(|s| is_slice(s)).collect();
+    let (Some(whole), false) = (whole, slices.is_empty()) else {
+        return;
+    };
+    let mut parts: Vec<(u32, u32)> = (slices.iter())
+        .filter_map(|slice| parse_unicode_range(&ranges.remove(*slice)?))
+        .flatten()
+        .collect();
+    parts.sort_unstable();
+    let mut joined: Vec<(u32, u32)> = Vec::new();
+    for (from, to) in parts {
+        match joined.last_mut() {
+            Some(last) if from <= last.1 + 1 => last.1 = last.1.max(to),
+            _ => joined.push((from, to)),
+        }
+    }
+    let joined: Vec<String> = (joined.iter())
+        .map(|(from, to)| format!("U+{from:x}-{to:x}"))
+        .collect();
+    if !joined.is_empty() {
+        ranges.insert(whole.clone(), joined.join(","));
+    }
+}
+
+/// Whether kept details still name slices, which are no files to download.
+fn names_slices(details: &Value) -> bool {
+    (details["unicodeRange"].as_object()).is_some_and(|ranges| ranges.keys().any(|s| is_slice(s)))
+}
+
 /// `unicodeRanges` (not required): the range of each subset, under its name or `[n]`.
 fn unicode_ranges(raw: &Value, subsets: &[String]) -> HashMap<String, String> {
     let source = if raw["unicodeRange"].is_object() {
@@ -480,9 +521,8 @@ fn unicode_ranges(raw: &Value, subsets: &[String]) -> HashMap<String, String> {
     };
     let mut out = HashMap::new();
     for subset in subsets {
-        let numeric = !subset.is_empty() && subset.bytes().all(|b| b.is_ascii_digit());
         let mut range = safe_text(&source[subset.as_str()], 100_000);
-        if range.is_empty() && numeric {
+        if range.is_empty() && is_slice(subset) {
             range = safe_text(&source[format!("[{subset}]").as_str()], 100_000);
         }
         if !range.is_empty() {
@@ -856,6 +896,7 @@ pub(crate) async fn detail(
     let cached = read_details(data_dir, &id, "latest");
     if let Some(cached) = &cached
         && now_ms() - cached["cachedAt"].as_f64().unwrap_or(0.0) < DAY_MS
+        && !(downloads && names_slices(cached))
     {
         return Detail::from_value(cached);
     }
