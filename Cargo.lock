@@ -3649,6 +3649,7 @@ dependencies = [
  "tiny-skia",
  "tokio",
  "unicode-normalization",
+ "unicode-segmentation",
  "url",
  "uuid",
  "zip",

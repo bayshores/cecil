@@ -58,5 +58,76 @@
       {"op": "cut_out", "layer": "$clip", "points": "$who", "name": "person", "above": "empty"},
       {"op": "add_animation", "layer": "person", "effect": "program", "name": "look", "duration": "$clip.length", "hold": true, "code": "file:turn-to-dust.wgsl", "params": {"starts": "$starts", "takes": "$takes", "wind": "$wind", "bits": "$bits"}}
     ]
+  },
+  {
+    "name": "Scribbles",
+    "group": "People",
+    "description": "marker drawings around a person that change with each part of a jump or a move",
+    "words": "scribble, doodle, hand drawn, marker, sketch, chalk, animated drawing, frame by frame, rotoscope, sports edit",
+    "settings": [
+      {"name": "who", "kind": "person", "say": "Who is it drawn around?"},
+      {"name": "color", "kind": "color", "say": "Color", "default": "#fff50a"},
+      {"name": "jump", "kind": "moment", "say": "When the move starts", "default": "15%"},
+      {"name": "peak", "kind": "moment", "say": "When it is at its highest", "default": "35%"},
+      {"name": "land", "kind": "moment", "say": "When it ends", "default": "60%"},
+      {"name": "width", "kind": "number", "say": "How thick the lines are", "default": 1, "min": 0.4, "max": 3},
+      {"name": "dark", "kind": "number", "say": "How dark the shot behind them gets", "default": 0.3, "min": 0, "max": 0.8},
+      {"name": "redraws", "kind": "number", "say": "How many times a second it is drawn again", "default": 12, "min": 6, "max": 24}
+    ],
+    "steps": [
+      {"op": "cut_out", "layer": "$clip", "points": "$who", "name": "shape", "above": "$clip"},
+      {"op": "update_layer", "layer": "shape", "properties": {"visible": false}},
+      {"op": "add_layer", "layerType": "rectangle", "name": "ink", "start": "$clip.start", "duration": "$clip.length", "properties": {"x": "$clip.x", "y": "$clip.y", "width": "$clip.width", "height": "$clip.height", "rotation": "$clip.rotation", "fill": "transparent"}},
+      {"op": "reorder_layer", "layer": "ink", "above": "shape"},
+      {"op": "add_animation", "layer": "ink", "effect": "program", "name": "look", "duration": "$clip.length", "hold": true, "code": "file:scribbles.wgsl", "inputs": {"who": "shape"}, "params": {"ink": "$color", "jump": "$jump", "peak": "$peak", "land": "$land", "width": "$width", "dark": "$dark", "redraws": "$redraws"}}
+    ]
+  },
+  {
+    "name": "Finish the word",
+    "group": "Words",
+    "description": "a line shoots up from the ground behind a person and becomes the last letter of a word",
+    "words": "ball trail, golf shot, line becomes a letter, missing letter, tracer, line into text, trail writes",
+    "settings": [
+      {"name": "words", "kind": "words", "say": "The word", "default": "FLY"},
+      {"name": "who", "kind": "person", "say": "Who stands in front of the line?"},
+      {"name": "font", "kind": "words", "say": "Font", "default": "Playfair Display"},
+      {"name": "color", "kind": "color", "say": "Color", "default": "#0b1017"},
+      {"name": "size", "kind": "number", "say": "How tall the word is, in % of the shorter side", "default": 13, "min": 3, "max": 60},
+      {"name": "place", "kind": "spot", "say": "Where the last letter stands", "default": [50, 19]},
+      {"name": "from", "kind": "spot", "say": "Where the line starts", "default": [60, 75]},
+      {"name": "starts", "kind": "moment", "say": "When the line shoots up", "default": "20%"}
+    ],
+    "steps": [
+      {"op": "add_layer", "layerType": "text", "name": "word", "start": "$clip.start", "duration": "$clip.length", "properties": {"text": "$words.start", "x": "= $place.x / 100 - 1 * $clip.width + $clip.x", "y": "= $place.y / 100 - 0.5 * $clip.height + $clip.y", "width": "$clip.width", "height": "$clip.height", "textAlign": "right", "verticalAlign": "middle", "fontFamily": "$font", "fontSize": "= $clip.short * $size / 100", "fill": "$color"}},
+      {"op": "reorder_layer", "layer": "word", "above": "$clip"},
+      {"op": "add_layer", "layerType": "text", "name": "letter", "start": "$clip.start", "duration": "$clip.length", "properties": {"text": "$words.last", "x": "$clip.x", "y": "$clip.y", "width": "$clip.width", "height": "$clip.height", "textAlign": "left", "verticalAlign": "middle", "fontFamily": "$font", "fontSize": "= $clip.short * $size / 100", "fill": "$color"}},
+      {"op": "update_layer", "layer": "letter", "properties": {"visible": false}},
+      {"op": "reorder_layer", "layer": "letter", "above": "word"},
+      {"op": "add_layer", "layerType": "rectangle", "name": "line", "start": "$clip.start", "duration": "$clip.length", "properties": {"x": "$clip.x", "y": "$clip.y", "width": "$clip.width", "height": "$clip.height", "fill": "transparent"}},
+      {"op": "reorder_layer", "layer": "line", "above": "letter"},
+      {"op": "add_animation", "layer": "line", "effect": "program", "name": "look", "duration": "$clip.length", "hold": true, "code": "file:finish-the-word.wgsl", "inputs": {"letter": "letter"}, "params": {"ink": "$color", "tall": "$size", "to_x": "$place.x", "to_y": "$place.y", "from_x": "$from.x", "from_y": "$from.y", "starts": "$starts"}},
+      {"op": "cut_out", "layer": "$clip", "points": "$who", "name": "person", "above": "line"}
+    ]
+  },
+  {
+    "name": "Pop before the cut",
+    "group": "Cuts",
+    "description": "the person of the next shot pops up over this one as a still, then the cut lands exactly under them",
+    "words": "freeze frame, freeze effect, still cut out, pop in, preview of the next shot, match cut, sticker transition",
+    "settings": [
+      {"name": "who", "kind": "person", "say": "Who pops up?"},
+      {"name": "early", "kind": "number", "say": "How many seconds before the cut", "default": 0.36, "min": 0.1, "max": 3},
+      {"name": "rise", "kind": "number", "say": "How far up it slides, in parts of the picture; below 0 it drops in", "default": 0.16, "min": -1, "max": 1},
+      {"name": "slide", "kind": "number", "say": "How far it slides to the right; below 0 to the left", "default": 0, "min": -1, "max": 1},
+      {"name": "takes", "kind": "number", "say": "How many seconds the slide takes", "default": 0.14, "min": 0.02, "max": 1}
+    ],
+    "steps": [
+      {"op": "add_layer", "layerType": "$clip.kind", "name": "still", "start": "= $clip.start - $early", "duration": "$early", "mediaOffset": "$clip.offset", "properties": {"x": "$clip.x", "y": "$clip.y", "width": "$clip.width", "height": "$clip.height", "rotation": "$clip.rotation", "src": "$clip.src", "volume": 0, "mediaSpeed": 0.05}},
+      {"op": "reorder_layer", "layer": "still", "above": "$clip"},
+      {"op": "cut_out", "layer": "still", "points": "$who", "time": "$clip.offset", "name": "person", "above": "still"},
+      {"op": "update_layer", "layer": "still", "properties": {"visible": false}},
+      {"op": "add_animation", "layer": "person", "effect": "program", "name": "look", "duration": "$early", "hold": true, "code": "file:pop-before-the-cut.wgsl", "params": {"rise": "$rise", "slide": "$slide", "takes": "$takes"}},
+      {"op": "waive_check", "code": "frozen_footage", "target": "person", "reason": "the pop-up is a still on purpose"}
+    ]
   }
 ]

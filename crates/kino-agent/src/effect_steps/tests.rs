@@ -2,7 +2,7 @@
 
 use serde_json::{Value, json};
 
-use super::{PROGRAMS, ready};
+use super::{Kind, PROGRAMS, filled, parts_of, ready};
 use crate::test_support::{TempWorkspace, create_sample_project, edit_call};
 use crate::{AgentService, CallerContext, ToolResponse, ToolVerb};
 
@@ -19,6 +19,26 @@ fn effects_that_come_with_kino_are_whole() {
         // Every setting a program is given is one it declares, checked when it is put on a layer.
         assert!(code.contains("fn paint("));
     }
+}
+
+#[test]
+fn a_step_can_do_sums_and_use_part_of_a_value() {
+    let values = [("start", json!(1.3)), ("early", json!(0.36))];
+    let values = values.map(|(name, value)| (name.to_string(), value)).into();
+    let fill = |text: &str| filled(&json!(text), &values).expect("a value");
+    assert_eq!(fill("= $start - $early * 2"), json!(1.88));
+    // Only a whole sum is worked out; words that hold a sign stay words.
+    assert_eq!(fill("= $start - soon"), json!("= 1.3 - soon"));
+    assert_eq!(fill("$start - $early"), json!("1.3 - 0.36"));
+
+    let words = |text: &str| parts_of(Kind::Words, &json!(text));
+    assert_eq!(words("FLY"), [json!("FL"), json!("Y")]);
+    assert_eq!(words("I"), [json!(" "), json!("I")]);
+    assert_eq!(words("cafe\u{301}"), [json!("caf"), json!("e\u{301}")]);
+    assert_eq!(
+        parts_of(Kind::Spot, &json!([30, 14])),
+        [json!(30), json!(14)]
+    );
 }
 
 async fn manage(svc: &AgentService, project: &str, options: Value) -> ToolResponse {
@@ -149,6 +169,13 @@ async fn saved_used() {
         !wrong.ok && wrong.text.contains("#ff3d9a"),
         "{}",
         wrong.text
+    );
+    // The clip starts with the scene, so nothing can come before it.
+    let early = edit(json!([{ "op": "use_piece", "piece": "Pop before the cut" }])).await;
+    assert!(
+        !early.ok && early.text.contains("needs another shot before it"),
+        "{}",
+        early.text
     );
     // The effect that comes with kino has one name, so nobody's own hides it.
     let taken =
