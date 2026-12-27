@@ -194,6 +194,11 @@ impl HomeShelf {
                     click(event, window, cx);
                 });
         }
+        if placed.broken && self.open {
+            // Nothing to press, but what the card says is read aloud.
+            let said = format!("{}. {}", placed.title, placed.day);
+            frame = frame.role(Role::Label).aria_label(said);
+        }
         if let Some(on_event) = on_event.filter(|_| self.open) {
             let (point, id) = (on_event.clone(), placed.id.clone());
             frame = frame.on_mouse_move(move |_, window, cx| {

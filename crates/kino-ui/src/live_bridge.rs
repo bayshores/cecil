@@ -6304,6 +6304,12 @@ mod tests {
         state.projects = patch.projects;
         assert_eq!(crate::projects::listed_videos(&state).len(), 2);
         assert_eq!(crate::projects::newest_videos(&state, 8).len(), 1);
+
+        // Nor does Home look empty when nothing in the file reads.
+        std::fs::write(&file, "{\"projects\": [").expect("write");
+        let (patch, document) = build_workspace_snapshot_inner(&service, &mut runtime).await;
+        let shown: Vec<_> = patch.projects.iter().map(|p| p.opens()).collect();
+        assert_eq!((shown, document.is_none()), (vec![false], true));
     }
 
     #[test]

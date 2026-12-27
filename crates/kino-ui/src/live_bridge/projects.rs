@@ -305,14 +305,17 @@ fn derive_project_title(prompt: &str, starter: Option<&str>) -> String {
 }
 
 /// The projects kino could not read, after the others. Their ids are made up here: the ones in the
-/// file may be missing or belong to another project too.
+/// file may be missing or belong to another project too. When the whole file does not read, one
+/// card stands for all of them, so Home never looks as if there were none.
 pub(super) async fn broken_videos(service: &AgentService) -> Vec<ProjectMeta> {
-    let unread = service.store().list_unread_projects().await;
-    let unread = unread.unwrap_or_default();
-    (unread.iter().enumerate())
-        .map(|(at, project)| ProjectMeta {
+    let names = match service.store().list_unread_projects().await {
+        Ok(unread) => unread.into_iter().map(|project| project.name).collect(),
+        Err(_) => vec!["All your videos".to_string()],
+    };
+    (names.into_iter().enumerate())
+        .map(|(at, title)| ProjectMeta {
             id: format!("broken-{at}"),
-            title: project.name.clone(),
+            title,
             broken: true,
             ..ProjectMeta::default()
         })

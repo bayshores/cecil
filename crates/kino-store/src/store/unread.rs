@@ -9,7 +9,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use serde_json::value::RawValue;
 
-use super::{CachedStoreState, ProjectStore};
+use super::{CachedStoreState, MAX_PROJECT_NAME, ProjectStore};
 use crate::error::{StoreError, StoreResult};
 use crate::media::{MediaProjectRef, is_valid_media_id};
 
@@ -37,6 +37,9 @@ pub(super) struct KeptProject {
     pub(super) text: Arc<Box<RawValue>>,
 }
 
+/// Letters of a reason: enough to say which value is wrong, also deep inside.
+const MAX_REASON: usize = 240;
+
 type Fields = BTreeMap<String, Box<RawValue>>;
 
 /// The fields of a JSON object, each still as text, so one bad value does not hide the others.
@@ -55,12 +58,21 @@ impl KeptProject {
             .get("document")
             .map(|document| fields(document.get()))
             .unwrap_or_default();
-        let name = word(&document, "name").filter(|name| !name.trim().is_empty());
+        // Unchecked words from the file: one line of a sensible length each.
+        let line = |text: &str, most: usize| -> String {
+            let text = text.split_whitespace().collect::<Vec<_>>().join(" ");
+            text.chars()
+                .filter(|c| !c.is_control())
+                .take(most)
+                .collect()
+        };
+        let name = word(&document, "name").map(|name| line(&name, MAX_PROJECT_NAME));
+        let name = name.filter(|name| !name.is_empty());
         Self {
             shown: UnreadProject {
                 id: word(&document, "id"),
                 name: name.unwrap_or_else(|| format!("project {} in the file", at + 1)),
-                reason,
+                reason: line(&reason, MAX_REASON),
             },
             at,
             history_id: word(&project, "historyId"),
@@ -183,5 +195,21 @@ impl ProjectStore {
     pub async fn list_unread_projects(&self) -> StoreResult<Vec<UnreadProject>> {
         self.read(|state| Ok(state.unread.iter().map(|kept| kept.shown.clone()).collect()))
             .await
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_long_name_and_reason_from_the_file_stay_one_short_line() {
+        let name = format!("My\n film {}", "x".repeat(5000));
+        let text = serde_json::json!({ "document": { "name": name } }).to_string();
+        let text = RawValue::from_string(text).unwrap();
+        let shown = KeptProject::new(text, 0, "a.".repeat(500)).shown;
+        assert!(shown.name.starts_with("My film xxx"), "{}", shown.name);
+        assert_eq!(shown.name.chars().count(), MAX_PROJECT_NAME);
+        assert_eq!(shown.reason.chars().count(), MAX_REASON);
     }
 }
