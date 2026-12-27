@@ -1,6 +1,6 @@
-//! YouTube reference clip downloads for study: runs yt-dlp with
+//! Downloads of reference videos from YouTube, TikTok and Instagram for study: runs yt-dlp with
 //! its own user agent, no config, cookies or cache, a copy of the first 90 s at 360p when it can
-//! (never over 1080p), kept as `<data_dir>/inspire/clips/<video id>.<ext>` (512 MiB in all, the
+//! (never over 1080p), kept as `<data_dir>/inspire/clips/<video key>.<ext>` (512 MiB in all, the
 //! oldest deleted first) and studied like a video on this Mac (`references::measure_file`).
 //! One reference job (a download, then its ffmpeg study) runs at a time, at low priority, on a
 //! blocking thread, and a download that takes over 180 s is stopped.
@@ -49,12 +49,75 @@ pub(crate) const PRIVATE_ARGS: [&str; 5] = [
     "--no-warnings",
     "--no-color",
 ];
+/// A YouTube video's key is its id, always 11 characters. The key of a TikTok or an Instagram video
+/// starts with its site's name and is always longer, so they never meet.
+const YOUTUBE_ID: usize = 11;
+const TIKTOK_KEY: &str = "tiktok-";
+const INSTAGRAM_KEY: &str = "instagram-";
+/// Instagram turned kino away. An old yt-dlp gets this for every video, a new one seldom.
+pub(crate) const SIGNED_IN_ONLY: &str = "Instagram asked to sign in, and kino never does. An old yt-dlp is the usual reason: updating it (brew upgrade yt-dlp) helps most times. Else ask the person to save the reel to this computer and give you the file: everything works the same from it";
 const TOOL_FOLDERS: [&str; 2] = ["/opt/homebrew/bin", "/usr/local/bin"];
 const HOME_TOOL_FOLDERS: [&str; 3] = [".deno/bin", ".bun/bin", ".local/bin"];
 const JS_RUNTIMES: [&str; 3] = ["deno", "node", "bun"];
 
 /// Cooldown after YouTube's bot check during which automatic downloads pause.
 const BOT_CHECK_PAUSE: Duration = Duration::from_secs(15 * 60);
+
+/// The key of a web reference's video (`yt:<id>`, `tt:<id>`, `ig:<id>`): the name of its copy on disk.
+/// `None` for a file on this Mac.
+pub(crate) fn video_key(id: &str) -> Option<String> {
+    match id.split_once(':')? {
+        ("yt", video) => Some(video.to_string()),
+        ("tt", video) => Some(format!("{TIKTOK_KEY}{video}")),
+        ("ig", video) => Some(format!("{INSTAGRAM_KEY}{video}")),
+        _ => None,
+    }
+}
+
+/// Whether a reference is a web video, which kino can download again.
+pub(crate) fn from_web(id: &str) -> bool {
+    video_key(id).is_some()
+}
+
+/// Where a reference comes from, in words.
+pub(crate) fn site_of(id: &str) -> &'static str {
+    match id.split_once(':') {
+        Some(("yt", _)) => "YouTube",
+        Some(("tt", _)) => "TikTok",
+        Some(("ig", _)) => "Instagram",
+        _ => "local file",
+    }
+}
+
+/// The page of a video by its key. TikTok finds a video by its number whatever the name before it;
+/// the letters of a shared link are its short address.
+pub(crate) fn page_of(key: &str) -> String {
+    if is_youtube(key) {
+        return format!("https://www.youtube.com/watch?v={key}");
+    }
+    if let Some(video) = key.strip_prefix(INSTAGRAM_KEY) {
+        return format!("https://www.instagram.com/reel/{video}/");
+    }
+    let video = key.strip_prefix(TIKTOK_KEY).unwrap_or(key);
+    if video.bytes().all(|b| b.is_ascii_digit()) {
+        format!("https://www.tiktok.com/@_/video/{video}")
+    } else {
+        format!("https://www.tiktok.com/t/{video}/")
+    }
+}
+
+fn is_youtube(key: &str) -> bool {
+    key.len() <= YOUTUBE_ID
+}
+
+/// Whether what yt-dlp printed describes the video of this key. A short TikTok link names a video
+/// by another id than its page does.
+fn describes(entry: &serde_json::Value, key: &str) -> bool {
+    match entry["id"].as_str() {
+        Some(id) => id == key || (!is_youtube(key) && !id.is_empty()),
+        None => false,
+    }
+}
 
 /// The one reference job at a time: a download and its study, or a local file's study.
 pub(crate) fn job_lock() -> &'static tokio::sync::Mutex<()> {
@@ -199,7 +262,7 @@ pub(crate) fn download_args(
     args.push("mp4".into());
     args.push("-o".into());
     args.push(folder.join("clip.%(ext)s").into());
-    args.push(format!("https://www.youtube.com/watch?v={video_id}").into());
+    args.push(page_of(video_id).into());
     args
 }
 
@@ -400,6 +463,9 @@ fn run_once(command: &Path, args: &[OsString], limit: Duration) -> Result<String
             "yt-dlp cannot play this video from here ({reason})."
         ));
     }
+    if line.contains("[Instagram]") && line.contains("login required") {
+        return Err(SIGNED_IN_ONLY.to_string());
+    }
     if line.to_ascii_lowercase().contains("sign in to confirm") {
         return Err(BOT_CHECK.to_string());
     }
@@ -461,7 +527,7 @@ pub(crate) fn prune_clips(dir: &Path, max_bytes: u64, keep: &Path) {
     }
 }
 
-/// The copy of a YouTube video kino studies: the kept one (marked as just used), else downloaded
+/// The copy of a web video kino studies, by its key: the kept one (marked as just used), else downloaded
 /// once into the clip cache. For 15 minutes after YouTube's bot check nothing is downloaded,
 /// unless `force` (the agent asked to measure it again). Blocking; the caller holds `job_lock`.
 pub(crate) fn fetch_clip(
@@ -477,7 +543,9 @@ pub(crate) fn fetch_clip(
         return Ok((kept, serde_json::Value::Null));
     }
     let pause = paused_until();
+    let youtube = is_youtube(video_id);
     if !force
+        && youtube
         && is_paused(
             *pause.lock().unwrap_or_else(|e| e.into_inner()),
             Instant::now(),
@@ -523,7 +591,7 @@ pub(crate) fn fetch_clip(
             prune_clips(&dir, CLIPS_KEPT_BYTES, &kept);
             Ok((kept, page))
         }
-        Err(why) if runtime.is_none() && why.starts_with("yt-dlp failed") => {
+        Err(why) if runtime.is_none() && youtube && why.starts_with("yt-dlp failed") => {
             Err(format!("{why} {NO_JS_RUNTIME}"))
         }
         Err(why) => Err(why),
@@ -536,7 +604,7 @@ fn page_in(printed: &str, video_id: &str) -> serde_json::Value {
         .lines()
         .rev()
         .filter_map(|line| serde_json::from_str::<serde_json::Value>(line).ok())
-        .find(|entry| entry["id"].as_str() == Some(video_id))
+        .find(|entry| describes(entry, video_id))
         .unwrap_or_default()
 }
 
@@ -550,7 +618,7 @@ fn lookup_args(video_id: &str) -> Vec<OsString> {
     ]
     .into_iter()
     .map(OsString::from)
-    .chain([format!("https://www.youtube.com/watch?v={video_id}").into()])
+    .chain([page_of(video_id).into()])
     .collect()
 }
 
@@ -565,7 +633,7 @@ pub(crate) fn lookup_video(command: &Path, video_id: &str) -> Result<serde_json:
     let last = printed.trim().lines().last().unwrap_or("");
     let entry: serde_json::Value = serde_json::from_str(last)
         .map_err(|_| format!("yt-dlp did not describe yt:{video_id}."))?;
-    if entry.get("id").and_then(serde_json::Value::as_str) != Some(video_id) {
+    if !describes(&entry, video_id) {
         return Err(format!(
             "yt:{video_id} has no length yet (a live stream or premiere), so kino cannot measure it."
         ));
@@ -573,10 +641,10 @@ pub(crate) fn lookup_video(command: &Path, video_id: &str) -> Result<serde_json:
     Ok(entry)
 }
 
-/// Downloads (once) and studies a YouTube reference: its cuts, picture changes, frame strips,
+/// Downloads (once) and studies a web reference: its cuts, picture changes, frame strips,
 /// look and measured length, under its search title and maker. `force` downloads even in the
 /// pause after a bot check. Blocking; the caller holds `job_lock`.
-pub(crate) fn study_youtube(
+pub(crate) fn study_web(
     data_dir: &Path,
     id: &str,
     command: &Path,
@@ -584,9 +652,8 @@ pub(crate) fn study_youtube(
     force: bool,
     helper: Result<PathBuf, String>,
 ) -> Result<RefRecord, String> {
-    let video_id = id
-        .strip_prefix("yt:")
-        .ok_or_else(|| format!("{id} is not a YouTube reference"))?;
+    let video_key = video_key(id).ok_or_else(|| format!("{id} is not a web reference"))?;
+    let video_id = video_key.as_str();
     let (clip, read) = fetch_clip(data_dir, video_id, command, force)?;
     // A video no search found (saved by its link) has no name yet: its page says it. The
     // download read the page; it is asked again only when a kept copy was used.
@@ -603,7 +670,7 @@ pub(crate) fn study_youtube(
     record.title = said("title").or(title).unwrap_or_else(|| id.to_string());
     record.channel = said("channel")
         .or(maker)
-        .unwrap_or_else(|| "YouTube".to_string());
+        .unwrap_or_else(|| site_of(id).to_string());
     Ok(record)
 }
 
@@ -633,6 +700,32 @@ mod tests {
         let left: Vec<bool> = names.iter().map(|n| dir.join(n).is_file()).collect();
         assert_eq!(left, vec![false, false, true, true]);
         let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_video_of_each_site_has_its_own_page_and_copy() {
+        let page = |id: &str| video_key(id).map(|key| page_of(&key));
+        assert_eq!(
+            page("tt:7715553333339000103").as_deref(),
+            Some("https://www.tiktok.com/@_/video/7715553333339000103")
+        );
+        assert_eq!(
+            page("tt:ZTabc12de").as_deref(),
+            Some("https://www.tiktok.com/t/ZTabc12de/")
+        );
+        assert_eq!(
+            page("yt:sample00001").as_deref(),
+            Some("https://www.youtube.com/watch?v=sample00001")
+        );
+        assert_eq!(
+            page("ig:Dh_Y7c-uDn9").as_deref(),
+            Some("https://www.instagram.com/reel/Dh_Y7c-uDn9/")
+        );
+        assert_eq!(page("file:0123abcd"), None);
+        // A YouTube id that starts like a TikTok one is still YouTube's.
+        assert!(page("yt:tiktok-abcd").is_some_and(|page| page.contains("youtube")));
+        let entry = serde_json::json!({ "id": "7715553333339000103" });
+        assert!(describes(&entry, "tiktok-ZTabc12de") && !describes(&entry, "sample00001"));
     }
 
     #[test]
@@ -668,6 +761,8 @@ mod tests {
             format!("case \"$*\" in *--force-overwrites*) echo got it; exit 0;; esac\n{refuse}");
         assert_eq!(run("once", &once), Ok("got it\n".to_string()));
         assert_eq!(run("always", refuse), Err(YOUTUBE_REFUSED.to_string()));
+        let shut = "echo 'ERROR: [Instagram] Dh: Requested content is not available, rate-limit reached or login required. Use --cookies' >&2; exit 1";
+        assert_eq!(run("shut", shut), Err(SIGNED_IN_ONLY.to_string()));
         let other = "echo 'Error opening output files: No space left on device' >&2\n\
                      echo 'ERROR: ffmpeg exited with code 228' >&2; exit 1";
         assert_eq!(

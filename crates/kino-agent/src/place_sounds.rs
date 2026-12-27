@@ -76,7 +76,7 @@ pub(crate) fn needs_resolving(op: &Value) -> bool {
 pub(crate) fn is_dna_op(op: &Value) -> bool {
     op.get("from").and_then(Value::as_str).is_some_and(|from| {
         let lower = from.trim().to_ascii_lowercase();
-        lower == "dna" || lower.starts_with("yt:") || lower.starts_with("file:")
+        lower == "dna" || crate::ref_fetch::from_web(&lower) || lower.starts_with("file:")
     })
 }
 

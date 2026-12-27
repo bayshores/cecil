@@ -36,12 +36,44 @@ const MOST_SECONDS: f64 = 180.0;
 const STRETCH: f64 = 6.0;
 /// The running view: its longest stretch, its tiles a second and their size.
 const MOST_RUNNING: f64 = 8.0;
-const TILES_A_SECOND: f64 = 6.0;
-const TILES_A_ROW: usize = 12;
-const TILE: (u32, u32) = (160, 90);
+const RUNNING: Tiles = Tiles {
+    a_second: 6.0,
+    a_row: 12,
+    size: (160, 90),
+};
+/// A stretch this short is looked at for how it is made, not how it is cut: larger tiles.
+const CLOSE: f64 = 2.0;
+const TILES_CLOSE: usize = 12;
 const LABEL: u32 = 20;
 /// Edits whose pace is kept, by project and revision.
 const KEPT: usize = 16;
+
+/// How a running stretch is laid out.
+#[derive(Clone, Copy, Debug, PartialEq)]
+struct Tiles {
+    a_second: f64,
+    a_row: usize,
+    size: (u32, u32),
+}
+
+impl Tiles {
+    /// For a stretch of `long` seconds of a film this wide and high.
+    fn of(long: f64, (width, height): (f64, f64)) -> Self {
+        if long > CLOSE {
+            return RUNNING;
+        }
+        let (a_row, size) = if height > width {
+            (12, (160, 284))
+        } else {
+            (6, (320, 180))
+        };
+        Self {
+            a_second: TILES_CLOSE as f64 / long,
+            a_row,
+            size,
+        }
+    }
+}
 
 /// Finds the new pictures among small gray frames pushed in order.
 #[derive(Default)]
@@ -206,7 +238,7 @@ fn of_reference(data_dir: &Path, id: &str, name: &str) -> Option<Pace> {
 }
 
 /// Frames of a file as raw pixels, in order.
-fn read_frames(
+pub(crate) fn read_frames(
     file: &str,
     (from, seconds): (f64, f64),
     filter: &str,
@@ -387,6 +419,9 @@ pub(crate) async fn look_running(
     };
     let name = crate::references::ref_name(Some(&record), &saved, &record.id);
     let seconds = record.duration;
+    let shape = (look.doc.scenes.first()).map_or((16.0, 9.0), |s| (s.width, s.height));
+    let theirs_shape = record_shape(&record).unwrap_or(shape);
+    let tiles = [shape, theirs_shape].map(|shape| Tiles::of(long, shape));
     let (pid, rev, doc) = (look.project_id.to_string(), look.rev, Arc::clone(&look.doc));
     let media = StageMedia::new(look.svc.media());
     let job_name = name.clone();
@@ -394,14 +429,15 @@ pub(crate) async fn look_running(
         let other = of_reference(&data_dir, &record.id, &job_name);
         let busiest = || other.as_ref().map_or(0.0, |pace| pace.busiest(long));
         let theirs_from = inside(at.unwrap_or_else(busiest), long, seconds);
-        let count = ((long * TILES_A_SECOND).round() as usize).max(1);
+        let count = ((long * tiles[0].a_second).round() as usize).max(1);
         let times: Vec<f64> = (0..count)
-            .map(|i| from + i as f64 / TILES_A_SECOND)
+            .map(|i| from + i as f64 / tiles[0].a_second)
             .collect();
-        let mine = draw_times(&media, &doc, &times, TILE.0)?;
-        let (w, h) = TILE;
+        let mine = draw_times(&media, &doc, &times, tiles[0].size.0.max(tiles[0].size.1))?;
+        let (w, h) = tiles[1].size;
         let filter = format!(
-            "fps={TILES_A_SECOND},scale={w}:{h}:force_original_aspect_ratio=decrease:flags=area,pad={w}:{h}:-1:-1,format=rgba"
+            "fps={}:round=up,scale={w}:{h}:force_original_aspect_ratio=decrease:flags=area,pad={w}:{h}:-1:-1,format=rgba",
+            tiles[1].a_second
         );
         let mut theirs = Vec::new();
         let file = record.file.clone().unwrap_or_default();
@@ -419,7 +455,8 @@ pub(crate) async fn look_running(
                 });
             },
         );
-        let image = running_image(&mine, &theirs, (from, theirs_from), &job_name)?;
+        theirs.truncate(count);
+        let image = running_image(&mine, &theirs, (from, theirs_from), &job_name, tiles)?;
         let path = crate::look::cache_picture(&data_dir, &pid, "versus-running", rev, &image)?;
         let ours = of_edit(&media, &doc, &pid, rev)?;
         Ok((path, ours, other, theirs_from))
@@ -442,7 +479,8 @@ pub(crate) async fn look_running(
         )
     };
     let mut lines = vec![format!(
-        "versus rev {rev}, running: rows of 2 s, 6 tiles a second, yours over {name}."
+        "versus rev {rev}, running: {:.1} tiles a second, each row under its first second, yours over {name}.",
+        tiles[0].a_second
     )];
     lines.push(said(&ours, from));
     lines.extend(other.as_ref().map(|pace| said(pace, theirs_from)));
@@ -462,39 +500,58 @@ pub(crate) async fn look_running(
     ))
 }
 
+/// Rows of tiles, yours over theirs. Films of one shape take turns row by row; an upright one
+/// beside a wide one keeps its own tiles, all of its rows together.
 fn running_image(
     mine: &[RgbaFrameBuffer],
     theirs: &[RgbaFrameBuffer],
     starts: (f64, f64),
     name: &str,
+    tiles: [Tiles; 2],
 ) -> Result<RgbaFrameBuffer, AgentError> {
-    let rows = mine.len().max(theirs.len()).div_ceil(TILES_A_ROW).max(1);
-    let row_h = TILE.1 + LABEL;
-    let width = TILE.0 * TILES_A_ROW as u32;
-    let mut canvas = LookCanvas::new(width, rows as u32 * row_h * 2, [18, 18, 18, 255])?;
-    for row in 0..rows {
-        let after = row as f64 * TILES_A_ROW as f64 / TILES_A_SECOND;
-        for (side, (who, start, frames)) in [("yours", starts.0, mine), (name, starts.1, theirs)]
-            .iter()
-            .enumerate()
-        {
-            let y = ((row * 2 + side) as u32 * row_h) as i32;
-            let label = format!("{who} {:.1}s", start + after);
-            canvas.draw_text(&label, 4, y + 4, 2, [230, 230, 230, 255]);
-            let tiles = frames.iter().skip(row * TILES_A_ROW).take(TILES_A_ROW);
-            for (col, frame) in tiles.enumerate() {
-                // Fitted into the tile: an upright film stays upright.
-                let fit = (f64::from(TILE.0) / f64::from(frame.width))
-                    .min(f64::from(TILE.1) / f64::from(frame.height));
-                let w = (f64::from(frame.width) * fit) as u32;
-                let h = (f64::from(frame.height) * fit) as u32;
-                let x = col as u32 * TILE.0 + (TILE.0 - w) / 2;
-                let top = y + (LABEL + (TILE.1 - h) / 2) as i32;
-                canvas.draw_rgba(frame, None, x as i32, top, w, h)?;
-            }
+    let films = [("yours", starts.0, mine), (name, starts.1, theirs)];
+    let rows = |side: usize| films[side].2.len().div_ceil(tiles[side].a_row).max(1);
+    let mut order: Vec<(usize, usize)> = (0..2)
+        .flat_map(|side| (0..rows(side)).map(move |row| (side, row)))
+        .collect();
+    if tiles[0] == tiles[1] {
+        order.sort_by_key(|&(side, row)| (row, side));
+    }
+    let wide = |t: &Tiles| t.size.0 * t.a_row as u32;
+    let width = wide(&tiles[0]).max(wide(&tiles[1]));
+    let height = order
+        .iter()
+        .map(|&(side, _)| tiles[side].size.1 + LABEL)
+        .sum();
+    let mut canvas = LookCanvas::new(width, height, [18, 18, 18, 255])?;
+    let mut y = 0i32;
+    for (side, row) in order {
+        let ((who, start, frames), tiles) = (films[side], tiles[side]);
+        let after = (row * tiles.a_row) as f64 / tiles.a_second;
+        let label = format!("{who} {:.2}s", start + after);
+        canvas.draw_text(&label, 4, y + 4, 2, [230, 230, 230, 255]);
+        let shown = frames.iter().skip(row * tiles.a_row).take(tiles.a_row);
+        for (col, frame) in shown.enumerate() {
+            // Fitted into the tile: an upright film stays upright.
+            let fit = (f64::from(tiles.size.0) / f64::from(frame.width))
+                .min(f64::from(tiles.size.1) / f64::from(frame.height));
+            let w = (f64::from(frame.width) * fit) as u32;
+            let h = (f64::from(frame.height) * fit) as u32;
+            let x = col as u32 * tiles.size.0 + (tiles.size.0 - w) / 2;
+            let top = y + (LABEL + (tiles.size.1 - h) / 2) as i32;
+            canvas.draw_rgba(frame, None, x as i32, top, w, h)?;
         }
+        y += (tiles.size.1 + LABEL) as i32;
     }
     Ok(canvas.into_rgba())
+}
+
+/// How wide and high a reference's video is.
+fn record_shape(record: &RefRecord) -> Option<(f64, f64)> {
+    let file = record.file.as_deref()?;
+    let cfg = FfmpegPipeConfig::default();
+    let probe = kino_render_gpu::ffmpeg_pipe::probe_media(&cfg, Path::new(file)).ok()?;
+    Some((f64::from(probe.width?), f64::from(probe.height?)))
 }
 
 #[cfg(test)]
@@ -518,6 +575,33 @@ mod tests {
         long.extend([250; 30]);
         long.push(10);
         assert_eq!(count(&long).len(), 2);
+    }
+
+    #[test]
+    fn a_short_stretch_is_seen_larger_and_an_upright_one_upright() {
+        assert_eq!(Tiles::of(6.0, (1920.0, 1080.0)), RUNNING);
+        let close = Tiles::of(1.0, (1920.0, 1080.0));
+        assert_eq!(
+            (close.a_second, close.a_row, close.size),
+            (12.0, 6, (320, 180))
+        );
+        let upright = Tiles::of(1.0, (1080.0, 1920.0));
+        assert_eq!((upright.a_row, upright.size), (12, (160, 284)));
+        // A wide edit beside an upright reference: two rows of yours, one of theirs, each whole.
+        let film = |(w, h): (u32, u32)| {
+            let frame = RgbaFrameBuffer {
+                width: w,
+                height: h,
+                data: vec![255; (w * h * 4) as usize],
+            };
+            vec![frame; 12]
+        };
+        let (wide, tall) = (film(close.size), film(upright.size));
+        let image = running_image(&wide, &tall, (0.0, 3.0), "ref", [close, upright]);
+        let image = image.expect("image");
+        assert_eq!((image.width, image.height), (1920, 2 * 200 + 304));
+        let theirs = ((2 * 200 + 20 + 142) * 1920 + 5) * 4;
+        assert_eq!(image.data[theirs as usize], 255);
     }
 
     #[test]

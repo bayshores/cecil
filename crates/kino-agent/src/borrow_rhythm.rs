@@ -62,8 +62,8 @@ pub(crate) fn apply(
             "{id} is not in kino's references: search for it first (library {{topic:\"inspire\", search}})."
         ));
     };
-    // A YouTube reference is downloaded and measured by the measure verb (crate::ref_fetch).
-    let save_copy = if id.starts_with("yt:") {
+    // A web reference is downloaded and measured by the measure verb (crate::ref_fetch).
+    let save_copy = if crate::ref_fetch::from_web(&id) {
         format!("library {{topic:\"inspire\", name:\"measure {id}\"}} downloads and measures it")
     } else {
         "library {topic:\"inspire\", name:\"save <full path to a copy on this Mac>\", take:\"<what this edit takes>\"} measures a local copy".to_string()

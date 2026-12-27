@@ -534,7 +534,7 @@ async fn measure(
         Some(path) => crate::references::file_ref_id(path)?,
         None => ref_id(&saved, rest).ok_or_else(|| {
             AgentError::InvalidInput(format!(
-                "\"{rest}\" is not a reference: use an id from the search, such as yt:sample00001, a youtube.com link, an absolute path to a video file, or an imported video's src (/api/media/<id>.mp4)."
+                "\"{rest}\" is not a reference: use an id from the search, such as yt:sample00001, a YouTube, TikTok or Instagram link, an absolute path to a video file, or an imported video's src (/api/media/<id>.mp4)."
             ))
         })?,
     };
@@ -545,7 +545,7 @@ async fn measure(
             .as_ref()
             .and_then(|r| r.file.as_deref())
             .map(std::path::PathBuf::from)
-            .filter(|path| path.is_file() && !id.starts_with("yt:"))
+            .filter(|path| path.is_file() && !crate::ref_fetch::from_web(&id))
     });
     let fresh = match study_reference(svc, &id, file, true).await {
         Ok(fresh) => fresh,
@@ -583,7 +583,7 @@ async fn measure(
 fn cancel(rest: &str) -> Result<ToolResponse, AgentError> {
     if !rest.is_empty() && !FILE_ID.is_match(rest) && extract_ref_id(rest).is_none() {
         return Err(AgentError::InvalidInput(format!(
-            "\"{rest}\" is not a YouTube reference (yt:<id> or a youtube.com link)."
+            "\"{rest}\" is not a reference (yt:<id>, or a YouTube, TikTok or Instagram link)."
         )));
     }
     Ok(ToolResponse::ok(

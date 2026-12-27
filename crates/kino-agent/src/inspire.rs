@@ -13,6 +13,8 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
 use crate::AgentService;
+pub use crate::ref_links::extract_ref_id;
+use crate::ref_links::is_yt_id;
 use crate::types::{AgentError, CallerContext, ToolResponse};
 
 const ALLOWED_LICENSES: [&str; 12] = [
@@ -674,49 +676,6 @@ pub fn vet_license(license: &str) -> LicenseVerdict {
     }
 }
 
-/// Extract a canonical `yt:<11-char>` reference ID from a raw ID or YouTube URL.
-pub fn extract_ref_id(input: &str) -> Option<String> {
-    let trimmed = input.trim();
-    if let Some(rest) = trimmed.strip_prefix("yt:")
-        && is_yt_id(rest)
-    {
-        return Some(format!("yt:{rest}"));
-    }
-    if is_yt_id(trimmed) {
-        return Some(format!("yt:{trimmed}"));
-    }
-    if let Ok(parsed) = url::Url::parse(trimmed) {
-        let host = parsed.host_str().unwrap_or("").to_ascii_lowercase();
-        if host.contains("youtu.be") {
-            if let Some(seg) = parsed.path_segments().and_then(|mut s| s.next())
-                && is_yt_id(seg)
-            {
-                return Some(format!("yt:{seg}"));
-            }
-        } else if host.contains("youtube.com") {
-            for (k, v) in parsed.query_pairs() {
-                if k == "v" && is_yt_id(&v) {
-                    return Some(format!("yt:{v}"));
-                }
-            }
-            let segs: Vec<&str> = parsed
-                .path_segments()
-                .map(|s| s.collect())
-                .unwrap_or_default();
-            if segs.len() >= 2 && matches!(segs[0], "shorts" | "embed") && is_yt_id(segs[1]) {
-                return Some(format!("yt:{}", segs[1]));
-            }
-        }
-    }
-    None
-}
-
-fn is_yt_id(s: &str) -> bool {
-    s.len() == 11
-        && s.bytes()
-            .all(|b| b.is_ascii_alphanumeric() || b == b'_' || b == b'-')
-}
-
 fn inspire_dir(data_dir: &Path) -> PathBuf {
     data_dir.join("inspire")
 }
@@ -1359,10 +1318,7 @@ pub async fn handle_inspire(
 
     let args: Vec<String> = if let Some(raw_target) = target {
         let ref_url = if let Some(id) = extract_ref_id(raw_target) {
-            format!(
-                "https://www.youtube.com/watch?v={}",
-                id.trim_start_matches("yt:")
-            )
+            crate::ref_fetch::video_key(&id).map_or(id, |key| crate::ref_fetch::page_of(&key))
         } else {
             raw_target.to_string()
         };

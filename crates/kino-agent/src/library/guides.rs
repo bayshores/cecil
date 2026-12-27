@@ -18,6 +18,7 @@ pub(super) const GUIDES: &[(&str, &str)] = guides![
     "clips",
     "color",
     "controls",
+    "copy-effect",
     "critique",
     "cutout",
     "dashboard",

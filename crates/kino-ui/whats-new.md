@@ -12,6 +12,10 @@ newest day's big changes once, one at a time; Settings > Updates has every day.
 - A line is about one thing people can see or do, in 54 characters or fewer.
 - At most 12 pictures in all: turn the oldest day's big changes into lines when there are more.
 
+## 2026-12-27
+
+- Copy an effect from a TikTok, Reel or YouTube link.
+
 ## 2026-12-23
 
 ### kino films your app
