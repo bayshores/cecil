@@ -27,7 +27,7 @@ use crate::desk::DeskItem;
 use crate::desk_cards::{RotatedCard, flipbook_deck, picture_eligible_for_stage};
 use crate::light_field::smooth;
 use crate::motion::motion_reduced;
-use crate::state::{AgentNext, AppState};
+use crate::state::AppState;
 use crate::theme::{BundledFonts, CecilTheme, ThemeMode, hex};
 
 /// Calm full cycle for primary floating buoyancy (>= 5s per Rule R7).
@@ -438,10 +438,7 @@ fn quiet_words(state: &AppState) -> &'static str {
         // The question says what to do.
         return "";
     }
-    // Between two steps of an agent the work goes on.
-    let between = state.just_worked.then_some(AgentNext::MakesVideo);
-    let next = (state.agent_next.or(between)).filter(|_| state.agent_missing.is_none());
-    let words = next.map_or(START, AgentNext::words);
+    let words = state.agent_next_words().unwrap_or(START);
     // The answer's own message says it first.
     let told = state.status_flash.as_deref() == Some(words);
     if told { "" } else { words }
@@ -1471,6 +1468,7 @@ mod tests {
     /// nothing waits.
     #[test]
     fn the_empty_stage_asks_for_a_note_only_when_nothing_goes_on() {
+        use crate::state::AgentNext;
         let quiet = |state: &AppState| match resolve_stage_mode(state, false) {
             StageModeKind::Quiet { headline } => headline,
             _ => panic!("nobody works"),

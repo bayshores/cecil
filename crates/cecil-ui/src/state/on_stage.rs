@@ -19,6 +19,7 @@ pub struct FilmedVideo {
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub enum AgentNext {
     StartsOver,
+    ChangesIt,
     Decides,
     TriesElse,
     MakesVideo,
@@ -28,6 +29,7 @@ impl AgentNext {
     pub fn words(self) -> &'static str {
         match self {
             Self::StartsOver => "The agent is starting over.",
+            Self::ChangesIt => "The agent is changing it now.",
             Self::Decides => "The agent will decide.",
             Self::TriesElse => "The agent is trying something else.",
             Self::MakesVideo => "The agent is making your video now.",
@@ -118,6 +120,24 @@ impl AppState {
     /// True while anything in the open video waits for the person's answer.
     pub fn question_waits(&self) -> bool {
         self.decision.is_some() || self.needs_items.iter().any(|need| !need.elsewhere)
+    }
+
+    /// What the agent does while the video has nothing to show, in words. `None` when nobody works.
+    pub fn agent_next_words(&self) -> Option<&'static str> {
+        // Between two steps of an agent the work goes on.
+        let between = self.just_worked.then_some(AgentNext::MakesVideo);
+        let next = (self.agent_next.or(between)).filter(|_| self.agent_missing.is_none());
+        next.map(AgentNext::words)
+    }
+
+    /// What a chat without a message says.
+    pub fn empty_chat_words(&self) -> Option<&'static str> {
+        match self.chat_notes_only {
+            true => Some("No frame notes on this cut yet."),
+            // The question says what to do now, or the agent does what it was told.
+            false if self.question_waits() || self.agent_next.is_some() => None,
+            false => Some("Ask for a cut, drop a file, or leave a note on any frame."),
+        }
     }
 
     /// True while the open question is about the storyboard or a new look in the video.

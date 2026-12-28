@@ -35,24 +35,40 @@ pub(super) enum BoardAnswer {
     Look(LookAnswer),
 }
 
-/// The answer on the button at `choice`, and what the person is told once it is saved.
-pub(super) fn answer_of(kind: DecisionKind, choice: usize) -> Option<(BoardAnswer, &'static str)> {
+/// The answer on the button at `choice`, and what the person is told once it is saved. `several`:
+/// the question is about more than one new thing.
+pub(super) fn answer_of(
+    kind: DecisionKind,
+    choice: usize,
+    several: bool,
+) -> Option<(BoardAnswer, &'static str)> {
     use BoardAnswer::{Look, Storyboard};
     use StopDecision::{Approve, ApproveWithNotes, Reject};
     Some(match (kind, choice) {
         (DecisionKind::Storyboard, 0) => (Storyboard(Approve, ""), AgentNext::MakesVideo.words()),
         (DecisionKind::Storyboard, 1) => (
-            Storyboard(Reject, "Start over"),
+            Storyboard(Reject, START_OVER),
             AgentNext::StartsOver.words(),
         ),
         (DecisionKind::Storyboard, 2) => (
             Storyboard(ApproveWithNotes, "You decide"),
             AgentNext::Decides.words(),
         ),
-        (DecisionKind::NewLook, 0) => (Look(LookAnswer::Keep), "Okay, it stays in your video."),
+        (DecisionKind::NewLook, 0) => (
+            Look(LookAnswer::Keep),
+            if several {
+                "Okay, I kept all of that in your video."
+            } else {
+                "Okay, it stays in your video."
+            },
+        ),
         (DecisionKind::NewLook, 1) => (
             Look(LookAnswer::LeaveOut),
-            "Okay, it is out of your video again.",
+            if several {
+                "Okay, I took all of that out of your video."
+            } else {
+                "Okay, I took it out of your video."
+            },
         ),
         (DecisionKind::NewLook, 2) => (Look(LookAnswer::TryAnother), AgentNext::TriesElse.words()),
         _ => return None,
@@ -245,11 +261,13 @@ pub(crate) fn look_words(names: &[String]) -> (String, &'static str, [&'static s
 
 const COUNTS: [&str; 5] = ["one", "two", "three", "four", "five"];
 
+const START_OVER: &str = "Start over";
+
 /// The message, the question and the answers about the storyboard.
 pub(crate) const BOARD_WORDS: (&str, &str, [&str; 3]) = (
     "I made a rough plan for your video. Click any clip to play it.",
     "Should I make the real video from this?",
-    ["Make it", "Start over", "You decide"],
+    ["Make it", START_OVER, "You decide"],
 );
 
 fn question(
@@ -291,45 +309,69 @@ pub(super) struct BeforeBuild {
     layers: Vec<Layer>,
 }
 
-/// The question the person said yes to about the storyboard, until the agent's work puts the first
-/// picture in the video that was not there when it asked. A yes that no person gave (Auto, a
-/// setting) shows nothing. `kept` holds the last question's video, so it is read once.
-pub(super) async fn said_yes(
+/// Why the storyboard's film is on the screen without a question.
+pub(super) struct FilmStays {
+    question: String,
+    /// The person asked for a change: what they saw stays, not what the agent works on.
+    as_asked: bool,
+}
+
+/// The film of the last storyboard question that waited, as the person saw it.
+pub(super) struct AskedFilm {
+    project: String,
+    question: String,
+    film: BoardFilm,
+}
+
+/// After the person's yes to the storyboard, or their words about what to change, its film stays:
+/// until the agent's work puts the first picture in the video that was not there when it asked, or
+/// until it asks again. A yes that no person gave (Auto, a setting) shows nothing. `kept` holds the
+/// last question's video, so it is read once.
+pub(super) async fn film_stays(
     service: &AgentService,
     kept: &mut Option<BeforeBuild>,
     state: &AgentState,
     document: &Document,
-) -> Option<String> {
+) -> Option<FilmStays> {
     document.board.as_ref()?;
-    let yes = &state.boards[cecil_agent::board::active_approval(state)?];
-    let person = matches!(yes["by"].as_str(), Some("chat" | "dashboard"));
-    if !person || !yes["lapsed"].is_null() {
-        return None;
-    }
-    let question = yes["stop"].as_str()?;
+    let change = last_board_round(state).filter(|round| asks_change(round));
+    let (question, asked_at) = if let Some(round) = change {
+        (&round["id"], &round["rev"])
+    } else {
+        let yes = &state.boards[cecil_agent::board::active_approval(state)?];
+        let person = matches!(yes["by"].as_str(), Some("chat" | "dashboard"));
+        if !person || !yes["lapsed"].is_null() {
+            return None;
+        }
+        (&yes["stop"], &yes["rev"])
+    };
+    let question = question.as_str()?;
     if !(kept.as_ref()).is_some_and(|k| k.project == document.id && k.question == question) {
-        let asked_at = yes["rev"].as_u64()?;
         let store = service.store();
-        let old = store.get_project_revision(&document.id, asked_at).await;
+        let old = store.get_project_revision(&document.id, asked_at.as_u64()?);
         *kept = Some(BeforeBuild {
             project: document.id.clone(),
             question: question.to_string(),
-            layers: pictures_of(&old.ok()??).cloned().collect(),
+            layers: pictures_of(&old.await.ok()??).cloned().collect(),
         });
     }
     let before = &kept.as_ref()?.layers;
     let nothing_new = pictures_of(document).all(|layer| before.contains(layer));
-    nothing_new.then(|| question.to_string())
+    nothing_new.then(|| FilmStays {
+        question: question.to_string(),
+        as_asked: change.is_some(),
+    })
 }
 
 /// What the agent does about the person's last answer: about the storyboard, or about the ideas
 /// when those were answered later.
 pub(super) fn agent_next(state: &AgentState) -> Option<AgentNext> {
-    let board = (state.stops.iter().rev()).find(|round| round["kind"] == "board");
+    let board = last_board_round(state);
     let board_at = board.and_then(|round| round["answeredAt"].as_str());
     let next = match board.and_then(StopStatus::of) {
         Some(StopStatus::Waiting) => return None,
         Some(status) if status.is_passing() => return Some(AgentNext::MakesVideo),
+        Some(StopStatus::Rejected) if board.is_some_and(asks_change) => Some(AgentNext::ChangesIt),
         Some(StopStatus::Rejected) => Some(AgentNext::StartsOver),
         _ => None,
     };
@@ -346,8 +388,21 @@ pub(super) fn agent_next(state: &AgentState) -> Option<AgentNext> {
 /// The person did not want the storyboard: it is off the screen until the agent asks about the
 /// next one.
 pub(super) fn turned_down(state: &AgentState) -> bool {
-    let last = (state.stops.iter().rev()).find(|round| round["kind"] == "board");
-    last.is_some_and(|round| StopStatus::of(round) == Some(StopStatus::Rejected))
+    last_board_round(state).is_some_and(|round| {
+        StopStatus::of(round) == Some(StopStatus::Rejected) && !asks_change(round)
+    })
+}
+
+fn last_board_round(state: &AgentState) -> Option<&Value> {
+    (state.stops.iter().rev()).find(|round| round["kind"] == "board")
+}
+
+/// The person's answer to the storyboard is words about what to change.
+fn asks_change(round: &Value) -> bool {
+    let words = round["answer"].as_str().unwrap_or_default().trim();
+    StopStatus::of(round) == Some(StopStatus::Rejected)
+        && !words.is_empty()
+        && !words.eq_ignore_ascii_case(START_OVER)
 }
 
 /// Everything in the video that can be seen.
@@ -358,18 +413,30 @@ fn pictures_of(document: &Document) -> impl Iterator<Item = &Layer> {
 
 /// While a question about the storyboard or a new look waits, puts what it is about on the
 /// screen. The storyboard's film takes the place of the project everywhere the window draws from
-/// the document; it is never saved. After the yes (`said_yes`) it stays there without a question.
+/// the document; it is never saved. It can stay there without a question (`film_stays`). `asked`
+/// holds the last film that was asked about.
 pub(super) async fn show(
     service: &AgentService,
     payload: &mut WorkspaceSyncPayload,
     shown: &mut Option<Document>,
-    said_yes: Option<String>,
+    asked: &mut Option<AskedFilm>,
+    stays: Option<FilmStays>,
 ) {
-    if let (Some(question), Some(project)) = (said_yes, &payload.active_project) {
+    if let (Some(stays), Some(project)) = (stays, &payload.active_project) {
         // Made versions to pick from have the big picture for themselves.
         let picks = (payload.decision.as_ref()).is_some_and(|d| d.kind.is_round_of_versions());
-        if !picks && let Ok(Some(film)) = board_film::board_film(service, &project.id).await {
-            show_film(payload, &film, question);
+        if picks {
+            return;
+        }
+        let seen = (asked.as_ref()).filter(|asked| {
+            stays.as_asked && asked.project == project.id && asked.question == stays.question
+        });
+        let film = match seen {
+            Some(asked) => Some(asked.film.clone()),
+            None => (board_film::board_film(service, &project.id).await).unwrap_or_default(),
+        };
+        if let Some(film) = film {
+            show_film(payload, &film, stays.question);
             *shown = Some(Document::clone(&film.document));
         }
         return;
@@ -402,8 +469,13 @@ pub(super) async fn show(
             let about = std::iter::once(BOARD_WORDS.0.to_string()).chain(open.cloned());
             let about = about.collect::<Vec<_>>().join("\n");
             payload.decision = Some(board_question(target.clone(), about));
-            show_film(payload, &film, target.item_id);
+            show_film(payload, &film, target.item_id.clone());
             *shown = Some(Document::clone(&film.document));
+            *asked = Some(AskedFilm {
+                project: target.project_id,
+                question: target.item_id,
+                film,
+            });
         }
         Ok(None) => {}
         // The question stays and says that nothing plays.
@@ -596,7 +668,7 @@ mod tests {
         );
         assert_eq!(many[0].1, "Want me to keep them?");
         assert_eq!(many[0].2, ["Keep them", "Leave them out", "Try others"]);
-        let answers = [0, 1, 2].map(|index| answer_of(DecisionKind::NewLook, index));
+        let answers = [0, 1, 2].map(|index| answer_of(DecisionKind::NewLook, index, false));
         assert_eq!(
             answers.map(|answer| answer.map(|(answer, _)| answer)),
             [
@@ -605,6 +677,20 @@ mod tests {
                 LookAnswer::TryAnother
             ]
             .map(|answer| Some(BoardAnswer::Look(answer)))
+        );
+        let told = [(0, false), (1, false), (0, true), (1, true)].map(|(index, several)| {
+            answer_of(DecisionKind::NewLook, index, several)
+                .expect("an answer")
+                .1
+        });
+        assert_eq!(
+            told,
+            [
+                "Okay, it stays in your video.",
+                "Okay, I took it out of your video.",
+                "Okay, I kept all of that in your video.",
+                "Okay, I took all of that out of your video.",
+            ]
         );
     }
 
@@ -642,6 +728,14 @@ mod tests {
             next(Some(("rejected", late)), yours),
             Some(AgentNext::StartsOver)
         );
+        let change = json!({ "id": "C1", "kind": "board", "status": "rejected",
+            "answer": "Make the end brighter", "answeredAt": late });
+        let state = AgentState {
+            stops: vec![change],
+            ..AgentState::default()
+        };
+        assert_eq!(agent_next(&state), Some(AgentNext::ChangesIt));
+        assert!(!turned_down(&state));
         let again = Some(("yours", late));
         assert_eq!(
             next(Some(("rejected", early)), again),

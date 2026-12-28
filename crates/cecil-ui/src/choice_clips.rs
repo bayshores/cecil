@@ -133,22 +133,10 @@ fn read(
             next = inbox.recv().ok();
             continue;
         }
-        let mut first = true;
-        loop {
-            let shown = match play_once(&config, clip, inbox, |pixels| {
-                (small && is_blank(&pixels.2)) || send(std::mem::take(&mut first), pixels)
-            }) {
-                Played::Asked(ask) => {
-                    next = Some(ask);
-                    break;
-                }
-                Played::Gone => return,
-                Played::Out(shown) => shown,
-            };
-            // A clip that cannot be read is not tried again.
-            if shown == 0 {
-                break;
-            }
+        match play_over(|| frames_of(&config, clip), small, inbox, send) {
+            Played::Asked(ask) => next = Some(ask),
+            Played::Gone => return,
+            Played::Out(_) => {}
         }
         if next.is_none() {
             next = inbox.recv().ok();
@@ -164,30 +152,58 @@ enum Played {
     Gone,
 }
 
-/// Plays a clip at its own pace, unless something newer is asked for.
-fn play_once(
+/// The frames of a clip, one at a time; `None` when it cannot be read.
+fn frames_of(
     config: &FfmpegPipeConfig,
     clip: &Path,
-    inbox: &Receiver<Ask>,
-    mut show: impl FnMut(Pixels) -> bool,
-) -> Played {
+) -> Option<impl FnMut() -> Option<Pixels> + use<>> {
     let options = PipeDecodeOptions {
         width: Some(LARGE_W),
         fps: Some(FPS),
         ..PipeDecodeOptions::default()
     };
-    let Ok(mut frames) = FfmpegPipeDecoder::open(config, clip, &options) else {
-        return Played::Out(0);
-    };
+    let mut frames = FfmpegPipeDecoder::open(config, clip, &options).ok()?;
+    Some(move || {
+        let frame = frames.read_next_frame().ok()??;
+        Some((frame.width, frame.height, frame.data))
+    })
+}
+
+/// Plays a clip over and over, opened again each time, until something newer is asked for. One
+/// that has no frames is not tried again. `send` gets each picture, and whether it is the first.
+fn play_over<F: FnMut() -> Option<Pixels>>(
+    mut open: impl FnMut() -> Option<F>,
+    skip_blank: bool,
+    inbox: &Receiver<Ask>,
+    send: impl Fn(bool, Pixels) -> bool,
+) -> Played {
+    let mut first = true;
+    while let Some(frames) = open() {
+        let played = play_once(frames, inbox, |pixels| {
+            (skip_blank && is_blank(&pixels.2)) || send(std::mem::take(&mut first), pixels)
+        });
+        if !matches!(played, Played::Out(1..)) {
+            return played;
+        }
+    }
+    Played::Out(0)
+}
+
+/// Plays a clip once at its own pace, unless something newer is asked for.
+fn play_once(
+    mut frames: impl FnMut() -> Option<Pixels>,
+    inbox: &Receiver<Ask>,
+    mut show: impl FnMut(Pixels) -> bool,
+) -> Played {
     let mut shown = 0;
-    while let Ok(Some(frame)) = frames.read_next_frame() {
+    while let Some(pixels) = frames() {
         // A newer ask takes over at once.
         match inbox.try_recv() {
             Ok(ask) => return Played::Asked(ask),
             Err(TryRecvError::Disconnected) => return Played::Gone,
             Err(TryRecvError::Empty) => {}
         }
-        if !show((frame.width, frame.height, frame.data)) {
+        if !show(pixels) {
             return Played::Gone;
         }
         shown += 1;
@@ -254,36 +270,22 @@ mod tests {
     /// The big picture never stops on a clip's last frame, and never shows a clip's empty end.
     #[test]
     fn a_choice_plays_over_and_over_without_its_empty_end() {
-        let folder = std::env::temp_dir().join(format!("cecil-choice-{}", std::process::id()));
-        std::fs::create_dir_all(&folder).expect("a folder");
-        let clip = folder.join("T1-A.mp4");
-        let made = std::process::Command::new(FfmpegPipeConfig::default().ffmpeg_path)
-            .args(["-v", "error", "-y", "-f", "lavfi", "-i"])
-            .args([
-                "testsrc=size=64x36:rate=24:duration=0.125,tpad=stop=4:color=white",
-                "-pix_fmt",
-                "yuv420p",
-            ])
-            .arg(&clip)
-            .status();
-        assert!(made.expect("ffmpeg").success());
-        let (clips, mut frames) = ChoiceClips::start(vec![clip]);
-        clips.play(0, false);
-        let mut large = 0;
-        let until = std::time::Instant::now() + Duration::from_secs(5);
-        while large < 7 && std::time::Instant::now() < until {
-            match frames.try_recv() {
-                Ok(ChoiceFrame::Large { image, .. }) => {
-                    let pixels = image.as_bytes(0).expect("its pixels");
-                    assert!(!is_blank(pixels), "a blank picture");
-                    large += 1;
-                }
-                Ok(ChoiceFrame::Small(..)) => {}
-                Err(_) => std::thread::sleep(Duration::from_millis(5)),
-            }
-        }
-        drop(clips);
-        let _ = std::fs::remove_dir_all(&folder);
-        assert_eq!(large, 7, "three frames, played more than twice");
+        let drawn = |shade: u8| (0..=255).flat_map(|at| [at, shade, at, 255]).collect();
+        let white = vec![255; 16 * 16 * 4];
+        let clip: Vec<Vec<u8>> = vec![drawn(1), drawn(2), white.clone(), white];
+        let open = || {
+            let mut frames = clip.clone().into_iter();
+            Some(move || Some((16, 16, frames.next()?)))
+        };
+        let (_asks, inbox) = channel();
+        let seen = std::cell::RefCell::new(Vec::new());
+        let send = |first: bool, (_, _, pixels): Pixels| {
+            let mut seen = seen.borrow_mut();
+            seen.push((first, pixels[1]));
+            seen.len() < 5
+        };
+        play_over(open, true, &inbox, send);
+        let twice_and_more = [(true, 1), (false, 2), (false, 1), (false, 2), (false, 1)];
+        assert_eq!(*seen.borrow(), twice_and_more);
     }
 }

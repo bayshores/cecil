@@ -913,6 +913,8 @@ struct BridgeRuntimeState {
     spoken_cache: VecDeque<((String, u64), Vec<SpokenLine>)>,
     /// The open video as it was when its approved storyboard was asked about.
     before_build: Option<board_screen::BeforeBuild>,
+    /// The storyboard's film as it was last asked about.
+    asked_film: Option<board_screen::AskedFilm>,
     project_meta_cache: HashMap<String, CachedProjectDimensions>,
     storage_cache: Option<CachedStorageSnapshot>,
     storage_dirty: bool,
@@ -1495,6 +1497,7 @@ impl BridgeRuntimeState {
             cmd_tx: None,
             spoken_cache: VecDeque::new(),
             before_build: None,
+            asked_film: None,
             project_meta_cache: HashMap::new(),
             storage_cache: None,
             storage_dirty: true,
@@ -2927,7 +2930,7 @@ async fn build_workspace_snapshot_inner(
     let mut storyboard = Vec::new();
     let mut cuts = Vec::new();
     let mut decision = None;
-    let mut said_yes = None;
+    let mut film_stays = None;
     let mut share_links = Vec::new();
     let mut active_render: Option<ActiveRender> = None;
     let mut chat_working = false;
@@ -3085,14 +3088,16 @@ async fn build_workspace_snapshot_inner(
 
         // Open decision priority: pending approval -> waiting stop -> waiting try round.
         decision = project_open_decision(service, &pid, &agent_state);
-        said_yes =
-            board_screen::said_yes(service, &mut bridge_state.before_build, &agent_state, &doc)
+        film_stays =
+            board_screen::film_stays(service, &mut bridge_state.before_build, &agent_state, &doc)
                 .await;
+        if film_stays.is_some() || stage_awaiting_visuals(&layers) {
+            agent_next = board_screen::agent_next(&agent_state);
+        }
 
         // Media records used in this project.
         let media_records = service.media().read_all_records().unwrap_or_default();
         if stage_awaiting_visuals(&layers) {
-            agent_next = board_screen::agent_next(&agent_state);
             desk = desk_entries(
                 bridge_state,
                 &crew_snap,
@@ -3359,7 +3364,8 @@ async fn build_workspace_snapshot_inner(
         settings_rev: bridge_state.settings_rev,
     };
 
-    board_screen::show(service, &mut payload, &mut active_doc, said_yes).await;
+    let asked = &mut bridge_state.asked_film;
+    board_screen::show(service, &mut payload, &mut active_doc, asked, film_stays).await;
     (payload, active_doc)
 }
 

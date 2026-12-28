@@ -539,6 +539,7 @@ fn status_line(state: &AppState) -> Option<StatusLine> {
         }
         line
     };
+    let next = state.agent_next_words();
     let while_it_saves = "You can keep editing while it saves.".to_string();
     Some(match situation_of(state) {
         Situation::Asks(_) | Situation::Problem => return None,
@@ -570,7 +571,9 @@ fn status_line(state: &AppState) -> Option<StatusLine> {
         _ if state.just_worked => works(),
         Situation::TeamFailed(1) => plain("1 agent did not finish"),
         Situation::TeamFailed(failed) => plain(&format!("{failed} agents did not finish")),
-        Situation::Empty => plain("Nothing in this video yet"),
+        Situation::Empty => plain(next.unwrap_or("Nothing in this video yet")),
+        // The draft is on the stage, and the agent works from it.
+        Situation::Ready if state.shows_storyboard_film() => plain(next?),
         Situation::Ready => return None,
     })
 }
@@ -1110,13 +1113,10 @@ where
             move |t| div().w_full().opacity(t).children(studying),
         ));
 
-        let empty_copy = match state.chat_notes_only {
-            true => Some("No frame notes on this cut yet."),
-            // The question says what to do now, or the agent does what it was told.
-            false if state.question_waits() || state.agent_next.is_some() => None,
-            false => Some("Ask for a cut, drop a file, or leave a note on any frame."),
-        };
-        if let Some(copy) = empty_copy.filter(|_| visible.is_empty() && !any_working) {
+        if let Some(copy) = state
+            .empty_chat_words()
+            .filter(|_| visible.is_empty() && !any_working)
+        {
             list = list.child(
                 div()
                     .py(px(12.0))
@@ -4377,6 +4377,29 @@ mod status_and_edits_tests {
             let line = status_line(&state).map(|line| line.words);
             assert_eq!((mood_of(&state), line.as_deref()), (mood, words), "{name}");
         }
+    }
+
+    /// The panel says the same as the stage about an empty video, and what goes on with a draft.
+    #[test]
+    fn the_panel_says_what_the_agent_does() {
+        use crate::state::AgentNext;
+        let words = |state: &AppState| status_line(state).map(|line| line.words);
+        let mut state = AppState::demo_empty_1s();
+        state.scenes.iter_mut().for_each(|scene| scene.empty = true);
+        assert_eq!(words(&state).as_deref(), Some("Nothing in this video yet"));
+        state.agent_next = Some(AgentNext::StartsOver);
+        assert_eq!(
+            words(&state).as_deref(),
+            Some("The agent is starting over.")
+        );
+        let mut state = crate::fixtures::fixture("storyboard").expect("the fixture");
+        (state.needs_items, state.crew) = (Vec::new(), Vec::new());
+        (state.decision, state.stage_mode) = (None, crate::StageMode::Live);
+        state.agent_next = Some(AgentNext::ChangesIt);
+        assert_eq!(
+            words(&state).as_deref(),
+            Some("The agent is changing it now.")
+        );
     }
 
     #[test]

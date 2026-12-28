@@ -9,6 +9,7 @@ use cecil_schema::ThreeStops;
 use super::board_screen::{BoardAnswer, answer_of};
 use super::shares::keep_share_links;
 use super::*;
+use crate::state::AgentNext;
 
 /// Approves the open video's plan.
 pub(super) async fn approve_plan(ctx: &mut CommandCtx<'_>) {
@@ -339,12 +340,22 @@ async fn answer_board(
         return Err(AnswerError::Stale);
     }
     let typed = match kind {
-        DecisionKind::NewLook => BoardAnswer::Look(LookAnswer::TryAnother),
-        _ => BoardAnswer::Storyboard(StopDecision::Reject, ""),
+        DecisionKind::NewLook => (
+            BoardAnswer::Look(LookAnswer::TryAnother),
+            crate::decision::THANKS,
+        ),
+        _ => (
+            BoardAnswer::Storyboard(StopDecision::Reject, ""),
+            AgentNext::ChangesIt.words(),
+        ),
     };
     let answer = match choice {
-        Some(choice) => answer_of(kind, choice),
-        None => (!note.is_empty()).then_some((typed, crate::decision::THANKS)),
+        Some(choice) => {
+            let round = cecil_agent::new_look::waiting(&state);
+            let items = round.and_then(|round| round["items"].as_array());
+            answer_of(kind, choice, items.is_some_and(|items| items.len() > 1))
+        }
+        None => (!note.is_empty()).then_some(typed),
     };
     let (answer, done) = answer
         .ok_or_else(|| AnswerError::Failed("That answer did not say which one.".to_string()))?;

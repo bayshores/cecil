@@ -655,6 +655,37 @@ async fn a_waiting_storyboard_plays_in_place_of_the_project() {
     let saved = saved.expect("the project").document;
     assert!(saved.scenes[0].layers.is_empty() && saved.board.is_some_and(|b| b.shots.len() == 2));
 
+    // After a typed change the draft they saw stays, whatever the agent does to the storyboard,
+    // until it asks about the new one.
+    let typed = UiCommand::AnswerDecision {
+        target: DecisionTarget::new(pid.clone(), "C1"),
+        kind: DecisionKind::Storyboard,
+        choice_index: None,
+        approved: None,
+        always: false,
+        note: Some("Leave the windows out".to_string()),
+    };
+    desk.run(typed).await;
+    let change = UiCommand::Board {
+        project_id: pid.clone(),
+        shot: "S3".into(),
+        work: BoardWork::RemoveShot,
+    };
+    let (seen, _) = sync(desk.run(change).await);
+    seen.apply_to(&mut window);
+    assert!(window.shows_storyboard_film() && window.decision.is_none());
+    assert_eq!(window.storyboard.len(), 2);
+    assert_eq!(window.agent_next, Some(crate::state::AgentNext::ChangesIt));
+    desk.service
+        .agent_state()
+        .update(&pid, ask(5))
+        .await
+        .unwrap();
+    let (seen, _) = sync(desk.run(UiCommand::KeepShareLinks).await);
+    seen.apply_to(&mut window);
+    assert!(window.shows_storyboard_film() && window.decision.is_some());
+    assert_eq!(window.storyboard.len(), 1);
+
     // "Start over" puts the film away at once. After "Make it" it stays, without a question and
     // without an export, until the video has its first picture.
     let answer = |choice, id: &str| UiCommand::AnswerDecision {
@@ -665,7 +696,7 @@ async fn a_waiting_storyboard_plays_in_place_of_the_project() {
         always: false,
         note: None,
     };
-    let (seen, _) = sync(desk.run(answer(1, "C1")).await);
+    let (seen, _) = sync(desk.run(answer(1, "C2")).await);
     seen.apply_to(&mut window);
     assert!(window.board.is_none() && window.decision.is_none());
     let left = window.storyboard.len() + window.layers.len() + window.lanes.captions.len();
@@ -675,13 +706,13 @@ async fn a_waiting_storyboard_plays_in_place_of_the_project() {
     add(&desk, "idea").await;
     desk.service
         .agent_state()
-        .update(&pid, ask(5))
+        .update(&pid, ask(6))
         .await
         .unwrap();
-    let (seen, _) = sync(desk.run(answer(0, "C2")).await);
+    let (seen, _) = sync(desk.run(answer(0, "C3")).await);
     seen.apply_to(&mut window);
     assert!(window.shows_storyboard_film() && window.decision.is_none());
-    assert_eq!(window.storyboard.len(), 2);
+    assert_eq!(window.storyboard.len(), 1);
     add(&desk, "first").await;
     let (seen, own) = sync(desk.run(UiCommand::KeepShareLinks).await);
     seen.apply_to(&mut window);
