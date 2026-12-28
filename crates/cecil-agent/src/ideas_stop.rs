@@ -33,7 +33,7 @@ pub(crate) enum Stand {
 }
 
 /// A round that shows two or more sketched ideas.
-fn shows_ideas(round: &Value) -> bool {
+pub(crate) fn shows_ideas(round: &Value) -> bool {
     let options = round["options"].as_array().map_or(&[][..], Vec::as_slice);
     let drawn = |option: &&Value| option["ops"].as_array().is_some_and(|ops| !ops.is_empty());
     round["kind"] == "sketch" && options.iter().filter(drawn).count() >= 2

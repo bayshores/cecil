@@ -3096,11 +3096,8 @@ fn composer_hint(state: &AppState, on_frame: bool, steered: Option<&str>) -> Str
     if state.swarm_mode {
         return "What should the team make?".to_string();
     }
-    if state.asks_over_note_box() {
-        return "Or tell me what to change".to_string();
-    }
-    if state.decision.is_some() || state.open_render_failed().is_some() {
-        return "Or tell me something else".to_string();
+    if let Some(or) = state.other_answer_words() {
+        return or.to_string();
     }
     if state.voice.active_render.is_some() {
         return "What should change next?".to_string();

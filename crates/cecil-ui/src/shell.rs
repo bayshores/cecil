@@ -2948,6 +2948,22 @@ impl CecilWorkspaceView {
             return;
         }
 
+        // The agent waits for an answer, and these words are it, whichever button sent them.
+        if self.state.words_answer_question()
+            && self.state.decision.is_some()
+            && self.state.filming.is_none()
+        {
+            // A made version has no moment of the video to point at.
+            let agent_text = match self.state.picks_on_film() {
+                true => agent_text,
+                false => with_frame_tag(&agent_text, frame_time, range),
+            };
+            self.show_as_said(text, None);
+            let thanks = crate::decision::THANKS.to_string();
+            self.answer_open_decision(None, Some(false), Some(agent_text), thanks);
+            return;
+        }
+
         let note = Note {
             text,
             for_agent: agent_text,
@@ -4778,7 +4794,7 @@ impl CecilWorkspaceView {
                 self.answer_open_decision(
                     None,
                     None,
-                    Some("Your call".to_string()),
+                    Some(crate::decision::YOUR_CALL.to_string()),
                     crate::state::AgentNext::Decides.words().to_string(),
                 );
             }
@@ -4823,7 +4839,7 @@ impl CecilWorkspaceView {
                     None,
                     Some(false),
                     None,
-                    "Sent feedback to Agent.".to_string(),
+                    crate::state::AgentNext::TriesElse.words().to_string(),
                 );
             }
             StageEvent::ComparePick(which) => {

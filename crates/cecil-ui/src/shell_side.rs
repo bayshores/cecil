@@ -167,8 +167,10 @@ impl CecilWorkspaceView {
                     ));
                 entrance(id, question).duration(MotionSpec::REVEAL)
             });
-        // A question about the storyboard stands where the talk ends, over the note box.
-        let (question, status) = if self.state.asks_over_note_box() {
+        // A question about the storyboard, or which version to take, stands where the talk ends,
+        // over the note box: the note box is one more answer.
+        let by_note_box = self.state.asks_over_note_box() || self.state.picks_on_film();
+        let (question, status) = if by_note_box {
             let both = div()
                 .id("board-question")
                 // In a low window it scrolls, so every answer can be reached.

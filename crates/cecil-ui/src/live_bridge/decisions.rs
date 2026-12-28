@@ -67,9 +67,19 @@ pub(super) async fn answer(ctx: &mut CommandCtx<'_>, answer: AnswerWork) {
         });
         return;
     }
+    let project = answer.target.project_id.clone();
+    let said = answer.in_words(ctx.service).await;
+    // An agent that waits in a call hears the answer there.
+    let heard = (ctx.service.crew().snapshot().live.iter())
+        .any(|one| one.running > 0 && one.project_id.as_deref() == Some(project.as_str()));
     let flash = answer.run(ctx.service, ctx.rt, ctx.queue, ctx.notify).await;
     keep_share_links(ctx.service, ctx.state);
     ctx.state.mark_storage_dirty();
+    if let (LiveEvent::StatusFlash(_), Some(said)) = (&flash, said)
+        && let Err(why) = super::chat::tell_answer(ctx, &project, &said, heard).await
+    {
+        ctx.fail(why);
+    }
     // After a refusal too: the window already left the question, so it shows what waits.
     ctx.sync().await;
     ctx.tell(flash);
@@ -86,6 +96,41 @@ pub(super) struct AnswerWork {
 }
 
 impl AnswerWork {
+    /// The answer as the person would say it, for the chat; `None` for one that does not belong
+    /// there (a permission, a comparison).
+    async fn in_words(&self, service: &AgentService) -> Option<String> {
+        if matches!(self.kind, DecisionKind::Approval | DecisionKind::Judge) {
+            return None;
+        }
+        let note = self.note.as_deref().map_or("", str::trim);
+        match (self.choice_index, self.approved) {
+            (Some(index), _) if self.kind == DecisionKind::Storyboard => {
+                let answers = super::board_screen::BOARD_WORDS.2;
+                answers.get(index).map(|words| (*words).to_string())
+            }
+            (Some(index), _) => {
+                let project = &self.target.project_id;
+                let state = service.agent_state().read(project).await.ok()?;
+                let asked = project_open_decision(service, project, &state)
+                    .filter(|asked| asked.target == self.target)?;
+                let picked = asked.options.get(index)?;
+                Some(match self.kind {
+                    DecisionKind::NewLook => picked.title.clone(),
+                    _ => format!("{}: {}", picked.letter, picked.title),
+                })
+            }
+            (None, Some(true)) if note.is_empty() => Some("Approved.".to_string()),
+            (None, Some(false)) if note.is_empty() => Some(match self.kind {
+                DecisionKind::Stop => "Not yet. Do it again.".to_string(),
+                _ => crate::decision::NONE_OF_THESE.to_string(),
+            }),
+            (None, None) if note.is_empty() || note == crate::decision::YOUR_CALL => {
+                Some(crate::decision::YOU_DECIDE.to_string())
+            }
+            _ => Some(note.to_string()),
+        }
+    }
+
     /// Answers, and gives what the person is told. An answered checkpoint also lets go on the
     /// permissions that waited behind it, in Auto mode.
     async fn run(
@@ -263,12 +308,12 @@ pub(super) async fn answer_decision_live(
                 })
                 .ok_or(AnswerError::Stale)?;
             let (pick, done) = match (choice_index, approved) {
-                (_, Some(false)) if kind == DecisionKind::TryQuestion && !note_str.is_empty() => {
+                (_, Some(false)) if !note_str.is_empty() => {
                     ("other".to_string(), crate::decision::THANKS.to_string())
                 }
                 (_, Some(false)) => (
                     "none".to_string(),
-                    "Asked Agent to try another direction.".to_string(),
+                    crate::state::AgentNext::TriesElse.words().to_string(),
                 ),
                 (Some(index), _) => {
                     let letter = round

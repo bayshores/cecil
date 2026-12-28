@@ -843,7 +843,7 @@ fn ask(s: &mut AppState, kind: DecisionKind, question: &str, options: &[(&str, &
         note_text: String::new(),
         primary_label: "Pick A".into(),
         secondary_label: None,
-        reject_label: Some("Try another".into()),
+        reject_label: Some(crate::decision::NONE_OF_THESE.into()),
         film: None,
         target: Default::default(),
     });
@@ -854,19 +854,24 @@ fn pick() -> AppState {
     s.playhead_secs = 1.5;
     select_shot_at_playhead(&mut s);
     say(&mut s, true, "make me a trailer for godspeed, smooth edits");
-    say(
-        &mut s,
-        false,
-        "I made three openings. Hover one to play it on the big picture.",
-    );
+    say(&mut s, false, "Three openings. Click one to play it.");
     ask(
         &mut s,
         DecisionKind::TrySketch,
         "How should the trailer open?",
         &[
-            ("One word on black", "The quiet makes the first hit louder."),
-            ("The name, out of a web", ""),
-            ("Straight into the app", ""),
+            (
+                "One word on black",
+                "Then the first hit lands and the app opens.",
+            ),
+            (
+                "The name, out of a web",
+                "Threads cross the dark and spell the name.",
+            ),
+            (
+                "Straight into the app",
+                "We follow one task until it is done.",
+            ),
         ],
     );
     s

@@ -276,6 +276,38 @@ pub(super) async fn retry_agent(ctx: &mut CommandCtx<'_>) {
     }
 }
 
+/// Puts the person's answer in the video's chat, and starts the agent again when its turn had
+/// ended with the question still open: nobody would read the answer otherwise. `heard`: an agent
+/// waits in a call and gets the answer there.
+pub(super) async fn tell_answer(
+    ctx: &mut CommandCtx<'_>,
+    project_id: &str,
+    said: &str,
+    heard: bool,
+) -> Result<(), String> {
+    let chat = ctx.service.chat();
+    let found = chat.thread_for_project(ctx.service, project_id).await;
+    let Some(thread) = found.map_err(|e| format!("Could not load chat thread: {e}"))? else {
+        // An agent from outside asked, and reads the answer itself.
+        return Ok(());
+    };
+    chat.append_user_message_at_rev(ctx.service, &thread.id, said, None)
+        .map_err(|e| format!("Could not save chat message: {e}"))?;
+    if heard {
+        return Ok(());
+    }
+    let words = cecil_agent::turn_words::answered_note(said);
+    if thread.state.is_alive() || chat.is_running(&thread.id) {
+        // It may be writing its last words: what it does not hear any more starts its next turn.
+        chat.tell_running_agent(&thread.id, &words);
+        return Ok(());
+    }
+    let started = start_agent_run(ctx.service, ctx.rt, &thread, &words, ctx.queue, ctx.notify);
+    let start = Box::pin(started).await?;
+    ctx.state.note_agent_start(project_id, &start);
+    Ok(())
+}
+
 /// Lets the agents that a restart of the app cut off go on, and opens the video they work on.
 pub(super) async fn carry_on_after_restart(ctx: &mut CommandCtx<'_>) {
     let now = now_epoch_ms() as i64;

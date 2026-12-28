@@ -3061,10 +3061,12 @@ mod tests {
             },
             Some("board"),
         );
-        assert_eq!(
-            show.unwrap()["input"],
-            json!({ "action": "tries", "kind": "sketch", "ideas": ["V1", "V2", "V3"] })
-        );
+        let show = show.unwrap()["input"].clone();
+        assert_eq!(show["action"], "tries");
+        let codes: Vec<_> = (show["ideas"].as_array().into_iter().flatten())
+            .map(|idea| (idea["idea"].as_str(), idea["detail"].is_string()))
+            .collect();
+        assert_eq!(codes, ["V1", "V2", "V3"].map(|code| (Some(code), true)));
 
         // Waiting sketch round steers to waiting for the person's pick in cecil.
         let mut with_waiting_sketch = with_refs.clone();

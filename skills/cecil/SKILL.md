@@ -29,7 +29,7 @@ Build footage-led videos cleanly on the first pass with zero gate-retry loops. E
 {"tool":"notes","action":"brief","ask":"30s launch film from my app clips and track"}
 {"tool":"library","topic":"inspire","name":"save yt:sample00002","take":"pacing: short cuts, then one long hold"}
 {"tool":"look","mode":"variants","ideas":[{"name":"the word rusts off the wall","ops":[{"op":"add_layer","layerType":"text","name":"word","properties":{"text":"TIDE","x":160,"y":330,"width":1600,"height":420,"fontSize":380}},{"op":"add_animation","layer":"word","effect":"program","code":"<WGSL>"}]},{"name":"<another>","ops":["<its ops>"]}]}
-{"tool":"notes","action":"tries","kind":"sketch","ideas":["V1","V3"]}
+{"tool":"notes","action":"tries","kind":"sketch","ideas":[{"idea":"V1","name":"The bell wakes the town","detail":"One ring, and every window on the street lights up until the whole town is awake."},{"idea":"V3","name":"Down the rope","detail":"We fall down the rope with the ringer and land on the note as the doors open."}]}
 {"tool":"notes","action":"wait","id":"T1"}
 {"tool":"edit","ops":[{"op":"compose","from":"dna","ref":"yt:sample00002","footage":["M1","M2","M3"]},{"op":"color_match","to":"dna","optics":true}]}
 {"tool":"check","fix":"auto"}

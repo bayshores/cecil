@@ -167,6 +167,7 @@ pub fn render_panel_question(
         );
     let words = |text: String| {
         div()
+            .debug_selector(|| "question-words-line".into())
             .px(px(4.0))
             .pb(px(6.0))
             .text_size(px(16.0))
@@ -193,10 +194,24 @@ pub fn render_panel_question(
         decision.kind,
         DecisionKind::TrySketch | DecisionKind::Variants | DecisionKind::Judge | DecisionKind::Pick
     ) {
-        let more = (decision.options.iter())
-            .filter(|option| !option.recommended && !option.detail.trim().is_empty())
-            .map(|option| format!("{}: {}", option.letter, option.detail.trim()));
-        column = column.children(agent_pick(decision).into_iter().chain(more).map(words));
+        // What happens in the one that plays: a few seconds of it do not tell.
+        let watched = (decision.options.get(decision.watched_index))
+            .filter(|option| !option.detail.trim().is_empty());
+        column = column
+            .children(watched.map(|option| {
+                let id = SharedString::from(format!("watched-{}", option.id));
+                let about = div()
+                    .flex()
+                    .flex_col()
+                    .child(
+                        words(option.title.clone())
+                            .pb(px(2.0))
+                            .font_weight(FontWeight::SEMIBOLD),
+                    )
+                    .child(words(option.detail.trim().to_string()));
+                crate::motion::entrance(id, about)
+            }))
+            .children(agent_pick(decision).map(words));
         // Two takes are compared on the stage, with their own way out.
         let by_eye = matches!(
             decision.kind,
@@ -283,8 +298,18 @@ pub fn render_panel_question(
         ))
 }
 
+/// The no to all the answers.
+pub(crate) const NONE_OF_THESE: &str = "None of these";
+/// The answer that leaves the choice to the agent, and how it is saved.
+pub(crate) const YOU_DECIDE: &str = "You decide";
+pub(crate) const YOUR_CALL: &str = "Your call";
+
 /// "You decide" and the no to all the answers. They share a line, so they never read as answers.
-fn ways_out(decision: &DecisionPayload, theme: &CecilTheme, on_event: &StageEventHandler) -> Div {
+pub(crate) fn ways_out(
+    decision: &DecisionPayload,
+    theme: &CecilTheme,
+    on_event: &StageEventHandler,
+) -> Div {
     let way_out = |id: &'static str, label: String, event: StageEvent| {
         let on_event = on_event.clone();
         div().flex_1().min_w(px(0.0)).child(
@@ -295,7 +320,7 @@ fn ways_out(decision: &DecisionPayload, theme: &CecilTheme, on_event: &StageEven
     };
     let leave = way_out(
         "decision-your-call",
-        "You decide".to_string(),
+        YOU_DECIDE.to_string(),
         StageEvent::DecisionYourCall,
     )
     .debug_selector(|| "decision-your-call".into());
@@ -309,8 +334,8 @@ fn ways_out(decision: &DecisionPayload, theme: &CecilTheme, on_event: &StageEven
         .flex()
         .flex_row()
         .gap(px(8.0))
-        .child(leave)
         .children(reject)
+        .child(leave)
 }
 
 /// What the person reads when their answer is on its way to the agent.
@@ -451,12 +476,7 @@ fn agent_pick(decision: &DecisionPayload) -> Option<String> {
         return None;
     }
     let pick = decision.options.iter().find(|option| option.recommended)?;
-    let why = pick.detail.trim();
-    Some(if why.is_empty() {
-        format!("I'd pick {}.", pick.letter)
-    } else {
-        format!("I'd pick {}. {why}", pick.letter)
-    })
+    Some(format!("I'd pick {}.", pick.letter))
 }
 
 fn render_empty_decision_fallback(

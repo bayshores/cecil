@@ -2641,7 +2641,7 @@ impl AppState {
             note_text: String::new(),
             primary_label: "Pick A".to_string(),
             secondary_label: None,
-            reject_label: Some("Try another".to_string()),
+            reject_label: Some(crate::decision::NONE_OF_THESE.to_string()),
             film: None,
         });
         state

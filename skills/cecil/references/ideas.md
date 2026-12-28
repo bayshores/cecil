@@ -32,9 +32,12 @@ Contents: Sketch several · Before you build · The story · What to look for ·
    draw again. Take the winner further alone (one idea, or `look {mode:"variants", layer, programs}`
    on it), then plan the video around it.
 
-5. **The person picks**: `notes {action:"tries", ideas:["V1","V3"]}` shows 2 to 4 rows worth
-   building as clips, then `notes {action:"wait", id:"T1"}`. No storyboard before their pick (stops
-   reference). "None of these" means a new list.
+5. **The person picks**: `notes {action:"tries", ideas:[{idea:"V1", name, detail}, ...]}` shows 2 to 4
+   rows worth building as clips, then `notes {action:"wait", id:"T1"}`. No storyboard before their
+   pick (stops reference). They see only a few seconds, so `name` is 2 to 5 everyday words and
+   `detail` says what happens in the video from start to end, as you would tell a friend. "None of
+   these" means a new list; words of their own (`other`) are what to make, or a question to answer.
+   Newer ideas replace the ones that still wait.
 
 ## Before you build
 
