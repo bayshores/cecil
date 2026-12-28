@@ -1,5 +1,5 @@
-//! `notes {action:"wait", id}`: the agent waits in the call while a stop waits in cecil, and goes
-//! on as soon as the person clicks Approve, Approve with note or Redo there. Read-only: it reads
+//! `notes {action:"wait", id}`: the agent waits in the call while a stop, or ideas to pick from,
+//! wait in cecil, and goes on as soon as the person answers there. Read-only: it reads
 //! the agent state (one file stat per check; the file is parsed again only when it changed) and
 //! never writes.
 
@@ -69,6 +69,19 @@ pub(crate) async fn notes_wait(
                 .rev()
                 .find(|round| crate::stops::is_waiting(round) || takes_shape(round)),
         };
+        // Versions to pick from (T1) wait the same way; without an id, the newest that waits.
+        let tries = state.extra.get("tries").and_then(Value::as_array);
+        let picks = tries
+            .into_iter()
+            .flatten()
+            .rev()
+            .find(|round| match asked_id {
+                Some(id) => round["id"]
+                    .as_str()
+                    .is_some_and(|own| own.eq_ignore_ascii_case(id)),
+                None => crate::ideas_stop::waits(round),
+            });
+        let round = round.or(picks);
         let Some(round) = round else {
             return Ok(match asked_id {
                 Some(id) => ToolResponse::error(
@@ -85,12 +98,14 @@ pub(crate) async fn notes_wait(
         let status = round["status"].as_str().unwrap_or("").to_string();
         // Answered, but cecil still gives the scene the shape they chose: not theirs to edit yet.
         let shaping = takes_shape(round);
-        if status != "waiting" && !shaping {
-            let text = answered_text(&state, round, &id);
-            return Ok(ToolResponse::ok(
-                json!({ "id": id, "status": status, "answer": round["answer"] }),
-                text,
-            ));
+        if !crate::ideas_stop::waits(round) && !shaping {
+            let (answer, text) = if crate::tries::is_round_id(&id) {
+                (&round["pick"], crate::tries::outcome_words(round))
+            } else {
+                (&round["answer"], answered_text(&state, round, &id))
+            };
+            let data = json!({ "id": id, "status": status, "answer": answer });
+            return Ok(ToolResponse::ok(data, text));
         }
         if tokio::time::Instant::now() >= deadline {
             let text = if shaping {

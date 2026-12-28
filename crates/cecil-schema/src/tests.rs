@@ -1351,7 +1351,8 @@ fn auto_mode_allows_its_kinds_and_a_saved_rule_wins() {
     assert_eq!(serde_json::to_value(&auto).unwrap()["approvalMode"], "auto");
     for (kind, policy, by_auto) in [
         ("final-render", ApprovalPolicy::Allow, true),
-        ("checkpoint-rough", ApprovalPolicy::Allow, true),
+        ("checkpoint-rough", ApprovalPolicy::Ask, false),
+        ("checkpoint-color", ApprovalPolicy::Allow, true),
         ("large-import", ApprovalPolicy::Allow, false),
         ("delete-scene", ApprovalPolicy::Deny, false),
         ("share-link", ApprovalPolicy::Ask, false),
@@ -1363,6 +1364,30 @@ fn auto_mode_allows_its_kinds_and_a_saved_rule_wins() {
     ] {
         assert_eq!(auto.policy_for(kind), policy, "{kind}");
         assert_eq!(auto.allowed_by_auto(kind), by_auto, "{kind}");
+    }
+
+    // The three stops of a new video have a switch of their own. An older file loads with them on.
+    let old_file = json!({ "approvalMode": "auto", "approvals": { "checkpoint-rough": "allow" } });
+    let (mut stops, dropped) = load_settings(&old_file);
+    assert_eq!((stops.three_stops, dropped.len()), (ThreeStops::On, 0));
+    assert_eq!(stops.policy_for("checkpoint-board"), ApprovalPolicy::Ask);
+    assert_eq!(stops.policy_for("checkpoint-rough"), ApprovalPolicy::Allow);
+    let on = stops.clone();
+    stops.three_stops = ThreeStops::Off;
+    assert!(!on.same_rules(&stops));
+    let saved = serde_json::to_value(&stops).unwrap();
+    assert_eq!(
+        (load_settings(&saved).0, &saved["threeStops"]),
+        (stops.clone(), &json!("off"))
+    );
+    for (kind, by_switch) in [
+        ("checkpoint-ideas", true),
+        ("checkpoint-board", true),
+        ("checkpoint-rough", false),
+        ("checkpoint-color", false),
+    ] {
+        assert_eq!(stops.policy_for(kind), ApprovalPolicy::Allow, "{kind}");
+        assert_eq!(stops.allowed_by_switch(kind), by_switch, "{kind}");
     }
 
     // A risky button asks every time: an Allow for it is dropped with a reason when read, and

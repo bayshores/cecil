@@ -6,12 +6,12 @@ Contents: Stops · Asking · Their answer · Fresh-eyes check · After the story
 
 ## Stops
 
-At a stop you show the person the work and wait. In order: `board` (the storyboard: from 8 s,
-footage or graphics only), `rough`, `color` and `sound` (from 15 s). The person sets each to ask
-or allow, and those lengths. Ask the storyboard before you build, the others when that pass is
+At a stop you show the person the work and wait. In order: the ideas (from 8 s: a pick, not a
+checkpoint, see below), `board` (the storyboard: from 8 s, footage or graphics only), `rough`,
+`color` and `sound` (from 15 s). The person sets each checkpoint to ask or allow, and those lengths. Ask the storyboard before you build, the others when that pass is
 done: `notes {action:"checkpoint", id:"rough"}` (`kind` or `stop` mean the same as `id`;
 `critique` asks about a scene's open critic lines). cecil answers one of:
-- `skipped`, `allowed` (their settings or Auto mode let it pass: say in one line what you
+- `skipped`, `allowed` (their settings or a switch let it pass: say in one line what you
   checked) or `passed` (unchanged since it passed): go on.
 - `waiting_for_you` with `id` (C1) and `ask`: the person decides (even if their settings
   allow it, while the ask holds a treatment pick or guessed bans).
@@ -21,11 +21,17 @@ done: `notes {action:"checkpoint", id:"rough"}` (`kind` or `stop` mean the same 
 Before you ask (not the storyboard): a full `check` (no `scene`, no rule list) of this
 revision with 0 errors, and your own `look`. "It looks right" is not a check.
 
-**Auto mode.** The person can switch cecil from Ask to Auto. These four stops then answer
-`allowed (Auto mode)` at once, unless the brief sets the stop to `"wait"` (controls reference) or
-the ask holds a choice only they can make. Turning it on also lets a waiting stop go on:
-`C1 rough goes on: Auto mode is on` in your inbox. Nobody looked at the work, so say "allowed by
-Auto mode", never "approved". Only the person switches the mode.
+**The ideas.** Show 2 to 4 sketched ideas (`notes {action:"tries", ideas}`) and wait for the pick
+(`notes {action:"wait", id:"T1"}`); until then the storyboard and the first build answer
+`ideas_needed`. A pick in the chat: `notes {action:"tries", id:"T1", pick:"B", words:"<their reply>"}`
+(`none`: show others; `yours`: you choose). They already said exactly what to make, so nothing is
+left to pick: `notes {action:"brief", no_playback:"just start: <their words>"}`.
+
+**Two switches, only the person's.** In Auto mode `color` and `sound` answer `allowed (Auto mode)`
+at once, unless the brief sets the stop to `"wait"` (controls reference) or the ask holds a choice
+only they can make. The ideas, `board` and `rough` wait in Auto too. They pass when the person turned
+the three stops off: `allowed (the three stops are off)`. Turning a switch also lets go on what
+waits, with a line in your inbox. Nobody looked at the work, so say that, never "approved".
 
 ## Asking
 
@@ -43,7 +49,7 @@ Auto mode", never "approved". Only the person switches the mode.
   `stop.image`, the new style frame, when there is one) is the refreshed ask, shown in cecil. Wait
   with `notes {action:"wait", id}`; the person answers once, at `stop.rev`.
 - A stop closes by itself only when the work it showed changed (`lapsed`: check, ask again),
-  the video lost that stop, or their settings or Auto mode allow it.
+  the video lost that stop, or their settings or a switch allow it.
 
 ## Their answer
 

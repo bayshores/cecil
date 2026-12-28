@@ -32,7 +32,7 @@ use crate::types::{AgentError, CallerContext, ToolResponse};
 /// The longest reply kept, in characters (WORDS_LIMIT).
 pub(crate) const WORDS_LIMIT: usize = 2000;
 /// An answer sooner than this after the ask was not read by anyone (ANSWER_GAP_MS).
-const ANSWER_GAP_MS: i64 = 5000;
+pub(crate) const ANSWER_GAP_MS: i64 = 5000;
 /// How the agent may read a reply (READ_AS).
 const READ_AS: [&str; 5] = [
     "approve",
@@ -49,7 +49,7 @@ const SILENT: &str = "silent by the person's call";
 pub(crate) const DECIDE_BOARD: &str = "decide each, write your decisions in calls and empty open (edit board), then ask again: notes checkpoint {id:\"board\", fresh}.";
 
 /// read_as as the agent may write it: trimmed, any case, "_" and "-" for spaces.
-fn read_as_words(value: &Value) -> String {
+pub(crate) fn read_as_words(value: &Value) -> String {
     let Some(raw) = value.as_str() else {
         return String::new();
     };
@@ -93,6 +93,9 @@ pub(crate) async fn notes_answer(
         id.len() > 1 && id.starts_with(['Q', 'q']) && id[1..].chars().all(|c| c.is_ascii_digit());
     if approval_id && let Some(approval) = svc.dashboard_state().get_approval(id) {
         return answer_approval(svc, project_id, approval, input, caller).await;
+    }
+    if crate::tries::is_round_id(id) {
+        return crate::tries::answer(svc, project_id, input).await;
     }
 
     // The project as it is now: one read-only parse for its revision, workPrint and board.
@@ -520,12 +523,7 @@ pub(crate) fn how_passed(round: &Value) -> String {
                 clock(at)
             );
         }
-        let by = match round["allowedBy"].as_str() {
-            Some("chat") => "allowed in chat",
-            Some("controls") => "allowed by the person's controls",
-            Some(crate::stops::BY_AUTO) => "allowed by Auto mode",
-            _ => "allowed",
-        };
+        let by = crate::stops::allowed_words(round["allowedBy"].as_str());
         return format!("{by}, {}", clock(at));
     }
     // The original's answer object, or this app's flat answer (readAs, via, answeredAt).
@@ -858,7 +856,7 @@ async fn reframe_board_to(
 
 /// Why a stop cannot go on as "nobody can answer", or None: the words are too short to be the
 /// task's own line, or a person already answered a stop of this video in cecil.
-fn refuse_no_person(state: &AgentState, words: &str) -> Option<Refusal> {
+pub(crate) fn refuse_no_person(state: &AgentState, words: &str) -> Option<Refusal> {
     if let Some(seen) = state.stops.iter().rev().find(|round| {
         let via = round["via"]
             .as_str()

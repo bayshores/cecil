@@ -2,7 +2,7 @@
 
 use serde_json::{Value, json};
 
-use crate::test_support::{TempWorkspace, create_sample_project};
+use crate::test_support::{TempWorkspace, create_sample_project, idea_picked};
 use crate::{CallerContext, ToolVerb};
 
 #[tokio::test]
@@ -194,6 +194,12 @@ async fn a_briefed_video_finds_references_and_its_board_before_the_first_build()
         .expect("waive treatments");
     assert!(skipped.ok, "{}", skipped.text);
 
+    // The person picks from sketched ideas before the storyboard.
+    let ideas = Box::pin(svc.call(ToolVerb::Edit, build.clone(), caller.clone()))
+        .await
+        .expect("ideas");
+    assert_eq!(ideas.error_code.as_deref(), Some("ideas_needed"));
+    idea_picked(&svc, &pid).await;
     let board = Box::pin(svc.call(ToolVerb::Edit, build.clone(), caller.clone()))
         .await
         .expect("board");

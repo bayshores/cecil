@@ -50,7 +50,7 @@ pub(crate) fn waited_ms(round: &Value, now: DateTime<Utc>) -> Option<i64> {
 
 /// The one place an answer to stop round `index` is written, from the app and from the chat, once
 /// the caller checked that the round waits. Only the answer's own fields change. It freezes or
-/// keeps the board, passes the plan and settles the shape the round asked about.
+/// keeps the board, passes a plan that has steps and settles the shape the round asked about.
 pub(crate) fn record_answer(
     state: &mut AgentState,
     index: usize,
@@ -157,7 +157,9 @@ pub(crate) fn record_answer(
         crate::nobody::remember(state, words, &id);
     } else {
         crate::nobody::person_is_here(state);
-        if read_as != "redo" && state.plan.approved_at.is_none() {
+        // A plan without steps is no plan yet: a later one waits for its own yes.
+        let planned = !state.plan.steps.is_empty();
+        if planned && read_as != "redo" && state.plan.approved_at.is_none() {
             state.plan.approved_at = Some(now.to_rfc3339());
         }
     }

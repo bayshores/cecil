@@ -803,6 +803,9 @@ fn next_stop_step(
     state: &cecil_store::AgentState,
     video: &crate::brief_save::Video,
 ) -> (String, Option<Value>) {
+    if kind == crate::ideas_stop::KIND {
+        return crate::brief_save::next_move(state, video, Some(kind));
+    }
     if kind == "board" {
         // Nothing to ask about before a storyboard is saved: the brief's own next step leads there.
         if video.doc.is_some_and(|doc| doc.board.is_none()) {
@@ -934,21 +937,19 @@ pub(crate) fn status_move(
             ("reopened".to_string(), check_then_ask())
         }
         _ if board_approval_lapsed(state, round) => {
-            let words = if round["allowedBy"] == crate::stops::BY_AUTO {
-                "changed since Auto mode allowed it"
-            } else {
-                "changed since approved"
+            let words = match round["allowedBy"].as_str() {
+                Some(crate::stops::BY_AUTO) => "changed since Auto mode allowed it",
+                Some(crate::stops::BY_SWITCH) => "changed since it went on",
+                _ => "changed since approved",
             };
             (words.to_string(), check_then_ask())
         }
         _ => {
             let words = match status {
                 Some(StopStatus::NoPerson) => crate::stops::UNSEEN,
-                Some(StopStatus::Allowed) => match round["allowedBy"].as_str() {
-                    Some("chat") => "allowed in chat",
-                    Some(crate::stops::BY_AUTO) => "allowed by Auto mode",
-                    _ => "allowed",
-                },
+                Some(StopStatus::Allowed) => {
+                    crate::stops::allowed_words(round["allowedBy"].as_str())
+                }
                 _ => match read {
                     Some("stop asking") => "allowed in chat",
                     Some("approve with notes") => "approved (notes)",
@@ -1093,12 +1094,9 @@ pub async fn handle_status(
         warn_count
     ));
 
-    if svc.dashboard_state().settings().is_auto() {
-        lines.push(
-            "mode: auto (the person's setting): decide yourself and go on to the final render; deleting a video, overwriting a file and share links still ask."
-                .to_string(),
-        );
-    }
+    lines.extend(crate::approval_mode::mode_line(
+        &svc.dashboard_state().settings(),
+    ));
     if hold.on {
         lines.push(
             "HOLD: agent writes are paused by the person; read-only verbs still work.".to_string(),
@@ -1241,14 +1239,7 @@ pub async fn handle_status(
     // their study, treatments), then the board stop and the build. Building before the order is
     // done is refused (order_needed).
     let settings = svc.dashboard_state().settings();
-    let stop = if crate::order::by_person(caller) {
-        None
-    } else {
-        crate::order::open_stops(&state, &settings, doc)
-            .into_iter()
-            .next()
-            .map(|(kind, _)| kind)
-    };
+    let stop = crate::ideas_stop::next_stop(&state, &settings, caller, doc);
     let picture = crate::order::ProjectFiles {
         svc,
         project_id: &project_id,

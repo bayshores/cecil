@@ -499,14 +499,7 @@ pub(crate) async fn build_next(
     };
     let doc = &entry.document;
     let settings = svc.dashboard_state().settings();
-    let stop = if crate::order::by_person(caller) {
-        None
-    } else {
-        crate::order::open_stops(state, &settings, doc)
-            .into_iter()
-            .next()
-            .map(|(kind, _)| kind)
-    };
+    let stop = crate::ideas_stop::next_stop(state, &settings, caller, doc);
     let picture = crate::order::ProjectFiles { svc, project_id };
     let video = crate::brief_save::Video {
         doc: Some(doc),

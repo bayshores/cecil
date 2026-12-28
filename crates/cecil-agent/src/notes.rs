@@ -13,9 +13,7 @@ use crate::call_target::need_project;
 use crate::note::{Note, NoteFrom, NoteStatus};
 use crate::reactions::{mark_reactions_read, record_reactions, summarize_reactions};
 use crate::stops::StopDecision;
-use crate::tries::{
-    create_try_round, list_tries, pick_try_option, record_judge_pair, summary_lines,
-};
+use crate::tries::{list_tries, pick_try_option, record_judge_pair, summary_lines};
 use crate::types::{AgentError, CallerContext, ToolResponse};
 
 /// All 34 canonical `notes` actions.
@@ -217,8 +215,8 @@ pub async fn handle_notes(
         "clear_stop" | "clear-stop" => action_clear_stop(svc, &project_id, input).await,
         "board" => action_board(svc, &project_id, input).await,
         "brief" => action_brief(svc, &project_id, input, caller).await,
-        "tries" | "try" | "ask" => action_tries(svc, &project_id, input).await,
-        "pick" => action_pick(svc, &project_id, input).await,
+        "tries" | "try" | "ask" => action_tries(svc, &project_id, input, caller).await,
+        "pick" => action_pick(svc, &project_id, input, caller).await,
         "judge" => action_judge(svc, &project_id, input).await,
         "inbox" => action_inbox(svc, &project_id).await,
         "ack" => action_ack(svc, &project_id, input).await,
@@ -1745,6 +1743,10 @@ async fn action_brief(
     };
     let answer = |state: &cecil_store::AgentState| {
         let stop = doc.and_then(|doc| {
+            let first = crate::ideas_stop::next_stop(state, &settings, caller, doc);
+            if first == Some(crate::ideas_stop::KIND) {
+                return first;
+            }
             crate::order::board_gate(state, &settings, caller, doc, doc.board.is_some())
                 .map(|_| "board")
         });
@@ -1815,30 +1817,17 @@ pub(crate) fn refusal_response(refused: crate::refusal::Refusal) -> ToolResponse
     response
 }
 
-fn copy_extra_option_fields(round: &mut Value, raw_options: &[Value], keys: &[&str]) {
-    if let Some(opts) = round.get_mut("options").and_then(Value::as_array_mut) {
-        for (opt, raw) in opts.iter_mut().zip(raw_options.iter()) {
-            if let (Some(dst), Some(src)) = (opt.as_object_mut(), raw.as_object()) {
-                for key in keys {
-                    if let Some(val) = src.get(*key) {
-                        dst.insert((*key).to_string(), val.clone());
-                    }
-                }
-            }
-        }
-    }
-}
-
 async fn action_tries(
     svc: &AgentService,
     project_id: &str,
     input: &Value,
+    caller: &CallerContext,
 ) -> Result<ToolResponse, AgentError> {
     if input.get("pick").is_some()
         && input.get("options").is_none()
         && input.get("variants").is_none()
     {
-        return Box::pin(action_pick(svc, project_id, input)).await;
+        return Box::pin(action_pick(svc, project_id, input, caller)).await;
     }
 
     // Ideas of the newest sheet (`look {mode:"variants", ideas}`), shown to the person as clips.
@@ -1910,39 +1899,9 @@ async fn action_tries(
             "soundDirection",
             "soundDna",
         ];
-        let mut round_res: Result<Value, AgentError> = Ok(Value::Null);
-        svc.agent_state()
-            .update(project_id, |st| {
-                round_res = create_try_round(st, &sound_input);
-                if let Ok(round) = &mut round_res {
-                    copy_extra_option_fields(round, &options, &extra_keys);
-                    if let Some(prepared) = &prepared {
-                        crate::try_clips::mark_rendering(round, prepared);
-                    }
-                    let id = round["id"].clone();
-                    if let Some(kept) = st
-                        .extra
-                        .get_mut("tries")
-                        .and_then(Value::as_array_mut)
-                        .and_then(|rounds| rounds.iter_mut().find(|r| r["id"] == id))
-                    {
-                        *kept = round.clone();
-                    }
-                }
-            })
-            .await?;
-        let round = round_res?;
-        let rendering = prepared.is_some();
-        if let Some(prepared) = prepared {
-            let id = round["id"].as_str().unwrap_or_default().to_string();
-            crate::try_clips::spawn_render(svc, project_id.to_string(), id, prepared);
-        }
-        let event = emit_project_event(
-            svc,
-            project_id,
-            json!({ "type": "try_created", "projectId": project_id, "round": round }),
-        )
-        .await;
+        let kept = Some((options.as_slice(), extra_keys.as_slice()));
+        let (round, rendering, event) =
+            crate::try_rounds::start_round(svc, project_id, &sound_input, kept, prepared).await?;
         let id = round.get("id").and_then(Value::as_str).unwrap_or("?");
         let q = round.get("question").and_then(Value::as_str).unwrap_or("");
         let mut resp = ToolResponse::ok(
@@ -2024,40 +1983,13 @@ async fn action_tries(
             "pacingCv",
             "directionDna",
         ];
-        let mut round_res: Result<Value, AgentError> = Ok(Value::Null);
-        svc.agent_state()
-            .update(project_id, |st| {
-                round_res = create_try_round(st, &sketch_input);
-                if let Ok(round) = &mut round_res {
-                    copy_extra_option_fields(round, &options, &extra_keys);
-                    if let Some(prepared) = &prepared {
-                        crate::try_clips::mark_rendering(round, prepared);
-                    }
-                    let id = round["id"].clone();
-                    if let Some(kept) = st
-                        .extra
-                        .get_mut("tries")
-                        .and_then(Value::as_array_mut)
-                        .and_then(|rounds| rounds.iter_mut().find(|r| r["id"] == id))
-                    {
-                        *kept = round.clone();
-                    }
-                }
-            })
-            .await?;
-        let round = round_res?;
-        let mut missing_fonts = String::new();
-        if let Some(prepared) = prepared {
-            missing_fonts.clone_from(&prepared.missing_fonts);
-            let id = round["id"].as_str().unwrap_or_default().to_string();
-            crate::try_clips::spawn_render(svc, project_id.to_string(), id, prepared);
+        let missing_fonts = (prepared.as_ref()).map_or(String::new(), |p| p.missing_fonts.clone());
+        let kept = Some((options.as_slice(), extra_keys.as_slice()));
+        let (round, _, event) =
+            crate::try_rounds::start_round(svc, project_id, &sketch_input, kept, prepared).await?;
+        if let Some(gone_on) = crate::tries::went_on(project_id, &round, &event) {
+            return Ok(gone_on);
         }
-        let event = emit_project_event(
-            svc,
-            project_id,
-            json!({ "type": "try_created", "projectId": project_id, "round": round }),
-        )
-        .await;
         let id = round.get("id").and_then(Value::as_str).unwrap_or("?");
         let q = round.get("question").and_then(Value::as_str).unwrap_or("");
         return Ok(ToolResponse::ok(
@@ -2074,38 +2006,12 @@ async fn action_tries(
         // A try or sketch round: every option's ops are tried on a copy first, so a refused
         // option refuses the whole round and nothing is kept; the clips render in the background.
         let prepared = Box::pin(crate::try_clips::prepare_round(svc, project_id, input)).await?;
-        let mut round_res: Result<Value, AgentError> = Ok(Value::Null);
-        svc.agent_state()
-            .update(project_id, |state| {
-                round_res = create_try_round(state, input);
-                if let (Ok(round), Some(prepared)) = (&mut round_res, &prepared) {
-                    crate::try_clips::mark_rendering(round, prepared);
-                    let id = round["id"].clone();
-                    if let Some(kept) = state
-                        .extra
-                        .get_mut("tries")
-                        .and_then(Value::as_array_mut)
-                        .and_then(|rounds| rounds.iter_mut().find(|r| r["id"] == id))
-                    {
-                        *kept = round.clone();
-                    }
-                }
-            })
-            .await?;
-        let round = round_res?;
-        let rendering = prepared.is_some();
-        let mut missing_fonts = String::new();
-        if let Some(prepared) = prepared {
-            missing_fonts.clone_from(&prepared.missing_fonts);
-            let id = round["id"].as_str().unwrap_or_default().to_string();
-            crate::try_clips::spawn_render(svc, project_id.to_string(), id, prepared);
+        let missing_fonts = (prepared.as_ref()).map_or(String::new(), |p| p.missing_fonts.clone());
+        let (round, rendering, event) =
+            crate::try_rounds::start_round(svc, project_id, input, None, prepared).await?;
+        if let Some(gone_on) = crate::tries::went_on(project_id, &round, &event) {
+            return Ok(gone_on);
         }
-        let event = emit_project_event(
-            svc,
-            project_id,
-            json!({ "type": "try_created", "projectId": project_id, "round": round }),
-        )
-        .await;
         let id = round.get("id").and_then(Value::as_str).unwrap_or("?");
         let q = round.get("question").and_then(Value::as_str).unwrap_or("");
         return Ok(ToolResponse::ok(
@@ -2139,9 +2045,21 @@ async fn action_pick(
     svc: &AgentService,
     project_id: &str,
     input: &Value,
+    caller: &CallerContext,
 ) -> Result<ToolResponse, AgentError> {
     let mut state = svc.agent_state().read(project_id).await?;
-    let mut outcome = pick_try_option(svc, project_id, &mut state, input).await?;
+    let entry = svc.store().get_project_readonly(project_id).await?;
+    let own = !by_person(caller);
+    if own && let Some(entry) = &entry {
+        let settings = svc.dashboard_state().settings();
+        let doc = &entry.document;
+        if let Some(refused) = crate::ideas_stop::refuse_own_pick(&state, &settings, doc, input) {
+            return Ok(refusal_response(refused));
+        }
+        // Ideas that need no person any more are the agent's own to pick from, on record as that.
+        crate::ideas_stop::release(&mut state, &settings, doc);
+    }
+    let mut outcome = pick_try_option(svc, project_id, &mut state, input, own).await?;
 
     // If the picked option carries executable ops, apply them immediately to the project so
     // picking A/B/C commits the chosen sketch or sound audition in one step.
@@ -2152,7 +2070,7 @@ async fn action_pick(
             .get("ops")
             .and_then(Value::as_array)
             .filter(|ops| !ops.is_empty())
-            && let Some(entry) = svc.store().get_project_readonly(project_id).await?
+            && let Some(entry) = &entry
         {
             let scene_id = outcome
                 .pointer("/round/sceneId")
@@ -2212,6 +2130,7 @@ async fn action_pick(
         obj.insert("applied".to_string(), json!(true));
         obj.insert("opsApplied".to_string(), json!(applied_count));
         obj.insert("rev".to_string(), json!(rev));
+        crate::tries::mark_applied(&mut state, &obj["round"]["id"]);
     }
 
     let tries_val = state.extra.get("tries").cloned();
@@ -2566,9 +2485,7 @@ async fn action_set_plan(
                     })),
                 )));
             }
-            let board_passed = crate::stops::parse_stops(state).iter().any(|round| {
-                round.kind == crate::stops::StopKind::Board && round.status.is_passing()
-            });
+            let board_passed = crate::order::board_passed_once(state);
             if steps_given
                 && !crate::order::by_person(caller)
                 && crate::order::board_stop_applies(state, &settings, doc)
@@ -2656,10 +2573,18 @@ async fn action_approve_plan(
         .agent_state()
         .update(project_id, |state| {
             let now = Utc::now().to_rfc3339();
-            state.plan.approved_at = Some(now.clone());
+            if !state.plan.steps.is_empty() {
+                state.plan.approved_at = Some(now.clone());
+            }
             (state.plan.steps.clone(), now)
         })
         .await?;
+    if plan.is_empty() {
+        return Ok(ToolResponse::error(
+            "no_plan",
+            "There is no plan to approve yet: it has no steps.",
+        ));
+    }
     let event = emit_project_event(
         svc,
         project_id,

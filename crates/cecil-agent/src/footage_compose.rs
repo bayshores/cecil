@@ -6494,6 +6494,7 @@ mod tests {
                 .await
                 .expect("save brief");
             assert!(b_resp.ok, "brief failed for {pid}: {}", b_resp.text);
+            crate::test_support::idea_picked(&svc, pid).await;
 
             // The storyboard comes before the cut, and only the person says yes to it.
             let cut = json!([{

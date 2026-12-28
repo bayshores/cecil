@@ -1769,6 +1769,23 @@ fn plan_call(stop: Option<&str>) -> Value {
     json!({ "tool": "notes", "input": { "action": "set_plan", "steps": steps } })
 }
 
+/// The storyboard's step: ask about the saved one, or save it first.
+fn board_move(video: &Video) -> (String, Option<Value>) {
+    if video.doc.is_none_or(|doc| doc.board.is_some()) {
+        return (
+            "ask the person to approve the storyboard in cecil".into(),
+            Some(json!({ "tool": "notes", "input": { "action": "checkpoint", "id": "board" } })),
+        );
+    }
+    (
+        "save the storyboard and ask the person to approve it".into(),
+        Some(json!({
+            "tool": "edit",
+            "input": { "ops": [{ "op": "board", "music": "<song layer or file>", "shots": [{ "<library {topic:\"op\", name:\"board\"}>": "" }] }] }
+        })),
+    )
+}
+
 /// What the agent should do next (the original's nextMove): its words and its exact call
 /// ({tool, input}), or no call when the next step is building. `stop` is the first stop this video
 /// still has to ask. Not ported yet: the footage search, the song search and the blind soundtrack
@@ -1918,7 +1935,7 @@ pub(crate) fn next_move(
                 }
             }
             match latest_sketch {
-                None => {
+                None if !crate::stops::just_start(saved) => {
                     if let Some(doc) = video.doc
                         && let Some(order) =
                             crate::order::order_steps_with(state, doc, false, video.picture)
@@ -1927,6 +1944,9 @@ pub(crate) fn next_move(
                     {
                         let call = json!({ "tool": order.tool, "input": order.input });
                         return (order.step, Some(call));
+                    }
+                    if stop == Some(crate::ideas_stop::KIND) {
+                        return crate::ideas_stop::step(state).into_move();
                     }
                     // Its own ideas first: the sketches the person picks from are the best of them.
                     if let Some((step, call)) = crate::idea_sheet::sketch_step(state, video.doc) {
@@ -1945,6 +1965,9 @@ pub(crate) fn next_move(
                         ),
                     );
                 }
+                _ if stop == Some(crate::ideas_stop::KIND) => {
+                    return crate::ideas_stop::step(state).into_move();
+                }
                 Some(round) if round["status"] == "waiting" => {
                     let round_id = round["id"].as_str().unwrap_or("T1");
                     return (
@@ -1954,23 +1977,9 @@ pub(crate) fn next_move(
                         ),
                     );
                 }
-                Some(_) => {
+                _ => {
                     if stop == Some("board") {
-                        if video.doc.is_some_and(|d| d.board.is_some()) {
-                            return (
-                                "ask the person to approve the storyboard in cecil".into(),
-                                Some(
-                                    json!({ "tool": "notes", "input": { "action": "checkpoint", "id": "board" } }),
-                                ),
-                            );
-                        }
-                        return (
-                            "save the storyboard and ask the person to approve it".into(),
-                            Some(json!({
-                                "tool": "edit",
-                                "input": { "ops": [{ "op": "board", "music": "<song layer or file>", "shots": [{ "<library {topic:\"op\", name:\"board\"}>": "" }] }] }
-                            })),
-                        );
+                        return board_move(video);
                     }
                     return ("build the video (edit compose)".into(), None);
                 }
@@ -1986,13 +1995,11 @@ pub(crate) fn next_move(
                 Some(json!({ "tool": "notes", "input": { "action": "wait", "id": waiting.id } })),
             );
         }
+        if stop == Some(crate::ideas_stop::KIND) {
+            return crate::ideas_stop::step(state).into_move();
+        }
         if stop == Some("board") {
-            return (
-                "ask the person to approve the storyboard in cecil".into(),
-                Some(
-                    json!({ "tool": "notes", "input": { "action": "checkpoint", "id": "board" } }),
-                ),
-            );
+            return board_move(video);
         }
         if let Some(kind) = stop {
             return (
@@ -2050,12 +2057,18 @@ pub(crate) fn next_move(
     {
         // The stories are written from ideas already seen on real frames, not before them.
         let written = order.tool == "notes" && !built;
+        if written && stop == Some(crate::ideas_stop::KIND) {
+            return crate::ideas_stop::step(state).into_move();
+        }
         let ideas = written.then(|| crate::idea_sheet::sketch_step(state, video.doc));
         if let Some((step, call)) = ideas.flatten() {
             return (step, Some(call));
         }
         let call = json!({ "tool": order.tool, "input": order.input });
         return (order.step, Some(call));
+    }
+    if stop == Some(crate::ideas_stop::KIND) {
+        return crate::ideas_stop::step(state).into_move();
     }
     if !built && let Some((step, call)) = crate::idea_sheet::sketch_step(state, video.doc) {
         return (step, Some(call));

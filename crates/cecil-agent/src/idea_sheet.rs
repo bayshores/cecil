@@ -580,9 +580,11 @@ pub(crate) async fn look_ideas(
     // pick); any other builds the idea now.
     if !crate::order::by_person(caller) && crate::order::brief_saved(&after) {
         let call = crate::inspire_verbs::build_next(svc, caller, project_id, &after).await?;
-        answer.text.push_str(
-            " Where the storyboard comes first, write the chosen idea into its shot (move:{kind:\"drawn\", own}) and build it with edit pick_variant once the board is approved.",
-        );
+        answer.text.push_str(if call["input"]["action"] == "tries" {
+            " The person picks: show them the 2 to 4 rows worth building. Their pick puts that idea in the video; then plan the storyboard around it."
+        } else {
+            " Where the storyboard comes first, write the chosen idea into its shot (move:{kind:\"drawn\", own}) and build it with edit pick_variant once the board is approved."
+        });
         answer = answer.with_next(crate::brief_save::call_text(&call));
     }
     Ok(answer)

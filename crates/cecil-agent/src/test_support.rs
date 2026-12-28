@@ -60,6 +60,20 @@ pub(crate) async fn edit_call(svc: &AgentService, input: serde_json::Value) -> T
         .expect("edit call")
 }
 
+/// The person picked a sketched idea: the first stop of a new video is behind it.
+pub(crate) async fn idea_picked(svc: &AgentService, project_id: &str) {
+    let idea =
+        |letter: &str| json!({ "letter": letter, "name": letter, "ops": [{ "op": "add_layer" }] });
+    let round = json!({ "id": "T1", "kind": "sketch", "status": "picked", "pick": "A",
+        "options": [idea("A"), idea("B")] });
+    svc.agent_state()
+        .update(project_id, |state| {
+            state.extra.insert("tries".to_string(), json!([round]));
+        })
+        .await
+        .expect("a picked idea");
+}
+
 /// Imports a picture from disk with no credit and puts it in the video: its media id.
 pub(crate) async fn place_logo(ws: &TempWorkspace, svc: &AgentService, pid: &str) -> String {
     let file = ws.dir.join("logo.svg");

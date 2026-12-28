@@ -166,6 +166,8 @@ fn first_line(text: &str) -> String {
 /// What a new round renders: the revision it starts from, its scene and stretch, and each
 /// option's document.
 pub(crate) struct PreparedRound {
+    /// The project the options were tried on.
+    pub before: Arc<Document>,
     pub rev: u64,
     pub scene_id: String,
     pub at: f64,
@@ -277,6 +279,7 @@ pub(crate) async fn prepare_round(
     let missing_fonts = crate::face_at_call::missing_line(svc, doc, documents.iter().map(|d| &**d))
         .map_or_else(String::new, |line| format!(" {line}"));
     Ok(Some(PreparedRound {
+        before: entry.document.clone(),
         missing_fonts,
         rev: entry.revision,
         scene_id: scene.id.clone(),

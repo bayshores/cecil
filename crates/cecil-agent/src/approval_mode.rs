@@ -1,17 +1,20 @@
-//! The switch between Ask and Auto (`cecil_schema::ApprovalMode`), made by the person in cecil. Turning
-//! Auto on also lets go on what already waits in the project they look at: its checkpoint and the
-//! approvals Auto mode covers. Other projects keep waiting until their agent asks again.
+//! The person's two switches in cecil: Ask or Auto (`cecil_schema::ApprovalMode`), and the three
+//! stops of a new video on or off (`cecil_schema::ThreeStops`). Turning Auto on, or the stops off,
+//! also lets go on what already waits in the project they look at and that switch covers: its
+//! ideas, its checkpoint, its approvals. Other projects keep waiting until their agent asks again.
 
-use cecil_schema::{ApprovalMode, ApprovalPolicy};
+use cecil_schema::{ApprovalMode, ApprovalPolicy, DashboardSettings, ThreeStops};
 use cecil_store::{ApprovalAnswer, ApprovalRecord, StoreError, VIA_AUTO};
 use serde_json::json;
 
 use crate::AgentService;
 use crate::types::AgentError;
 
-/// What turning Auto on let go on.
+/// What a switch let go on.
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct Released {
+    /// The ideas that waited for a pick ("T1").
+    pub ideas: Option<String>,
     /// The checkpoint that waited ("C3").
     pub stop: Option<String>,
     /// The approvals, each with the result of the call it ran.
@@ -38,13 +41,53 @@ pub async fn set_approval_mode(
     }
 }
 
-/// Lets go on what waits in the project and Auto mode covers now; nothing while the mode is Ask.
+/// Saves whether the agent waits at the three stops (ideas, storyboard, rough cut), as the person
+/// picked it. Off with a project, then lets go on the one that waits in that project. What went on
+/// this way is recorded as let through by the switch, never as approved.
+pub async fn set_three_stops(
+    svc: &AgentService,
+    stops: ThreeStops,
+    project_id: Option<&str>,
+) -> Result<Released, AgentError> {
+    let dashboard = svc.dashboard_state();
+    if dashboard.settings().three_stops != stops {
+        dashboard
+            .change_settings(|settings| settings.three_stops = stops)
+            .await?;
+    }
+    match project_id.filter(|_| stops == ThreeStops::Off) {
+        Some(project_id) => release_waiting(svc, project_id).await,
+        None => Ok(Released::default()),
+    }
+}
+
+/// What status says of the person's switches; nothing while cecil asks as usual.
+pub(crate) fn mode_line(settings: &DashboardSettings) -> Option<String> {
+    let stops_on = settings.three_stops == ThreeStops::On;
+    let auto = "mode: auto (the person's setting): decide yourself and go on to the final render; deleting a video, overwriting a file and share links still ask";
+    match (settings.is_auto(), stops_on) {
+        (true, true) => Some(format!(
+            "{auto}, and the ideas, the storyboard and the rough cut still wait for the person."
+        )),
+        (true, false) => Some(format!("{auto}. The three stops are off.")),
+        (false, false) => Some(
+            "the three stops are off (the person's setting): the ideas, the storyboard and the rough cut go on without them; say in your last message that nobody looked."
+                .to_string(),
+        ),
+        (false, true) => None,
+    }
+}
+
+/// Lets go on what waits in the project and a switch covers now; nothing while the mode is Ask
+/// and the three stops are on.
 pub async fn release_waiting(svc: &AgentService, project_id: &str) -> Result<Released, AgentError> {
     let dashboard = svc.dashboard_state();
     let mut released = Released::default();
-    if dashboard.settings().approval_mode != ApprovalMode::Auto {
+    let settings = dashboard.settings();
+    if !settings.is_auto() && settings.three_stops == ThreeStops::On {
         return Ok(released);
     }
+    released.ideas = release_ideas(svc, project_id, &settings).await?;
     released.stop = release_stop(svc, project_id).await?;
     // A held project or a stop that still waits refuses every call: its approvals keep waiting.
     let state = svc.agent_state().read(project_id).await?;
@@ -55,7 +98,30 @@ pub async fn release_waiting(svc: &AgentService, project_id: &str) -> Result<Rel
     Ok(released)
 }
 
-/// Lets the waiting checkpoint go on when Auto mode covers it, and returns its id.
+/// Lets the ideas that wait for a pick go on when the three stops are off, and returns their id.
+async fn release_ideas(
+    svc: &AgentService,
+    project_id: &str,
+    settings: &DashboardSettings,
+) -> Result<Option<String>, AgentError> {
+    let state = svc.agent_state().read(project_id).await?;
+    if settings.three_stops == ThreeStops::On
+        || !crate::ideas_stop::latest(&state).is_some_and(crate::ideas_stop::waits)
+    {
+        return Ok(None);
+    }
+    let Some(entry) = svc.store().get_project_readonly(project_id).await? else {
+        return Ok(None);
+    };
+    let release = |state: &mut _| crate::ideas_stop::release(state, settings, &entry.document);
+    let id = svc.agent_state().update(project_id, release).await?;
+    if let Some(id) = &id {
+        svc.emit_event(json!({ "type": "try_picked", "projectId": project_id, "id": id }));
+    }
+    Ok(id)
+}
+
+/// Lets the waiting checkpoint go on when a switch covers it, and returns its id.
 async fn release_stop(svc: &AgentService, project_id: &str) -> Result<Option<String>, AgentError> {
     let state = svc.agent_state().read(project_id).await?;
     if crate::stops::waiting_stop(&state).is_none() {
@@ -74,11 +140,13 @@ async fn release_stop(svc: &AgentService, project_id: &str) -> Result<Option<Str
         })
         .await?;
     let allowed = settled.filter(|round| round["status"] == "allowed");
-    let Some(id) = allowed.and_then(|round| round["id"].as_str().map(str::to_string)) else {
+    let Some(round) = allowed else {
         return Ok(None);
     };
+    let id = round["id"].as_str().unwrap_or("").to_string();
     svc.emit_event(json!({
-        "type": "stop_answered", "projectId": project_id, "id": id, "approved": true, "by": VIA_AUTO,
+        "type": "stop_answered", "projectId": project_id, "id": id, "approved": false,
+        "by": round["allowedBy"],
     }));
     Ok(Some(id))
 }

@@ -2162,8 +2162,13 @@ async fn hypothesis_c_ten_consecutive_saas_trailers_diversity_and_first_try_righ
             "{name}: 3 sketches must span >= 2 polarities"
         );
 
-        // 4. The storyboard comes before the cut: save it, ask, and the person says yes in cecil
-        // (their yes is not a tool call of the agent).
+        // 4. The person picks a sketch in cecil, then the storyboard comes before the cut: save it,
+        // ask, and they say yes (neither is a tool call of the agent).
+        let round = &tries.data["round"]["id"];
+        let pick = json!({ "action": "pick", "project": pid, "id": round, "pick": "yours" });
+        let person = CallerContext::for_channel("desktop");
+        let picked = svc.call(ToolVerb::Notes, pick, person).await;
+        assert!(picked.expect("the person's pick").ok);
         let boarded = json!({ "project": pid, "ops": saas_board::storyboard_ops(name) });
         let boarded = svc.call(ToolVerb::Edit, boarded, caller.clone()).await;
         let boarded = boarded.expect("board");

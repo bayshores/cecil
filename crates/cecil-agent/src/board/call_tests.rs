@@ -191,40 +191,47 @@ async fn brief_and_board_diff_roundtrip() {
     assert_eq!(state.boards.last().unwrap()["stop"], "C5");
     assert_eq!(state.boards.last().unwrap()["by"], "settings");
 
-    // Auto mode lets a stop go on and says so. A stop the brief sets to ask still waits, and
-    // so does one with a choice only the person can make.
+    // Auto mode lets the color stop go on and says so. A stop the brief sets to ask still waits,
+    // and so does one with a choice only the person can make.
     let auto = cecil_schema::DashboardSettings {
         approval_mode: cecil_schema::ApprovalMode::Auto,
         ..Default::default()
     };
-    state.brief = Some(json!({ "controls": { "stops": { "rough": "ask" } } }));
-    state.stops.push(waiting("C6", "rough"));
+    state.brief = Some(json!({ "controls": { "stops": { "color": "ask" } } }));
+    state.stops.push(waiting("C6", "color"));
     let settle = |state: &mut cecil_store::AgentState| {
         stops::settle_waiting(state, &auto, Some(&doc1), 3, Some("w1"))
     };
     assert_eq!(settle(&mut state), None);
-    assert!(!stops::goes_on_alone(&state, &auto, "rough"));
+    assert!(!stops::goes_on_alone(&state, &auto, "color"));
     state.brief = Some(json!({ "treatments": { "list": [{ "idea": "a" }] } }));
     assert_eq!(settle(&mut state), None);
-    assert!(!stops::goes_on_alone(&state, &auto, "rough"));
+    assert!(!stops::goes_on_alone(&state, &auto, "color"));
     state.brief = Some(json!({}));
     let by_auto = settle(&mut state).expect("auto");
     assert_eq!(by_auto["allowedBy"], "auto");
     assert!(stop_answer::how_passed(&by_auto).starts_with("allowed by Auto mode"));
     assert!(order::round_passed(&state, &by_auto));
-    assert!(stops::goes_on_alone(&state, &auto, "rough"));
+    assert!(stops::goes_on_alone(&state, &auto, "color"));
+    // The storyboard waits in Auto too, until the person turns the three stops off.
     state.stops.push(waiting("C7", "board"));
-    settle(&mut state).expect("auto board");
-    assert_eq!(state.boards.last().unwrap()["by"], "auto");
+    assert_eq!(settle(&mut state), None);
+    let auto = cecil_schema::DashboardSettings {
+        three_stops: cecil_schema::ThreeStops::Off,
+        ..auto
+    };
+    let by_switch = stops::settle_waiting(&mut state, &auto, Some(&doc1), 3, Some("w1"));
+    assert_eq!(by_switch.expect("switch")["allowedBy"], "switch");
+    assert_eq!(state.boards.last().unwrap()["by"], "switch");
     // Changed after that, it asks again with every shot: the person approved none of them.
     let lapsed = board::settle_board(&mut state, &doc1, &doc_lapse, 9).expect("lapsed");
     assert_eq!(
         lapsed["next"],
-        "C7 (allowed by Auto mode) no longer covers the board: ask again (notes checkpoint {id:\"board\"})."
+        "C7 (allowed, the three stops are off) no longer covers the board: ask again (notes checkpoint {id:\"board\"})."
     );
     assert!(state.boards.last().unwrap()["lapsed"].is_object());
     assert_eq!(board_ask::lapsed_changes(&state, &doc_lapse), None);
-    // The person's own answer wins over Auto mode: their redo is recorded.
+    // The person's own answer wins over both switches: their redo is recorded.
     let mut asked = waiting("C8", "rough");
     asked["question"] = json!("Approve the rough cut?");
     asked["askedAt"] = json!("2026-12-22T00:00:00Z");
