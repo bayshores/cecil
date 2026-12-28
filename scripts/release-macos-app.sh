@@ -2,12 +2,12 @@
 #
 # Build the release files of the Mac app: signed with a Developer ID, notarized by Apple.
 #
-#   target/release-files/kino-<version>-mac-<arch>.dmg   first install
-#   target/release-files/kino-<version>-mac-<arch>.zip   what the app's updater downloads
-#   target/release-files/kino-update.json                the update feed the app reads
+#   target/release-files/cecil-<version>-mac-<arch>.dmg   first install
+#   target/release-files/cecil-<version>-mac-<arch>.zip   what the app's updater downloads
+#   target/release-files/cecil-update.json                the update feed the app reads
 #
 # Upload all three to the GitHub release tagged v<version>. The app reads the feed of the
-# newest release (crates/kino-platform/src/update_package.rs), so nothing else is needed.
+# newest release (crates/cecil-platform/src/update_package.rs), so nothing else is needed.
 
 set -euo pipefail
 
@@ -15,10 +15,10 @@ SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 REPO_ROOT="$(cd "${SCRIPT_DIR}/.." && pwd)"
 
 SIGN_IDENTITY=""
-NOTARY_PROFILE="kino"
+NOTARY_PROFILE="cecil"
 SKIP_BUILD=0
 NOTARIZE=1
-REPO_SLUG="bayshores/kino"
+REPO_SLUG="bayshores/cecil"
 
 usage() {
   cat <<'USAGE'
@@ -26,8 +26,8 @@ Usage: scripts/release-macos-app.sh [options]
 
 Options:
   --sign <identity>         Developer ID Application identity (default: the one in the keychain)
-  --notary-profile <name>   notarytool keychain profile (default: kino)
-  --skip-build              Reuse target/release/kino-app
+  --notary-profile <name>   notarytool keychain profile (default: cecil)
+  --skip-build              Reuse target/release/cecil-app
   --skip-notarize           Sign only: for testing the updater on this Mac, never for a release
   -h, --help                Show this help
 USAGE
@@ -60,10 +60,10 @@ case "$(uname -m)" in
 esac
 
 OUT_DIR="${REPO_ROOT}/target/release-files"
-APP="${OUT_DIR}/kino.app"
-ZIP="${OUT_DIR}/kino-${VERSION}-mac-${ARCH}.zip"
-DMG="${OUT_DIR}/kino-${VERSION}-mac-${ARCH}.dmg"
-FEED="${OUT_DIR}/kino-update.json"
+APP="${OUT_DIR}/cecil.app"
+ZIP="${OUT_DIR}/cecil-${VERSION}-mac-${ARCH}.zip"
+DMG="${OUT_DIR}/cecil-${VERSION}-mac-${ARCH}.dmg"
+FEED="${OUT_DIR}/cecil-update.json"
 
 rm -rf "${OUT_DIR}"
 mkdir -p "${OUT_DIR}"
@@ -79,7 +79,7 @@ codesign --verify --deep --strict "${APP}"
 # folder, whether the one that runs the local AI models opens.
 if [[ "${ARCH}" == "arm64" ]]; then
   EMPTY="$(mktemp -d)"
-  SELF_CHECK="$("${APP}/Contents/MacOS/kino" --data-dir "${EMPTY}" doctor || true)"
+  SELF_CHECK="$("${APP}/Contents/MacOS/cecil" --data-dir "${EMPTY}" doctor || true)"
   rm -rf "${EMPTY}"
   if ! grep -q '\[PASS\] Local AI' <<<"${SELF_CHECK}"; then
     echo "error: the signed app cannot run its local AI models:" >&2
@@ -108,9 +108,9 @@ ditto -c -k --keepParent "${APP}" "${ZIP}"
 echo "==> Building ${DMG}..."
 STAGE="${OUT_DIR}/dmg"
 mkdir -p "${STAGE}"
-cp -R "${APP}" "${STAGE}/kino.app"
+cp -R "${APP}" "${STAGE}/cecil.app"
 ln -s /Applications "${STAGE}/Applications"
-hdiutil create -quiet -volname "kino ${VERSION}" -srcfolder "${STAGE}" -ov -format UDZO "${DMG}"
+hdiutil create -quiet -volname "cecil ${VERSION}" -srcfolder "${STAGE}" -ov -format UDZO "${DMG}"
 rm -rf "${STAGE}"
 codesign --force --timestamp --sign "${SIGN_IDENTITY}" "${DMG}"
 if [[ "${NOTARIZE}" -eq 1 ]]; then
@@ -140,4 +140,4 @@ rm -rf "${APP}"
 
 echo "==> Release files:"
 ls -lh "${OUT_DIR}"
-echo "Publish: gh release create v${VERSION} --repo ${REPO_SLUG} --title \"kino ${VERSION}\" ${DMG} ${ZIP} ${FEED}"
+echo "Publish: gh release create v${VERSION} --repo ${REPO_SLUG} --title \"cecil ${VERSION}\" ${DMG} ${ZIP} ${FEED}"

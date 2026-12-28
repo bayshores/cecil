@@ -1,0 +1,33 @@
+[package]
+name = "cecil-render-gpu"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+cecil-schema = { workspace = true }
+cecil-store = { workspace = true }
+cecil-geom = { workspace = true }
+cecil-text = { workspace = true }
+cecil-anim = { workspace = true }
+cecil-program = { workspace = true }
+cecil-quality = { workspace = true }
+wgpu = { workspace = true }
+bytemuck = { workspace = true }
+resvg = { workspace = true }
+usvg = { workspace = true }
+tiny-skia = { workspace = true }
+png = { workspace = true }
+image = { workspace = true }
+gif = { workspace = true }
+gifski = { workspace = true }
+zip = { workspace = true }
+rayon = { workspace = true }
+lru = { workspace = true }
+base64 = { workspace = true }
+half = "2"
+serde = { workspace = true }
+serde_json = { workspace = true }
+thiserror = { workspace = true }
+libc = { workspace = true }

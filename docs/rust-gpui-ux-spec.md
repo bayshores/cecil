@@ -1,7 +1,7 @@
-# How the kino app looks and behaves
+# How the cecil app looks and behaves
 
-The design of the native Mac app (`crates/kino-ui`), read from the code. The numbers live in
-`crates/kino-ui/src/theme.rs` (colors, sizes) and `crates/kino-ui/src/motion.rs` (movement): when a
+The design of the native Mac app (`crates/cecil-ui`), read from the code. The numbers live in
+`crates/cecil-ui/src/theme.rs` (colors, sizes) and `crates/cecil-ui/src/motion.rs` (movement): when a
 number here differs from the code, the code is right. What the dashboard is for:
 [agent-first-plan.md](agent-first-plan.md#5-the-dashboard).
 
@@ -16,7 +16,7 @@ number here differs from the code, the code is right. What the dashboard is for:
 | Settings | One page of tiles. Each tile draws its setting as it is now; a click opens it in place with every option. | `settings.rs`, `settings_tiles.rs`, `settings_panels.rs` |
 
 The stage changes by itself with the work: a new video, the live picture, a question, a reference,
-the storyboard, or the page or app kino is filming. The side panel holds the chat, your notes, the
+the storyboard, or the page or app cecil is filming. The side panel holds the chat, your notes, the
 agent's steps and its questions. Menus and dialogs open over the screen they belong to
 (`overlays.rs`).
 
@@ -58,7 +58,7 @@ on the light theme.
 Facts a person needs, such as the length of the video, are full size and in full-strength ink.
 
 **2C Pictures.** Drawn lettering is for titles and moments, never for a button. Drawings on tiles
-and cards are kino's own. No control or panel takes its colors or pictures from the open video.
+and cards are cecil's own. No control or panel takes its colors or pictures from the open video.
 
 ## 3) Sizes
 
@@ -115,7 +115,7 @@ Single keys work when no text box has the cursor. `?` shows the whole list in th
 | `Cmd+K` or `:`, `Cmd+,`, `Cmd+P` | Commands, Settings, projects |
 | `Cmd+V` | Add a copied file or picture to the video |
 
-The bindings are in `crates/kino-ui/src/shell.rs`.
+The bindings are in `crates/cecil-ui/src/shell.rs`.
 
 ## 6) Everyone can use it
 
@@ -127,10 +127,10 @@ The bindings are in `crates/kino-ui/src/shell.rs`.
 
 ## 7) How it is checked
 
-- `cargo test --locked -p kino-ui`: the layout rules, one control per job on a screen, the names
+- `cargo test --locked -p cecil-ui`: the layout rules, one control per job on a screen, the names
   VoiceOver reads.
-- `cargo test --locked -p kino-ui --test headless_render`: draws every screen offscreen on Metal in
+- `cargo test --locked -p cecil-ui --test headless_render`: draws every screen offscreen on Metal in
   both themes.
-- `kino --snapshot <folder> --drive <script>`: photographs hover, press and movement
-  ([rust-architecture.md](rust-architecture.md#unified-kino-binary-modes)).
+- `cecil --snapshot <folder> --drive <script>`: photographs hover, press and movement
+  ([rust-architecture.md](rust-architecture.md#unified-cecil-binary-modes)).
 - The rules for new UI are in [AGENTS.md](../AGENTS.md) (Engineering rules).

@@ -13,11 +13,11 @@ An answer that stops something always says whose turn it is and whether the agen
 | `look` | small text, a soft picture | blocked once, then goes out and the answer says so |
 | `taste` | default font | never blocked |
 
-kino counts the tries, not the agent. Drafts are never blocked by these.
+cecil counts the tries, not the agent. Drafts are never blocked by these.
 
 ## What to show the person
 
-One call: `GET /api/dashboard/attention?project=<id>` (in the app: `kino_agent::attention::read`).
+One call: `GET /api/dashboard/attention?project=<id>` (in the app: `cecil_agent::attention::read`).
 
 - `waiting[]`: what only the person can move on. Show it first.
   - `kind`: `hold` (they paused the agent), `approval`, `stop` (storyboard, rough cut, color, sound).
@@ -71,5 +71,5 @@ moment with the spot framed in red (URL-encode the id). No frame when it is abou
   person is not asked.
 - Not tried with Codex or Antigravity: whether they show the question box.
 - Home does not say that a question waits; the panel beside a video lists those of other videos too.
-- kino looks into the person's folders while its window opens. Until macOS's "allow access" prompt is
+- cecil looks into the person's folders while its window opens. Until macOS's "allow access" prompt is
   answered, no window shows (older than this work: `permissions::probe_folder` on the main thread).

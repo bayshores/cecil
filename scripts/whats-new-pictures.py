@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Makes the pictures of the big changes in crates/kino-ui/whats-new.md from the app itself.
+"""Makes the pictures of the big changes in crates/cecil-ui/whats-new.md from the app itself.
 
     python3 scripts/whats-new-pictures.py                    make every picture that is missing
     python3 scripts/whats-new-pictures.py --again NAME.jpg   make one again
@@ -8,11 +8,11 @@ A big change ends with its picture, and the words in the brackets say how to tak
 
     ![filming 340 180 460](whats-new/2026-12-23-film.jpg)
 
-That is a screen of the app (the names are in crates/kino-ui/src/fixtures.rs), then the left edge,
+That is a screen of the app (the names are in crates/cecil-ui/src/fixtures.rs), then the left edge,
 top edge and width of the part to show, on a 1440 x 900 window. Steps can come first, after a
 semicolon each: `![home 340 180 460; move 700 500; wait 400](...)`.
 
-The words are saved inside the picture, and `cargo test -p kino-ui whats_new` fails when a big
+The words are saved inside the picture, and `cargo test -p cecil-ui whats_new` fails when a big
 change has no picture or when its picture was made from other words. Needs ffmpeg.
 """
 
@@ -24,14 +24,14 @@ import tempfile
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
-NEWS = ROOT / "crates/kino-ui/whats-new.md"
+NEWS = ROOT / "crates/cecil-ui/whats-new.md"
 FOLDER = NEWS.parent / "whats-new"
-APP = ROOT / "target/release/kino-app"
+APP = ROOT / "target/release/cecil-app"
 WINDOW = (1440, 900)
 SIZE = (600, 456)
-MARK = b"kino-shot: "
-# kino's own clips, in the order the screens take them.
-CLIPS = "transitions color 3d type captions hand-drawn backdrop cutout sound chart vector screen"
+MARK = b"cecil-shot: "
+# cecil's own clips, in the order the screens take them.
+CLIPS = "transitions color animation type captions backdrop cutout sound chart screen"
 STEPS = {"move", "down", "up", "click", "dblclick", "drag", "scroll", "keys", "type", "wait"}
 
 
@@ -67,7 +67,7 @@ def make(picture, recipe):
         command = [APP, "--snapshot", folder, "--drive", script, "--fixture", screen]
         command += ["--theme", "dark", "--width", str(WINDOW[0]), "--height", str(WINDOW[1])]
         for clip in CLIPS.split():
-            command += ["--picture", ROOT / f"crates/kino-ui/assets/studio/{clip}.jpg"]
+            command += ["--picture", ROOT / f"crates/cecil-ui/assets/studio/{clip}.jpg"]
         run(command)
         cut = f"crop=iw*{width}/{WINDOW[0]}:iw*{width}/{WINDOW[0]}*{SIZE[1]}/{SIZE[0]}"
         cut += f":iw*{left}/{WINDOW[0]}:ih*{top}/{WINDOW[1]}"
@@ -106,7 +106,7 @@ def main():
             due.append((picture, recipe))
     if due:
         print("Building the app...", flush=True)
-        run(["cargo", "build", "--release", "--locked", "-p", "kino-app"])
+        run(["cargo", "build", "--release", "--locked", "-p", "cecil-app"])
     for picture, recipe in due:
         make(picture, recipe)
     for picture in sorted(FOLDER.glob("*.jpg")):

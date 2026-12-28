@@ -39,17 +39,17 @@ ARGS = sys.argv[3:]
 PRIVATE_ROOT = REPO_ROOT / ".local" / "macos-tools"
 ARCHIVE_CACHE = PRIVATE_ROOT / "cache" / "archives"
 OUTPUT_PATH = PRIVATE_ROOT / "dist"
-SWIFT_DIR = REPO_ROOT / "crates" / "kino-platform" / "swift"
+SWIFT_DIR = REPO_ROOT / "crates" / "cecil-platform" / "swift"
 
 SWIFT_HELPERS = [
-    ("kino-voice", "13.0", []),
-    ("kino-cutout", "13.0", []),
-    ("kino-measure", "13.0", []),
-    ("kino-recorder", "13.0", []),
-    ("kino-frames", "13.0", []),
-    ("kino-browser", "14.0", []),
-    ("kino-apps", "14.0", []),
-    ("kino-script-host", "14.0", ["-framework", "AppKit", "-framework", "WebKit", "-framework", "CoreGraphics", "-framework", "Foundation"]),
+    ("cecil-voice", "13.0", []),
+    ("cecil-cutout", "13.0", []),
+    ("cecil-measure", "13.0", []),
+    ("cecil-recorder", "13.0", []),
+    ("cecil-frames", "13.0", []),
+    ("cecil-browser", "14.0", []),
+    ("cecil-apps", "14.0", []),
+    ("cecil-script-host", "14.0", ["-framework", "AppKit", "-framework", "WebKit", "-framework", "CoreGraphics", "-framework", "Foundation"]),
 ]
 
 BINARIES = ["ffmpeg", "ffprobe", "gifski"] + [name for name, _, _ in SWIFT_HELPERS]
@@ -123,14 +123,14 @@ def run(cmd: list[str], cwd: Path | None = None, env: dict[str, str] | None = No
 def print_plan() -> None:
     t = CONFIG["tools"]
     target = CONFIG["target"]
-    print("Pinned kino macOS arm64 media-tool build (plan only; no network or build work).")
+    print("Pinned cecil macOS arm64 media-tool build (plan only; no network or build work).")
     print(f"Target: macOS {target['minimumMacOS']}+ {target['architecture']}; build jobs capped at {JOBS}.")
     print(
         f"FFmpeg {t['ffmpeg']['version']}, x264 {t['x264']['version']}, "
         f"libvpx {t['libvpx']['version']}, Opus {t['opus']['version']}, Gifski {t['gifski']['version']}."
     )
     for name, min_os, _ in SWIFT_HELPERS:
-        print(f"{name}: compiled from crates/kino-platform/swift/{name}.swift (macOS {min_os}+).")
+        print(f"{name}: compiled from crates/cecil-platform/swift/{name}.swift (macOS {min_os}+).")
     print(f"Output: {OUTPUT_PATH}")
     print("Run with --build to download hash-pinned upstream sources, verify FFmpeg's signature, and build only inside .local/macos-tools.")
     print("Run with --verify to check a previously built bundle without changing it.")
@@ -253,7 +253,7 @@ def download_verified(url: str, dst: Path, expected_sha: str | None, allowed_hos
 
 
 def verify_ffmpeg_signature(archive: Path, signature: Path, key: Path) -> None:
-    gpg_home = Path(tempfile.mkdtemp(prefix="kino-gpg-"))
+    gpg_home = Path(tempfile.mkdtemp(prefix="cecil-gpg-"))
     os.chmod(gpg_home, 0o700)
     env = dict(os.environ, GNUPGHOME=str(gpg_home))
     try:
@@ -458,11 +458,11 @@ def build_bundle() -> None:
 
         rebuild_root = sources_dir / "rebuild"
         (rebuild_root / "scripts").mkdir(parents=True, exist_ok=True)
-        (rebuild_root / "crates" / "kino-platform" / "swift").mkdir(parents=True, exist_ok=True)
+        (rebuild_root / "crates" / "cecil-platform" / "swift").mkdir(parents=True, exist_ok=True)
         shutil.copy2(REPO_ROOT / "scripts" / "build-macos-tools.sh", rebuild_root / "scripts" / "build-macos-tools.sh")
         shutil.copy2(CONFIG_PATH, rebuild_root / "scripts" / "macos-tools.json")
         for helper_name, _, _ in SWIFT_HELPERS:
-            shutil.copy2(SWIFT_DIR / f"{helper_name}.swift", rebuild_root / "crates" / "kino-platform" / "swift" / f"{helper_name}.swift")
+            shutil.copy2(SWIFT_DIR / f"{helper_name}.swift", rebuild_root / "crates" / "cecil-platform" / "swift" / f"{helper_name}.swift")
 
         dep_map = {name: verify_system_only_dylibs(bin_dir / name) for name in BINARIES}
         zlib = require_system_zlib(dep_map["ffmpeg"])
@@ -507,14 +507,14 @@ def verify_bundle() -> None:
     schema_version = int(manifest.get("schemaVersion") or 0)
     expected_binaries = [
         "ffmpeg", "ffprobe", "gifski",
-        "kino-voice", "kino-cutout", "kino-measure", "kino-recorder", "kino-frames",
+        "cecil-voice", "cecil-cutout", "cecil-measure", "cecil-recorder", "cecil-frames",
     ]
     if schema_version >= 7:
-        expected_binaries.append("kino-script-host")
+        expected_binaries.append("cecil-script-host")
     if schema_version >= 8:
-        expected_binaries.append("kino-browser")
+        expected_binaries.append("cecil-browser")
     if schema_version >= 9:
-        expected_binaries.append("kino-apps")
+        expected_binaries.append("cecil-apps")
 
     bin_dir = OUTPUT_PATH / "bin"
     dep_map: dict[str, list[str]] = {}
@@ -583,7 +583,7 @@ def verify_bundle() -> None:
         if not (rebuild_dir / "scripts" / "build-macos-tools.sh").is_file():
             fail(f"Missing rebuild script: {rebuild_dir / 'scripts' / 'build-macos-tools.sh'}")
         for helper_name in (name for name, _, _ in SWIFT_HELPERS if name in expected_binaries):
-            helper_copy = rebuild_dir / "crates" / "kino-platform" / "swift" / f"{helper_name}.swift"
+            helper_copy = rebuild_dir / "crates" / "cecil-platform" / "swift" / f"{helper_name}.swift"
             if not helper_copy.is_file():
                 fail(f"Missing rebuild Swift helper source: {helper_copy}")
 

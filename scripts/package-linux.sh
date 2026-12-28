@@ -2,8 +2,8 @@
 #
 # Build the Linux download: the command line program, the files it reads, and the licenses.
 #
-#   target/release-files/kino-<version>-linux-x86_64.tar.gz
-#   target/release-files/kino-<version>-linux-x86_64.tar.gz.sha256
+#   target/release-files/cecil-<version>-linux-x86_64.tar.gz
+#   target/release-files/cecil-<version>-linux-x86_64.tar.gz.sha256
 #
 # Upload both to the GitHub release tagged v<version>: scripts/install.sh downloads them from the
 # newest release. Build on the oldest system to support: the program needs the C library (glibc)
@@ -11,8 +11,8 @@
 
 set -euo pipefail
 
-# The program's name, also in scripts/install.sh and RESOURCE_FOLDERS (kino-platform resources.rs).
-PROGRAM="kino"
+# The program's name, also in scripts/install.sh and RESOURCE_FOLDERS (cecil-platform resources.rs).
+PROGRAM="cecil"
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 REPO_ROOT="$(cd "${SCRIPT_DIR}/.." && pwd)"
@@ -48,19 +48,19 @@ STAGE="${OUT_DIR}/${ARCHIVE}"
 RESOURCES="${STAGE}/share/${PROGRAM}/resources"
 
 if [[ "${SKIP_BUILD}" -eq 0 ]]; then
-  cargo build --locked --release --manifest-path "${REPO_ROOT}/Cargo.toml" -p kino-cli
+  cargo build --locked --release --manifest-path "${REPO_ROOT}/Cargo.toml" -p cecil-cli
 fi
 
 rm -rf "${STAGE}"
 mkdir -p "${STAGE}/bin" "${RESOURCES}/skills" "${RESOURCES}/licenses"
 
-install -m 755 "${REPO_ROOT}/target/release/kino" "${STAGE}/bin/${PROGRAM}"
+install -m 755 "${REPO_ROOT}/target/release/cecil" "${STAGE}/bin/${PROGRAM}"
 strip "${STAGE}/bin/${PROGRAM}"
 
 # The catalogs (sounds, fonts to fetch, moves, search vectors) and the instructions for agents.
 # Inter, Montserrat and Noto Serif are inside the program.
 cp "${REPO_ROOT}"/assets/*.json "${RESOURCES}/"
-cp -R "${REPO_ROOT}/skills/kino" "${RESOURCES}/skills/kino"
+cp -R "${REPO_ROOT}/skills/cecil" "${RESOURCES}/skills/cecil"
 
 cp "${REPO_ROOT}/LICENSE" "${REPO_ROOT}/THIRD_PARTY_NOTICES.md" "${RESOURCES}/licenses/"
 cp "${REPO_ROOT}"/assets/licenses/*.txt "${REPO_ROOT}"/assets/voice/*.txt "${RESOURCES}/licenses/"
