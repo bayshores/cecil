@@ -327,28 +327,36 @@ fn quality_auto_fixes_execute_cleanly_through_cecil_ops_apply_operations() {
         }
     };
 
-    // 1. contrast (with pixel provider returning dark bg + faint dark text)
-    {
-        let (mut doc, mut scene) = make_doc_and_scene(3.0, "#101218");
-        let mut t = make_text("lowc", "Hard to read", 200.0, 200.0, 72.0, 3.0);
-        t.fill = Paint::solid("#20242d");
-        scene.layers = vec![t];
+    // 1. contrast: faint dark text on a dark frame gets another color, and light text over a clip of
+    // fine bright and dark stripes gets the clip darkened.
+    let flat = FnFrameProvider {
+        func: |_, _, w, h| Ok(RgbaFrame::solid(w, h, [18, 18, 18, 255])),
+    };
+    let striped = FnFrameProvider {
+        func: |_, _, w, h| {
+            let mut frame = RgbaFrame::solid(w, h, [250, 250, 250, 255]);
+            for px in frame.pixels.as_chunks_mut::<4>().0.iter_mut().step_by(2) {
+                px[..3].fill(60);
+            }
+            Ok(frame)
+        },
+    };
+    for (fill, provider) in [("#20242d", &flat), ("#f2f4f8", &striped)] {
+        let (mut doc, mut scene) = make_doc_and_scene(8.0, "#101218");
+        let mut clip = create_layer(LayerType::Video);
+        clip.id = "clip".to_string();
+        clip.src = "/api/media/harbor.mp4".to_string();
+        [clip.x, clip.y, clip.width, clip.height] = [0.0, 0.0, scene.width, scene.height];
+        clip.media_duration = 8.0;
+        let mut t = make_text("lowc", "Hard to read", 200.0, 200.0, 72.0, 8.0);
+        t.fill = Paint::solid(fill);
+        for (kind, start) in [("hide", 0.0), ("show", 3.0), ("hide", 5.0)] {
+            let made =
+                json!({ "id": format!("lowc-{start}"), "name": "", "kind": kind, "start": start });
+            t.animations.push(serde_json::from_value(made).unwrap());
+        }
+        scene.layers = vec![clip, t];
         doc.scenes = vec![scene.clone()];
-        let provider = FnFrameProvider {
-            func: |_, _, w, h| {
-                let mut pixels = vec![0u8; (w * h * 4) as usize];
-                for px in pixels.as_chunks_mut::<4>().0 {
-                    px.copy_from_slice(&[16, 18, 24, 255]);
-                }
-                Ok(RgbaFrame {
-                    width: w,
-                    height: h,
-                    pixels,
-                    cover: None,
-                    script_issues: Vec::new(),
-                })
-            },
-        };
         execute_rule_fixes(
             &doc,
             &scene,
@@ -358,7 +366,7 @@ fn quality_auto_fixes_execute_cleanly_through_cecil_ops_apply_operations() {
                 pixels: true,
                 ..CheckOptions::default()
             },
-            &CheckContext::new().with_frame_provider(&provider),
+            &CheckContext::new().with_frame_provider(provider),
             &mut verified_rules,
             &mut deferred_frame_shot_rules,
         );

@@ -119,7 +119,6 @@ fn places(fix: Option<&FixSpec>) -> bool {
                 | FixSpec::Transform { .. }
                 | FixSpec::Item { .. }
                 | FixSpec::Reorder { .. }
-                | FixSpec::Plate { .. }
                 | FixSpec::Group { .. }
         )
     )

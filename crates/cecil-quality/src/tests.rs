@@ -1247,17 +1247,6 @@ fn pixel_luma_jump_and_frozen_picture_and_dark_under_title_and_busy() {
     let still = clean.findings.iter().find(|f| f.rule == "frozen_picture");
     assert!(still.is_none(), "{still:?}");
     assert!(rep.findings.iter().any(|f| f.rule == "dark_under_title"));
-    let dut_finding = rep
-        .findings
-        .iter()
-        .find(|f| f.rule == "dark_under_title")
-        .expect("dark_under_title finding");
-    // Light title on dark footage must NOT slap an opaque dark rounded card onto footage.
-    assert!(
-        !matches!(dut_finding.fix, Some(FixSpec::Plate { .. })),
-        "dark_under_title should not emit an opaque dark plate on dark footage: {:?}",
-        dut_finding.fix
-    );
     let dut_fix = rep
         .auto_fixes
         .iter()
@@ -1388,19 +1377,8 @@ fn pixel_luma_jump_and_frozen_picture_and_dark_under_title_and_busy() {
         .iter()
         .find(|s| s.rule == "text_on_busy")
         .expect("text_on_busy auto_fix");
-    assert!(busy_fix.auto, "text_on_busy should emit auto:true fix");
-    // Checkerboard covers the whole frame, so text_on_busy falls back to a timed scrim plate.
-    let busy_add = busy_fix
-        .ops
-        .iter()
-        .find(|op| op["op"] == "add_layer")
-        .expect("text_on_busy scrim add_layer");
-    assert_eq!(busy_add["properties"]["opacity"].as_f64(), Some(0.72));
-    assert_eq!(busy_add["properties"]["role"].as_str(), Some("decor"));
-    assert!(
-        busy_fix.ops.iter().any(|op| op["op"] == "move_layers"),
-        "scrim must be ordered below text"
-    );
+    // Checkerboard covers the whole frame, so there is no calm place to move to and no box is added.
+    assert!(!busy_fix.auto && busy_fix.ops.is_empty(), "{busy_fix:?}");
 }
 
 #[test]
@@ -4051,117 +4029,7 @@ fn word_load_burned_lines_filter_cropped_and_tiny_dedup_ticks_and_count_distinct
 // ---------------------------------------------------------------- P1 quality auto-fix & gates
 
 #[test]
-fn fix_spec_plate_inherits_target_visibility_and_animations() {
-    use crate::types::Rect;
-    use cecil_schema::{Animation, VisibilityAnimation};
-
-    let (mut doc, mut scene) = make_doc_and_scene(4.0);
-    let mut text = make_text_layer("hero", "Headline", 400.0, 420.0, 64.0, 0.5, 2.3, 4.0);
-    text.visible = false;
-    text.opacity = 0.8;
-    // Clear auto-added show/hide so we explicitly test one copy of each animation kind.
-    text.animations.clear();
-    text.animations.push(make_timed_anim(
-        "hero.in", "opacity", 0.0, 0.8, 0.5, 0.9, "easeOut",
-    ));
-    if let Some(Animation::Custom(mut anim)) = text.animations.pop() {
-        anim.id = "hero.in".to_string();
-        text.animations.push(Animation::In(anim));
-    }
-    text.animations.push(make_timed_anim(
-        "hero.out", "opacity", 0.8, 0.0, 2.0, 2.3, "easeIn",
-    ));
-    if let Some(Animation::Custom(mut anim)) = text.animations.pop() {
-        anim.id = "hero.out".to_string();
-        text.animations.push(Animation::Out(anim));
-    }
-    text.animations.push(Animation::Show(VisibilityAnimation {
-        id: "hero.show".to_string(),
-        name: "Show".to_string(),
-        start: 0.5,
-        enabled: None,
-        extra: BTreeMap::new(),
-    }));
-    text.animations.push(Animation::Hide(VisibilityAnimation {
-        id: "hero.hide".to_string(),
-        name: "Hide".to_string(),
-        start: 2.3,
-        enabled: None,
-        extra: BTreeMap::new(),
-    }));
-    scene.layers = vec![text];
-    doc.scenes = vec![scene.clone()];
-
-    let view = create_check_view(&doc, &scene.id, &CheckViewOptions::default()).unwrap();
-    let finding = Finding::new("contrast", Severity::Error, "low contrast").with_item("hero");
-    let fix = FixSpec::Plate {
-        item_id: "hero".to_string(),
-        box_rect: Rect::new(380.0, 405.0, 720.0, 505.0),
-        fill: "#0b0b0c".to_string(),
-        opacity: 0.72,
-        radius: 10.0,
-        auto: true,
-    };
-    let sug = crate::fix_ops_for(&fix, &finding, &view, &doc);
-    assert!(sug.auto, "plate auto fix should stay auto:true");
-    let add = sug
-        .ops
-        .iter()
-        .find(|op| op["op"] == "add_layer")
-        .expect("add_layer op");
-    let plate_id = add["properties"]["id"]
-        .as_str()
-        .expect("plate id")
-        .to_string();
-    assert_eq!(add["properties"]["name"].as_str(), Some(plate_id.as_str()));
-    assert_eq!(add["properties"]["visible"].as_bool(), Some(false));
-    assert_eq!(add["properties"]["role"].as_str(), Some("decor"));
-    assert_eq!(add["properties"]["opacity"].as_f64(), Some(0.72));
-
-    let mv = sug
-        .ops
-        .iter()
-        .find(|op| op["op"] == "move_layers")
-        .expect("move_layers op");
-    assert_eq!(mv["position"].as_str(), Some("below"));
-    assert_eq!(mv["referenceId"].as_str(), Some("hero"));
-    assert_eq!(mv["layerIds"][0].as_str(), Some(plate_id.as_str()));
-
-    let anims: Vec<&serde_json::Value> = sug
-        .ops
-        .iter()
-        .filter(|op| op["op"] == "add_animation")
-        .collect();
-    assert_eq!(
-        anims.len(),
-        4,
-        "expected show, hide, in, out copied onto plate: {anims:#?}"
-    );
-    for a in &anims {
-        assert_eq!(a["layerId"].as_str(), Some(plate_id.as_str()));
-    }
-    let find_kind = |k: &str| {
-        anims
-            .iter()
-            .find(|a| a["animation"]["kind"].as_str() == Some(k))
-            .unwrap_or_else(|| panic!("missing {k} animation on plate"))
-    };
-    let a_in = find_kind("in");
-    assert_eq!(a_in["animation"]["start"].as_f64(), Some(0.5));
-    assert_eq!(a_in["animation"]["duration"].as_f64(), Some(0.4));
-    assert_eq!(a_in["animation"]["from"]["opacity"].as_f64(), Some(0.0));
-    assert_eq!(a_in["animation"]["to"]["opacity"].as_f64(), Some(0.72));
-    let a_out = find_kind("out");
-    assert_eq!(a_out["animation"]["start"].as_f64(), Some(2.0));
-    assert_eq!(a_out["animation"]["duration"].as_f64(), Some(0.3));
-    assert_eq!(a_out["animation"]["from"]["opacity"].as_f64(), Some(0.72));
-    assert_eq!(a_out["animation"]["to"]["opacity"].as_f64(), Some(0.0));
-    assert_eq!(find_kind("show")["animation"]["start"].as_f64(), Some(0.5));
-    assert_eq!(find_kind("hide")["animation"]["start"].as_f64(), Some(2.3));
-}
-
-#[test]
-fn contrast_cascade_tries_fill_then_move_then_timed_plate() {
+fn contrast_cascade_tries_fill_then_move_and_names_the_choices_without_footage() {
     // 1. Uniform dark bg with dark text -> Step 1 (Item fill #ffffff).
     let (mut doc, mut scene) = make_doc_and_scene(2.0);
     let mut text = make_text_layer("t1", "Read Me", 300.0, 200.0, 64.0, 0.0, 2.0, 2.0);
@@ -4242,8 +4110,8 @@ fn contrast_cascade_tries_fill_then_move_then_timed_plate() {
         f2.fix
     );
 
-    // 3. Entire frame flips white/black over time -> neither fill nor move works,
-    // so Step 3 falls back to a timed FixSpec::Plate scrim (auto:true).
+    // 3. The entire drawn background flips white/black over time: neither fill nor move works and
+    // there is no footage to darken, so it says what to change by hand and adds no box.
     let strobe_p = FnFrameProvider {
         func: |_, t, w, h| {
             let (r, g, b) = if t < 1.0 {
@@ -4268,19 +4136,11 @@ fn contrast_cascade_tries_fill_then_move_then_timed_plate() {
         .find(|f| f.rule == "contrast")
         .expect("contrast finding");
     assert!(
-        matches!(f3.fix, Some(FixSpec::Plate { auto: true, .. })),
-        "step 3 should fall back to timed scrim plate, got {:?}",
+        matches!(&f3.fix, Some(FixSpec::Hint { text, .. }) if text.contains("No footage")),
+        "{:?}",
         f3.fix
     );
-    let sug3 = rep3
-        .auto_fixes
-        .iter()
-        .find(|s| s.rule == "contrast")
-        .expect("contrast auto_fix suggestion");
-    assert!(sug3.auto);
-    assert!(sug3.ops.iter().any(|op| op["op"] == "add_layer"));
-    assert!(sug3.ops.iter().any(|op| op["op"] == "move_layers"));
-    assert!(sug3.ops.iter().any(|op| op["op"] == "add_animation"));
+    assert!(rep3.auto_fixes.iter().all(|fix| fix.ops.is_empty()));
 }
 
 #[test]
@@ -4624,59 +4484,7 @@ fn converted_deterministic_rules_emit_auto_true_executable_ops() {
 
 #[test]
 fn p1_regression_guards_and_extra_auto_fix_coverage() {
-    use crate::types::{PeopleData, PeopleSample, Rect};
-
-    // 1. FixSpec::Plate fallback mirrors sampled visible span when no direct animations exist.
-    let (mut doc_fb, mut scene_fb) = make_doc_and_scene(4.0);
-    let mut bare = make_text_layer("bare", "Mid", 300.0, 300.0, 56.0, 0.0, 4.0, 4.0);
-    bare.animations.clear();
-    scene_fb.layers = vec![bare];
-    doc_fb.scenes = vec![scene_fb.clone()];
-    let mut view_fb =
-        create_check_view(&doc_fb, &scene_fb.id, &CheckViewOptions::default()).unwrap();
-    let bare_item = view_fb
-        .items
-        .iter_mut()
-        .find(|i| i.id == "bare")
-        .expect("bare item");
-    let n = bare_item.samples.opacity.len();
-    assert!(n >= 10);
-    for (i, op) in bare_item.samples.opacity.iter_mut().enumerate().take(n) {
-        *op = if (3..=6).contains(&i) { 1.0 } else { 0.0 };
-    }
-    let fb_finding = Finding::new("contrast", Severity::Error, "low contrast").with_item("bare");
-    let fb_sug = fix_ops_for(
-        &FixSpec::Plate {
-            item_id: "bare".to_string(),
-            box_rect: Rect::new(280.0, 285.0, 520.0, 370.0),
-            fill: "#0b0b0c".to_string(),
-            opacity: 0.72,
-            radius: 8.0,
-            auto: true,
-        },
-        &fb_finding,
-        &view_fb,
-        &doc_fb,
-    );
-    assert!(fb_sug.auto);
-    let fb_add = fb_sug
-        .ops
-        .iter()
-        .find(|op| op["op"] == "add_layer")
-        .expect("fallback add_layer");
-    assert_eq!(fb_add["properties"]["visible"].as_bool(), Some(false));
-    assert!(
-        fb_sug
-            .ops
-            .iter()
-            .any(|op| op["op"] == "add_animation" && op["animation"]["kind"] == "show")
-    );
-    assert!(
-        fb_sug
-            .ops
-            .iter()
-            .any(|op| op["op"] == "add_animation" && op["animation"]["kind"] == "hide")
-    );
+    use crate::types::{PeopleData, PeopleSample};
 
     // 2. stacked_label near top edge moves safely inside frame (never y < 0).
     let (mut doc_sl, mut scene_sl) = make_doc_and_scene(4.0);

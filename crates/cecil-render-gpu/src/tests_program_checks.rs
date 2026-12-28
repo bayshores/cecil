@@ -1,13 +1,16 @@
 //! Checks of GPU programs on the pictures they really draw.
 
 use std::collections::BTreeMap;
+use std::sync::Arc;
 
 use cecil_anim::create_program_animation;
 use cecil_quality::{CheckContext, CheckOptions, Finding, ProbeStore, check_scene};
 use cecil_schema::{Animation, Document, Layer, LayerType, Paint, TextAlign, create_document};
-use cecil_schema::{create_layer_with_id, create_scene_with_id};
+use cecil_schema::{ColorSpace, create_layer_with_id, create_scene_with_id};
 
 use crate::quality_bridge::GpuFrameProvider;
+use crate::raster_cache::ExternalRgbaFrame;
+use crate::tests_programs::CoveredPicture;
 
 const W: f64 = 640.0;
 const H: f64 = 360.0;
@@ -875,5 +878,55 @@ fn after_an_edit_a_check_draws_only_what_it_touched() {
         let (kept, drawn) = check(&doc, Some(&shelf));
         assert_eq!(kept, check(&doc, None).0, "{what}");
         assert!(drawn > 0 && drawn < all / 2, "{what}: {drawn} of {all}");
+    }
+}
+
+#[test]
+fn a_photo_gets_just_dark_enough_under_words_in_both_kinds_of_light() {
+    // Squares of 8 px, bright and dark, under a thin blue tint.
+    let rgba = (0..640 * 360).flat_map(|at| {
+        let bright = (at % 640 / 8 + at / 640 / 8) % 2 == 0;
+        let light = if bright { 250 } else { 60 };
+        [light, light, light, 255]
+    });
+    let photo = Arc::new(CoveredPicture(ExternalRgbaFrame {
+        width: 640,
+        height: 360,
+        rgba: Arc::new(rgba.collect()),
+        premultiplied: true,
+        content_hash: 7,
+    }));
+    let mut picture = shape(LayerType::Image, "photo", [0.0, 0.0, W, H], "#ffffff");
+    picture.src = "/api/media/squares.png".to_string();
+    let mut tint = shape(LayerType::Rectangle, "tint", [0.0, 0.0, W, H], "#0000ff");
+    tint.opacity = 0.1;
+    let words = text("title", "Out in spring", 150.0, 40.0, "#f2f4f8");
+    let mut doc = film(vec![picture, tint, words], 3.0);
+    for light in [ColorSpace::Srgb, ColorSpace::LinearHdr] {
+        doc.scenes[0].color_space = light;
+        let check = |doc: &Document| {
+            let provider = GpuFrameProvider::new(doc.clone()).expect("a GPU");
+            let provider = provider.with_external(photo.clone());
+            let ctx = CheckContext::new().with_frame_provider(&provider);
+            let options = CheckOptions {
+                codes: Some(vec!["contrast".to_string()]),
+                ..CheckOptions::full()
+            };
+            check_scene(doc, &doc.scenes[0], &options, &ctx).expect("checks")
+        };
+        let report = check(&doc);
+        let fix = report.auto_fixes.first().expect("a fix");
+        assert!(fix.auto, "{light:?}: {fix:?}");
+        let mut fixed = doc.clone();
+        for op in &fix.ops {
+            assert_eq!(
+                (&op["op"], &op["layerId"]),
+                (&"add_animation".into(), &"photo".into())
+            );
+            let made = serde_json::from_value(op["animation"].clone()).expect("an effect");
+            fixed.scenes[0].layers[0].animations.push(made);
+        }
+        let left = check(&fixed).findings;
+        assert!(left.is_empty(), "{light:?}: {:?} left {left:?}", fix.ops);
     }
 }

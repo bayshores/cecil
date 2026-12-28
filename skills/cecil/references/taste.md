@@ -129,4 +129,4 @@ What a viewer calls sloppy though gates pass: fix it. Each has an automatic fix
 - The fixes: a missing face takes the nearest loaded weight, else the brand font; the lesser
   text (a caption, else the later) moves to a free safe place; a wrap gets a width that fits or
   balances; a cut-off picture scales inside the margin; busy text moves to a calm place, else
-  gets a plate; a small picture grows and crops; an RGB split softens to 40%.
+  the hint names the choices (a calmer moment of the clip, larger words, a darker or blurred shot); a small picture grows and crops; an RGB split softens to 40%.

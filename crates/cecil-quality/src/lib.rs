@@ -6,6 +6,7 @@ pub mod catalog;
 pub mod check_view;
 mod clip_flicker;
 mod counting;
+mod darken;
 mod drawn_cuts;
 mod every_picture;
 mod flashing;
