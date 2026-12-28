@@ -3,10 +3,10 @@
 use serde::{Deserialize, Serialize};
 
 use crate::state::{
-    ActivityTurn, AppState, ChatMessage, DecisionPayload, MediaItem, NoteFile, NotesView,
-    PinnedStageNote, PlanProgress, PointedTimelineItem, ProjectMeta, QualityCheck, QueuedChatItem,
-    ReactionMark, ReferencePayload, RenderRecord, SceneSummary, StopCheckpoint, StoryboardShot,
-    StudyingView, TimelineLayer, ViewerComment, VoiceState, WorkStep,
+    ActivityTurn, AppState, BoardView, ChatMessage, DecisionPayload, MediaItem, NoteFile,
+    NotesView, PinnedStageNote, PlanProgress, PointedTimelineItem, ProjectMeta, QualityCheck,
+    QueuedChatItem, ReactionMark, ReferencePayload, RenderRecord, SceneSummary, StopCheckpoint,
+    StoryboardShot, StudyingView, TimelineLayer, ViewerComment, VoiceState, WorkStep,
 };
 
 /// The open video: its parts, what its agents do and what the person points at in it. Opening
@@ -23,6 +23,9 @@ pub struct OpenVideo {
     pub opened_on_picture: bool,
     /// The agent app (its name) the open video's last note did not find: nothing works on it.
     pub agent_missing: Option<String>,
+    /// What the agent does next, while there is nothing to show; `None` when it was not told.
+    #[serde(default)]
+    pub agent_next: Option<crate::state::AgentNext>,
     pub brief_summary: String,
     pub plan_steps: Vec<String>,
     /// The steps the agent has taken this turn, oldest first; the running one last.
@@ -59,6 +62,9 @@ pub struct OpenVideo {
     pub decision: Option<DecisionPayload>,
     pub reference: Option<ReferencePayload>,
     pub storyboard: Vec<StoryboardShot>,
+    /// The person decides about the storyboard now, or about a look it did not have.
+    #[serde(default)]
+    pub board: Option<BoardView>,
     /// Where the footage changes in a video built as one scene, in seconds.
     #[serde(default)]
     pub cuts: Vec<f64>,
@@ -139,6 +145,7 @@ impl OpenVideo {
             playhead_secs: 0.0,
             opened_on_picture: false,
             agent_missing: None,
+            agent_next: None,
             brief_summary: String::new(),
             plan_steps: Vec::new(),
             live_steps: Vec::new(),
@@ -164,6 +171,7 @@ impl OpenVideo {
             decision: None,
             reference: None,
             storyboard: Vec::new(),
+            board: None,
             cuts: Vec::new(),
             scenes: Vec::new(),
             active_scene_index: 0,
@@ -220,8 +228,14 @@ impl OpenVideo {
         }
     }
 
-    /// Puts the playhead on the moment the video's Home picture shows.
+    /// Puts the playhead on the moment the video's Home picture shows, or on what a storyboard's
+    /// question is about.
     pub(crate) fn open_on_picture(&mut self) {
+        if let Some(board) = &self.board {
+            self.playhead_secs = board.opens_at;
+            self.opened_on_picture = false;
+            return;
+        }
         let share = crate::projects::picture_share(&self.project.id);
         let length = self.project.duration_secs.max(0.0);
         self.playhead_secs = share.map_or(0.0, |share| share * length);

@@ -10,6 +10,7 @@ use chrono::Utc;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
+use crate::board_op::own_effect;
 use crate::stops::{StopStatus, read_of};
 
 pub const BOARD_FPS: f64 = 30.0;
@@ -43,6 +44,9 @@ pub struct FrozenBoard {
     pub lapsed: Option<Lapse>,
     #[serde(default)]
     pub revisions: Vec<RevisionLine>,
+    /// What the film of this storyboard looks like (new_look.rs), kept by the first edit after it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) look: Option<crate::new_look::ApprovedLook>,
 }
 
 /// Why and since when an approval lapsed.
@@ -354,6 +358,11 @@ pub fn diff_boards(
             changed.insert(shot.id.clone());
         }
 
+        if own_effect(before) != own_effect(shot) {
+            diff.lapse.push(format!("shot {n} effect changed"));
+            changed.insert(shot.id.clone());
+        }
+
         record_time_move(
             &mut diff,
             &mut changed,
@@ -540,6 +549,7 @@ pub fn freeze_board(
         copy: board,
         lapsed: None,
         revisions: Vec::new(),
+        look: None,
     };
     if let Ok(val) = serde_json::to_value(&frozen) {
         state.boards.push(val);

@@ -28,6 +28,7 @@ pub enum ControlRole {
     ModelSwitcher,
     ScreenRecorder,
     ApprovalMode,
+    ThreeStops,
     SteerFilming,
 }
 
@@ -51,6 +52,7 @@ impl ControlRole {
             Self::ModelSwitcher => "active model switcher",
             Self::ScreenRecorder => "screen recorder control",
             Self::ApprovalMode => "Ask or Auto switch",
+            Self::ThreeStops => "Show me first switch",
             Self::SteerFilming => "filming controls",
         }
     }
@@ -185,10 +187,6 @@ mod tests {
         (
             "HoverHomeTool",
             "the card only plays its clip, inside its own box",
-        ),
-        (
-            "WatchDecisionOption",
-            "sizes come from the window alone and the outline is absolutely placed",
         ),
     ];
 

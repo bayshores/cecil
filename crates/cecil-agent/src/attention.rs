@@ -264,6 +264,12 @@ pub async fn read(
             "asks": [stop.kind.as_str()], "question": stop.question,
         }));
     }
+    if let Some(round) = crate::new_look::waiting(&state) {
+        waiting.push(json!({
+            "kind": "stop", "id": round["id"], "stopsEverything": false,
+            "asks": [crate::new_look::KIND], "question": round["ask"],
+        }));
+    }
     let count = |level| {
         seen.warnings
             .iter()

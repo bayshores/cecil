@@ -427,8 +427,21 @@ fn resolve_stage_mode(state: &AppState, working: bool) -> StageModeKind {
     }
 
     StageModeKind::Quiet {
-        headline: "Send a note to start".to_string(),
+        headline: quiet_words(state).to_string(),
     }
+}
+
+/// What the empty stage says while no agent is at work this moment.
+fn quiet_words(state: &AppState) -> &'static str {
+    const START: &str = "Send a note to start";
+    if state.question_waits() {
+        // The question says what to do.
+        return "";
+    }
+    let words = state.agent_next_words().unwrap_or(START);
+    // The answer's own message says it first.
+    let told = state.status_flash.as_deref() == Some(words);
+    if told { "" } else { words }
 }
 
 /// One live rising particle drifting upward across the crafting stage.
@@ -1450,6 +1463,32 @@ mod tests {
     use crate::desk::DeskEntry;
     use crate::state::WorkStep;
     use std::time::Duration;
+
+    /// The empty stage says what the agent does, and asks for a note only when nobody works and
+    /// nothing waits.
+    #[test]
+    fn the_empty_stage_asks_for_a_note_only_when_nothing_goes_on() {
+        use crate::state::AgentNext;
+        let quiet = |state: &AppState| match resolve_stage_mode(state, false) {
+            StageModeKind::Quiet { headline } => headline,
+            _ => panic!("nobody works"),
+        };
+        let mut state = AppState::demo_empty_1s();
+        assert_eq!(quiet(&state), "Send a note to start");
+        state.agent_next = Some(AgentNext::StartsOver);
+        assert_eq!(quiet(&state), "The agent is starting over.");
+        // The same words are not there twice while the answer is told.
+        state.status_flash = Some("The agent is starting over.".into());
+        assert_eq!(quiet(&state), "");
+        // An agent app that was not found does nothing.
+        state.agent_missing = Some("an app".into());
+        assert_eq!(quiet(&state), "Send a note to start");
+        (state.agent_next, state.agent_missing) = (None, None);
+        state.just_worked = true;
+        assert_eq!(quiet(&state), "The agent is making your video now.");
+        state.decision = AppState::demo_decision_try().video.decision;
+        assert_eq!(quiet(&state), "");
+    }
 
     #[test]
     fn resolve_stage_mode_keeps_crafting_during_active_access_and_ignores_search_detail_moods() {

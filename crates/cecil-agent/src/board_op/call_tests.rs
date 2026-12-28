@@ -100,7 +100,7 @@ async fn board_shots_keep_their_clip_sound_with_keep_line() {
         &svc,
         json!({ "project": pid, "ops": [
             { "op": "add_layer", "layerType": "audio", "name": "Song", "properties": { "src": src } },
-            { "op": "board", "music": "Song", "shots": [shot] },
+            { "op": "board", "music": "Song", "shots": [shot.clone()] },
         ] }),
     ))
     .await;
@@ -117,6 +117,32 @@ async fn board_shots_keep_their_clip_sound_with_keep_line() {
         "{}",
         built.text
     );
+    let loud = async |from: f64, to: f64| {
+        let saved = svc.store().get_project_readonly(&pid).await;
+        let mut scene = saved.unwrap().unwrap().document.scenes[0].clone();
+        scene
+            .layers
+            .retain(|l| l.layer_type == cecil_schema::LayerType::Video);
+        let mix = crate::mix_peaks::mix_peaks_of(&svc, &scene, false, &[]).await;
+        let windows = mix.map(|mix| mix.windows.clone()).unwrap_or_default();
+        cecil_audio_plan::peaks::peak_over(&windows, from, to).unwrap_or(-120.0)
+    };
+    assert!(loud(0.6, 1.4).await > -40.0, "the kept words are heard");
+    assert!(loud(2.0, 4.5).await < -60.0, "the rest of the clip is not");
+    // The same shot with sound "none": nothing of the clip is heard.
+    let mut silent = shot;
+    silent["sound"] = json!("none");
+    let built = Box::pin(edit_call(
+        &svc,
+        json!({ "project": pid, "ops": [
+            { "op": "board", "music": "Song", "shots": [silent] },
+            { "op": "compose", "from": "board" },
+        ] }),
+    ))
+    .await;
+    assert!(built.ok, "{}", built.text);
+    let level = loud(0.0, 5.0).await;
+    assert!(level < -60.0, "sound none is heard at {level} dB");
     // board {snap:"beats"}: with the song's saved shape (a drop at 2 s) and beats (every
     // 0.5 s from 0.25 s), the cut after the drop moves onto every other beat from it.
     let file = svc.media().media_path(src.rsplit('/').next().expect("id"));

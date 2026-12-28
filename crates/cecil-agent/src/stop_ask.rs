@@ -219,12 +219,7 @@ pub(crate) fn checkpoint_step(
         ask.retain(|line| !line.is_empty());
         round["question"] = json!(ask.join("\n"));
     }
-    state.next_stop = state.next_stop.max(1) + 1;
-    state.stops.push(round.clone());
-    if state.stops.len() > cecil_store::MAX_STOPS {
-        let excess = state.stops.len() - cecil_store::MAX_STOPS;
-        state.stops.drain(0..excess);
-    }
+    crate::stops::push_round(state, round.clone());
     if passes {
         let who = crate::stops::who_allowed(by);
         let next = "say in one line what you checked, then go on.";

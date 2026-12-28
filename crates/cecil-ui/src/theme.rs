@@ -486,7 +486,6 @@ impl Geometry {
     pub const PAGE_MARGIN_COMPACT: f32 = 14.0;
 
     // Controls and buttons (worded buttons strictly 32..36px)
-    pub const BTN_H: f32 = 34.0;
     pub const BTN_COMPACT_H: f32 = 32.0;
 
     // Stage chrome under video (strictly locked to video frame edges)
@@ -527,7 +526,6 @@ impl Geometry {
     pub const TEXT_VOICE_IDLE: f32 = 13.0;
     pub const TEXT_SECTION: f32 = 22.0;
     pub const TEXT_CHOICE_TITLE: f32 = 18.0;
-    pub const TEXT_ROW_TITLE: f32 = 15.0;
     pub const TEXT_BODY: f32 = 14.0;
     pub const TEXT_CONTROL_COMPACT: f32 = 13.0;
     pub const TEXT_MONO_META: f32 = 12.0;

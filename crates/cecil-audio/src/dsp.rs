@@ -1853,7 +1853,7 @@ pub struct AudioMixer {
 }
 
 /// Whether nothing of a layer can be heard: at volume 0 with no volume move.
-fn is_silent(layer: &Layer) -> bool {
+pub fn is_silent(layer: &Layer) -> bool {
     layer.volume <= 0.0 && !animates_volume(layer)
 }
 

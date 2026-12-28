@@ -3,7 +3,9 @@
 use cecil_agent::shoot_screen::ShootNow;
 use serde::{Deserialize, Serialize};
 
-use super::{AppScreen, AppState, DecisionKind, DecisionTarget, NeedsItem, StageMode};
+use super::{
+    AppScreen, AppState, DecisionKind, DecisionPayload, DecisionTarget, NeedsItem, StageMode,
+};
 
 /// The one shoot there is, as a button that leads to it needs it.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -13,23 +15,50 @@ pub struct FilmedVideo {
     pub signs_in: bool,
 }
 
+/// What the agent does about the person's last answer, while the video has no picture to show.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub enum AgentNext {
+    StartsOver,
+    ChangesIt,
+    Decides,
+    TriesElse,
+    MakesVideo,
+}
+
+impl AgentNext {
+    pub fn words(self) -> &'static str {
+        match self {
+            Self::StartsOver => "The agent is starting over.",
+            Self::ChangesIt => "The agent is changing it now.",
+            Self::Decides => "The agent will decide.",
+            Self::TriesElse => "The agent is trying something else.",
+            Self::MakesVideo => "The agent is making your video now.",
+        }
+    }
+}
+
+impl DecisionKind {
+    /// The question is which of a few made versions the person wants.
+    pub fn is_round_of_versions(self) -> bool {
+        matches!(self, Self::TrySketch | Self::Variants)
+    }
+}
+
 impl AppState {
     /// True while the stage shows the video itself. A question that only needs words or a yes
-    /// is asked in the side panel, so the video stays; comparing two takes, the reference and the
-    /// storyboard need the stage.
+    /// is asked in the side panel, so the video stays; comparing two takes and the reference need the
+    /// stage.
     pub fn stage_shows_video(&self) -> bool {
         self.stage_mode == StageMode::Live || self.asks_in_panel() || self.has_pick()
     }
 
     /// The agent waits for the person to pick one of a few made versions.
     fn has_pick(&self) -> bool {
-        matches!(
-            self.stage_mode,
-            StageMode::Decision(DecisionKind::TrySketch | DecisionKind::Variants)
-        ) && self
-            .decision
-            .as_ref()
-            .is_some_and(|decision| !decision.options.is_empty())
+        matches!(self.stage_mode, StageMode::Decision(kind) if kind.is_round_of_versions())
+            && self
+                .decision
+                .as_ref()
+                .is_some_and(|decision| !decision.options.is_empty())
     }
 
     /// True while the person picks one of a few made versions: they stand under the film, and the
@@ -72,8 +101,68 @@ impl AppState {
         matches!(
             self.stage_mode,
             StageMode::Decision(
-                DecisionKind::TryQuestion | DecisionKind::Stop | DecisionKind::Approval
+                DecisionKind::TryQuestion
+                    | DecisionKind::Stop
+                    | DecisionKind::Storyboard
+                    | DecisionKind::NewLook
+                    | DecisionKind::Approval
             )
+        )
+    }
+
+    /// What waits for the person beside the round of made versions that is on the stage already.
+    pub fn needs_beside_question(&self) -> impl Iterator<Item = &NeedsItem> {
+        let round = self.decision.as_ref().filter(|_| self.has_pick());
+        let round = round.map(|decision| &decision.target);
+        (self.needs_items.iter()).filter(move |need| Some(&need.target()) != round)
+    }
+
+    /// True while anything in the open video waits for the person's answer.
+    pub fn question_waits(&self) -> bool {
+        self.decision.is_some() || self.needs_items.iter().any(|need| !need.elsewhere)
+    }
+
+    /// What the agent does while the video has nothing to show, in words. `None` when nobody works.
+    pub fn agent_next_words(&self) -> Option<&'static str> {
+        // Between two steps of an agent the work goes on.
+        let between = self.just_worked.then_some(AgentNext::MakesVideo);
+        let next = (self.agent_next.or(between)).filter(|_| self.agent_missing.is_none());
+        next.map(AgentNext::words)
+    }
+
+    /// What a chat without a message says.
+    pub fn empty_chat_words(&self) -> Option<&'static str> {
+        match self.chat_notes_only {
+            true => Some("No frame notes on this cut yet."),
+            // The question says what to do now, or the agent does what it was told.
+            false if self.question_waits() || self.agent_next.is_some() => None,
+            false => Some("Ask for a cut, drop a file, or leave a note on any frame."),
+        }
+    }
+
+    /// True while the open question is about the storyboard or a new look in the video.
+    pub fn asks_about_board(&self) -> bool {
+        let kind = self.decision.as_ref().map(|decision| decision.kind);
+        matches!(kind, Some(DecisionKind::Storyboard | DecisionKind::NewLook))
+    }
+
+    /// Takes over the question the engine sends. The made version on the big picture stays there
+    /// while the same round asks.
+    pub(crate) fn follow_decision(&mut self, new: Option<DecisionPayload>) {
+        let old = std::mem::replace(&mut self.video.decision, new);
+        if let (Some(old), Some(new)) = (old, &mut self.video.decision)
+            && old.target == new.target
+        {
+            new.watched_index = old.watched_index;
+        }
+    }
+
+    /// True while the open question is about the storyboard: it is asked where the talk ends, over
+    /// the note box, because the note box is one of its answers.
+    pub fn asks_over_note_box(&self) -> bool {
+        matches!(
+            self.stage_mode,
+            StageMode::Decision(DecisionKind::Storyboard | DecisionKind::NewLook)
         )
     }
 }
@@ -98,5 +187,24 @@ mod tests {
         assert!(state.films_on_stage() && !state.picks_on_film());
         state.filming.as_mut().expect("a shoot").now = ShootNow::GettingReady;
         assert!(!state.films_on_stage() && state.picks_on_film());
+
+        // The round on the stage has no second card in the panel; what else waits keeps its own.
+        state.decision = AppState::demo_decision_try().video.decision;
+        let round = state.decision.as_ref().expect("a round").target.clone();
+        let waits = |id: &str| NeedsItem {
+            id: id.to_string(),
+            label: "Which idea?".to_string(),
+            detail: String::new(),
+            kind: "try".to_string(),
+            project_id: round.project_id.clone(),
+            elsewhere: false,
+            options: Vec::new(),
+        };
+        state.needs_items = vec![waits("T1"), waits("C9")];
+        let cards: Vec<_> = state
+            .needs_beside_question()
+            .map(|n| n.id.as_str())
+            .collect();
+        assert_eq!(cards, ["C9"]);
     }
 }

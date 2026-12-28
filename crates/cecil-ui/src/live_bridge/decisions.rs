@@ -3,8 +3,13 @@
 use cecil_store::ApprovalResult;
 use serde::Deserialize;
 
+use cecil_agent::new_look::{LookAnswer, answer_look};
+use cecil_schema::ThreeStops;
+
+use super::board_screen::{BoardAnswer, answer_of};
 use super::shares::keep_share_links;
 use super::*;
+use crate::state::AgentNext;
 
 /// Approves the open video's plan.
 pub(super) async fn approve_plan(ctx: &mut CommandCtx<'_>) {
@@ -102,7 +107,10 @@ impl AnswerWork {
         .await;
         match answered {
             Ok(done) => {
-                if self.kind == DecisionKind::Stop {
+                if matches!(
+                    self.kind,
+                    DecisionKind::Stop | DecisionKind::Storyboard | DecisionKind::NewLook
+                ) {
                     release_beside(service, rt, self.target.project_id, queue, notify);
                 }
                 LiveEvent::StatusFlash(done)
@@ -180,16 +188,7 @@ pub(super) async fn answer_decision_live(
                     (true, false) => StopDecision::ApproveWithNotes,
                     (true, true) => StopDecision::Approve,
                 };
-                answer_in_app(
-                    service,
-                    pid,
-                    &target.item_id,
-                    decision,
-                    &note_str,
-                    &desktop_caller(Some(pid.to_string())),
-                )
-                .await
-                .map_err(AnswerError::Failed)?;
+                answer_stop(service, target, decision, &note_str).await?;
                 return Ok(done.to_string());
             }
 
@@ -210,6 +209,10 @@ pub(super) async fn answer_decision_live(
             .await
             .map_err(|e| failed("Answer stop", &e))?;
             Ok(done.to_string())
+        }
+
+        DecisionKind::Storyboard | DecisionKind::NewLook => {
+            answer_board(service, target, kind, choice_index, &note_str).await
         }
 
         DecisionKind::Approval => {
@@ -261,7 +264,7 @@ pub(super) async fn answer_decision_live(
                 .ok_or(AnswerError::Stale)?;
             let (pick, done) = match (choice_index, approved) {
                 (_, Some(false)) if kind == DecisionKind::TryQuestion && !note_str.is_empty() => {
-                    ("other".to_string(), "Sent your answer.".to_string())
+                    ("other".to_string(), crate::decision::THANKS.to_string())
                 }
                 (_, Some(false)) => (
                     "none".to_string(),
@@ -278,7 +281,7 @@ pub(super) async fn answer_decision_live(
                 }
                 (None, None) => (
                     "yours".to_string(),
-                    "Left this choice to the agent.".to_string(),
+                    crate::state::AgentNext::Decides.words().to_string(),
                 ),
                 (None, Some(true)) => return Err(unclear()),
             };
@@ -322,7 +325,101 @@ pub(super) async fn answer_decision_live(
     }
 }
 
-/// In Auto mode, lets go on what waits in the project and Auto covers; nothing in Ask mode. It
+/// Answers the question about the storyboard or a new look: a button says which answer it is,
+/// and words from the note box ask for a change.
+async fn answer_board(
+    service: &AgentService,
+    target: &DecisionTarget,
+    kind: DecisionKind,
+    choice: Option<usize>,
+    note: &str,
+) -> Result<String, AnswerError> {
+    let state = (service.agent_state().read(&target.project_id).await)
+        .map_err(|e| AnswerError::Failed(format!("Read agent state failed: {e}")))?;
+    if super::board_screen::waiting_id(&state, kind).as_ref() != Some(&target.item_id) {
+        return Err(AnswerError::Stale);
+    }
+    let typed = match kind {
+        DecisionKind::NewLook => (
+            BoardAnswer::Look(LookAnswer::TryAnother),
+            crate::decision::THANKS,
+        ),
+        _ => (
+            BoardAnswer::Storyboard(StopDecision::Reject, ""),
+            AgentNext::ChangesIt.words(),
+        ),
+    };
+    let answer = match choice {
+        Some(choice) => {
+            let round = cecil_agent::new_look::waiting(&state);
+            let items = round.and_then(|round| round["items"].as_array());
+            answer_of(kind, choice, items.is_some_and(|items| items.len() > 1))
+        }
+        None => (!note.is_empty()).then_some(typed),
+    };
+    let (answer, done) = answer
+        .ok_or_else(|| AnswerError::Failed("That answer did not say which one.".to_string()))?;
+    match answer {
+        BoardAnswer::Storyboard(decision, words) => {
+            let words = if note.is_empty() { words } else { note };
+            answer_stop(service, target, decision, words).await?;
+        }
+        BoardAnswer::Look(answer) => {
+            let note = (!note.is_empty()).then_some(note);
+            answer_look(service, &target.project_id, &target.item_id, answer, note)
+                .await
+                .map_err(|why| {
+                    AnswerError::Failed(match why {
+                        // Already in words for the person.
+                        AgentError::InvalidInput(text) => text,
+                        why => why.to_string(),
+                    })
+                })?;
+            // What cecil could not take out is still there: the person hears it.
+            let state = (service.agent_state().read(&target.project_id).await).ok();
+            let left = state.and_then(|state| left_in(&state, &target.item_id));
+            return Ok(told_after(answer, done, left));
+        }
+    }
+    Ok(done.to_string())
+}
+
+/// The answer to the person: `done`, and what is `left` in the video. What is still there is not
+/// called out of it.
+fn told_after(answer: LookAnswer, done: &str, left: Option<String>) -> String {
+    match left {
+        None => done.to_string(),
+        Some(left) if answer == LookAnswer::LeaveOut => left,
+        Some(left) => format!("{done} {left}"),
+    }
+}
+
+/// What the answered question `id` could not take out of the video, as a sentence.
+fn left_in(state: &AgentState, id: &str) -> Option<String> {
+    let round = state.stops.iter().rev().find(|round| round["id"] == id)?;
+    let left = round["left"].as_str()?;
+    Some(super::board_screen::sentence(&format!(
+        "{left} is still in the video"
+    )))
+}
+
+/// Answers the checkpoint `target` names, which waits now.
+async fn answer_stop(
+    service: &AgentService,
+    target: &DecisionTarget,
+    decision: StopDecision,
+    note: &str,
+) -> Result<(), AnswerError> {
+    let pid = target.project_id.as_str();
+    let caller = desktop_caller(Some(pid.to_string()));
+    answer_in_app(service, pid, &target.item_id, decision, note, &caller)
+        .await
+        .map(|_| ())
+        .map_err(AnswerError::Failed)
+}
+
+/// Lets go on what waits in the project and a switch covers: Auto, or the three stops turned off
+/// (`release_waiting`); nothing while cecil asks as usual. It
 /// runs beside the bridge, because an approved call can take minutes. The service's own events
 /// bring the next sync.
 pub(super) fn release_beside(
@@ -332,13 +429,14 @@ pub(super) fn release_beside(
     queue: &Arc<Mutex<VecDeque<LiveEvent>>>,
     notify: &broadcast::Sender<()>,
 ) {
-    if service.dashboard_state().settings().approval_mode != ApprovalMode::Auto {
+    let settings = service.dashboard_state().settings();
+    if !settings.is_auto() && settings.three_stops == ThreeStops::On {
         return;
     }
     let (service, queue, notify) = (service.clone(), Arc::clone(queue), notify.clone());
     rt.spawn(async move {
         if let Err(why) = release_waiting(&service, &project_id).await {
-            let text = format!("Auto is on, but what waits could not go on: {why}");
+            let text = format!("What waits could not go on: {why}");
             push_event(&queue, &notify, LiveEvent::ErrorFlash(text));
         }
     });
@@ -496,6 +594,82 @@ mod tests {
         };
         wait_for_sync_until(&bridge, &mut wake, ruled).await;
         assert_eq!(waits(&shown), 0);
+    }
+
+    #[test]
+    fn what_could_not_be_taken_out_is_told() {
+        let left = json!({ "id": "C2", "left": "a light at 0:24" });
+        let state = AgentState {
+            stops: vec![left, json!({ "id": "C3" })],
+            ..AgentState::default()
+        };
+        let told = ["C2", "C3"].map(|id| left_in(&state, id));
+        assert_eq!(
+            told[0].as_deref(),
+            Some("A light at 0:24 is still in the video.")
+        );
+        assert_eq!(told[1], None);
+        // "It is out again" would not be true then.
+        let [left, _] = told;
+        let out = told_after(LookAnswer::LeaveOut, "It is out again.", left.clone());
+        assert_eq!(out, "A light at 0:24 is still in the video.");
+        let another = told_after(LookAnswer::TryAnother, "I try again.", left);
+        assert_eq!(
+            another,
+            "I try again. A light at 0:24 is still in the video."
+        );
+        assert_eq!(
+            told_after(LookAnswer::LeaveOut, "It is out again.", None),
+            "It is out again."
+        );
+    }
+
+    /// With "Show me first" off a rough cut that waited through a hold goes on after it, in Ask
+    /// mode too.
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn without_the_three_stops_a_stop_goes_on_after_a_hold() {
+        let temp = TempDir::new("stops-off-hold");
+        let mut cfg = ServiceConfig::new(&temp.path);
+        cfg.no_outside = true;
+        let service = Arc::new(AgentService::open(cfg).expect("open AgentService"));
+        let new = json!({ "action": "new", "name": "Stops", "duration": 5.0 });
+        (service
+            .call(ToolVerb::Project, new, desktop_caller(None))
+            .await)
+            .expect("new project");
+        let pid = service.current_project().read().expect("open project");
+        let hold = |on: bool| {
+            let input = json!({ "action": if on { "hold" } else { "unhold" }, "project": pid });
+            ask_engine(&service, ToolVerb::Notes, input, Some(pid.clone()))
+        };
+        hold(true).await.expect("hold");
+        cecil_agent::approval_mode::set_three_stops(&service, ThreeStops::Off, None)
+            .await
+            .expect("off");
+        let entry = service.store().get_project_readonly(&pid).await;
+        let rev = entry.expect("read").expect("project").revision;
+        let waiting = json!({ "id": "C1", "kind": "rough", "status": "waiting",
+            "question": "Approve?", "askedAt": "2026-12-16T00:00:00Z", "rev": rev });
+        (service.agent_state())
+            .update(&pid, |state| {
+                state.brief = Some(json!({ "controls": { "skipUnder": { "rough": 0 } } }));
+                state.stops.push(waiting);
+            })
+            .await
+            .expect("ask");
+        let bridge =
+            LiveDesktopBridge::start(Arc::clone(&service), tokio::runtime::Handle::current());
+        bridge.send(UiCommand::ToggleHold { held: false });
+        let mut status = Value::Null;
+        for _ in 0..40 {
+            let state = service.agent_state().read(&pid).await.expect("state");
+            status = state.stops[0]["status"].clone();
+            if status != "waiting" {
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(50)).await;
+        }
+        assert_eq!(status, "allowed");
     }
 
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]

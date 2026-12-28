@@ -132,12 +132,15 @@ fn shot_what(was: &BoardShot, shot: &BoardShot, frame: (f64, f64)) -> Vec<String
     if was.move_spec != shot.move_spec {
         what.push("move");
     }
+    if crate::board_op::own_effect(was) != crate::board_op::own_effect(shot) {
+        what.push("effect");
+    }
     what.into_iter().map(String::from).collect()
 }
 
 /// The shots that changed between two boards past cecil's tolerances:
 /// what-words in this order: added, moved, footage, in-point, length, crop, follow, pacing, text,
-/// sound, move. When only the named shots moved, each says "moved" and the order is not new.
+/// sound, move, effect. When only the named shots moved, each says "moved" and the order is not new.
 pub(crate) fn shot_changes(
     before: &Board,
     after: &Board,
@@ -1352,6 +1355,8 @@ pub(crate) struct Given<'a> {
     pub footage: &'a [(f64, f64)],
     /// The style frame's facts (style_frame_for) when it was drawn, kept on the board round.
     pub style_frame: Option<&'a Value>,
+    /// The shots whose move has nothing to show yet.
+    pub unshown: &'a [crate::board_op::Unshown],
 }
 
 /// The board stop's shape question for this state and board:
@@ -1752,6 +1757,33 @@ fn board_waiting(
     waiting_answer(&id, rev, &ask, Some(counts), &round["styleFrame"])
 }
 
+/// The waiting storyboard ask written again for the storyboard as it is now, after the person
+/// themselves changed it.
+pub(crate) fn write_again(state: &mut AgentState, doc: &Document, footage: &[(f64, f64)]) {
+    let waits = state.stops.iter().rposition(crate::stops::is_waiting);
+    let (Some(index), Some(board)) = (waits, doc.board.as_ref()) else {
+        return;
+    };
+    let frame = &state.stops[index]["styleFrame"]["shot"];
+    if frame.is_string() && !board.shots.iter().any(|shot| *frame == shot.id) {
+        state.stops[index]["styleFrame"] = Value::Null;
+    }
+    let given = Given {
+        all: false,
+        fresh: None,
+        words: &Value::Null,
+        sound_files: false,
+        client: None,
+        waived: "",
+        heard: "",
+        names: &Default::default(),
+        footage,
+        style_frame: None,
+        unshown: &[],
+    };
+    board_waiting(state, index, board, &Facts::of(doc), &given);
+}
+
 /// A checkpoint sent while another stop (`round`) waits: that one first.
 pub(crate) fn other_waits(round: &Value) -> Stepped {
     let id = round["id"].as_str().unwrap_or("");
@@ -1947,6 +1979,9 @@ fn board_checkpoint(
             Refusal::new("move_needed", format!("board refused: {message}"))
                 .with("shots", json!(shots)),
         );
+    }
+    if let Some(refused) = crate::board_film::effect_needed(given.unshown) {
+        return Err(refused);
     }
     let open = &board.open;
     let words = match given.words {
@@ -2224,6 +2259,8 @@ pub(crate) async fn notes_checkpoint(
         })
         .unwrap_or_default();
     let footage = footage_sizes(svc, doc);
+    // What the person will watch is made now, so a move with nothing to show is known.
+    let unshown = Box::pin(crate::board_film::unshown(svc, project_id)).await?;
     // Drawn before the ask, so a still that does not draw only leaves the frame out.
     let style = style_frame_for(svc, project_id, entry.revision, doc, &before).await;
     let given = Given {
@@ -2237,6 +2274,7 @@ pub(crate) async fn notes_checkpoint(
         heard: &heard,
         names: &names,
         footage: &footage,
+        unshown: &unshown,
     };
     let (stepped, created, gone_on) = svc
         .agent_state()

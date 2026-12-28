@@ -15,8 +15,9 @@ pub fn storyboard_ops(title: &str) -> Value {
     for field in ["media", "in", "crop", "subject", "follow"] {
         end[field] = json!("none");
     }
-    // The checkpoint refuses a board whose hook and payoff are both plain cuts.
-    end["move"] = json!({ "kind": "type", "name": "logo-settle", "ref": "agent-launch@50.4" });
+    // The checkpoint refuses a board whose hook and payoff are both plain cuts, or a move that
+    // cecil cannot place and that has no ops.
+    end["move"] = json!({ "kind": "type", "name": "light-sweep", "ref": "agent-launch@46.0" });
     json!([
         { "op": "update_scene", "properties": { "duration": 16.0 } },
         { "op": "board", "music": "none", "shots": [

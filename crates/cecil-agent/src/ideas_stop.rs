@@ -127,7 +127,9 @@ pub(crate) fn next_stop(
         return Some(KIND);
     }
     let open = crate::order::open_stops(state, settings, doc);
-    open.first().map(|(kind, _)| *kind)
+    // A new look is asked by the edit that brought it, never by the agent.
+    let mut kinds = open.iter().map(|(kind, _)| *kind);
+    kinds.find(|kind| *kind != crate::new_look::KIND)
 }
 
 /// What the agent does while its ideas wait: sketch some, show them, or wait for the pick.

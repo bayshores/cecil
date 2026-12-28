@@ -1,7 +1,7 @@
 //! Morphing Stage ("Your video") dispatcher and Live Stage renderer.
 //!
-//! Dispatches across all five automatic stage states (`NewVideo`, `Live`, `Decision`,
-//! `Reference`, `Storyboard`). The `Live` state is the video with the transport row under it.
+//! Dispatches across the four automatic stage states (`NewVideo`, `Live`, `Decision`,
+//! `Reference`). The `Live` state is the video with the transport row under it.
 
 use std::cell::Cell;
 use std::rc::Rc;
@@ -19,8 +19,8 @@ use crate::components::{
 use crate::decision::render_decision;
 use crate::reach::Reach;
 use crate::reference::render_reference;
+use crate::stage_board::{BoardEvent, board_buttons};
 use crate::state::{AppState, NewVideoPopover, StageMode, TogglePlay, UndoTurn, format_moment};
-use crate::storyboard::render_storyboard_with_draft;
 use crate::theme::{BundledFonts, CecilTheme, Geometry, ThemeMode, hex, hexa};
 
 /// Height kept under the video for the transport row.
@@ -127,9 +127,8 @@ pub enum StageEvent {
     CompareSame,
     CompareSoloAudio(u8),
     ToggleReferencePreview,
-    SelectStoryboardShot(usize),
-    AddStoryboardShotNote(usize),
-    FocusStoryboardNote,
+    /// A button for the storyboard's picked shot or its versions.
+    Board(BoardEvent),
     /// The scene chip: show the next scene, wrapping around (`}`).
     NextScene,
     /// Play the whole film once from its first frame.
@@ -169,8 +168,6 @@ pub struct StageOptions {
     pub show_bounds: bool,
     /// A frame note is being written: a click on the picture pins it to that spot.
     pub pin_armed: bool,
-    pub shot_note_draft: Option<String>,
-    pub shot_note_focused: bool,
     pub redo_popover_t: f32,
     /// Told the size the picture is laid out at, so the frame is drawn that sharp.
     pub frame_size: Rc<Cell<(f32, f32)>>,
@@ -280,42 +277,6 @@ pub fn render_stage_with_options(
                 ))
                 .into_any_element()
         }
-        StageMode::Storyboard => {
-            let pad = mode_panel_pad(&options);
-            let inner_w = stage_w - 2.0 * pad - 2.0;
-            let inner_h = stage_h - pad - MODE_PANEL_TOP - 2.0;
-            let voice_h = if options.compact_under_stage {
-                Geometry::VOICE_MIN_H_COMPACT
-            } else {
-                Geometry::VOICE_MIN_H
-            };
-            let board_h = (inner_h - voice_h).max(180.0);
-            let trailing = build_voice_trailing(state, theme, options.on_event.as_ref());
-
-            mode_panel(stage_w, stage_h, pad)
-                .flex()
-                .flex_col()
-                .overflow_hidden()
-                .child(render_storyboard_with_draft(
-                    state,
-                    theme,
-                    fonts,
-                    inner_w,
-                    board_h,
-                    options.shot_note_draft.as_deref(),
-                    options.shot_note_focused,
-                    options.on_event.as_ref(),
-                ))
-                .child(voice_banner(
-                    &state.voice,
-                    window_w,
-                    options.compact_under_stage,
-                    trailing,
-                    theme,
-                    fonts,
-                ))
-                .into_any_element()
-        }
     }
 }
 
@@ -329,7 +290,7 @@ fn mode_panel_pad(options: &StageOptions) -> f32 {
     }
 }
 
-/// Room for the decision, reference and storyboard views, at the live stage's size, so the page
+/// Room for the decision and reference views, at the live stage's size, so the page
 /// keeps its shape when the stage changes. The light behind the window shows through it. The
 /// views start under the window buttons and the row of the panel's title.
 fn mode_panel(stage_w: f32, stage_h: f32, pad: f32) -> Div {
@@ -1127,6 +1088,18 @@ pub(crate) fn play_button(
         })
 }
 
+/// What the right side of the row under the film is about. A new one fades in.
+#[derive(Clone, Copy, PartialEq)]
+enum RowShows {
+    Video,
+    UndoQuestion,
+    Storyboard,
+    /// The versions of the storyboard's picked shot.
+    Versions,
+    /// The storyboard was answered: it stays until the video has its first picture.
+    Answered,
+}
+
 /// The row under the film: Play, the time, and what the person does about the shot at the
 /// playhead. While an undo is asked about, its question takes the right side.
 fn render_transport_row(
@@ -1155,7 +1128,21 @@ fn render_transport_row(
         })
     };
     let asked = state.voice.inline_confirm_prompt.clone();
-    let asking = asked.is_some();
+    let shows = match (&asked, &state.board) {
+        (Some(_), _) => RowShows::UndoQuestion,
+        (_, Some(board)) if board.open.is_some() => RowShows::Versions,
+        (_, Some(_)) if state.asks_about_board() => RowShows::Storyboard,
+        (_, Some(_)) => RowShows::Answered,
+        _ => RowShows::Video,
+    };
+    let full_screen = || {
+        pill(
+            "stage-full-screen",
+            if tight { "Full" } else { "Full screen" },
+        )
+        .spoken("Full screen")
+        .on_click(send(StageEvent::FullScreen))
+    };
     let right = if let Some(question) = asked {
         div()
             .flex()
@@ -1180,6 +1167,10 @@ fn render_transport_row(
                 crate::cinema::button("voice-cancel-undo", "Keep it", theme)
                     .on_click(send(StageEvent::CancelUndo)),
             )
+    } else if let Some(board) = &state.board {
+        let board = state.asks_about_board().then_some(board);
+        board_buttons(board, (tight, bare), theme, on_event)
+            .children((width >= 420.0).then(full_screen))
     } else {
         let locked = state.locked_beat_here().is_some();
         let first = if state.voice.active_render.is_some() {
@@ -1236,14 +1227,7 @@ fn render_transport_row(
             .gap(px(if tight { 4.0 } else { 8.0 }))
             .children(first)
             .when(!laying_out, |group| group.child(lock).child(redo))
-            .children((width >= 420.0).then(|| {
-                pill(
-                    "stage-full-screen",
-                    if tight { "Full" } else { "Full screen" },
-                )
-                .spoken("Show the film over the whole window")
-                .on_click(send(StageEvent::FullScreen))
-            }))
+            .children((width >= 420.0).then(full_screen))
     };
     div()
         .w(px(width))
@@ -1260,7 +1244,7 @@ fn render_transport_row(
         .child(div().flex_1())
         .child(crate::motion::key_fade(
             "stage-right",
-            asking,
+            shows,
             move |old, _, t| right.when(old.is_some(), |el| el.opacity(t)),
         ))
 }

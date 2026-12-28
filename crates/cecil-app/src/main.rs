@@ -366,15 +366,6 @@ fn build_snapshot_jobs(
                 800,
             ));
 
-            let mut storyboard = AppState::demo_populated();
-            storyboard.stage_mode = StageMode::Storyboard;
-            jobs.push((
-                format!("storyboard-{tag}.png"),
-                with_mode(storyboard),
-                1280,
-                800,
-            ));
-
             let mut palette = AppState::demo_populated();
             palette.overlay = OverlayState::Palette {
                 query: String::new(),

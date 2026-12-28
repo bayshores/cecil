@@ -543,3 +543,178 @@ fn an_agent_goes_on_in_its_chat_after_a_restart() {
     );
     assert!(second.contains("--resume kept"), "{second}");
 }
+
+async fn add(desk: &Desk, name: &str) {
+    let ops = json!([{ "op": "add_layer", "type": "text", "name": name, "text": "Night" }]);
+    let edit = json!({ "project": desk.project, "ops": ops });
+    let caller = desktop_caller(Some(desk.project.clone()));
+    let made = desk.service.call(ToolVerb::Edit, edit, caller).await;
+    let made = made.expect("an answer");
+    assert!(made.ok, "{}", made.text);
+}
+
+/// The storyboard's film stands in for the project on the screen while its question waits, and
+/// the person's changes reach the storyboard, never the video.
+#[tokio::test]
+async fn a_waiting_storyboard_plays_in_place_of_the_project() {
+    let mut desk = Desk::new("board-screen").await;
+    let pid = desk.project.clone();
+    let shot = |id: &str, cue: f64, name: &str, words: &str| {
+        json!({ "id": id, "cue": cue, "dur": 3, "name": name, "text": { "text": words },
+            "why": words, "move": { "none": "a quiet hold" } })
+    };
+    let mut bell = shot("S2", 3.0, "The bell rings", "Dawn over the roofs");
+    bell["alts"] = json!([{ "name": "Quiet bell", "text": { "text": "It stays still" },
+        "why": "calmer" }]);
+    let ops = json!([
+        { "op": "update_scene", "properties": { "duration": 9 } },
+        { "op": "board", "music": "none", "open": ["Which name goes last?"], "shots": [
+            shot("S1", 0.0, "Night", "The village sleeps"), bell,
+            shot("S3", 6.0, "Windows", "Every window lights up") ] },
+    ]);
+    let edit = json!({ "project": pid, "ops": ops });
+    let caller = desktop_caller(Some(pid.clone()));
+    let made = desk.service.call(ToolVerb::Edit, edit, caller).await;
+    let made = made.expect("an answer");
+    assert!(made.ok, "{}", made.text);
+    let ask = |rev: u64| {
+        move |state: &mut AgentState| {
+            cecil_agent::stops::ask_stop(
+                state,
+                cecil_agent::stops::StopKind::Board,
+                "The storyboard is ready (C1): 3 shots, 9 s",
+                rev,
+                None,
+            );
+        }
+    };
+    desk.service
+        .agent_state()
+        .update(&pid, ask(2))
+        .await
+        .unwrap();
+
+    let sync = |events: Vec<LiveEvent>| {
+        let last = events.into_iter().rev().find_map(|event| match event {
+            LiveEvent::WorkspaceSynced {
+                state_patch,
+                active_document,
+            } => Some((state_patch, active_document.expect("a document"))),
+            _ => None,
+        });
+        last.expect("a sync")
+    };
+    let (seen, film) = sync(desk.run(UiCommand::KeepShareLinks).await);
+    let mut window = AppState::demo_empty_1s();
+    seen.apply_to(&mut window);
+    assert!(window.shows_storyboard_film() && window.asks_over_note_box());
+    // Of the engine's long ask only the agent's own question is there.
+    let about = window
+        .decision
+        .as_ref()
+        .and_then(|d| d.context_detail.as_deref());
+    let (message, ..) = super::board_screen::BOARD_WORDS;
+    assert_eq!(
+        about,
+        Some(format!("{message}\nWhich name goes last?").as_str())
+    );
+    let names: Vec<&str> = window.storyboard.iter().map(|s| s.title.as_str()).collect();
+    assert_eq!(names, ["Night", "The bell rings", "Windows"]);
+    assert_eq!(window.lanes.captions[1].text, "Dawn over the roofs");
+    assert!(!film.scenes[0].layers.is_empty(), "nothing plays");
+    let saved = desk.service.store().get_project(&pid).await.unwrap();
+    let saved = saved.expect("the project");
+    assert!(saved.document.scenes[0].layers.is_empty(), "it was saved");
+    assert_eq!(window.project.title, "Desk");
+
+    // Each other version comes as a whole film.
+    let work = |work| UiCommand::Board {
+        project_id: pid.clone(),
+        shot: "S2".into(),
+        work,
+    };
+    let mut events = desk.run(work(BoardWork::ShowVersions)).await;
+    for _ in 0..200 {
+        if !events.is_empty() {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(20)).await;
+        events.extend(desk.queue.lock().expect("queue").drain(..));
+    }
+    assert!(
+        matches!(&events[..], [LiveEvent::Version { shot, letter: 'B', part: VersionPart::Film(_) }] if shot == "S2"),
+        "{events:?}"
+    );
+
+    // Using it, then taking the shot out, changes the storyboard only.
+    let (seen, _) = sync(desk.run(work(BoardWork::UseVersion('B'))).await);
+    assert_eq!(seen.storyboard[1].title, "Quiet bell");
+    let (seen, _) = sync(desk.run(work(BoardWork::RemoveShot)).await);
+    assert_eq!(seen.storyboard.len(), 2);
+    let saved = desk.service.store().get_project(&pid).await.unwrap();
+    let saved = saved.expect("the project").document;
+    assert!(saved.scenes[0].layers.is_empty() && saved.board.is_some_and(|b| b.shots.len() == 2));
+
+    // After a typed change the draft they saw stays, whatever the agent does to the storyboard,
+    // until it asks about the new one.
+    let typed = UiCommand::AnswerDecision {
+        target: DecisionTarget::new(pid.clone(), "C1"),
+        kind: DecisionKind::Storyboard,
+        choice_index: None,
+        approved: None,
+        always: false,
+        note: Some("Leave the windows out".to_string()),
+    };
+    desk.run(typed).await;
+    let change = UiCommand::Board {
+        project_id: pid.clone(),
+        shot: "S3".into(),
+        work: BoardWork::RemoveShot,
+    };
+    let (seen, _) = sync(desk.run(change).await);
+    seen.apply_to(&mut window);
+    assert!(window.shows_storyboard_film() && window.decision.is_none());
+    assert_eq!(window.storyboard.len(), 2);
+    assert_eq!(window.agent_next, Some(crate::state::AgentNext::ChangesIt));
+    desk.service
+        .agent_state()
+        .update(&pid, ask(5))
+        .await
+        .unwrap();
+    let (seen, _) = sync(desk.run(UiCommand::KeepShareLinks).await);
+    seen.apply_to(&mut window);
+    assert!(window.shows_storyboard_film() && window.decision.is_some());
+    assert_eq!(window.storyboard.len(), 1);
+
+    // "Start over" puts the film away at once. After "Make it" it stays, without a question and
+    // without an export, until the video has its first picture.
+    let answer = |choice, id: &str| UiCommand::AnswerDecision {
+        target: DecisionTarget::new(pid.clone(), id),
+        kind: DecisionKind::Storyboard,
+        choice_index: Some(choice),
+        approved: None,
+        always: false,
+        note: None,
+    };
+    let (seen, _) = sync(desk.run(answer(1, "C2")).await);
+    seen.apply_to(&mut window);
+    assert!(window.board.is_none() && window.decision.is_none());
+    let left = window.storyboard.len() + window.layers.len() + window.lanes.captions.len();
+    assert_eq!(left, 0, "something of it is still in the timeline");
+    assert_eq!(window.agent_next, Some(crate::state::AgentNext::StartsOver));
+    // A picked idea is in the video already: it is not the build.
+    add(&desk, "idea").await;
+    desk.service
+        .agent_state()
+        .update(&pid, ask(6))
+        .await
+        .unwrap();
+    let (seen, _) = sync(desk.run(answer(0, "C3")).await);
+    seen.apply_to(&mut window);
+    assert!(window.shows_storyboard_film() && window.decision.is_none());
+    assert_eq!(window.storyboard.len(), 1);
+    add(&desk, "first").await;
+    let (seen, own) = sync(desk.run(UiCommand::KeepShareLinks).await);
+    seen.apply_to(&mut window);
+    assert!(window.board.is_none() && own.scenes[0].layers.len() == 2);
+}

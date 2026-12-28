@@ -253,15 +253,6 @@ pub fn steady_rim(id: impl Into<ElementId>, on: bool, radius: f32, color: Hsla) 
     })
 }
 
-/// Quieter animated hover layer for a card or a list row.
-pub fn surface_wash(radius: f32, theme: &CecilTheme) -> HoverWash {
-    hover_wash(
-        "wash",
-        radius,
-        WashTone::surface(theme.mode == ThemeMode::Dark),
-    )
-}
-
 /// Paints a slider: its groove (`10px`), the filled part (nothing at `frac == 0.0`) and the
 /// `34x24` thumb.
 fn paint_optical_slider_track(

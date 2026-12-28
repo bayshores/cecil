@@ -133,10 +133,6 @@
   [
    "crates/cecil-store/src/atomic.rs::hex_nibble",
    "crates/cecil-ui/src/markdown.rs::hex_val"
-  ],
-  [
-   "crates/cecil-ui/src/decision.rs::format_precise_short_time",
-   "crates/cecil-ui/src/storyboard.rs::format_shot_duration"
   ]
  ],
  "files": {
@@ -144,7 +140,7 @@
   "crates/cecil-agent/src/board.rs": 1200,
   "crates/cecil-agent/src/board_ask.rs": 2400,
   "crates/cecil-agent/src/board_look.rs": 1400,
-  "crates/cecil-agent/src/board_op.rs": 4500,
+  "crates/cecil-agent/src/board_op.rs": 4200,
   "crates/cecil-agent/src/brief_save.rs": 2700,
   "crates/cecil-agent/src/chat.rs": 1500,
   "crates/cecil-agent/src/check.rs": 2500,
@@ -534,7 +530,7 @@
   "crates/cecil-ui/src/settings_panels.rs::render_backgrounds_card": 300,
   "crates/cecil-ui/src/shell.rs::handle_drawer_event": 300,
   "crates/cecil-ui/src/shell.rs::handle_settings_event": 400,
-  "crates/cecil-ui/src/shell.rs::handle_stage_event": 500,
+  "crates/cecil-ui/src/shell.rs::handle_stage_event": 400,
   "crates/cecil-ui/src/shell.rs::handle_timeline_event": 500,
   "crates/cecil-ui/src/shell.rs::on_key_down": 500,
   "crates/cecil-ui/src/shell.rs::render": 800,

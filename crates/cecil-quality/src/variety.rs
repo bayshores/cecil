@@ -166,8 +166,8 @@ fn differs(from: Option<&Value>, to: Option<&Value>) -> bool {
     }
 }
 
-/// The sorted families an animation's from and to change.
-fn families_of(
+/// The sorted families an animation's from and to change: "fade", "place", "size".
+pub fn families_of(
     from: Option<&BTreeMap<String, Value>>,
     to: Option<&BTreeMap<String, Value>>,
 ) -> Vec<&'static str> {
@@ -205,7 +205,8 @@ const GRADE_EFFECTS: [&str; 16] = [
     "tint",
 ];
 
-fn is_grade(name: &str) -> bool {
+/// True for an effect that only grades the colors of a picture.
+pub fn is_grade(name: &str) -> bool {
     GRADE_EFFECTS.contains(&name.to_lowercase().replace('_', "-").as_str())
 }
 

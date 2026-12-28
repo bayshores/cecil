@@ -213,7 +213,11 @@ pub fn mood_of(state: &AppState) -> Mood {
             | DecisionKind::TrySketch,
         ) => Mood::Pick,
         Situation::Asks(
-            DecisionKind::Stop | DecisionKind::Approval | DecisionKind::TryQuestion,
+            DecisionKind::Stop
+            | DecisionKind::Storyboard
+            | DecisionKind::NewLook
+            | DecisionKind::Approval
+            | DecisionKind::TryQuestion,
         )
         | Situation::Paused
         | Situation::PlanReady

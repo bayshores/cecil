@@ -2,6 +2,7 @@
 //! script's `state <name>` step), so every screen can be photographed without a real session.
 //! Nothing here runs in a normal launch. Pictures come from the files given with `--picture`.
 
+mod board;
 mod working;
 
 use std::cell::RefCell;
@@ -66,6 +67,9 @@ pub const DESIGN_FIXTURES: &[&str] = &[
     "filming-done",
     "filming-from-home",
     "filming-elsewhere",
+    "storyboard",
+    "storyboard-versions",
+    "storyboard-new-look",
 ];
 
 /// The older general states.
@@ -77,7 +81,6 @@ pub(crate) const BASE_FIXTURES: &[&str] = &[
     "new",
     "decision",
     "reference",
-    "storyboard",
     "permissions",
     "studying",
     "needs-elsewhere",
@@ -235,10 +238,9 @@ pub fn fixture(name: &str) -> Result<AppState, String> {
             s.filmed_video = filmed_video(false);
             s
         }
-        _ => match name.strip_prefix("filming").and_then(filming::moment) {
-            Some(state) => state,
-            None => base(name),
-        },
+        _ => (name.strip_prefix("filming").and_then(filming::moment))
+            .or_else(|| board::moment(name))
+            .unwrap_or_else(|| base(name)),
     })
 }
 
@@ -259,7 +261,6 @@ fn base(name: &str) -> AppState {
         "new" => return AppState::demo_new_video(DockLayout::TahoeGlass),
         "decision" => return AppState::demo_decision_try(),
         "reference" => return AppState::demo_reference_sound(),
-        "storyboard" => s.stage_mode = StageMode::Storyboard,
         "permissions" => {
             use cecil_platform::{FolderStatus, PermissionKind, PermissionStatus};
             s.overlay = OverlayState::Permissions;
@@ -539,7 +540,6 @@ fn editor(project_id: &str, shots: &[Shot], captions: &[Span], moves: &[Span]) -
             index: i + 1,
             title: (*title).into(),
             duration_secs: *secs,
-            note: None,
             selected: false,
         })
         .collect();
@@ -980,7 +980,13 @@ impl FixturePictures {
                     })
                     .collect(),
             );
-            let at = shot_index_at(state, state.playhead_secs).min(self.files.len() - 1);
+            // Of a storyboard's versions the one that is watched is on the stage.
+            let open = state.board.as_ref().and_then(|board| board.open.as_ref());
+            let at = open.map_or_else(
+                || shot_index_at(state, state.playhead_secs),
+                |open| open.shot + open.watched,
+            );
+            let at = at.min(self.files.len() - 1);
             view.show_stage_image(Some(self.files[at].1.clone()));
         }
         cx.notify();

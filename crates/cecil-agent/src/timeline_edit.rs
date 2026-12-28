@@ -11,16 +11,13 @@ use cecil_ops::{delay_layers, duplicate_scene_in_document, duplicate_selection, 
 use cecil_schema::{
     Animation, Board, Document, Layer, LayerType, MAX_TIME, MediaFreeze, VisibilityAnimation,
 };
-use cecil_store::{UpdateProjectOptions, current_turn};
-use chrono::Utc;
 use serde::{Deserialize, Serialize};
-use serde_json::json;
 use uuid::Uuid;
 
-use crate::refs::assign_codes;
-use crate::{AgentError, AgentService};
-
+mod save;
 mod shots;
+pub use save::commit_timeline_edit;
+pub(crate) use save::save_step;
 use shots::*;
 
 /// Which edge of a timeline clip is being trimmed.
@@ -617,7 +614,7 @@ pub fn apply_timeline_edit(
                 if let Some(board_mut) = &mut next.board {
                     board_mut.shots.retain(|s| !drop.contains(&s.id));
                 }
-                recompute_board_cues(&mut next);
+                recompute_board_cues(&mut next)?;
                 // The seconds taken out up to a time.
                 let removed_before = |time: f64| -> f64 {
                     let spans = shots.iter().zip(&gone);
@@ -701,7 +698,7 @@ pub fn apply_timeline_edit(
                     .position(|s| s.id == *shot_id)
                     .ok_or_else(|| "Shot not found.".to_string())?;
                 board.shots[index].dur = clamped;
-                recompute_board_cues(&mut next);
+                recompute_board_cues(&mut next)?;
                 let (start, old_end) = shots[index];
                 let delta = round3(clamped - (old_end - start));
                 if let Some(length) = next.scenes.first().map(|s| s.duration) {
@@ -801,7 +798,7 @@ pub fn apply_timeline_edit(
                     created.push(new_id);
                 }
                 created.reverse();
-                recompute_board_cues(&mut next);
+                recompute_board_cues(&mut next)?;
                 let n = created.len();
                 let summary = if n == 1 {
                     "Duplicated shot.".to_string()
@@ -866,7 +863,7 @@ pub fn apply_timeline_edit(
                 for (old, (start, _)) in order.into_iter().zip(shot_spans(board)) {
                     shifts[old] = start - before[old].0;
                 }
-                recompute_board_cues(&mut next);
+                recompute_board_cues(&mut next)?;
                 if let Some(length) = next.scenes.first().map(|s| s.duration) {
                     let together = |a: usize, b: usize| (shifts[a] - shifts[b]).abs() < EDGE_EPS;
                     let count = before.len();
@@ -930,68 +927,16 @@ pub fn apply_timeline_edit(
     }
 }
 
-/// Applies `op`, saves a new project revision atomically, and records an isolated undoable turn
-/// in `AgentState` so `Cmd+Z` / `Cmd+Shift+Z` and agent reads stay in sync.
-pub async fn commit_timeline_edit(
-    svc: &AgentService,
-    project_id: &str,
-    op: &TimelineEditOp,
-) -> Result<CommittedTimelineEdit, AgentError> {
-    let entry = svc
-        .store()
-        .get_project(project_id)
-        .await?
-        .ok_or_else(|| AgentError::NotFound(format!("Project \"{project_id}\" not found.")))?;
-    let state = svc.agent_state().read(project_id).await?;
-    let outcome = apply_timeline_edit(&entry.document, op).map_err(AgentError::InvalidInput)?;
-
-    let updated = svc
-        .store()
-        .update_project(
-            project_id,
-            outcome.document,
-            entry.revision,
-            UpdateProjectOptions::with_ops_merge(),
-        )
-        .await?;
-    let new_rev = updated.entry.revision;
-    let new_codes = assign_codes(&state.codes, &updated.entry.document, &Default::default());
-    let now_ms = Utc::now().timestamp_millis();
-
-    svc.agent_state()
-        .update(project_id, |draft| {
-            draft.codes = new_codes.clone();
-            // Isolate each user timeline edit in its own turn so Cmd+Z undoes one action at a time.
-            draft.turn_break = Some(true);
-            let turn = current_turn(draft, now_ms);
-            turn.calls = turn.calls.max(1);
-            turn.edits.push(json!({
-                "before": entry.revision,
-                "after": new_rev,
-                "ops": 1,
-                "at": Utc::now().to_rfc3339(),
-                "source": "user_timeline",
-                "summary": outcome.summary,
-            }));
-            draft.turn_break = Some(true);
-        })
-        .await?;
-
-    Ok(CommittedTimelineEdit {
-        rev: new_rev,
-        summary: outcome.summary,
-        select_layer_ids: outcome.select_layer_ids,
-        select_shot_ids: outcome.select_shot_ids,
-    })
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::AgentService;
     use cecil_schema::{
         Board, BoardCrop, BoardFollow, BoardInPoint, BoardPacing, BoardShot, BoardSound,
         BoardSubject, BoardText, LayerType, create_document, create_layer_with_id,
     };
+    use chrono::Utc;
+    use serde_json::json;
 
     fn sample_doc() -> Document {
         let mut doc = create_document();
@@ -1166,6 +1111,8 @@ mod tests {
                 speed: None,
                 lift: None,
                 drop: None,
+                name: None,
+                ops: None,
                 extra: BTreeMap::new(),
             });
             cue += dur;

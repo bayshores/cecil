@@ -139,6 +139,11 @@ pub const BOARD_MAX_ITEM: usize = 120;
 pub const BOARD_MAX_ALTS: usize = 2;
 pub const BOARD_MAX_BOXES: usize = 4;
 pub const BOARD_MAX_ID: usize = 24;
+/// The plain name of a shot, as the person reads it.
+pub const BOARD_MAX_NAME: usize = 24;
+/// The edit ops of one shot's own effect, and how long they may be written out.
+pub const BOARD_MAX_OPS: usize = 40;
+pub const BOARD_MAX_OPS_CHARS: usize = 60_000;
 pub const BOARD_MAX_TEXT: usize = 200;
 pub const BOARD_MAX_FAMILY: usize = 100;
 pub const BOARD_MAX_MORE: usize = 2;

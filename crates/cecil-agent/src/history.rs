@@ -173,9 +173,9 @@ pub async fn handle_history(
 
     match action.as_str() {
         "list" => handle_list(svc, &project_id).await,
-        "undo" | "revert" => handle_undo(svc, &project_id, input).await,
-        "redo" => handle_redo(svc, &project_id, input).await,
-        "restore" => handle_restore(svc, &project_id, input).await,
+        "undo" | "revert" => handle_undo(svc, &project_id, input, caller).await,
+        "redo" => handle_redo(svc, &project_id, input, caller).await,
+        "restore" => handle_restore(svc, &project_id, input, caller).await,
         "diff" => handle_diff(svc, &project_id, input).await,
         other => {
             let valid = ["list", "undo", "revert", "redo", "restore", "diff"]
@@ -302,11 +302,33 @@ async fn handle_list(svc: &AgentService, project_id: &str) -> Result<ToolRespons
     ))
 }
 
+/// What a change to another version means for the approved storyboard and its look. Returns the
+/// answer's `board` field.
+fn settle(
+    state: &mut cecil_store::AgentState,
+    settings: &cecil_schema::DashboardSettings,
+    caller: &CallerContext,
+    before: &Document,
+    saved: &cecil_store::ProjectEntry,
+) -> Option<Value> {
+    let board = settle_board(state, before, &saved.document, saved.revision);
+    let change = crate::new_look::Change {
+        before,
+        after: &saved.document,
+        rev: saved.revision,
+        trusted: crate::order::by_person(caller),
+    };
+    crate::new_look::settle(state, settings, &change);
+    board
+}
+
 async fn handle_undo(
     svc: &AgentService,
     project_id: &str,
     input: &Value,
+    caller: &CallerContext,
 ) -> Result<ToolResponse, AgentError> {
+    let settings = svc.dashboard_state().settings();
     let entry = svc
         .store()
         .get_project(project_id)
@@ -407,6 +429,7 @@ async fn handle_undo(
     let new_rev = updated.entry.revision;
     let codes = assign_codes(&state.codes, &updated.entry.document, &Default::default());
     let diff = diff_documents(&entry.document, &updated.entry.document, &codes);
+    let footage = || crate::board_ask::footage_sizes(svc, &updated.entry.document);
 
     let board = svc
         .agent_state()
@@ -426,12 +449,8 @@ async fn handle_undo(
                     .extra
                     .insert("lastUndoRev".to_string(), json!(new_rev - 1));
             }
-            settle_board(
-                draft,
-                &entry.document,
-                &updated.entry.document,
-                updated.entry.revision,
-            )
+            crate::board_film::question_follows(draft, &updated.entry.document, new_rev, footage);
+            settle(draft, &settings, caller, &entry.document, &updated.entry)
         })
         .await?;
 
@@ -463,7 +482,9 @@ async fn handle_redo(
     svc: &AgentService,
     project_id: &str,
     input: &Value,
+    caller: &CallerContext,
 ) -> Result<ToolResponse, AgentError> {
+    let settings = svc.dashboard_state().settings();
     let entry = svc
         .store()
         .get_project(project_id)
@@ -510,6 +531,7 @@ async fn handle_redo(
     let new_rev = updated.entry.revision;
     let codes = assign_codes(&state.codes, &updated.entry.document, &Default::default());
     let diff = diff_documents(&entry.document, &updated.entry.document, &codes);
+    let footage = || crate::board_ask::footage_sizes(svc, &updated.entry.document);
 
     let board = svc
         .agent_state()
@@ -524,12 +546,8 @@ async fn handle_redo(
             } else {
                 draft.extra.remove("lastUndoRev");
             }
-            settle_board(
-                draft,
-                &entry.document,
-                &updated.entry.document,
-                updated.entry.revision,
-            )
+            crate::board_film::question_follows(draft, &updated.entry.document, new_rev, footage);
+            settle(draft, &settings, caller, &entry.document, &updated.entry)
         })
         .await?;
 
@@ -579,7 +597,9 @@ async fn handle_restore(
     svc: &AgentService,
     project_id: &str,
     input: &Value,
+    caller: &CallerContext,
 ) -> Result<ToolResponse, AgentError> {
+    let settings = svc.dashboard_state().settings();
     let scene = input
         .get("scene")
         .and_then(Value::as_str)
@@ -643,18 +663,15 @@ async fn handle_restore(
     let state = svc.agent_state().read(project_id).await?;
     let codes = assign_codes(&state.codes, &updated.entry.document, &Default::default());
     let diff = diff_documents(&entry.document, &updated.entry.document, &codes);
+    let footage = || crate::board_ask::footage_sizes(svc, &updated.entry.document);
 
     let board = svc
         .agent_state()
         .update(project_id, |draft| {
             draft.codes = codes.clone();
             draft.turn_break = Some(true);
-            settle_board(
-                draft,
-                &entry.document,
-                &updated.entry.document,
-                updated.entry.revision,
-            )
+            crate::board_film::question_follows(draft, &updated.entry.document, new_rev, footage);
+            settle(draft, &settings, caller, &entry.document, &updated.entry)
         })
         .await?;
 

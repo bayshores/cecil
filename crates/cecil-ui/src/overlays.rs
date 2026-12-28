@@ -101,12 +101,6 @@ pub fn palette_commands(state: &AppState) -> Vec<PaletteCommand> {
             keys: None,
         },
         PaletteCommand {
-            id: "storyboard",
-            words: "storyboard",
-            hint: "View the proportional shot storyboard",
-            keys: None,
-        },
-        PaletteCommand {
             id: "try",
             words: "try options",
             hint: if comparing {

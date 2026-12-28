@@ -5,15 +5,17 @@
 //! - `.riv` files are described as `"Animated vector"` / `"Vector rig"` / `"Animated vector (.riv)"`.
 //! - No `"A · B"` dot-separated label strings and no connection jargon.
 
+mod board_view;
 mod film_stage;
 mod on_stage;
 
+pub use board_view::{BoardMoment, BoardVersion, BoardView, OpenVersions};
 pub use film_stage::{
     AddressChange, FilmAsk, FilmDesk, FilmMoment, FilmScene, ShootOver, film_place, plain_address,
     still_to_film,
 };
 use gpui::actions;
-pub use on_stage::FilmedVideo;
+pub use on_stage::{AgentNext, FilmedVideo};
 use serde::{Deserialize, Serialize};
 
 pub use crate::open_video::OpenVideo;
@@ -377,7 +379,7 @@ pub struct InstalledStagePack {
     pub size_bytes: u64,
 }
 
-/// Five automatic states of the Morphing Stage ("Your video").
+/// Four automatic states of the Morphing Stage ("Your video").
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub enum StageMode {
     NewVideo,
@@ -385,13 +387,16 @@ pub enum StageMode {
     Live,
     Decision(DecisionKind),
     Reference,
-    Storyboard,
 }
 
 /// Modes supported inside the Unified Decision Overlay.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub enum DecisionKind {
     Stop,
+    /// Whether to build the storyboard whose film is on the screen.
+    Storyboard,
+    /// Whether to keep a look the approved storyboard did not have.
+    NewLook,
     Approval,
     TrySketch,
     TryQuestion,
@@ -403,7 +408,10 @@ pub enum DecisionKind {
 impl DecisionKind {
     /// The question puts options side by side; a checkpoint or a permission has none to compare.
     pub fn compares_options(self) -> bool {
-        !matches!(self, Self::Stop | Self::Approval)
+        !matches!(
+            self,
+            Self::Stop | Self::Storyboard | Self::NewLook | Self::Approval
+        )
     }
 }
 
@@ -1376,14 +1384,13 @@ pub struct ReferencePayload {
     pub measured: bool,
 }
 
-/// Shot tile inside Morphing Stage -> `Storyboard` mode.
+/// One shot of the film on the timeline.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct StoryboardShot {
     pub id: String,
     pub index: usize,
     pub title: String,
     pub duration_secs: f64,
-    pub note: Option<String>,
     pub selected: bool,
 }
 
@@ -1739,6 +1746,10 @@ pub struct AppState {
     /// Whether cecil asks the person at each stop (Ask), or lets the safe ones go on (Auto). Each
     /// sync sets it to the saved mode.
     pub approval_mode: cecil_schema::ApprovalMode,
+    /// Whether the agent waits at the ideas, the storyboard and the rough cut of a new video. Each
+    /// sync sets it to the saved switch.
+    #[serde(default)]
+    pub three_stops: cecil_schema::ThreeStops,
     pub recording: bool,
     pub chat_notes_only: bool,
     /// The mood on screen, which waits out short changes (`situation::MoodHold`). `None` = the
@@ -1933,8 +1944,8 @@ impl AppState {
     /// True when the active stage has no visual layers to show yet (either completely empty, or
     /// the agent is actively building and has only added audio tracks or a blank scene so far).
     pub fn stage_awaiting_visuals(&self) -> bool {
-        if self.picks_on_film() {
-            // The choices have pictures of their own.
+        if self.picks_on_film() || self.board.is_some() {
+            // The choices have pictures of their own, and a storyboard plays its film.
             return false;
         }
         if self.video_empty() {
@@ -2008,6 +2019,7 @@ impl AppState {
             span
         };
         if let [film] = self.storyboard.as_slice()
+            && self.board.is_none()
             && !self.cuts.is_empty()
         {
             let end = film.duration_secs.max(0.0);
@@ -2109,6 +2121,7 @@ impl AppState {
             follow_agent: true,
             held: false,
             approval_mode: cecil_schema::ApprovalMode::Ask,
+            three_stops: cecil_schema::ThreeStops::On,
             recording: false,
             chat_notes_only: false,
             shown_mood: None,
@@ -2511,7 +2524,6 @@ impl AppState {
                 index: 1,
                 title: "Opening title card".to_string(),
                 duration_secs: 4.5,
-                note: None,
                 selected: true,
             },
             StoryboardShot {
@@ -2519,7 +2531,6 @@ impl AppState {
                 index: 2,
                 title: "Studio 3D reveal".to_string(),
                 duration_secs: 8.5,
-                note: Some("Hold rim light longer".to_string()),
                 selected: false,
             },
             StoryboardShot {
@@ -2527,7 +2538,6 @@ impl AppState {
                 index: 3,
                 title: "Closing mark".to_string(),
                 duration_secs: 5.0,
-                note: None,
                 selected: false,
             },
         ];
@@ -2814,7 +2824,6 @@ mod tests {
             title: "Opener".into(),
             duration_secs: 3.0,
             selected: false,
-            note: None,
         });
         assert!(s.timeline_ready());
 

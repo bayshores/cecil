@@ -43,9 +43,24 @@ pub enum TopbarEvent {
     ToggleEdits,
 }
 
-/// Edits and Export. `alone` is true while the side panel is shut: what the panel
-/// would show (a question that waits, Pause and Stop) then stands before Export.
-pub fn render_panel_head<F>(state: &AppState, theme: &CecilTheme, alone: bool, on_event: F) -> Div
+/// Where the side panel is, seen from this row.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum PanelIs {
+    /// Right under it.
+    Here,
+    /// Further down the page of a narrow window, out of the first view.
+    DownThePage,
+    Shut,
+}
+
+/// Edits and Export. What a shut panel would show (a question that waits, Pause and Stop) stands
+/// before Export; so does the way to a question further down the page.
+pub fn render_panel_head<F>(
+    state: &AppState,
+    theme: &CecilTheme,
+    panel: PanelIs,
+    on_event: F,
+) -> Div
 where
     F: Fn(TopbarEvent, &mut Window, &mut App) + Clone + 'static,
 {
@@ -58,8 +73,14 @@ where
         .justify_end()
         .gap(px(8.0));
 
-    if alone {
+    if panel != PanelIs::Here {
         let needs = needs_count(state);
+        let down = panel == PanelIs::DownThePage;
+        let waits = if down {
+            state.decision.is_some()
+        } else {
+            needs > 0
+        };
         let label = if needs > 1 {
             format!("Needs you ({needs})")
         } else {
@@ -67,15 +88,19 @@ where
         };
         let on_needs = on_event.clone();
         let pill = button("topbar-needs-bar", label, theme)
+            .lit(if down { 0.6 } else { 0.0 })
             .on_click(move |_, window, cx| on_needs(TopbarEvent::OpenNeeds, window, cx));
         row = row
-            .child(presence_w("topbar-needs-in", needs > 0, move |t| {
-                div().opacity(t).child(pill)
+            .child(presence_w("topbar-needs-in", waits, move |t| {
+                div()
+                    .opacity(t)
+                    .debug_selector(|| "topbar-needs".into())
+                    .child(pill)
             }))
             .children(
-                (crate::drawer::agent_can_pause(state) && !state.steers_shoot()).then(|| {
-                    render_agent_controls(AgentControls::of(state), theme, on_event.clone())
-                }),
+                (!down && crate::drawer::agent_can_pause(state) && !state.steers_shoot()).then(
+                    || render_agent_controls(AgentControls::of(state), theme, on_event.clone()),
+                ),
             );
     }
 
@@ -96,8 +121,7 @@ where
         ));
     }
 
-    // In a narrow window the panel stands under the stage, open while the row floats.
-    if !alone || state.drawer_open {
+    if panel != PanelIs::Shut {
         let edits = crate::drawer::edits_toggle(state);
         let (count, open) = edits.unwrap_or_default();
         let on_edits = on_event.clone();
@@ -195,8 +219,11 @@ where
         None => "Export".to_string(),
     };
     let busy = running.is_some();
+    // A storyboard is not the video yet: there is nothing to export until it is answered.
+    let waits = state.shows_storyboard_film() && !busy;
     button("topbar-render", "Export", theme)
-        .lit(0.62)
+        .lit(if waits { 0.0 } else { 0.62 })
+        .disabled(waits)
         .spoken(spoken)
         .on_click(move |_, window, cx| {
             let event = if busy {

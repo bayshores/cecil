@@ -1,7 +1,7 @@
 //! The person's two switches in cecil: Ask or Auto (`cecil_schema::ApprovalMode`), and the three
 //! stops of a new video on or off (`cecil_schema::ThreeStops`). Turning Auto on, or the stops off,
 //! also lets go on what already waits in the project they look at and that switch covers: its
-//! ideas, its checkpoint, its approvals. Other projects keep waiting until their agent asks again.
+//! ideas, its checkpoint, a question about a new look, its approvals. Other projects keep waiting until their agent asks again.
 
 use cecil_schema::{ApprovalMode, ApprovalPolicy, DashboardSettings, ThreeStops};
 use cecil_store::{ApprovalAnswer, ApprovalRecord, StoreError, VIA_AUTO};
@@ -17,6 +17,8 @@ pub struct Released {
     pub ideas: Option<String>,
     /// The checkpoint that waited ("C3").
     pub stop: Option<String>,
+    /// The question about a new look that waited ("C4").
+    pub look: Option<String>,
     /// The approvals, each with the result of the call it ran.
     pub approvals: Vec<ApprovalRecord>,
 }
@@ -89,6 +91,7 @@ pub async fn release_waiting(svc: &AgentService, project_id: &str) -> Result<Rel
     }
     released.ideas = release_ideas(svc, project_id, &settings).await?;
     released.stop = release_stop(svc, project_id).await?;
+    released.look = release_look(svc, project_id, &settings).await?;
     // A held project or a stop that still waits refuses every call: its approvals keep waiting.
     let state = svc.agent_state().read(project_id).await?;
     if dashboard.hold().on || crate::stops::waiting_stop(&state).is_some() {
@@ -117,6 +120,30 @@ async fn release_ideas(
     let id = svc.agent_state().update(project_id, release).await?;
     if let Some(id) = &id {
         svc.emit_event(json!({ "type": "try_picked", "projectId": project_id, "id": id }));
+    }
+    Ok(id)
+}
+
+/// Lets the question about a new look go on when the three stops are off, and returns its id.
+async fn release_look(
+    svc: &AgentService,
+    project_id: &str,
+    settings: &DashboardSettings,
+) -> Result<Option<String>, AgentError> {
+    let state = svc.agent_state().read(project_id).await?;
+    if settings.three_stops == ThreeStops::On || crate::new_look::waiting(&state).is_none() {
+        return Ok(None);
+    }
+    let Some(entry) = svc.store().get_project_readonly(project_id).await? else {
+        return Ok(None);
+    };
+    let release = |state: &mut _| crate::new_look::release(state, settings, &entry.document);
+    let id = svc.agent_state().update(project_id, release).await?;
+    if let Some(id) = &id {
+        svc.emit_event(json!({
+            "type": "stop_answered", "projectId": project_id, "id": id, "approved": false,
+            "by": crate::stops::BY_SWITCH,
+        }));
     }
     Ok(id)
 }

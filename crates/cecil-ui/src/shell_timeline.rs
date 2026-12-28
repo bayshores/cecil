@@ -13,6 +13,9 @@ use crate::timeline_glide::TimelineHands;
 /// Height of the closed timeline: one strip of shots.
 pub(super) const SHOT_STRIP_TOTAL_H: f32 = 50.0;
 
+/// How near a storyboard's film is at rest.
+const BOARD_ZOOM: f32 = 1.3;
+
 impl CecilWorkspaceView {
     /// How high the timeline's box is this frame: gliding between the shot strip and
     /// `open_h`, or right at the pointer while its edge is dragged. All three layouts use it.
@@ -73,7 +76,10 @@ impl CecilWorkspaceView {
     /// shots are laid out, so the empty ones to come are in view.
     pub(super) fn zoom_aim(&self) -> f32 {
         let laying_out = self.state.scenes.iter().any(|scene| scene.empty);
-        if laying_out && self.timeline_zoom == 1.0 {
+        if self.state.board.is_some() && self.timeline_zoom == 1.0 {
+            // A storyboard's shots are read by name, so they are a little wider.
+            BOARD_ZOOM
+        } else if laying_out && self.timeline_zoom == 1.0 {
             let (secs, track_w) = (
                 self.state.project.duration_secs,
                 self.timeline_glide.track_w,
@@ -150,8 +156,10 @@ impl CecilWorkspaceView {
                     preview: preview.as_ref(),
                     marquee,
                     context_menu: self.shown.timeline.context_menu.as_ref(),
-                    show_selection_bar: self.shown.timeline.selection_active,
+                    show_selection_bar: self.shown.timeline.selection_active
+                        && self.state.board.is_none(),
                 },
+                versions: &self.shown.versions.pictures,
             },
             move |event, _window, cx| {
                 entity.update(cx, |view, cx| {

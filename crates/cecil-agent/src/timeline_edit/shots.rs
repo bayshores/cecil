@@ -163,14 +163,24 @@ pub(super) fn keep_to_span(
     }
 }
 
-/// Recomputes `board.shots[i].cue` sequentially from `0.0` using each shot's duration.
-pub(super) fn recompute_board_cues(doc: &mut Document) {
-    if let Some(board) = &mut doc.board {
-        let mut cursor = 0.0_f64;
-        for shot in &mut board.shots {
-            shot.cue = round3(cursor);
-            shot.dur = round3(shot.dur.max(MIN_SHOT_DURATION));
-            cursor += shot.dur;
-        }
+/// Recomputes `board.shots[i].cue` sequentially from `0.0` using each shot's duration. A shot's own
+/// effect moves with it.
+pub(super) fn recompute_board_cues(doc: &mut Document) -> Result<(), String> {
+    let mut cursor = 0.0_f64;
+    for (index, shot) in (doc.board.iter_mut())
+        .flat_map(|board| &mut board.shots)
+        .enumerate()
+    {
+        let was = std::mem::replace(&mut shot.cue, round3(cursor));
+        let by = shot.cue - was;
+        crate::board_op::move_effects(shot, by).map_err(|_| {
+            format!(
+                "The effect of \"{}\" cannot move to another time, so nothing was changed.",
+                shot.plain_name(index + 1)
+            )
+        })?;
+        shot.dur = round3(shot.dur.max(MIN_SHOT_DURATION));
+        cursor += shot.dur;
     }
+    Ok(())
 }

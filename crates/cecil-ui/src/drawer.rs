@@ -19,13 +19,14 @@ use crate::reach::Reach;
 use crate::situation::{Mood, Situation, Work, just_saved, shown_mood, situation_of};
 use crate::slash_menu::{NOTE_BOX_PLACE, SlashView, render_slash_menu};
 use crate::state::{
-    ActivityTurn, AppState, ChatMessage, DrawerTab, FoundRef, InspectedFrame, MaterialNeed,
-    NeedsItem, NoteRow, NoteStatus, OverlayState, StoppedEdit, StudyingView, ToolCallItem,
-    WorkStep, approval_mode_name, format_moment, format_short_time,
+    ActivityTurn, AppState, ChatMessage, DecisionKind, DrawerTab, FoundRef, InspectedFrame,
+    MaterialNeed, NeedsItem, NoteRow, NoteStatus, OverlayState, StoppedEdit, StudyingView,
+    ToolCallItem, WorkStep, approval_mode_name, format_moment, format_short_time,
 };
 use crate::theme::{BundledFonts, CecilTheme, Geometry, ThemeMode, hex, hexa};
 use crate::tool_browser::{BrowserView, render_tool_browser, render_tool_chips};
 use crate::topbar::TopbarEvent;
+use crate::turn_review::history_turns;
 
 /// Live interactive composer state passed into `render_drawer_with`.
 #[derive(Clone, Copy, Debug, Default)]
@@ -176,6 +177,8 @@ pub enum DrawerEvent {
     CloseSlashMenu,
     /// Ask or Auto: whether cecil goes on without asking.
     SwitchApprovalMode(cecil_schema::ApprovalMode),
+    /// Whether the agent shows its ideas, the storyboard and the rough cut first.
+    SwitchThreeStops(cecil_schema::ThreeStops),
     FocusToolSearch,
     /// Adds a tool to the note, or takes it off.
     ToggleTool(&'static str),
@@ -297,12 +300,10 @@ where
 
     // The card fades and rises in when a new item needs the person, and its height eases open
     // and shut, so the panel below slides instead of jumping.
-    let first_need = state
-        .needs_items
-        .first()
+    let first_need = (state.needs_beside_question().next())
         // An open question stands above the chat already.
         .filter(|_| !state.asks_in_panel())
-        .map(|item| (item.clone(), state.needs_items.len()));
+        .map(|item| (item.clone(), state.needs_beside_question().count()));
     let need_theme = *theme;
     shell = shell.child(presence_keep_h(
         "needs-you-room",
@@ -505,8 +506,9 @@ fn panel_state(state: &AppState) -> Option<PanelState> {
     if let Some(line) = status_line(state) {
         return Some(PanelState::Words(line));
     }
-    // A question or a problem says it already.
-    let busy = situation_of(state) != Situation::Ready;
+    // A question or a problem says it already, and what is wrong with the video is not on the
+    // screen while its storyboard is.
+    let busy = situation_of(state) != Situation::Ready || state.shows_storyboard_film();
     let left = state.open_check_count().filter(|left| *left > 0 && !busy);
     left.map(PanelState::Fixes)
 }
@@ -538,6 +540,7 @@ fn status_line(state: &AppState) -> Option<StatusLine> {
         }
         line
     };
+    let next = state.agent_next_words();
     let while_it_saves = "You can keep editing while it saves.".to_string();
     Some(match situation_of(state) {
         Situation::Asks(_) | Situation::Problem => return None,
@@ -569,7 +572,9 @@ fn status_line(state: &AppState) -> Option<StatusLine> {
         _ if state.just_worked => works(),
         Situation::TeamFailed(1) => plain("1 agent did not finish"),
         Situation::TeamFailed(failed) => plain(&format!("{failed} agents did not finish")),
-        Situation::Empty => plain("Nothing in this video yet"),
+        Situation::Empty => plain(next.unwrap_or("Nothing in this video yet")),
+        // The draft is on the stage, and the agent works from it.
+        Situation::Ready if state.shows_storyboard_film() => plain(next?),
         Situation::Ready => return None,
     })
 }
@@ -846,13 +851,6 @@ pub(crate) fn edit_count(state: &AppState) -> usize {
     state.activity_turns.iter().filter(|t| t.edited()).count()
 }
 
-/// The turns the edit history lists: every edit, and the turn the person opened by its frames
-/// ("/seen"), which may have changed nothing.
-fn history_turns(state: &AppState) -> impl Iterator<Item = &ActivityTurn> {
-    let opened = state.reviewed_turn.as_deref();
-    (state.activity_turns.iter()).filter(move |t| t.edited() || opened == Some(t.id.as_str()))
-}
-
 /// Opens the edit history on the newest turn in which the agent looked at frames. `false` when it
 /// has not looked at any.
 pub(crate) fn open_looked_frames(state: &mut AppState) -> bool {
@@ -1041,8 +1039,11 @@ where
     }
 
     if dedicated_edits || external_turns_only {
+        // A question over the note box takes the room: the newest change stands there as one row.
+        let asked = external_turns_only && state.asks_over_note_box();
         let turns: Vec<&ActivityTurn> = history_turns(state)
             .filter(|turn| turn_matches_filter(turn, &state.activity_filter))
+            .take(if asked { 1 } else { usize::MAX })
             .collect();
         if turns.is_empty() && !state.activity_filter.is_empty() {
             list = list.child(
@@ -1061,6 +1062,7 @@ where
                             SharedString::from(format!("activity-turn-{}", turn.id)),
                             render_activity_turn(
                                 turn,
+                                turn.expanded && !asked,
                                 state.reviewed_turn.as_deref() == Some(turn.id.as_str()),
                                 state.activity_raw_calls,
                                 state.show_crew_bar(),
@@ -1109,18 +1111,16 @@ where
             move |t| div().w_full().opacity(t).children(studying),
         ));
 
-        if visible.is_empty() && !any_working {
-            let empty_copy = if state.chat_notes_only {
-                "No frame notes on this cut yet."
-            } else {
-                "Ask for a cut, drop a file, or leave a note on any frame."
-            };
+        if let Some(copy) = state
+            .empty_chat_words()
+            .filter(|_| visible.is_empty() && !any_working)
+        {
             list = list.child(
                 div()
                     .py(px(12.0))
                     .text_size(px(13.5))
                     .text_color(theme.fg1)
-                    .child(empty_copy),
+                    .child(copy),
             );
         } else if !visible.is_empty() {
             // While rewinding, the note it would roll back to is marked and every message from it on
@@ -1174,10 +1174,9 @@ where
                 && (plan.awaiting_approval
                     || state.open_steps.contains(crate::state::PLAN_STEPS_ID))
             {
-                let has_stop_decision = state
-                    .decision
-                    .as_ref()
-                    .is_some_and(|d| d.kind == crate::state::DecisionKind::Stop);
+                let has_stop_decision = state.decision.as_ref().is_some_and(|d| {
+                    matches!(d.kind, DecisionKind::Stop | DecisionKind::Storyboard)
+                });
                 let plan_open = plan.awaiting_approval
                     || state.open_steps.contains(crate::state::PLAN_STEPS_ID);
                 list = list.child(render_plan_card(
@@ -1266,7 +1265,18 @@ where
                 on_event,
             )
         } else {
-            render_chat_composer(state, theme, fonts, width, input, on_event)
+            let on_switch = on_event.clone();
+            div()
+                .w_full()
+                .flex_shrink_0()
+                .child(crate::show_first::render_show_first(
+                    state.three_stops,
+                    theme,
+                    on_switch,
+                ))
+                .child(render_chat_composer(
+                    state, theme, fonts, width, input, on_event,
+                ))
         },
     )
 }
@@ -3086,6 +3096,9 @@ fn composer_hint(state: &AppState, on_frame: bool, steered: Option<&str>) -> Str
     if state.swarm_mode {
         return "What should the team make?".to_string();
     }
+    if state.asks_over_note_box() {
+        return "Or tell me what to change".to_string();
+    }
     if state.decision.is_some() || state.open_render_failed().is_some() {
         return "Or tell me something else".to_string();
     }
@@ -3839,8 +3852,10 @@ where
         )
 }
 
+#[allow(clippy::too_many_arguments)]
 fn render_activity_turn<F>(
     turn: &ActivityTurn,
+    open: bool,
     reviewed: bool,
     raw_calls: bool,
     multi_agent: bool,
@@ -3941,6 +3956,7 @@ where
     }
 
     let section = div()
+        .debug_selector(|| format!("turn-{}", turn.id))
         .w_full()
         .rounded(px(10.0))
         .relative()
@@ -3951,7 +3967,7 @@ where
         .child(turn_header);
 
     let mut opened = div().w_full().flex().flex_col();
-    if turn.expanded {
+    if open {
         // Opening a turn fades its saves in.
         for call in &turn.calls {
             opened = opened.child(
@@ -4009,7 +4025,7 @@ where
     // The saves open and close by height, so the turns below slide instead of jumping.
     let section = section.child(crate::motion::presence_h(
         SharedString::from(format!("turn-open-{}", turn.id)),
-        turn.expanded,
+        open,
         move |t| opened.opacity(t),
     ));
     // The rim over the turn fades in while it is open for review; it takes no room.
@@ -4362,6 +4378,45 @@ mod status_and_edits_tests {
             let line = status_line(&state).map(|line| line.words);
             assert_eq!((mood_of(&state), line.as_deref()), (mood, words), "{name}");
         }
+    }
+
+    /// The panel says the same as the stage about an empty video, and what goes on with a draft.
+    #[test]
+    fn the_panel_says_what_the_agent_does() {
+        use crate::state::AgentNext;
+        let words = |state: &AppState| status_line(state).map(|line| line.words);
+        let mut state = AppState::demo_empty_1s();
+        state.scenes.iter_mut().for_each(|scene| scene.empty = true);
+        assert_eq!(words(&state).as_deref(), Some("Nothing in this video yet"));
+        state.agent_next = Some(AgentNext::StartsOver);
+        assert_eq!(
+            words(&state).as_deref(),
+            Some("The agent is starting over.")
+        );
+        let mut state = crate::fixtures::fixture("storyboard").expect("the fixture");
+        (state.needs_items, state.crew) = (Vec::new(), Vec::new());
+        (state.decision, state.stage_mode) = (None, crate::StageMode::Live);
+        state.agent_next = Some(AgentNext::ChangesIt);
+        assert_eq!(
+            words(&state).as_deref(),
+            Some("The agent is changing it now.")
+        );
+    }
+
+    #[test]
+    fn a_storyboard_has_no_button_to_fix_the_video() {
+        let fixes = |state: &AppState| matches!(panel_state(state), Some(PanelState::Fixes(_)));
+        let mut state = AppState::demo_populated();
+        (state.needs_items, state.crew) = (Vec::new(), Vec::new());
+        state.voice = Default::default();
+        state.live_steps.clear();
+        (state.notes_view, state.plan_progress) = Default::default();
+        assert!(fixes(&state));
+        state.board = crate::fixtures::fixture("storyboard")
+            .expect("the fixture")
+            .board
+            .clone();
+        assert!(state.shows_storyboard_film() && !fixes(&state));
     }
 
     #[test]

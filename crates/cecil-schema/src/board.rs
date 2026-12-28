@@ -8,8 +8,9 @@ use serde_json::{Map, Value};
 
 use crate::limits::{
     BOARD_MAX_ALTS, BOARD_MAX_BOXES, BOARD_MAX_CALL, BOARD_MAX_CALLS, BOARD_MAX_FAMILY,
-    BOARD_MAX_ITEM, BOARD_MAX_MORE, BOARD_MAX_OPEN, BOARD_MAX_OWN, BOARD_MAX_SHOTS, BOARD_MAX_TEXT,
-    BOARD_MAX_WHAT, BOARD_MAX_WHY, MAX_MEDIA_SECONDS, MAX_TIME,
+    BOARD_MAX_ITEM, BOARD_MAX_MORE, BOARD_MAX_NAME, BOARD_MAX_OPEN, BOARD_MAX_OPS,
+    BOARD_MAX_OPS_CHARS, BOARD_MAX_OWN, BOARD_MAX_SHOTS, BOARD_MAX_TEXT, BOARD_MAX_WHAT,
+    BOARD_MAX_WHY, MAX_MEDIA_SECONDS, MAX_TIME,
 };
 
 pub const BOARD_NONE: &str = "none";
@@ -192,10 +193,12 @@ pub enum BoardLift {
     Luma(u8),
 }
 
-/// Alternative footage candidate attached to a shot.
+/// Another version of a shot. A field it leaves out stays as the shot has it.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct BoardAlt {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub name: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub media: Option<String>,
     #[serde(rename = "in", default, skip_serializing_if = "Option::is_none")]
@@ -204,6 +207,13 @@ pub struct BoardAlt {
     pub crop: Option<BoardCrop>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub subject: Option<BoardSubject>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub follow: Option<BoardFollow>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub text: Option<BoardText>,
+    /// This version's own effect; an empty list is a version without one.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub ops: Option<Vec<Value>>,
     pub why: String,
     #[serde(flatten)]
     pub extra: BTreeMap<String, Value>,
@@ -214,6 +224,9 @@ pub struct BoardAlt {
 #[serde(rename_all = "camelCase")]
 pub struct BoardShot {
     pub id: String,
+    /// What the person calls it: "Window desks".
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub name: Option<String>,
     pub cue: f64,
     pub dur: f64,
     pub pacing: BoardPacing,
@@ -236,8 +249,22 @@ pub struct BoardShot {
     pub lift: Option<BoardLift>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub drop: Option<bool>,
+    /// The edit ops that make this shot's own effect, run after the shot itself is built.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub ops: Option<Vec<Value>>,
     #[serde(flatten)]
     pub extra: BTreeMap<String, Value>,
+}
+
+impl BoardShot {
+    /// The shot's plain name: its own, else its subject, else "Shot 3" (`n` counts from 1).
+    pub fn plain_name(&self, n: usize) -> String {
+        let subject = match &self.subject {
+            BoardSubject::Detail(detail) => Some(detail.what.clone()),
+            BoardSubject::None(_) => None,
+        };
+        (self.name.clone().or(subject)).unwrap_or_else(|| format!("Shot {n}"))
+    }
 }
 
 /// Persisted storyboard (`document.board`).
@@ -604,6 +631,96 @@ fn normalize_media_fields(
     Ok(())
 }
 
+fn normalize_follow(value: &Value, path: &str) -> Result<Value, String> {
+    let known = matches!(value.as_str(), Some("none" | "steady" | "track" | "sweep"));
+    (known.then(|| value.clone()))
+        .ok_or_else(|| format!("{path}.follow must be steady, track, sweep or \"none\"."))
+}
+
+/// The ops of a shot's own effect, with the shot's name: the two fields a shot and its other
+/// versions share.
+fn normalize_name_and_ops(
+    src: &Map<String, Value>,
+    path: &str,
+    dst: &mut Map<String, Value>,
+) -> Result<(), String> {
+    if src.get("name").is_some_and(|name| !name.is_null()) {
+        let name = require_trimmed_text(src.get("name"), &format!("{path}.name"), BOARD_MAX_NAME)?;
+        dst.insert("name".to_string(), Value::String(name));
+    }
+    let Some(ops) = src.get("ops").filter(|ops| !ops.is_null()) else {
+        return Ok(());
+    };
+    let named = |op: &Value| -> Option<String> {
+        let name = op.get("op").or_else(|| op.get("type"))?.as_str()?;
+        Some(name.trim().to_ascii_lowercase())
+    };
+    let list = ops
+        .as_array()
+        .filter(|list| list.len() <= BOARD_MAX_OPS && list.iter().all(|op| named(op).is_some()))
+        .ok_or_else(|| {
+            format!("{path}.ops must be a list of at most {BOARD_MAX_OPS} edit ops ({{op, ...}}).")
+        })?;
+    if let Some(op) = (list.iter().filter_map(named)).find(|op| op == "board" || op == "compose") {
+        return Err(format!(
+            "{path}.ops make one shot's effect, so {op} cannot be one of them."
+        ));
+    }
+    let length = ops.to_string().chars().count();
+    if length > BOARD_MAX_OPS_CHARS {
+        return Err(format!(
+            "{path}.ops are {length} characters, limit {BOARD_MAX_OPS_CHARS}."
+        ));
+    }
+    dst.insert("ops".to_string(), ops.clone());
+    Ok(())
+}
+
+/// A shot's other versions: at most [`BOARD_MAX_ALTS`].
+fn normalize_board_alts(
+    value: Option<&Value>,
+    path: &str,
+    id_re: &Regex,
+    hex_re: &Regex,
+) -> Result<Vec<Value>, String> {
+    let Some(value) = value else {
+        return Ok(Vec::new());
+    };
+    let alt_keys = [
+        "name", "media", "in", "crop", "subject", "follow", "text", "ops", "why",
+    ];
+    let alts = value
+        .as_array()
+        .filter(|a| a.len() <= BOARD_MAX_ALTS)
+        .ok_or_else(|| {
+            format!("{path}.alts must be a list of at most {BOARD_MAX_ALTS} options.")
+        })?;
+    let mut normalized = Vec::with_capacity(alts.len());
+    for (index, alt) in alts.iter().enumerate() {
+        let path = format!("{path}.alts[{index}]");
+        let alt = alt
+            .as_object()
+            .filter(|m| m.keys().all(|k| alt_keys.contains(&k.as_str())))
+            .ok_or_else(|| {
+                format!("{path} must be {{name?, media?, in?, crop?, subject?, follow?, text?, ops?, why}}.")
+            })?;
+        let mut option = Map::new();
+        normalize_media_fields(alt, &path, &mut option)?;
+        if let Some(follow) = alt.get("follow").filter(|follow| !follow.is_null()) {
+            option.insert("follow".to_string(), normalize_follow(follow, &path)?);
+        }
+        normalize_name_and_ops(alt, &path, &mut option)?;
+        if let Some(text) = alt.get("text").filter(|text| !text.is_null()) {
+            let text = normalize_board_text(text, &format!("{path}.text"), id_re, hex_re)?;
+            option.insert("text".to_string(), text);
+        }
+        let why = require_trimmed_text(alt.get("why"), &format!("{path}.why"), BOARD_MAX_WHY)?;
+        option.insert("why".to_string(), Value::String(why));
+        normalized.push(Value::Object(option));
+    }
+    Ok(normalized)
+}
+
 /// Normalize and validate `document.board` in place.
 pub fn normalize_board_value(doc: &mut Map<String, Value>) -> Result<(), String> {
     match doc.get("board") {
@@ -647,10 +764,9 @@ pub fn normalize_board_value(doc: &mut Map<String, Value>) -> Result<(), String>
 
     let shot_keys = [
         "id", "cue", "dur", "pacing", "media", "in", "crop", "subject", "follow", "text", "sound",
-        "move", "why", "alts", "speed", "lift", "drop",
+        "move", "why", "alts", "speed", "lift", "drop", "name", "ops",
     ];
     let required_layers = ["media", "in", "crop", "subject", "follow", "text", "sound"];
-    let alt_keys = ["media", "in", "crop", "subject", "why"];
 
     let mut seen_ids = HashSet::new();
     let mut normalized_shots = Vec::with_capacity(raw_shots.len());
@@ -699,6 +815,7 @@ pub fn normalize_board_value(doc: &mut Map<String, Value>) -> Result<(), String>
         result.insert("dur".to_string(), serde_json::json!(round_places(dur, 3)));
         result.insert("pacing".to_string(), Value::String(pacing.to_string()));
         normalize_media_fields(shot, &path, &mut result)?;
+        normalize_name_and_ops(shot, &path, &mut result)?;
 
         if let Some(speed_val) = shot.get("speed") {
             let speed = speed_val
@@ -735,12 +852,8 @@ pub fn normalize_board_value(doc: &mut Map<String, Value>) -> Result<(), String>
                 return Err(format!("{path}.drop must be true or left out."));
             }
         }
-        let follow = shot
-            .get("follow")
-            .and_then(Value::as_str)
-            .filter(|f| matches!(*f, "none" | "steady" | "track" | "sweep"))
-            .ok_or_else(|| format!("{path}.follow must be steady, track, sweep or \"none\"."))?;
-        result.insert("follow".to_string(), Value::String(follow.to_string()));
+        let follow = normalize_follow(&shot["follow"], &path)?;
+        result.insert("follow".to_string(), follow);
         result.insert(
             "text".to_string(),
             normalize_board_text(
@@ -768,35 +881,7 @@ pub fn normalize_board_value(doc: &mut Map<String, Value>) -> Result<(), String>
                 BOARD_MAX_WHY,
             )?),
         );
-        let mut normalized_alts = Vec::new();
-        if let Some(alts_val) = shot.get("alts") {
-            let alts = alts_val
-                .as_array()
-                .filter(|a| a.len() <= BOARD_MAX_ALTS)
-                .ok_or_else(|| {
-                    format!("{path}.alts must be a list of at most {BOARD_MAX_ALTS} options.")
-                })?;
-            for (alt_idx, alt_val) in alts.iter().enumerate() {
-                let where_path = format!("{path}.alts[{alt_idx}]");
-                let alt_obj = alt_val
-                    .as_object()
-                    .filter(|m| m.keys().all(|k| alt_keys.contains(&k.as_str())))
-                    .ok_or_else(|| {
-                        format!("{where_path} must be {{media?, in?, crop?, subject?, why}}.")
-                    })?;
-                let mut option = Map::new();
-                normalize_media_fields(alt_obj, &where_path, &mut option)?;
-                option.insert(
-                    "why".to_string(),
-                    Value::String(require_trimmed_text(
-                        alt_obj.get("why"),
-                        &format!("{where_path}.why"),
-                        BOARD_MAX_WHY,
-                    )?),
-                );
-                normalized_alts.push(Value::Object(option));
-            }
-        }
+        let normalized_alts = normalize_board_alts(shot.get("alts"), &path, &id_re, &hex_re)?;
         result.insert("alts".to_string(), Value::Array(normalized_alts));
         normalized_shots.push(Value::Object(result));
     }

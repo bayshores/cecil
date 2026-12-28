@@ -1,11 +1,12 @@
 //! The choices under the film while the agent asks the person to pick one by eye: a name, its
-//! picture and its Pick button each. The pointer over one plays it on the big picture.
+//! picture and its Pick button each. A press on one plays it on the big picture.
 
 use std::sync::Arc;
 
 use gpui::{Div, FontWeight, RenderImage, SharedString, div, prelude::*, px};
 
 use crate::cinema::{self, ButtonSize};
+use crate::reach::Reach;
 use crate::stage::{FILM_SIDE, StageEvent, StageEventHandler};
 use crate::state::DecisionPayload;
 use crate::theme::{CecilTheme, hexa};
@@ -56,32 +57,31 @@ pub fn choices(
         } else {
             option.pick_label.clone()
         };
-        let mut column = div()
-            .id(SharedString::from(format!("decision-watch-{index}")))
-            .w(px(pic_w))
-            .flex_shrink_0()
-            .flex()
-            .flex_col()
-            .on_hover(move |over, _, _| {
-                if *over {
-                    watch(StageEvent::WatchDecisionOption(index));
-                }
-            })
-            .child(
-                div()
-                    .h(px(NAME_H))
-                    .px(px(2.0))
-                    .text_size(px(if pic_w < 220.0 { 15.0 } else { 18.0 }))
-                    .line_height(px(NAME_H))
-                    .font_weight(FontWeight::SEMIBOLD)
-                    .whitespace_nowrap()
-                    .overflow_hidden()
-                    .text_ellipsis()
-                    .child(option.title.clone()),
-            );
+        let mut column = div().w(px(pic_w)).flex_shrink_0().flex().flex_col().child(
+            div()
+                .h(px(NAME_H))
+                .px(px(2.0))
+                .text_size(px(if pic_w < 220.0 { 15.0 } else { 18.0 }))
+                .line_height(px(NAME_H))
+                .font_weight(FontWeight::SEMIBOLD)
+                .whitespace_nowrap()
+                .overflow_hidden()
+                .text_ellipsis()
+                .child(option.title.clone()),
+        );
         column = match picture {
             Some(picture) => column.child(
                 div()
+                    .id(SharedString::from(format!("decision-watch-{index}")))
+                    .debug_selector(|| format!("decision-watch-{index}"))
+                    .control(
+                        gpui::Role::RadioButton,
+                        format!("Play {}", option.title),
+                        theme,
+                    )
+                    .aria_selected(index == watched)
+                    .cursor_pointer()
+                    .on_click(move |_, _, _| watch(StageEvent::WatchDecisionOption(index)))
                     .relative()
                     .mt(px(8.0))
                     .w(px(pic_w))

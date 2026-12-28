@@ -2,7 +2,7 @@
 //! The drawings are plain shapes, silver for what is on and clear for what is off, and change
 //! with the setting. `settings_faces` draws them and what they do when the pointer comes.
 
-use cecil_schema::ApprovalMode;
+use cecil_schema::{ApprovalMode, ThreeStops};
 use gpui::{
     AnyElement, Background, FontWeight, Hsla, SharedString, div, img, linear_color_stop,
     linear_gradient, prelude::*, px,
@@ -324,13 +324,14 @@ fn stops_face(rect: Rect, state: &AppState, theme: &CecilTheme) -> TileFace {
     let s = &state.settings;
     let c = inks(theme);
     let auto = state.approval_mode == ApprovalMode::Auto;
+    // Auto goes on at the last two; the first two wait while "Show me first" is on.
+    let first = state.three_stops == ThreeStops::On;
     let stops = [
-        s.stop_on_storyboard,
-        s.stop_on_rough_cut,
-        s.stop_on_color,
-        s.stop_on_sound,
-    ]
-    .map(|on| on && !auto);
+        s.stop_on_storyboard && first,
+        s.stop_on_rough_cut && first,
+        s.stop_on_color && !auto,
+        s.stop_on_sound && !auto,
+    ];
     let fact = match stops.iter().filter(|on| **on).count() {
         0 if auto => "Auto goes on by itself".to_string(),
         0 => "Never stops to ask".to_string(),

@@ -14,13 +14,20 @@ use std::collections::HashSet;
 use cecil_geom::paint::{hex_luminance, is_solid_paint, long_hex};
 use cecil_ops::{OperationContext, apply_operations};
 use cecil_schema::{Board, BoardInPoint, Document, LayerType};
-use cecil_store::MediaRecord;
+use cecil_store::{AgentState, MediaRecord};
 use cecil_text::FontRegistry;
 use serde_json::{Map, Value, json};
 
 use crate::numbers::round;
 use crate::reach_ops::Reached;
 use crate::refs::{RefKind, RefResolver, assign_codes, closest};
+
+mod effects;
+mod moves;
+mod scene_times;
+
+pub(crate) use effects::{Unshown, move_effects, own_effect};
+use moves::*;
 
 const NONE: &str = "none";
 const WHOLE: &str = "whole";
@@ -61,7 +68,7 @@ const MAX_BOXES: usize = 4;
 const MAX_TEXT: usize = 200;
 const MAX_MORE: usize = 2;
 /// Every layer the build makes is named board-<shot id>, so building again replaces those.
-const BUILT_PREFIX: &str = "board-";
+pub(crate) const BUILT_PREFIX: &str = "board-";
 /// A camera push keeps this share of the crop at its end (a 1.11x push).
 const PUSH_KEEP: f64 = 0.9;
 /// A cue this close to the shot's cue is the shot's moment (3 frames at 30 fps).
@@ -71,7 +78,7 @@ const ENTRANCE_NEAR: f64 = 0.1;
 const NO_BOARD: &str = "There is no storyboard to build: save one first, edit {ops:[{op:\"board\", music, shots}]} (library guide storyboard).";
 
 pub fn help() -> &'static str {
-    "board {music, shots:[{cue, dur, pacing, media, in, crop, subject, follow, text, sound, move, why, speed?, lift?, drop?, alts?, id?}], calls?, open?}: the storyboard (undo and rev as any edit); each call replaces it. Shots in time order, no gaps: over the music layer, or the whole video when music is \"none\"; music may be an imported sound's src or id (cecil adds its audio layer with a clean tail fade). Every layer given, \"none\" when empty: media (an imported video or picture, or a video layer), in (file seconds; auto-slid off detected source cuts to avoid flash cuts), speed (default 1: a shot uses dur x speed seconds of the file), lift (true, false, or a mean luma 1 to 255; auto-applied when clip luma is very dark), drop:true (the song's drop lands on this shot's cut), crop [x, y, w, h] (% of the source, the video's shape) or \"whole\", subject {what, box, eyes?} (% of the source), follow steady|track|sweep, text {text, family?, weight?, size?, y?, fill?, until?, more?} (size (px, or % of height when <= 15); y: center, % from the top; omitted fields derive from the locked direction / font catalog, subject placement, and background contrast inside safe margins; more:[{text, size, y, family?, weight?, fill?}]: up to 2 more texts), sound {media, what} and/or {keep:\"all\" | [from, to]}. move: {kind type|transition|camera|ui, name (a move, transition, recipe or preset; planned:true for a craft-plan move not built yet), ref \"<reference key>@<seconds>\"} (slow-push, push-in and zoom-in are read as push), {kind drawn|type|transition|camera|ui, own:\"<what happens, made of what>\"}: a move of your own (3 words to 200 characters), built as a GPU program (drawn: something that happens in the picture), or {none:\"<reason>\"}. pacing beat_cut|phrase_flow|free (may also be set once at top level as default for shots omitting it); why: one line; calls (up to 6), open: questions for the person (up to 3). A shot sent without id keeps the id of the shot it continues. look {mode:\"board\"} shows it. board {end: seconds} moves only the last shot's end; board {snap:\"beats\"} moves the cuts after the song's drop onto its measured beats (fit_music and detect_beats measure them); board {snap:\"rhythm\"} moves the cuts onto the rhythm-N marker cues. compose {from:\"board\"} builds it: one layer per shot named board-<id>, a camera push as a frame move, other moves as move ops."
+    "board {music, shots:[{cue, dur, pacing, media, in, crop, subject, follow, text, sound, move, why, name?, ops?, speed?, lift?, drop?, alts?, id?}], calls?, open?}: the storyboard (undo and rev as any edit); each call replaces it. Shots in time order, no gaps: over the music layer, or the whole video when music is \"none\"; music may be an imported sound's src or id (cecil adds its audio layer with a clean tail fade). Every layer given, \"none\" when empty: media (an imported video or picture, or a video layer), in (file seconds; auto-slid off detected source cuts to avoid flash cuts), speed (default 1: a shot uses dur x speed seconds of the file), lift (true, false, or a mean luma 1 to 255; auto-applied when clip luma is very dark), drop:true (the song's drop lands on this shot's cut), crop [x, y, w, h] (% of the source, the video's shape) or \"whole\", subject {what, box, eyes?} (% of the source), follow steady|track|sweep, text {text, family?, weight?, size?, y?, fill?, until?, more?} (size (px, or % of height when <= 15); y: center, % from the top; omitted fields derive from the locked direction / font catalog, subject placement, and background contrast inside safe margins; more:[{text, size, y, family?, weight?, fill?}]: up to 2 more texts), sound {media, what} and/or {keep:\"all\" | [from, to]}. move: {kind type|transition|camera|ui, name (a move, transition, recipe or preset; planned:true for a craft-plan move not built yet), ref \"<reference key>@<seconds>\"} (slow-push, push-in and zoom-in are read as push), {kind drawn|type|transition|camera|ui, own:\"<what happens, made of what>\"}: a move of your own (3 words to 200 characters), built as a GPU program (drawn: something that happens in the picture), or {none:\"<reason>\"}. name: what the person reads (up to 24 characters, \"Window desks\"). ops: the edit ops that make the shot's own effect, on layers board-<id> and board-<id>-text, times in seconds of the video; needed for a move cecil cannot place by itself, tried when the board is saved, run by compose. alts (up to 2: versions B and C): {name?, media?, in?, crop?, subject?, text?, ops?, why}, a field left out stays as in the shot, ops:[] is no effect. pacing beat_cut|phrase_flow|free (may also be set once at top level as default for shots omitting it); why: one line; calls (up to 6), open: questions for the person (up to 3). A shot sent without id keeps the id of the shot it continues. look {mode:\"board\"} shows it. board {shot:\"S2\", ops:[...], name?} gives one saved shot its effect or name. board {end: seconds} moves only the last shot's end; board {snap:\"beats\"} moves the cuts after the song's drop onto its measured beats (fit_music and detect_beats measure them); board {snap:\"rhythm\"} moves the cuts onto the rhythm-N marker cues. compose {from:\"board\"} builds it: one layer per shot named board-<id>, a camera push as a frame move, other moves as move ops."
 }
 
 fn r3(value: f64) -> f64 {
@@ -688,6 +695,8 @@ pub(crate) fn follow_board_cuts(doc: &mut Document, scene_id: &str, moved: &[(f6
             if near(shot.cue, from) {
                 shot.cue = r3(to);
                 shot.dur = r3(shot.dur - by);
+                // The song's cut moved it, so an effect timed to the song is right as it is.
+                let _ = move_effects(shot, by);
                 if let BoardInPoint::Seconds(at) = shot.in_point {
                     let speed = shot.speed.filter(|s| *s > 0.0).unwrap_or(1.0);
                     shot.in_point = BoardInPoint::Seconds(r3(at + by * speed));
@@ -912,15 +921,8 @@ pub async fn apply(
         .await
         .map_err(|e| e.to_string())?;
     if op.get("fromBoard").and_then(Value::as_bool) == Some(true) {
-        return Box::pin(build(
-            svc,
-            doc,
-            &records,
-            &state.codes,
-            fonts,
-            state.brief.as_ref(),
-        ))
-        .await;
+        let film = Box::pin(build(svc, doc, &records, &state, fonts)).await?;
+        return Ok(film.reached);
     }
     let codes = assign_codes(&state.codes, doc, &Default::default());
     let resolver = RefResolver::new(doc, &codes);
@@ -933,6 +935,14 @@ pub async fn apply(
     };
     let mut next = doc.clone();
     let mut notes = Vec::new();
+    if op.get("shot").is_some() {
+        effects::set_shot(&mut next, op, &mut notes)?;
+        effects::check(svc, &next, &records, &state, fonts).await?;
+        return Ok(Reached {
+            document: next,
+            notes,
+        });
+    }
     let keys = [
         "type", "sceneId", "music", "shots", "pacing", "calls", "open", "snap", "end",
     ];
@@ -941,7 +951,7 @@ pub async fn apply(
         .and_then(|o| o.keys().find(|k| !keys.contains(&k.as_str())))
     {
         return Err(format!(
-            "board has no field \"{key}\"; it takes music, shots, pacing, calls, open, snap or end."
+            "board has no field \"{key}\"; it takes music, shots, pacing, calls, open, snap, end or shot."
         ));
     }
     if let Some(snap) = op.get("snap") {
@@ -965,6 +975,9 @@ pub async fn apply(
         end_board(&mut next, op, &ctx, &mut notes)?;
     } else {
         save_board(&mut next, op, &ctx, &mut notes)?;
+    }
+    if next.board != doc.board {
+        effects::check(svc, &next, &records, &state, fonts).await?;
     }
     Ok(Reached {
         document: next,
@@ -1067,9 +1080,17 @@ fn commit_cuts(doc: &mut Document, mut old: Value, shots: Vec<Value>) -> Result<
         return Err(gap);
     }
     let rev = old["rev"].as_u64().unwrap_or(0) + 1;
+    let cues: Vec<f64> = (shots_of(&old).iter())
+        .map(|shot| shot["cue"].as_f64().unwrap_or(0.0))
+        .collect();
     old["shots"] = Value::Array(shots);
     old["rev"] = json!(rev);
-    doc.board = Some(kept_board(old)?);
+    let mut board = kept_board(old)?;
+    for (index, (shot, was)) in board.shots.iter_mut().zip(cues).enumerate() {
+        let by = shot.cue - was;
+        move_effects(shot, by).map_err(|op| effects::cannot_move(index + 1, &op))?;
+    }
+    doc.board = Some(board);
     Ok(())
 }
 
@@ -2264,7 +2285,7 @@ fn board_shot(
     let mut shot = given.clone();
     let keys = [
         "id", "cue", "dur", "pacing", "media", "in", "crop", "subject", "follow", "text", "sound",
-        "move", "why", "speed", "lift", "drop", "alts",
+        "move", "why", "speed", "lift", "drop", "alts", "name", "ops",
     ];
     if let Some(extra) = shot.keys().find(|k| !keys.contains(&k.as_str())) {
         let all: Vec<String> = keys.iter().map(|k| k.to_string()).collect();
@@ -2393,6 +2414,11 @@ fn board_shot(
     let mut result = Map::new();
     if let Some(id) = shot.get("id") {
         result.insert("id".into(), id.clone());
+    }
+    for key in ["name", "ops"] {
+        if let Some(value) = shot.get(key).filter(|value| !value.is_null()) {
+            result.insert(key.into(), value.clone());
+        }
     }
     result.insert("cue".into(), json!(r3(cue.unwrap_or(0.0))));
     result.insert("dur".into(), json!(r3(dur.unwrap_or(0.0))));
@@ -2578,7 +2604,36 @@ fn board_shot(
         result.insert("move".into(), m.clone());
     }
     result.insert("why".into(), json!(why));
-    let alts = shot.get("alts").cloned().unwrap_or(json!([]));
+    let plays = plays.map(|(from, to)| r3(to - from));
+    let alts = board_alts(
+        doc,
+        shot.get("alts"),
+        (n, plays),
+        frame,
+        &text_defaults,
+        ctx,
+        p,
+        notes,
+    );
+    result.insert("alts".into(), Value::Array(alts));
+    result
+}
+
+/// A shot's other versions, checked as the shot itself is. `plays`: the seconds of file the shot
+/// plays, which another clip must have too.
+#[allow(clippy::too_many_arguments)]
+fn board_alts(
+    doc: &Document,
+    alts: Option<&Value>,
+    (n, plays): (usize, Option<f64>),
+    frame: (f64, f64, f64),
+    text_defaults: &TextDefaults,
+    ctx: &Ctx<'_>,
+    p: &mut Problems,
+    notes: &mut Vec<String>,
+) -> Vec<Value> {
+    const SHAPE: &str = "{name?, media?, in?, crop?, subject?, follow?, text?, ops?, why}";
+    let alts = alts.cloned().unwrap_or(json!([]));
     let list = alts.as_array().cloned().unwrap_or_default();
     if !alts.is_array() || list.len() > MAX_ALTS {
         let sent = if list.len() > MAX_ALTS {
@@ -2586,16 +2641,21 @@ fn board_shot(
         } else {
             String::new()
         };
-        p.add(format!("shot {n} alts is a list of at most {MAX_ALTS} options {{media?, in?, crop?, subject?, why}}.{sent}"));
+        p.add(format!(
+            "shot {n} alts is a list of at most {MAX_ALTS} options {SHAPE}.{sent}"
+        ));
     }
+    let keys = [
+        "name", "media", "in", "crop", "subject", "follow", "text", "ops", "why",
+    ];
     let mut options = Vec::new();
     for (index, alt) in list.iter().enumerate() {
         let place = format!("shot {n} option {}", index + 1);
-        let Some(given) = alt.as_object().filter(|a| {
-            a.keys()
-                .all(|k| ["media", "in", "crop", "subject", "why"].contains(&k.as_str()))
-        }) else {
-            p.add(format!("{place} is {{media?, in?, crop?, subject?, why}}."));
+        let Some(given) = alt
+            .as_object()
+            .filter(|a| a.keys().all(|k| keys.contains(&k.as_str())))
+        else {
+            p.add(format!("{place} is {SHAPE}."));
             options.push(json!({}));
             continue;
         };
@@ -2605,7 +2665,7 @@ fn board_shot(
         }
         filled.extend(given.clone());
         filled.entry("media").or_insert(json!(NONE));
-        let (mut option, _) = board_footage(
+        let (mut option, file) = board_footage(
             doc,
             &filled,
             &place,
@@ -2614,11 +2674,29 @@ fn board_shot(
             ctx,
             p,
         );
+        if let (Some(file), Some(plays)) = (file.filter(|f| f.duration > 0.0), plays)
+            && num(given.get("in")).unwrap_or(0.0) + plays > file.duration + ONE_FRAME
+        {
+            p.add(format!(
+                "{place} needs {} s of {}, which ends at {} s: start it earlier (in) or take another clip.",
+                sec(plays),
+                file.name,
+                sec(file.duration)
+            ));
+        }
+        for key in ["name", "follow", "ops"] {
+            if let Some(value) = given.get(key).filter(|value| !value.is_null()) {
+                option.insert(key.into(), value.clone());
+            }
+        }
+        if let Some(text) = given.get("text").filter(|text| !text.is_null()) {
+            let text = board_text(Some(text), &place, frame.1, text_defaults, ctx, p, notes);
+            option.insert("text".into(), text);
+        }
         option.insert("why".into(), json!(board_why(given.get("why"), &place, p)));
         options.push(Value::Object(option));
     }
-    result.insert("alts".into(), Value::Array(options));
-    result
+    options
 }
 
 /// Gives each shot sent without an id the id of the shot it continues (`keepShotIds`).
@@ -3041,7 +3119,11 @@ fn save_board(
     }
     let old = saved_board(doc);
     if p.0.is_empty() {
-        keep_shot_ids(&mut shots, &old.as_ref().map(shots_of).unwrap_or_default());
+        let previous = old.as_ref().map(shots_of).unwrap_or_default();
+        keep_shot_ids(&mut shots, &previous);
+        if let Err(why) = effects::keep_name_and_ops(&mut shots, &previous) {
+            p.add(why);
+        }
         let mut seen: Vec<String> = Vec::new();
         for (index, shot) in shots.iter().enumerate() {
             let id = shot
@@ -3199,257 +3281,6 @@ fn hold_end(shots: &[Value], shot: &Value) -> Option<f64> {
     (end > cue + dur + ONE_FRAME).then(|| r3(end))
 }
 
-/// What a planned move becomes.
-enum Planned {
-    /// A camera push: the frame op on the shot's layer.
-    Frame {
-        layer: String,
-        rect: [f64; 4],
-        at: f64,
-        dur: f64,
-    },
-    /// A move op on the built layers.
-    Move(Map<String, Value>),
-}
-
-struct PlannedMove {
-    n: usize,
-    name: String,
-    op: Option<Planned>,
-    said: Option<String>,
-    reason: String,
-    call: Option<String>,
-    layer: Option<String>,
-    cue: f64,
-    dur: f64,
-    before: Option<String>,
-}
-
-/// A camera push on a footage shot: the 2D camera from the crop to PUSH_KEEP of it over the whole
-/// shot, toward the subject box.
-fn push_op(
-    shot: &Value,
-    layer: Option<&str>,
-    file: Option<&BuildFile>,
-    frame: (f64, f64),
-) -> Option<(Planned, String)> {
-    let layer = layer?;
-    if shot["media"].as_str() == Some(NONE) {
-        return None;
-    }
-    let crop = crop_of(shot);
-    let [x, y, w, h] = crop.unwrap_or([0.0, 0.0, 100.0, 100.0]);
-    let box_ = shot["subject"]["boxes"]
-        .get(0)
-        .and_then(subject_box)
-        .or_else(|| subject_box(&shot["subject"]["box"]));
-    let (cx, cy) = match box_ {
-        Some(b) => (b[0] + b[2] / 2.0, b[1] + b[3] / 2.0),
-        None => (x + w / 2.0, y + h / 2.0),
-    };
-    let height = h * PUSH_KEEP;
-    let ratio = file
-        .filter(|f| f.width > 0.0 && f.height > 0.0)
-        .map(|f| (frame.0 / frame.1) / (f.width / f.height));
-    let width = match (crop, ratio) {
-        (Some(_), Some(r)) => (height * r).min(100.0),
-        _ => w * PUSH_KEEP,
-    };
-    let (low, high) = if width <= w {
-        (x, x + w - width)
-    } else {
-        (0.0, 100.0 - width)
-    };
-    let left = (cx - width / 2.0).max(low).min(high);
-    let top = (cy - height / 2.0).max(y).min(y + h - height);
-    let rect = [left, top, width, height].map(|v| round(v, 2));
-    let cue = r3(shot["cue"].as_f64().unwrap_or(0.0));
-    let dur = r3(shot["dur"].as_f64().unwrap_or(0.0));
-    let shown: Vec<String> = rect.iter().map(|v| v.to_string()).collect();
-    let said = format!(
-        "frame rect [{}] over {} s, toward {}",
-        shown.join(", "),
-        dur,
-        if box_.is_some() {
-            "the subject box"
-        } else {
-            "the crop's middle"
-        }
-    );
-    Some((
-        Planned::Frame {
-            layer: layer.to_string(),
-            rect,
-            at: cue,
-            dur,
-        },
-        said,
-    ))
-}
-
-/// impact-accent on a shot: the measured cue on the shot's cue picks its kind; with none, a hit.
-fn accent_op(shot: &Value, layer: Option<&str>, cues: &[Value]) -> Option<(Planned, String)> {
-    let layer = layer?;
-    let cue_at = shot["cue"].as_f64().unwrap_or(0.0);
-    let kind_of = |cue: &Value| -> Option<(&str, &str)> {
-        let name = cue["name"].as_str().unwrap_or("");
-        let song = name.strip_prefix("song-").and_then(|rest| {
-            let (word, digits) = rest.rsplit_once('-')?;
-            (!digits.is_empty() && digits.chars().all(|c| c.is_ascii_digit())).then_some(word)
-        });
-        if let Some(word) = song
-            && cue["fitted"] == json!(true)
-        {
-            return Some(if ["break", "dropout"].contains(&word) {
-                ("dip", "a rest in the song")
-            } else {
-                ("flash", "a song seam")
-            });
-        }
-        let top = cue["rank"].as_f64() == Some(1.0) || cue["weight"].as_f64().unwrap_or(0.0) >= 0.6;
-        (cue["kind"].as_str() == Some("accent") && top).then_some(("flash", "a top accent"))
-    };
-    let near = cues
-        .iter()
-        .filter(|c| {
-            c["time"]
-                .as_f64()
-                .is_some_and(|t| (t - cue_at).abs() <= NEAR_CUE)
-                && kind_of(c).is_some()
-        })
-        .min_by(|a, b| {
-            let da = (a["time"].as_f64().unwrap_or(0.0) - cue_at).abs();
-            let db = (b["time"].as_f64().unwrap_or(0.0) - cue_at).abs();
-            da.total_cmp(&db)
-        });
-    let mut op = Map::new();
-    op.insert("type".into(), json!("move"));
-    op.insert("name".into(), json!("impact-accent"));
-    op.insert("layerId".into(), json!(layer));
-    let said = match near.and_then(|c| Some((c, kind_of(c)?))) {
-        Some((cue, (kind, what))) => {
-            let name = cue["name"].as_str().unwrap_or("");
-            op.insert("kind".into(), json!(kind));
-            op.insert("at".into(), json!(format!("cue:{name}")));
-            format!(
-                "{kind} at cue:{name} ({what}, {} s)",
-                r3(cue["time"].as_f64().unwrap_or(0.0))
-            )
-        }
-        None => {
-            op.insert("kind".into(), json!("hit"));
-            op.insert("at".into(), json!(r3(cue_at)));
-            format!(
-                "hit at {} s (no song seam or accent within 3 frames)",
-                r3(cue_at)
-            )
-        }
-    };
-    Some((Planned::Move(op), said))
-}
-
-/// The move op a shot's designed move becomes, from the move's own fields.
-fn move_op(
-    shot: &Value,
-    layer: Option<&str>,
-    previous: Option<&str>,
-    text: Option<&str>,
-    cues: &[Value],
-    file: Option<&BuildFile>,
-    frame: (f64, f64),
-) -> Option<(Planned, Option<String>)> {
-    let name = shot["move"]["name"].as_str()?;
-    let kind = shot["move"]["kind"].as_str().unwrap_or("");
-    if name == "push" && kind == "camera" {
-        return push_op(shot, layer, file, frame).map(|(p, s)| (p, Some(s)));
-    }
-    if name == "impact-accent" {
-        return accent_op(shot, layer, cues).map(|(p, s)| (p, Some(s)));
-    }
-    let sheet = cecil_blocks::scene::moves::sheet_named(name)?;
-    let has = |key: &str| sheet.fields.iter().any(|f| f.key == key);
-    let mut op = Map::new();
-    op.insert("type".into(), json!("move"));
-    op.insert("name".into(), json!(sheet.name));
-    op.insert("at".into(), json!(r3(shot["cue"].as_f64().unwrap_or(0.0))));
-    if has("from") && has("to") {
-        op.insert("from".into(), json!(previous?));
-        op.insert("to".into(), json!(layer?));
-    } else if has("layer") {
-        let target = if kind == "type" && text.is_some() {
-            text
-        } else {
-            layer
-        };
-        op.insert("layerId".into(), json!(target?));
-    } else {
-        return None;
-    }
-    Some((Planned::Move(op), None))
-}
-
-/// Why compose could not place a shot's move, and the one call that places it.
-fn unplaced_reason(
-    shot: &Value,
-    layer: Option<&str>,
-    previous: Option<&str>,
-    file: Option<&BuildFile>,
-    frame: (f64, f64),
-    n: usize,
-) -> (String, Option<String>) {
-    let name = shot["move"]["name"].as_str().unwrap_or("");
-    let cue = r3(shot["cue"].as_f64().unwrap_or(0.0));
-    if name == "push" {
-        if shot["media"].as_str() == Some(NONE) || layer.is_none() {
-            return (
-                "a push moves footage and this shot has no media".into(),
-                Some("library {topic:\"moves\"} lists the moves that fit a text card".into()),
-            );
-        }
-        let call = push_op(shot, layer, file, frame).and_then(|(planned, _)| match planned {
-            Planned::Frame {
-                layer,
-                rect,
-                at,
-                dur,
-            } => Some(format!(
-                "edit {{ops:[{}]}}",
-                json!({ "op": "frame", "layer": layer, "rect": rect, "at": at, "dur": dur })
-            )),
-            Planned::Move(_) => None,
-        });
-        return (
-            format!(
-                "push is built as kind \"camera\"; this shot says kind \"{}\"",
-                shot["move"]["kind"].as_str().unwrap_or("")
-            ),
-            call,
-        );
-    }
-    let Some(sheet) = cecil_blocks::scene::moves::sheet_named(name) else {
-        return (format!("\"{name}\" is not a move op"), None);
-    };
-    let has = |key: &str| sheet.fields.iter().any(|f| f.key == key);
-    if has("from") && has("to") && previous.is_none() {
-        return (
-            format!("{name} joins the shot before it, and shot {n} has none"),
-            Some(format!(
-                "put it on a later shot, or give shot {n} move {{none:\"cut\"}} (edit board)"
-            )),
-        );
-    }
-    let mut op = json!({ "op": "move", "name": name, "at": cue });
-    if let Some(l) = layer {
-        op["layer"] = json!(l);
-    }
-    (
-        format!("{name} needs fields only the shot's material gives"),
-        Some(format!(
-            "edit {{ops:[{op}]}}, plus the fields library {{topic:\"moves\", name:\"{name}\"}} lists"
-        )),
-    )
-}
-
 fn visibility(layer_id: &str, start: f64, end: Option<f64>) -> Value {
     let mut list = vec![
         json!({ "id": format!("{layer_id}.show"), "name": "Show", "kind": "show", "start": r3(start.max(0.0)) }),
@@ -3556,6 +3387,10 @@ fn build_ops(
                     props["mediaSpeed"] = json!(speed);
                 }
                 props["mediaFreeze"] = json!("both");
+                // Only `keep` lets a clip's own sound be heard; keep_line turns that part up.
+                if shot["sound"]["keep"].is_null() {
+                    props["volume"] = json!(0);
+                }
             }
             let kind = if found.image { "image" } else { "video" };
             built.ops.push(add(&name, kind, props, shown.clone()));
@@ -3680,114 +3515,6 @@ fn build_ops(
     }
     built.ops.extend(on_top);
     built
-}
-
-/// A move of the shot's own: only the agent can write it, so the receipt carries its words and
-/// the call that tries programs for it on the built layer.
-fn own_line(
-    n: usize,
-    words: &str,
-    kind: &str,
-    layer: Option<&str>,
-    before: Option<&str>,
-    (cue, dur): (f64, f64),
-    (width, height): (f64, f64),
-) -> PlannedMove {
-    let sheet = format!("drawn-{n}");
-    let call = match before.filter(|_| kind == "transition") {
-        // Nothing is built for the shot: the program draws all of it, on a sheet of its own.
-        _ if layer.is_none() => format!(
-            "edit {{ops:[{}, {}]}}",
-            json!({ "op": "add_layer", "layerType": "rectangle", "properties": { "name": sheet, "x": 0, "y": 0, "width": width, "height": height }, "start": cue, "duration": dur }),
-            json!({ "op": "add_animation", "layer": sheet, "effect": "program", "code": "<WGSL>", "start": cue, "duration": dur })
-        ),
-        Some(before) => format!(
-            "edit {{ops:[{}]}}",
-            json!({ "op": "transition", "name": "program", "out": before, "in": layer, "code": "<WGSL>" })
-        ),
-        None => format!(
-            "look {}",
-            json!({ "mode": "variants", "layer": layer, "programs": [{ "name": "<try>", "code": "<WGSL>", "start": cue, "duration": dur }, { "grow": true, "count": 6 }] })
-        ),
-    };
-    PlannedMove {
-        n,
-        name: format!("\"{words}\""),
-        op: None,
-        said: None,
-        reason: "write it as a GPU program (library {topic:\"guide\", name:\"programs\"})".into(),
-        call: Some(call),
-        layer: Some(layer.unwrap_or(&sheet).to_string()),
-        cue,
-        dur,
-        before: before.map(str::to_string),
-    }
-}
-
-/// The receipt's words for a move compose could not place: the reason and the one call.
-fn unplaced_line(planned: &PlannedMove) -> String {
-    let name = &planned.name;
-    let layer = planned.layer.as_deref().unwrap_or("");
-    let how = planned.call.clone().unwrap_or_else(|| {
-        if cecil_anim::presets::preset_definition(name).is_some() {
-            format!(
-                "edit {{ops:[{}]}}",
-                json!({ "op": "add_animation", "layer": layer, "preset": name, "start": planned.cue, "duration": planned.dur })
-            )
-        } else if cecil_blocks::scene::transitions::TRANSITIONS
-            .iter()
-            .any(|(t, _)| t == name)
-        {
-            match &planned.before {
-                Some(before) => format!(
-                    "edit {{ops:[{}]}}",
-                    json!({ "op": "recipe", "name": name, "out": before, "in": layer })
-                ),
-                None => format!(
-                    "give shot {} move {{none:\"cut\"}} (edit board): a transition joins the shot before it",
-                    planned.n
-                ),
-            }
-        } else {
-            format!("library {{topic:\"moves\", name:\"{name}\"}} for its fields")
-        }
-    });
-    let reason = if planned.reason.is_empty() {
-        "no move op of that name"
-    } else {
-        planned.reason.as_str()
-    };
-    format!("shot {} {name}: {reason}: {how}", planned.n)
-}
-
-/// Runs one move op on the built document through the move op's own checks and expansion.
-fn run_move(
-    svc: &crate::AgentService,
-    doc: &Document,
-    mut op: Map<String, Value>,
-    scene_id: &str,
-    codes: &cecil_store::AgentCodes,
-    fonts: &FontRegistry,
-) -> Result<(Document, Vec<String>), String> {
-    let codes = assign_codes(codes, doc, &Default::default());
-    let mut resolver = RefResolver::new(doc, &codes);
-    op.insert("sceneId".into(), json!(scene_id));
-    crate::scene_ops::prepare(&mut op, doc, &mut resolver, scene_id).map_err(|(m, _)| m)?;
-    let look_told = Cell::new(false);
-    let records = OnceCell::new();
-    let expansion = crate::scene_ops::SceneBuilder {
-        doc,
-        fonts,
-        library: svc.media(),
-        style: None,
-        resolver: &resolver,
-        look_told: &look_told,
-        records: &records,
-    }
-    .expand(&Value::Object(op))?;
-    let applied = apply_operations(doc, &expansion.operations, &OperationContext::default())
-        .map_err(|e| e.to_string())?;
-    Ok((applied.document, expansion.notes))
 }
 
 /// A shot that fades in at its cue starts under the shot before it (`entranceJoinOps`): that
@@ -4066,6 +3793,36 @@ async fn keep_board_sound(
     (next, notes)
 }
 
+/// How long a library file plays and where its own cuts are; None for a file with no length.
+pub(crate) fn clip_facts(records: &[MediaRecord], src: &str) -> Option<(f64, Vec<f64>)> {
+    let record = records.iter().find(|record| source_of(record) == src)?;
+    let length = extra_num(record, "duration");
+    (length > 0.0).then(|| (length, source_cuts_of(record)))
+}
+
+/// What a build made, and the shots whose move has nothing to show yet.
+pub(crate) struct Film {
+    pub reached: Reached,
+    pub unshown: Vec<Unshown>,
+}
+
+/// `board` built on a copy of `doc`, nothing saved: what compose {from:"board"} makes of it.
+pub(crate) async fn film(
+    svc: &crate::AgentService,
+    doc: &Document,
+    state: &AgentState,
+    board: &Board,
+) -> Result<Film, String> {
+    let mut planned = doc.clone();
+    planned.board = Some(board.clone());
+    let records = svc.media().read_all_records().unwrap_or_default();
+    let mut fonts = svc.base_fonts();
+    crate::stage_media::StageMedia::new(svc.media()).register_fonts(&mut fonts, &planned);
+    let mut film = Box::pin(build(svc, &planned, &records, state, &fonts)).await?;
+    film.reached.document = crate::face_at_call::with_faces(svc, doc, film.reached.document).await;
+    Ok(film)
+}
+
 /// compose {from:"board"}: the storyboard built in its main scene, one layer per shot in board
 /// order, the board's music layer kept where the board placed it. Building again replaces only
 /// what it made (board-*); a clip of the board's files that starts at 0 s goes.
@@ -4073,10 +3830,10 @@ async fn build(
     svc: &crate::AgentService,
     doc: &Document,
     records: &[MediaRecord],
-    codes: &cecil_store::AgentCodes,
+    state: &AgentState,
     fonts: &FontRegistry,
-    brief: Option<&Value>,
-) -> Result<Reached, String> {
+) -> Result<Film, String> {
+    let (codes, brief) = (&state.codes, state.brief.as_ref());
     let board = saved_board(doc)
         .filter(|b| !shots_of(b).is_empty())
         .ok_or(NO_BOARD)?;
@@ -4173,17 +3930,33 @@ async fn build(
         }
         gone.extend(more);
     }
-    next.scenes[scene_index]
-        .layers
-        .retain(|l| !gone.contains(&l.id));
-    next = apply_operations(&next, &built.ops, &OperationContext::default())
+    // Taken out as ops, so the records of their moves go too; a group takes its layers along.
+    let mut ops: Vec<Value> = (layers.iter())
+        .filter(|l| {
+            let with_group = l.parent_id.as_ref().is_some_and(|p| gone.contains(p));
+            gone.contains(&l.id) && !with_group
+        })
+        .map(|l| json!({ "type": "delete_layer", "sceneId": scene_id, "layerId": l.id }))
+        .collect();
+    ops.extend(built.ops.iter().cloned());
+    next = apply_operations(&next, &ops, &OperationContext::default())
         .map_err(|e| format!("compose {{from:\"board\"}} could not build the board: {e} Fix that shot (edit board), then send compose {{from:\"board\"}} again."))?
         .document;
     let mut notes = built.craft_notes.clone();
-    let (mut placed, mut unplaced) = (Vec::new(), Vec::new());
+    let mut placed = Vec::new();
+    let mut unshown: Vec<Unshown> = Vec::new();
+    let mut leave = |n: usize, how: String| {
+        let shot = &shots[n - 1];
+        // The shot's own ops show its move.
+        if shot["ops"].is_null() {
+            let id = shot["id"].as_str().unwrap_or_default().to_string();
+            let name = effects::name_of(shot, n);
+            unshown.push(Unshown { n, id, name, how });
+        }
+    };
     for planned in &built.moves {
         let Some(op) = &planned.op else {
-            unplaced.push(unplaced_line(planned));
+            leave(planned.n, unplaced_line(planned));
             continue;
         };
         let (result, shown) = match op {
@@ -4224,7 +3997,8 @@ async fn build(
         };
         match result {
             Ok((document, _)) => {
-                next = document;
+                let shot = &shots[planned.n - 1];
+                next = effects::moved_layers_named(document, &next, scene_index, shot);
                 placed.push(match &planned.said {
                     Some(said) => format!(
                         "{} (shot {}: {said}; {shown} changes it)",
@@ -4235,10 +4009,11 @@ async fn build(
             }
             Err(error) => {
                 let short: String = error.chars().take(120).collect();
-                unplaced.push(format!(
+                let how = format!(
                     "shot {} {}: {short} edit {{ops:[{shown}]}}",
                     planned.n, planned.name
-                ));
+                );
+                leave(planned.n, how);
             }
         }
     }
@@ -4334,7 +4109,7 @@ async fn build(
         brief,
     ))
     .await;
-    next = kept_doc;
+    next = effects::run(svc, kept_doc, scene_index, &shots, state).await?;
     notes.extend(kept_notes);
     let built_scene = &next.scenes[scene_index];
     let music = board["music"]
@@ -4391,13 +4166,14 @@ async fn build(
     if !placed.is_empty() {
         notes.push(format!("moves placed: {}", placed.join(", ")));
     }
-    for line in unplaced {
-        notes.push(format!("move not placed: {line}"));
+    for left in &unshown {
+        notes.push(format!("move not placed: {}", left.how));
     }
-    Ok(Reached {
+    let reached = Reached {
         document: next,
         notes,
-    })
+    };
+    Ok(Film { reached, unshown })
 }
 
 #[cfg(test)]

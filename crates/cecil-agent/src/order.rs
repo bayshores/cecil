@@ -1424,7 +1424,8 @@ pub(crate) fn round_passed(state: &AgentState, round: &Value) -> bool {
 /// video meets (as long as its skip length or longer) whose latest round did not pass, or that was
 /// never asked; color and sound never asked pass once the person gave REPLY_LIMIT replies.
 /// A kind the settings or the brief's controls allow, or a switchable one "stop asking" switched
-/// off, does not wait. No brief, no stops. Each open stop with its latest round, in order.
+/// off, does not wait. No brief, no stops. Each open stop with its latest round, in order, and last
+/// the question about a look the storyboard did not have, while it waits.
 pub(crate) fn open_stops<'a>(
     state: &'a AgentState,
     settings: &DashboardSettings,
@@ -1453,6 +1454,11 @@ pub(crate) fn open_stops<'a>(
                 crate::stops::goes_on_alone(state, settings, kind) || (switchable && asking_off);
             (!passed && !released).then_some((kind, round))
         })
+        .chain(
+            (crate::new_look::waiting(state))
+                .filter(|_| !crate::stops::goes_on_alone(state, settings, "board"))
+                .map(|round| (crate::new_look::KIND, Some(round))),
+        )
         .collect()
 }
 
@@ -2337,6 +2343,7 @@ mod tests {
         );
         let mut asked = state.clone();
         let given = crate::board_ask::Given {
+            unshown: &[],
             all: false,
             fresh: None,
             words: &Value::Null,

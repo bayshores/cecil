@@ -1,6 +1,8 @@
 //! The panels a Settings tile grows into: every option of that tile, as rows.
 
-use cecil_schema::{ALWAYS_ASK_KINDS, AUTO_KINDS, AppIcon, ApprovalMode, CURATED_STAGE_PACKS};
+use cecil_schema::{
+    ALWAYS_ASK_KINDS, AUTO_KINDS, AppIcon, ApprovalMode, CURATED_STAGE_PACKS, ThreeStops,
+};
 use gpui::{
     AnyElement, App, Div, ElementId, FontWeight, ObjectFit, Role, SharedString, Toggled, Window,
     div, img, prelude::*, px,
@@ -11,6 +13,7 @@ use crate::components::{control_wash, optical_glass_slider_interactive};
 use crate::motion::{MotionSpec, lerp};
 use crate::new_video::load_stage_theme_assets_by_id;
 use crate::settings::{PerfPreset, SettingsEvent, copy_path_words, format_bytes, note_path_copied};
+use crate::show_first::{STOPS_OFF, STOPS_ON};
 use crate::state::{AppState, STAGE_THEMES, SettingsSection, StageBackgroundMode, StageMotionMode};
 use crate::theme::{BundledFonts, CecilTheme, ThemePreference, hex, hexa};
 use crate::tool_browser::check_mark;
@@ -1201,6 +1204,7 @@ where
 {
     let s = &state.settings;
     let auto = state.approval_mode == ApprovalMode::Auto;
+    let waits = state.three_stops == ThreeStops::On;
     let mut body = rows();
     for (key, title, enabled, event, secs) in [
         (
@@ -1250,6 +1254,9 @@ where
             title,
             Some(if !enabled {
                 "Never stops here.".into()
+            } else if matches!(key, "board" | "rough") {
+                // Auto does not cover these; the switch over the note box does.
+                if waits { STOPS_ON } else { STOPS_OFF }.into()
             } else if auto {
                 "Auto goes on here, unless your brief asks for this stop.".into()
             } else {

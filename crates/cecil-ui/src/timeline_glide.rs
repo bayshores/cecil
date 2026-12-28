@@ -25,6 +25,8 @@ pub struct TimelineGlide {
     shots: HashMap<String, ShotGlide>,
     /// How far each clip is picked, 0 to 1, by its id.
     picked: HashMap<String, SoftValue>,
+    /// 1 = the lanes gave their place to the versions of a storyboard's shot.
+    versions: SoftValue,
     /// Width of the timeline when it was last drawn.
     pub track_w: f32,
     /// The cut the dragged playhead rests on.
@@ -57,9 +59,21 @@ impl Default for TimelineGlide {
             center: SoftValue::new(0.0, SEEK),
             shots: HashMap::new(),
             picked: HashMap::new(),
+            versions: SoftValue::fade(0.0, MotionSpec::STATE_TONE),
             track_w: 800.0,
             rests_on: None,
         }
+    }
+}
+
+/// Keeps `soft` on a playhead that runs. After a jump to another moment it glides to where the
+/// playhead will be when it gets there.
+fn follow(soft: &mut SoftValue, playhead: f32, now: Instant) {
+    let way = SEEK.as_secs_f32();
+    if (soft.target() - playhead).abs() > 2.0 * way {
+        soft.set(playhead + way, now);
+    } else if !soft.is_moving() || soft.target() <= playhead {
+        soft.snap(playhead);
     }
 }
 
@@ -82,18 +96,31 @@ impl TimelineGlide {
             self.picked.clear();
             self.center.snap(playhead);
         }
-        if opened || hands.playing || hands.pressed {
+        if opened || hands.pressed || (hands.playing && reduce_motion) {
             self.playhead.snap(playhead);
+        } else if hands.playing {
+            follow(&mut self.playhead, playhead, now);
         } else {
             self.playhead.set(playhead, now);
         }
-        if hands.playing {
+        if hands.playing && !reduce_motion {
+            follow(&mut self.center, playhead, now);
+        } else if hands.playing {
             self.center.snap(playhead);
         } else if !hands.pressed {
             self.center.set(playhead, now);
         }
         self.playhead.sample(window, reduce_motion);
         self.center.sample(window, reduce_motion);
+
+        let open = (state.board.as_ref()).is_some_and(|board| board.open.is_some());
+        let versions = if open { 1.0 } else { 0.0 };
+        if opened {
+            self.versions.snap(versions);
+        } else {
+            self.versions.set(versions, now);
+        }
+        self.versions.sample(window, reduce_motion);
 
         let (view_start, view_len) = self.view(state.project.duration_secs, zoom, now);
         // The shots a video opens with are not new.
@@ -167,6 +194,11 @@ impl TimelineGlide {
         // Only clips that are picked or being let go are kept.
         self.picked
             .retain(|_, picked| picked.target() > 0.0 || picked.is_moving());
+    }
+
+    /// How much of the lanes is in view (0 to 1): versions of a shot take their place.
+    pub fn lanes_shown(&self, now: Instant) -> f32 {
+        1.0 - self.versions.value_at(now)
     }
 
     /// The first second in view and how many are.
