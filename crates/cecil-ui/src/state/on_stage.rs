@@ -3,7 +3,7 @@
 use cecil_agent::shoot_screen::ShootNow;
 use serde::{Deserialize, Serialize};
 
-use super::{AppScreen, AppState, DecisionKind, StageMode};
+use super::{AppScreen, AppState, DecisionKind, DecisionTarget, NeedsItem, StageMode};
 
 /// The one shoot there is, as a button that leads to it needs it.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -75,6 +75,13 @@ impl AppState {
                 DecisionKind::TryQuestion | DecisionKind::Stop | DecisionKind::Approval
             )
         )
+    }
+}
+
+impl NeedsItem {
+    /// The project and item id that identify this waiting card across syncs and restarts.
+    pub fn target(&self) -> DecisionTarget {
+        DecisionTarget::new(self.project_id.clone(), self.id.clone())
     }
 }
 

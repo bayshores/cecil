@@ -340,4 +340,17 @@ impl CecilWorkspaceView {
             },
         )
     }
+
+    pub(super) fn dismiss_needs_item(&mut self, target: crate::state::DecisionTarget) {
+        if !self.state.dismissed_needs.contains(&target) {
+            if self.state.dismissed_needs.len() >= 128 {
+                self.state.dismissed_needs.remove(0);
+            }
+            self.state.dismissed_needs.push(target.clone());
+        }
+        self.state.needs_items.retain(|n| n.target() != target);
+        let needs_count = u32::try_from(self.state.needs_items.len()).unwrap_or(999);
+        cecil_platform::set_dock_badge((needs_count > 0).then_some(needs_count));
+        self.send_bridge_cmd(UiCommand::DismissNeedsItem(target));
+    }
 }

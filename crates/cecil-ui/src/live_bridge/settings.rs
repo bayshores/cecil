@@ -513,6 +513,43 @@ pub fn save_permissions_prefs(data_dir: &Path, perms: &PermissionsPrefs) -> Resu
         .map_err(|e| format!("save ui-prefs failed: {e}"))
 }
 
+pub(super) const MAX_DISMISSED_NEEDS: usize = 128;
+
+/// Reads dismissed waiting-card targets from `<data_dir>/agent/ui-prefs.json`.
+pub fn read_dismissed_needs(data_dir: &Path) -> Vec<crate::state::DecisionTarget> {
+    read_ui_prefs_file(data_dir)
+        .map(|prefs| prefs.dismissed_needs)
+        .unwrap_or_default()
+}
+
+/// Saves `target` as dismissed in `<data_dir>/agent/ui-prefs.json`, capped oldest-first.
+pub fn save_dismissed_need(
+    data_dir: &Path,
+    target: &crate::state::DecisionTarget,
+) -> Result<Vec<crate::state::DecisionTarget>, String> {
+    let path = data_dir.join("agent").join("ui-prefs.json");
+    let mut prefs = read_ui_prefs_file(data_dir).unwrap_or_default();
+    prefs.dismissed_needs.retain(|item| item != target);
+    prefs.dismissed_needs.push(target.clone());
+    if prefs.dismissed_needs.len() > MAX_DISMISSED_NEEDS {
+        let drop = prefs.dismissed_needs.len() - MAX_DISMISSED_NEEDS;
+        prefs.dismissed_needs.drain(0..drop);
+    }
+    let bytes = serde_json::to_vec(&prefs).map_err(|e| format!("encode ui-prefs failed: {e}"))?;
+    write_atomic_fast(&path, &bytes, FILE_MODE)
+        .map(|_| prefs.dismissed_needs)
+        .map_err(|e| format!("save ui-prefs failed: {e}"))
+}
+
+/// Hides a waiting card across syncs and restarts, then resyncs the workspace.
+pub(super) async fn dismiss_need(ctx: &mut CommandCtx<'_>, target: crate::state::DecisionTarget) {
+    let data_dir = ctx.service.config().data_dir.clone();
+    if let Err(err) = ctx.state.record_dismissed_need(&data_dir, target) {
+        ctx.fail(err);
+    }
+    ctx.sync().await;
+}
+
 pub(super) fn write_persisted_ui_prefs(
     data_dir: &Path,
     mode: ThemeMode,
@@ -542,6 +579,7 @@ pub(super) fn write_persisted_ui_prefs(
         whats_new_seen: existing.whats_new_seen,
         panel_sizes: existing.panel_sizes,
         permissions: existing.permissions,
+        dismissed_needs: existing.dismissed_needs,
     };
     let bytes = serde_json::to_vec(&prefs).map_err(|e| format!("encode ui-prefs failed: {e}"))?;
     write_atomic_fast(&path, &bytes, FILE_MODE)
@@ -640,6 +678,49 @@ mod tests {
         )
         .expect("write ui prefs");
         assert_eq!(read_permissions_prefs(&dir), saved);
+
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn dismissed_needs_persist_bound_size_and_survive_ui_prefs_updates() {
+        use crate::state::DecisionTarget;
+        let dir =
+            std::env::temp_dir().join(format!("cecil-dismissed-needs-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).expect("create temp dir");
+        assert!(read_dismissed_needs(&dir).is_empty());
+
+        let first = DecisionTarget::new("p0", "C0");
+        save_dismissed_need(&dir, &first).expect("save first");
+        save_dismissed_need(&dir, &first).expect("dedup first");
+        assert_eq!(read_dismissed_needs(&dir), vec![first.clone()]);
+
+        for i in 1..=MAX_DISMISSED_NEEDS {
+            let target = DecisionTarget::new(format!("p{i}"), format!("C{i}"));
+            save_dismissed_need(&dir, &target).expect("save capped item");
+        }
+        let stored = read_dismissed_needs(&dir);
+        assert_eq!(stored.len(), MAX_DISMISSED_NEEDS);
+        assert!(!stored.contains(&first));
+        assert_eq!(stored.first(), Some(&DecisionTarget::new("p1", "C1")));
+        assert_eq!(
+            stored.last(),
+            Some(&DecisionTarget::new(
+                format!("p{MAX_DISMISSED_NEEDS}"),
+                format!("C{MAX_DISMISSED_NEEDS}"),
+            ))
+        );
+
+        write_persisted_ui_prefs(
+            &dir,
+            ThemeMode::Dark,
+            ThemePreference::Dark,
+            Some("rain-glass"),
+            Some(true),
+        )
+        .expect("write ui prefs");
+        assert_eq!(read_dismissed_needs(&dir), stored);
 
         let _ = fs::remove_dir_all(&dir);
     }

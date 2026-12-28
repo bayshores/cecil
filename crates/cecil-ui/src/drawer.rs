@@ -182,6 +182,7 @@ pub enum DrawerEvent {
     /// The pointer came over a tool's card (true) or left it.
     HoverTool(&'static str, bool),
     OpenNeedsItem(String),
+    DismissNeedsItem(crate::state::DecisionTarget),
     /// The person's answer on a note, a stopped edit or a material need.
     NoteAnswer(crate::live_bridge::NoteActionKind),
     /// Approves the drafted plan so the agent may tick steps done and start building.
@@ -343,6 +344,8 @@ where
     F: Fn(DrawerEvent, &mut Window, &mut App) + Clone + 'static,
 {
     let id = item.id.clone();
+    let target = item.target();
+    let on_dismiss = on_event.clone();
     let open = if total_count > 1 {
         format!("Open, {} more", total_count - 1)
     } else {
@@ -371,14 +374,38 @@ where
                     )
                 })
                 .child(
-                    div().pt(px(4.0)).child(
-                        crate::cinema::button("drawer-needs-open", open, theme)
-                            .lit(0.5)
-                            .wide()
-                            .on_click(move |_, window, cx| {
-                                on_event(DrawerEvent::OpenNeedsItem(id.clone()), window, cx);
-                            }),
-                    ),
+                    div()
+                        .pt(px(4.0))
+                        .w_full()
+                        .flex()
+                        .flex_row()
+                        .gap(px(8.0))
+                        .child(
+                            div().flex_1().min_w(px(0.0)).child(
+                                crate::cinema::button("drawer-needs-open", open, theme)
+                                    .lit(0.5)
+                                    .wide()
+                                    .on_click(move |_, window, cx| {
+                                        on_event(
+                                            DrawerEvent::OpenNeedsItem(id.clone()),
+                                            window,
+                                            cx,
+                                        );
+                                    }),
+                            ),
+                        )
+                        .child(
+                            div().flex_shrink_0().child(
+                                crate::cinema::button("drawer-needs-dismiss", "Dismiss", theme)
+                                    .on_click(move |_, window, cx| {
+                                        on_dismiss(
+                                            DrawerEvent::DismissNeedsItem(target.clone()),
+                                            window,
+                                            cx,
+                                        );
+                                    }),
+                            ),
+                        ),
                 ),
         )
 }

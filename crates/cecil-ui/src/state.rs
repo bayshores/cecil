@@ -1856,6 +1856,9 @@ pub struct AppState {
     /// Session id dismissed from the live Swarm strip once all workers finish.
     #[serde(default)]
     pub swarm_strip_dismissed_id: Option<String>,
+    /// Waiting cards dismissed from the drawer so an in-flight sync cannot restore them.
+    #[serde(default)]
+    pub dismissed_needs: Vec<DecisionTarget>,
     /// The video cecil films a page or an app for, whichever one is open.
     #[serde(default)]
     pub filmed_video: Option<FilmedVideo>,
@@ -2160,6 +2163,7 @@ impl AppState {
             swarm_picker: None,
             swarm_slots: Vec::new(),
             swarm_strip_dismissed_id: None,
+            dismissed_needs: Vec::new(),
             filmed_video: None,
             shoot_over: None,
             recorder_popover_open: false,

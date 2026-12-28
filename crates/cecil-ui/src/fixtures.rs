@@ -78,6 +78,7 @@ pub(crate) const BASE_FIXTURES: &[&str] = &[
     "storyboard",
     "permissions",
     "studying",
+    "needs-elsewhere",
 ];
 
 /// Whether `name` is a fixture; the error lists the names there are.
@@ -288,6 +289,19 @@ fn base(name: &str) -> AppState {
                     ..FoundRef::default()
                 })
                 .collect();
+        }
+        "needs-elsewhere" => {
+            s.drawer_open = true;
+            s.decision = None;
+            s.needs_items = vec![crate::state::NeedsItem {
+                id: "C1".to_string(),
+                label: "Checkpoint review requested".to_string(),
+                detail: "Harbor cut (30s)".to_string(),
+                kind: "stop".to_string(),
+                project_id: "harbor-cut".to_string(),
+                elsewhere: true,
+                options: Vec::new(),
+            }];
         }
         _ => {}
     }

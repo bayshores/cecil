@@ -3416,6 +3416,7 @@ impl CecilWorkspaceView {
                     }
                 }
             }
+            DrawerEvent::DismissNeedsItem(target) => self.dismiss_needs_item(target),
             DrawerEvent::NoteAnswer(action) => {
                 self.send_bridge_cmd(UiCommand::NoteAction { action });
             }
@@ -8181,6 +8182,48 @@ mod tests {
                 assert_eq!(v.state.decision.is_none(), answered, "{kind:?}");
             });
         }
+    }
+
+    #[gpui::test]
+    fn dismissing_a_waiting_card_hides_it_advances_and_survives_sync(
+        cx: &mut gpui::TestAppContext,
+    ) {
+        let mut state = AppState::demo_populated();
+        let first = crate::state::NeedsItem {
+            id: "C1".to_string(),
+            label: "Checkpoint review requested".to_string(),
+            detail: "Harbor (30s)".to_string(),
+            kind: "stop".to_string(),
+            project_id: "p1".to_string(),
+            elsewhere: true,
+            options: Vec::new(),
+        };
+        let second = crate::state::NeedsItem {
+            id: "C2".to_string(),
+            project_id: "p2".to_string(),
+            detail: "Coast (15s)".to_string(),
+            ..first.clone()
+        };
+        state.needs_items = vec![first.clone(), second.clone()];
+        let (view, cx) = cx.add_window_view(|_, cx| {
+            CecilWorkspaceView::with_exact_state(state, BundledFonts::default(), None, cx)
+        });
+        view.update_in(cx, |v, window, cx| {
+            v.handle_drawer_event(DrawerEvent::DismissNeedsItem(first.target()), window, cx);
+        });
+        view.read_with(cx, |v, _| {
+            assert_eq!(v.state.needs_items, vec![second.clone()]);
+            assert_eq!(v.state.dismissed_needs, vec![first.target()]);
+        });
+        // An in-flight sync carrying the dismissed item must not restore it.
+        view.update(cx, |v, _| {
+            let mut payload = crate::live_bridge::WorkspaceSyncPayload::from_state(&v.state);
+            payload.needs_items = vec![first.clone(), second.clone()];
+            payload.apply_to(&mut v.state);
+        });
+        view.read_with(cx, |v, _| {
+            assert_eq!(v.state.needs_items, vec![second.clone()]);
+        });
     }
 
     #[test]

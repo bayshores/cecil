@@ -69,6 +69,7 @@ mod connections;
 mod decisions;
 mod engine_call;
 mod mods;
+mod needs;
 mod notes;
 mod projects;
 mod recorder;
@@ -87,12 +88,16 @@ use chat::{AgentStart, Outgoing};
 use connections::{ConnectionJob, ConnectionWork};
 use decisions::{AnswerWork, answer_decision_live, release_beside};
 use engine_call::ask_engine;
+use needs::{
+    CachedElsewhereNeeds, notes_needs, notes_stop_ask, pending_approvals, project_needs_items,
+    value_id,
+};
 pub use renders::RenderOutcome;
 use renders::{cancel_render, forward_render_event, start_render};
 use settings::build_synced_settings;
 pub use settings::{
-    read_panel_sizes, read_permissions_prefs, read_whats_new_seen, save_panel_sizes,
-    save_permissions_prefs, save_whats_new_seen,
+    read_dismissed_needs, read_panel_sizes, read_permissions_prefs, read_whats_new_seen,
+    save_dismissed_need, save_panel_sizes, save_permissions_prefs, save_whats_new_seen,
 };
 use updates::start_updater;
 
@@ -117,6 +122,8 @@ pub enum UiCommand {
     SavePanelSizes(crate::state::PanelSizes),
     /// Saves the macOS permissions onboarding dismissal and checked folder list.
     SavePermissionsPrefs(PermissionsPrefs),
+    /// Hides a waiting review card from the side panel, dock badge, and notifications.
+    DismissNeedsItem(crate::state::DecisionTarget),
     /// The agent menu opened: send each app's kept model list, and ask the apps whose list is
     /// missing, a day old or from an older binary, in the background.
     RefreshAgentModels,
@@ -587,8 +594,13 @@ impl WorkspaceSyncPayload {
         }
 
         state.crew = self.crew.clone();
-        // Stops waiting in other projects still need the person.
-        state.needs_items = self.needs_items.clone();
+        // Stops waiting in other projects still need the person, unless dismissed.
+        state.needs_items = self
+            .needs_items
+            .iter()
+            .filter(|need| !state.dismissed_needs.contains(&need.target()))
+            .cloned()
+            .collect();
         state.voice = self.voice.clone();
 
         if let Some(proj) = project {
@@ -803,6 +815,9 @@ struct UiPrefsFile {
     /// macOS permissions onboarding dismissal and previously probed folders.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     permissions: Option<PermissionsPrefs>,
+    /// Waiting cards dismissed from the drawer (bounded oldest-first).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    dismissed_needs: Vec<crate::state::DecisionTarget>,
 }
 
 /// Live event-driven bridge between GPUI (`CecilWorkspaceView`) and `AgentService`.
@@ -900,6 +915,8 @@ struct BridgeRuntimeState {
     /// Each other project's waiting questions, keyed by its agent-state file's size and modified
     /// time.
     elsewhere_needs: HashMap<String, CachedElsewhereNeeds>,
+    /// Waiting cards dismissed from the drawer, loaded lazily from `ui-prefs.json`.
+    dismissed_needs: Option<Vec<crate::state::DecisionTarget>>,
     /// What the system notifications have told so far.
     notices: Notices,
     /// Notifications to post or take away after the current command or event.
@@ -1427,64 +1444,7 @@ const MAX_ASKED_RENDERS: usize = 16;
 /// The longest a notification waits for its picture.
 const NOTICE_PICTURE_WAIT: Duration = Duration::from_secs(4);
 
-/// A project's waiting questions as read from its agent-state file of this size and modified time.
-#[derive(Clone, Debug)]
-struct CachedElsewhereNeeds {
-    len: u64,
-    modified: Option<SystemTime>,
-    needs: Vec<NeedsItem>,
-}
-
-/// The waiting questions in an agent-state file, reading only its `stops` and `tries`.
-fn needs_in_file(path: &Path, project_id: &str) -> Vec<NeedsItem> {
-    #[derive(Default, Deserialize)]
-    struct QuestionsOnly {
-        #[serde(default)]
-        stops: Vec<Value>,
-        #[serde(default)]
-        tries: Value,
-    }
-    let parsed: QuestionsOnly = std::fs::read(path)
-        .ok()
-        .and_then(|bytes| serde_json::from_slice(&bytes).ok())
-        .unwrap_or_default();
-    let state = AgentState {
-        stops: parsed.stops,
-        extra: BTreeMap::from([("tries".to_string(), parsed.tries)]),
-        ..AgentState::default()
-    };
-    waiting_questions(project_id, &state)
-}
-
 impl BridgeRuntimeState {
-    /// The questions waiting in another project, read again only when its agent-state file
-    /// changed.
-    fn elsewhere_needs(&mut self, path: &Path, project_id: &str) -> Vec<NeedsItem> {
-        let Ok(meta) = std::fs::metadata(path) else {
-            return Vec::new();
-        };
-        let (len, modified) = (meta.len(), meta.modified().ok());
-        if let Some(hit) = self.elsewhere_needs.get(project_id)
-            && hit.len == len
-            && hit.modified == modified
-        {
-            return hit.needs.clone();
-        }
-        let needs = needs_in_file(path, project_id);
-        if self.elsewhere_needs.len() >= MAX_ELSEWHERE_ENTRIES {
-            self.elsewhere_needs.clear();
-        }
-        self.elsewhere_needs.insert(
-            project_id.to_string(),
-            CachedElsewhereNeeds {
-                len,
-                modified,
-                needs: needs.clone(),
-            },
-        );
-        needs
-    }
-
     /// Remembers whether `project_id`'s note found its agent app, for the Notes panel's row.
     fn note_agent_start(&mut self, project_id: &str, start: &AgentStart) {
         match start {
@@ -1504,6 +1464,7 @@ impl BridgeRuntimeState {
     fn new() -> Self {
         Self {
             elsewhere_needs: HashMap::new(),
+            dismissed_needs: None,
             notices: Notices::default(),
             notice_outbox: NoticeChange::default(),
             notice_asked_at: None,
@@ -2356,6 +2317,10 @@ async fn waiting_at_launch(
     {
         out.extend(notes_needs(&pid, &project_notes_view(&state, &[])));
     }
+    let dismissed = bridge_state.dismissed_needs(&service.config().data_dir);
+    if !dismissed.is_empty() {
+        out.retain(|need| !dismissed.contains(&need.target()));
+    }
     out
 }
 
@@ -2765,6 +2730,7 @@ async fn handle_ui_command(
         UiCommand::MarkWhatsNewSeen(id) => settings::mark_whats_new_seen(&mut ctx, id),
         UiCommand::SavePanelSizes(sizes) => settings::keep_panel_sizes(&mut ctx, sizes),
         UiCommand::SavePermissionsPrefs(perms) => settings::keep_permissions_prefs(&mut ctx, perms),
+        UiCommand::DismissNeedsItem(target) => settings::dismiss_need(&mut ctx, target).await,
         UiCommand::RefreshAgentModels => settings::refresh_agent_models(&mut ctx).await,
 
         UiCommand::InstallStageThemeFolder { path } => {
@@ -3140,6 +3106,10 @@ async fn build_workspace_snapshot_inner(
             elsewhere: true,
             ..need
         }));
+    }
+    let dismissed = bridge_state.dismissed_needs(data_dir);
+    if !dismissed.is_empty() {
+        needs_items.retain(|need| !dismissed.contains(&need.target()));
     }
 
     // Active crew presence across the workspace.
@@ -5036,130 +5006,6 @@ pub(crate) fn scenes_from_document(doc: &Document) -> Vec<SceneSummary> {
         .collect()
 }
 
-fn project_needs_items(
-    service: &AgentService,
-    project_id: &str,
-    agent_state: &AgentState,
-) -> Vec<NeedsItem> {
-    let mut out = pending_approvals(service, Some(project_id));
-    out.extend(waiting_questions(project_id, agent_state));
-    out
-}
-
-/// The permissions agents wait for, in one project or in all (kept in memory by the engine).
-fn pending_approvals(service: &AgentService, project_id: Option<&str>) -> Vec<NeedsItem> {
-    service
-        .dashboard_state()
-        .approvals(project_id)
-        .into_iter()
-        .filter(|a| a.status == "pending")
-        .filter_map(|a| Some((a.project_id.clone()?, a)))
-        .map(|(project_id, a)| NeedsItem {
-            label: approval_question(&a),
-            id: a.id,
-            detail: String::new(),
-            kind: "approval".to_string(),
-            project_id,
-            elsewhere: false,
-            options: Vec::new(),
-        })
-        .collect()
-}
-
-/// Material an agent asked for and edits it was stopped from making, in the open project.
-fn notes_needs(project_id: &str, notes_view: &NotesView) -> Vec<NeedsItem> {
-    let item = |id: &str, label: &str, kind: &str, detail: &str| NeedsItem {
-        id: id.to_string(),
-        label: label.to_string(),
-        detail: detail.to_string(),
-        kind: kind.to_string(),
-        project_id: project_id.to_string(),
-        elsewhere: false,
-        options: Vec::new(),
-    };
-    let asked = notes_view.needs.iter().filter(|n| n.answered.is_none());
-    asked
-        .map(|need| item(&need.id, &need.ask, "material", "Material"))
-        .chain(
-            notes_view
-                .stopped
-                .iter()
-                .map(|edit| item(&edit.id, &edit.summary, "stopped", "Stopped")),
-        )
-        .collect()
-}
-
-fn value_id(item: &Value) -> &str {
-    item.get("id").and_then(Value::as_str).unwrap_or("")
-}
-
-fn notes_stop_ask(stop: &Value) -> &str {
-    stop.get("reason")
-        .or_else(|| stop.get("question"))
-        .and_then(Value::as_str)
-        .unwrap_or("Checkpoint review requested")
-}
-
-/// The stop and the rounds of options one project waits on.
-fn waiting_questions(project_id: &str, agent_state: &AgentState) -> Vec<NeedsItem> {
-    let item = |id: String, label: String, detail: String, kind: &str| NeedsItem {
-        id,
-        label,
-        detail,
-        kind: kind.to_string(),
-        project_id: project_id.to_string(),
-        elsewhere: false,
-        options: Vec::new(),
-    };
-    let mut out = Vec::new();
-    if let Some(stop) = waiting_stop(agent_state) {
-        let detail = format!("Checkpoint: {}", stop.kind.as_str());
-        out.push(item(stop.id, stop.question, detail, "stop"));
-    } else if let Some(stop) = open_notes_stop(agent_state) {
-        out.push(item(
-            value_id(stop).to_string(),
-            notes_stop_ask(stop).to_string(),
-            "Checkpoint".to_string(),
-            "stop",
-        ));
-    }
-    for round in list_tries(agent_state)
-        .into_iter()
-        .filter(|r| r.get("status").and_then(Value::as_str) == Some("waiting"))
-    {
-        let text = |key: &str, or: &str| {
-            round
-                .get(key)
-                .and_then(Value::as_str)
-                .unwrap_or(or)
-                .to_string()
-        };
-        let options = round
-            .get("options")
-            .and_then(Value::as_array)
-            .into_iter()
-            .flatten()
-            .map(|option| {
-                option
-                    .get("name")
-                    .and_then(Value::as_str)
-                    .unwrap_or("Option")
-                    .to_string()
-            })
-            .collect();
-        out.push(NeedsItem {
-            options,
-            ..item(
-                value_id(&round).to_string(),
-                text("question", "Pick a direction"),
-                "Waiting for your pick".to_string(),
-                &text("kind", "try"),
-            )
-        });
-    }
-    out
-}
-
 fn project_viewer_comments(agent_state: &AgentState) -> Vec<ViewerComment> {
     agent_state
         .notes
@@ -5739,6 +5585,72 @@ fn format_bytes(bytes: u64) -> String {
 mod command_tests;
 
 #[cfg(test)]
+impl WorkspaceSyncPayload {
+    pub(crate) fn from_state(state: &AppState) -> Self {
+        Self {
+            projects: state.projects.clone(),
+            active_project: Some(state.project.clone()),
+            layers: state.layers.clone(),
+            spoken: Vec::new(),
+            held_parts: Vec::new(),
+            lanes: Default::default(),
+            scenes: state.scenes.clone(),
+            brief_summary: state.brief_summary.clone(),
+            plan_steps: state.plan_steps.clone(),
+            live_steps: state.live_steps.clone(),
+            desk: state.desk.clone(),
+            plan_progress: state.plan_progress.clone(),
+            chat_messages: state.chat_messages.clone(),
+            queued_messages: state.queued_messages.clone(),
+            activity_turns: state.activity_turns.clone(),
+            crew: state.crew.clone(),
+            checks: state.checks.clone(),
+            stops: state.stops.clone(),
+            needs_items: state.needs_items.clone(),
+            notes_view: state.notes_view.clone(),
+            stage_notes: state.stage_notes.clone(),
+            reactions: state.reactions.clone(),
+            viewer_comments: state.viewer_comments.clone(),
+            media: state.media.clone(),
+            studying: state.studying.clone(),
+            renders: state.renders.clone(),
+            storyboard: state.storyboard.clone(),
+            cuts: Vec::new(),
+            decision: None,
+            voice: state.voice.clone(),
+            agent_missing: None,
+            held: false,
+            recording_secs: None,
+            recording_snapshot: cecil_agent::recorder::RecordingSnapshot::default(),
+            filming: None,
+            shoot_end: None,
+            active_chat_provider: None,
+            active_chat_has_session: false,
+            active_chat_message_count: 0,
+            swarm_session: None,
+            share_links: Vec::new(),
+            last_created_share_url: None,
+            stage_theme_id: state.settings.stage_theme_id.clone(),
+            dock_layout: state.settings.dock_layout,
+            scrim_pct: state.settings.scrim_pct,
+            persisted_theme_mode: Some(state.settings.theme_mode),
+            persisted_theme_preference: Some(state.settings.theme_preference),
+            storage_path: state.settings.storage_path.clone(),
+            storage_used_label: state.settings.storage_used_label.clone(),
+            stop_on_storyboard: true,
+            stop_on_rough_cut: true,
+            stop_on_color: false,
+            stop_on_sound: false,
+            selected_agent_app: "Claude Code".to_string(),
+            export_preset: "Standard MP4 (1080p)".to_string(),
+            synced_settings: state.settings.clone(),
+            approval_mode: ApprovalMode::Ask,
+            settings_rev: 3,
+        }
+    }
+}
+
+#[cfg(test)]
 mod tests {
     use super::settings::apply_ui_settings_to_schema;
     use super::*;
@@ -6168,6 +6080,29 @@ mod tests {
         fs::write(&path, round.to_string()).expect("ask a round");
         let asked = bridge.elsewhere_needs(&path, "p2");
         assert_eq!((asked[0].id.as_str(), asked[0].options.len()), ("T1", 1));
+    }
+
+    #[test]
+    fn dismissed_needs_stay_hidden_across_sync_and_allow_new_ids() {
+        let mut state = AppState::demo_populated();
+        let dismissed = NeedsItem {
+            id: "C1".to_string(),
+            label: "Checkpoint review requested".to_string(),
+            detail: "Harbor".to_string(),
+            kind: "stop".to_string(),
+            project_id: "p2".to_string(),
+            elsewhere: true,
+            options: Vec::new(),
+        };
+        let newer = NeedsItem {
+            id: "C2".to_string(),
+            ..dismissed.clone()
+        };
+        state.dismissed_needs = vec![dismissed.target()];
+        let mut payload = WorkspaceSyncPayload::from_state(&state);
+        payload.needs_items = vec![dismissed, newer.clone()];
+        payload.apply_to(&mut state);
+        assert_eq!(state.needs_items, vec![newer]);
     }
 
     pub(super) async fn wait_for_sync_until<F>(
@@ -6732,66 +6667,10 @@ mod tests {
             shot.note = None;
         }
 
-        let mut payload = WorkspaceSyncPayload {
-            projects: state.projects.clone(),
-            active_project: Some(state.project.clone()),
-            layers: fresh_layers,
-            spoken: Vec::new(),
-            held_parts: Vec::new(),
-            lanes: Default::default(),
-            scenes: state.scenes.clone(),
-            brief_summary: state.brief_summary.clone(),
-            plan_steps: state.plan_steps.clone(),
-            live_steps: state.live_steps.clone(),
-            desk: state.desk.clone(),
-            plan_progress: state.plan_progress.clone(),
-            chat_messages: state.chat_messages.clone(),
-            queued_messages: state.queued_messages.clone(),
-            activity_turns: state.activity_turns.clone(),
-            crew: state.crew.clone(),
-            checks: state.checks.clone(),
-            stops: state.stops.clone(),
-            needs_items: state.needs_items.clone(),
-            notes_view: state.notes_view.clone(),
-            stage_notes: state.stage_notes.clone(),
-            reactions: state.reactions.clone(),
-            viewer_comments: state.viewer_comments.clone(),
-            media: state.media.clone(),
-            studying: state.studying.clone(),
-            renders: state.renders.clone(),
-            storyboard: fresh_shots,
-            cuts: Vec::new(),
-            decision: None,
-            voice: state.voice.clone(),
-            agent_missing: None,
-            held: false,
-            recording_secs: Some(65),
-            recording_snapshot: cecil_agent::recorder::RecordingSnapshot::default(),
-            filming: None,
-            shoot_end: None,
-            active_chat_provider: None,
-            active_chat_has_session: false,
-            active_chat_message_count: 0,
-            swarm_session: None,
-            share_links: Vec::new(),
-            last_created_share_url: None,
-            stage_theme_id: state.settings.stage_theme_id.clone(),
-            dock_layout: state.settings.dock_layout,
-            scrim_pct: state.settings.scrim_pct,
-            persisted_theme_mode: Some(state.settings.theme_mode),
-            persisted_theme_preference: Some(state.settings.theme_preference),
-            storage_path: state.settings.storage_path.clone(),
-            storage_used_label: state.settings.storage_used_label.clone(),
-            stop_on_storyboard: true,
-            stop_on_rough_cut: true,
-            stop_on_color: false,
-            stop_on_sound: false,
-            selected_agent_app: "Claude Code".to_string(),
-            export_preset: "Standard MP4 (1080p)".to_string(),
-            synced_settings: state.settings.clone(),
-            approval_mode: ApprovalMode::Ask,
-            settings_rev: 3,
-        };
+        let mut payload = WorkspaceSyncPayload::from_state(&state);
+        payload.layers = fresh_layers;
+        payload.storyboard = fresh_shots;
+        payload.recording_secs = Some(65);
 
         // The window changed a setting after save 3: this older snapshot must not undo it.
         let saved_pct = state.settings.scrim_pct;
