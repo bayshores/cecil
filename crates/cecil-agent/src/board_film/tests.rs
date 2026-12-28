@@ -306,7 +306,14 @@ fn a_shot_goes_only_when_its_neighbors_can_fill_its_time() {
         ]
     );
     let refused = without_shot(&board, "S2", &room(1.0, 0.5)).expect_err("too short");
-    assert!(refused.contains("too short to fill its 2 s"), "{refused}");
+    let why = |name: &str, between| Refused::NoFill {
+        name: name.to_string(),
+        seconds: 2.0,
+        between,
+    };
+    assert_eq!(refused, why("Shot 2", true));
+    let refused = without_shot(&board, "S3", &room(1.0, 0.5)).expect_err("one clip beside it");
+    assert_eq!(refused, why("Shot 3", false));
     let endless = |_: &BoardShot| Room::ENDLESS;
     // A shot with its own effect starts earlier as a whole, or stays.
     let mut own = board.clone();
@@ -321,14 +328,33 @@ fn a_shot_goes_only_when_its_neighbors_can_fill_its_time() {
     assert_eq!(json!(next.shots[1].ops), effect(2.5));
     own.shots[2].ops = Some(vec![json!({ "op": "fit_music" })]);
     let refused = without_shot(&own, "S2", &whole).expect_err("timed to the song");
-    assert!(refused.contains("cannot start earlier"), "{refused}");
+    let stays = |name: &str, next: &str| Refused::NextStays {
+        name: name.to_string(),
+        next: next.to_string(),
+    };
+    assert_eq!(refused, stays("Shot 2", "Shot 3"));
     // A version without an effect, an empty list, does not hold its shot in place.
     let mut plain = board.clone();
     plain.shots[1].alts = serde_json::from_value(json!([{ "ops": [], "why": "w" }])).unwrap();
     without_shot(&plain, "S1", &room(0.0, 3.0)).expect("the clip starts earlier");
+    // What a version nobody uses says about the shot that goes is about the one before it too.
+    let mut points = board.clone();
+    let light = |on: &str| json!([{ "op": "keep_line", "layer": format!("board-{on}-text") }]);
+    let words = |until: &str| {
+        json!({ "text": "Stay", "family": "Inter", "weight": 700, "size": 60.0, "y": 78.0,
+            "fill": "#ffffff", "until": until })
+    };
+    let version = |on: &str| {
+        let alts = json!([{ "text": words(on), "ops": light(on), "why": "w" }]);
+        serde_json::from_value::<Vec<BoardAlt>>(alts).unwrap()
+    };
+    points.shots[0].alts = version("S2");
+    let (next, _) = without_shot(&points, "S2", &endless).expect("room");
+    assert_eq!(next.shots[0].alts, version("S1"));
     let (one, _) = without_shot(&board, "S1", &endless).expect("the second starts first");
     let (one, _) = without_shot(&one, "S3", &endless).expect("one is left");
-    assert!(without_shot(&one, "S2", &endless).is_err());
+    let refused = without_shot(&one, "S2", &endless).expect_err("the only one");
+    assert!(matches!(refused, Refused::OnlyShot { .. }));
 }
 
 /// A shot with three clips to choose from: B says only what is different, C has no clip.

@@ -101,14 +101,12 @@ pub(super) fn without_shot(
     board: &Board,
     shot: &str,
     room: &dyn Fn(&BoardShot) -> Room,
-) -> Result<(Board, String), String> {
+) -> Result<(Board, String), Refused> {
     let index = shot_index(board, shot)?;
     let gone = &board.shots[index];
     let name = gone.plain_name(index + 1);
     if board.shots.len() == 1 {
-        return Err(format!(
-            "\"{name}\" is the only shot, so it cannot be taken out."
-        ));
+        return Err(Refused::OnlyShot { name });
     }
     let before = index.checked_sub(1).map(|i| room(&board.shots[i]));
     let after = board.shots.get(index + 1);
@@ -143,11 +141,10 @@ pub(super) fn without_shot(
             after.map_or(0.0, |room| room.before + room.after),
         )
     })
-    .ok_or_else(|| {
-        format!(
-            "\"{name}\" cannot be taken out: the clips next to it are too short to fill its {} s. Nothing was changed.",
-            crate::numbers::round(gone.dur, 1)
-        )
+    .ok_or_else(|| Refused::NoFill {
+        name: name.clone(),
+        seconds: gone.dur,
+        between: index > 0 && index + 1 < board.shots.len(),
     })?;
 
     let mut next = board.clone();
@@ -172,11 +169,9 @@ pub(super) fn without_shot(
             }));
             shot.in_point = BoardInPoint::Seconds(round3((at - sooner * speed_of(shot)).max(0.0)));
         }
-        move_effects(shot, -earlier).map_err(|_| {
-            format!(
-                "\"{name}\" cannot be taken out: the effect of \"{}\" after it is timed to the song or the whole video and cannot start earlier. Nothing was changed.",
-                shot.plain_name(index + 2)
-            )
+        move_effects(shot, -earlier).map_err(|_| Refused::NextStays {
+            name,
+            next: shot.plain_name(index + 2),
         })?;
         said += &format!(
             "; \"{}\" starts at {} s and is {} s",
@@ -204,6 +199,7 @@ fn point_past(board: &mut Board, gone: &str, index: usize) {
                 none: "the first shot".to_string(),
             });
             first.ops = None;
+            first.alts.iter_mut().for_each(|alt| alt.ops = None);
         }
         return;
     };
@@ -212,13 +208,25 @@ fn point_past(board: &mut Board, gone: &str, index: usize) {
     let names = layers(gone).into_iter().zip(layers(&id));
     let names: Vec<(String, String)> = names.collect();
     for shot in &mut board.shots {
-        if let BoardText::Spec(text) = &mut shot.text
-            && let Some(cecil_schema::HoldUntil::ShotId(until)) = &mut text.until
-            && until == gone
-        {
-            until.clone_from(&id);
+        // Its other versions too: the person can use them later.
+        let (texts, ops): (Vec<_>, Vec<_>) = (shot
+            .alts
+            .iter_mut()
+            .map(|alt| (&mut alt.text, &mut alt.ops)))
+        .unzip();
+        for text in std::iter::once(&mut shot.text).chain(texts.into_iter().flatten()) {
+            if let BoardText::Spec(text) = text
+                && let Some(cecil_schema::HoldUntil::ShotId(until)) = &mut text.until
+                && until == gone
+            {
+                until.clone_from(&id);
+            }
         }
-        for op in shot.ops.iter_mut().flatten() {
+        for op in std::iter::once(&mut shot.ops)
+            .chain(ops)
+            .flatten()
+            .flatten()
+        {
             rename(op, &names);
         }
     }
@@ -242,21 +250,19 @@ fn rename(value: &mut Value, names: &[(String, String)]) {
 async fn change(
     svc: &AgentService,
     project_id: &str,
-    make: impl FnOnce(&Board) -> Result<(Board, String), String>,
+    make: impl FnOnce(&Board) -> Result<(Board, String), Refused>,
 ) -> Result<(), AgentError> {
     let entry = (svc.store().get_project(project_id).await?)
         .ok_or_else(|| AgentError::NotFound(format!("Project \"{project_id}\" not found.")))?;
     let board = entry.document.board.as_ref().ok_or_else(no_storyboard)?;
-    let (mut next, said) = make(board).map_err(AgentError::InvalidInput)?;
+    let (mut next, said) = make(board).map_err(refusal)?;
     next.rev = board.rev + 1;
     let state = svc.agent_state().read(project_id).await?;
     let made =
         (crate::board_op::film(svc, &entry.document, &state, &next).await).map_err(|why| {
             // Why is in an agent's words: for the log, not for the person.
             eprintln!("cecil: the changed storyboard does not play: {why}");
-            AgentError::InvalidInput(
-                "The storyboard would not play after that, so nothing was changed.".into(),
-            )
+            refusal(Refused::WouldNotPlay)
         })?;
     let shots = film_shots(&next);
     let mut document = entry.document.clone();

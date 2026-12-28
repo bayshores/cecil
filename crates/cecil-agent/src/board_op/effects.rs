@@ -133,7 +133,10 @@ pub(super) async fn check(
                 continue;
             }
             let mut other = doc.clone();
-            other.board = Some(crate::board_film::with_version(board, &shot.id, letter)?);
+            other.board = Some(
+                crate::board_film::with_version(board, &shot.id, letter)
+                    .map_err(|_| format!("shot {} has no version {letter}.", shot.id))?,
+            );
             build(svc, &other, records, state, fonts)
                 .await
                 .map_err(|why| format!("version {letter}, {why}"))?;

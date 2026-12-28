@@ -15,8 +15,10 @@ use crate::board_op::Unshown;
 use crate::{AgentError, AgentService};
 
 mod person;
+mod refused;
 pub(crate) use person::question_follows;
 pub use person::{remove_shot, use_version};
+use refused::Refused;
 
 /// How many rough videos are kept at once.
 pub(crate) const MAX_FILMS: usize = 6;
@@ -155,8 +157,8 @@ async fn kept_film(
     }
     let shown = match &key.2 {
         Some((shot, letter)) => {
-            let mut other = with_version(board, shot, *letter).map_err(AgentError::InvalidInput)?;
-            fit_clip(svc, &mut other, shot).map_err(AgentError::InvalidInput)?;
+            let mut other = with_version(board, shot, *letter).map_err(refusal)?;
+            fit_clip(svc, &mut other, shot).map_err(refusal)?;
             other
         }
         None => board.clone(),
@@ -275,18 +277,17 @@ fn round3(value: f64) -> f64 {
 
 /// The storyboard with a shot's other version in it; the version it had becomes the alternative.
 /// Every version goes on showing what it showed, whatever the shot it stands under is now.
-pub(crate) fn with_version(board: &Board, shot: &str, letter: char) -> Result<Board, String> {
+pub(crate) fn with_version(board: &Board, shot: &str, letter: char) -> Result<Board, Refused> {
     let mut board = board.clone();
     let index = shot_index(&board, shot)?;
     if letter == 'A' {
         return Ok(board);
     }
-    let name = board.shots[index].plain_name(index + 1);
     let shot = &mut board.shots[index];
     let mut alts: Vec<BoardAlt> = shot.alts.iter().map(|alt| shown_by(shot, alt)).collect();
     let place = LETTERS[1..].iter().position(|own| *own == letter);
     let Some(kept) = place.and_then(|place| alts.get_mut(place)) else {
-        return Err(format!("\"{name}\" has no version {letter}."));
+        return Err(Refused::Gone);
     };
     let next = std::mem::replace(kept, as_version(shot));
     shot.name = next.name;
@@ -357,10 +358,14 @@ fn shown_by(shot: &BoardShot, alt: &BoardAlt) -> BoardAlt {
     all
 }
 
-fn shot_index(board: &Board, shot: &str) -> Result<usize, String> {
+fn refusal(why: Refused) -> AgentError {
+    AgentError::InvalidInput(why.to_string())
+}
+
+fn shot_index(board: &Board, shot: &str) -> Result<usize, Refused> {
     (board.shots.iter())
         .position(|own| own.id == shot)
-        .ok_or_else(|| "That shot is not in the storyboard any more.".to_string())
+        .ok_or(Refused::Gone)
 }
 
 /// How long the shot's video file is; None for a picture, words alone or an unknown length.
@@ -379,7 +384,7 @@ fn speed_of(shot: &BoardShot) -> f64 {
 }
 
 /// Starts the shot's clip earlier when the file would end before the shot does.
-fn fit_clip(svc: &AgentService, board: &mut Board, shot: &str) -> Result<(), String> {
+fn fit_clip(svc: &AgentService, board: &mut Board, shot: &str) -> Result<(), Refused> {
     let index = shot_index(board, shot)?;
     let name = board.shots[index].plain_name(index + 1);
     let shot = &mut board.shots[index];
@@ -387,18 +392,17 @@ fn fit_clip(svc: &AgentService, board: &mut Board, shot: &str) -> Result<(), Str
         return Ok(());
     };
     let latest = length - shot.dur * speed_of(shot);
+    let too_short = |left: f64| Refused::VersionTooShort {
+        name,
+        has: (left / speed_of(shot)).max(0.0),
+        needs: shot.dur,
+    };
     if latest < -ONE_FRAME {
-        return Err(format!(
-            "\"{name}\" is too short here: its clip is {} s and the shot is {} s.",
-            crate::numbers::round(length, 2),
-            crate::numbers::round(shot.dur, 2)
-        ));
+        return Err(too_short(length));
     }
-    if *at > latest + ONE_FRAME && shot.ops.is_some() {
+    if *at > latest + ONE_FRAME && has_effect(&shot.ops) {
         // Its effect is made for the part of the clip it shows.
-        return Err(format!(
-            "\"{name}\" is too short here: its clip ends before the shot does. Nothing was changed."
-        ));
+        return Err(too_short(length - at));
     }
     if *at > latest {
         shot.in_point = BoardInPoint::Seconds(round3(latest.max(0.0)));
