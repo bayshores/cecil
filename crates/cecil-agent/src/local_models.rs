@@ -44,6 +44,12 @@ pub(crate) struct LocalModel {
     pub title: &'static str,
     /// What cecil can do with it, in one short sentence.
     pub does: &'static str,
+    /// Something a person can ask their agent for once it is here.
+    pub ask: &'static str,
+    /// What happens while it is not here.
+    pub without: &'static str,
+    /// What the computer must have, when that is more than cecil itself needs.
+    pub needs: Option<&'static str>,
     /// What it is inside a sentence ("the sound model").
     pub name: &'static str,
     /// Its folder under `<data>/models`.
@@ -67,7 +73,10 @@ impl LocalModel {
 pub(crate) const PICTURES: LocalModel = LocalModel {
     key: "search",
     title: "Footage search",
-    does: "Finds a moment in a video from a few words.",
+    does: "You can type what you're looking for and find that part of a video.",
+    ask: "Find the parts with a small dog",
+    without: "The agent has to look through the video to find the moment.",
+    needs: None,
     name: "the image model",
     folder: "hf/Xenova/siglip-base-patch16-224",
     setting: "CECIL_LOOK_DOWNLOAD",

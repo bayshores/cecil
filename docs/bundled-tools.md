@@ -114,7 +114,8 @@ pinned by size and SHA-256 (`crates/cecil-ml/src/onnx.rs`).
 
 People add and remove these models as **mods** in Settings > Mods, agents with
 `project {action:"mods"}`. A removed one stays away until it is installed again. The list is
-`MODELS` in `crates/cecil-agent/src/mods.rs`; a new model of `local_models.rs` belongs in it.
+`MODELS` in `crates/cecil-agent/src/mods.rs`; a new model of `local_models.rs` belongs in it,
+and its picture in `crates/cecil-ui/src/mod_pictures.rs` (a test fails without one).
 
 - **LAION-CLAP** (`clap-htsat-unfused`, weights Apache-2.0, original code CC0) from
   `Xenova/clap-htsat-unfused` in `<data>/models/hf`. The audio half (34 MB), which names what a made

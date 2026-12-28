@@ -14,6 +14,12 @@ newest day's big changes once, one at a time; Settings > Updates has every day.
 
 ## 2026-12-28
 
+### You can see what mods do
+
+Click one in Settings and it shows you a real example.
+
+![settings-mods 476 110 804](whats-new/2026-12-28-mods.jpg)
+
 - Dismiss waiting review cards from the side panel.
 - The agent answers you first before it gets to work.
 - The agent's work now sits under the right message.

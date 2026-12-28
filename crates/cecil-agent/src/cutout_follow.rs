@@ -35,7 +35,10 @@ macro_rules! file {
 pub(crate) const FOLLOWER: LocalModel = LocalModel {
     key: "point",
     title: "Point at anything",
-    does: "Cuts out and follows anything you point at in a video (macOS 15).",
+    does: "You can name a person or thing and cut them out while they move.",
+    ask: "Cut out the dog on the rock and follow it",
+    without: "Sometimes your agent can't cut out just the dog.",
+    needs: Some("macOS 15"),
     name: "the model that follows a selection",
     folder: "edgetam",
     setting: "CECIL_FOLLOW_DOWNLOAD",

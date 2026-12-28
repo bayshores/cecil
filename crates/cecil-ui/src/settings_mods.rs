@@ -1,20 +1,19 @@
-//! Mods, the extras cecil can add to itself: their tile on the Settings page and their panel. Each
-//! one is drawn as a card for a slot: solid when it is installed, clear when it is not, and full
+//! Mods, the extras cecil can add to itself: their tile on the Settings page (`settings_mods_panel`
+//! is what it opens). Each one is drawn as a card for a slot: solid when it is installed, clear when it is not, and full
 //! up to its middle when half of it is here.
 
 use cecil_agent::mods::{Mod, ModState};
-use gpui::{AnyElement, App, Div, SharedString, Window, div, prelude::*, px};
+use gpui::{SharedString, div, prelude::*, px};
 
-use crate::motion::{key_fade, lerp, tween};
-use crate::settings::{Rect, SettingsEvent};
+use crate::motion::{lerp, tween};
+use crate::settings::Rect;
 use crate::settings_faces::{Age, Pen, cut_off, drawing, ease, rounded_corners};
-use crate::settings_panels::{button, rows, setting_row, side_by_side, word};
 use crate::settings_tiles::{Inks, TileFace, inks, plain, room};
 use crate::state::AppState;
 use crate::theme::CecilTheme;
 
 /// How much of a mod is here, from 0 to 1.
-fn part(one: &Mod) -> f32 {
+pub(crate) fn part(one: &Mod) -> f32 {
     match one.state {
         ModState::Installed => 1.0,
         ModState::Installing(percent) => f32::from(percent) / 100.0,
@@ -81,18 +80,23 @@ fn card_width(place: f32, k: f32) -> f32 {
     (CARD.0 * k).min(place - APART)
 }
 
-/// The mods in a row: the installed ones stand in their slots, the others wait over theirs.
-pub(crate) fn mods_face(rect: Rect, state: &AppState, theme: &CecilTheme) -> TileFace {
-    let c = inks(theme);
-    let on = (state.mods.iter())
+/// How many of the mods are here.
+pub(crate) fn installed_words(mods: &[Mod]) -> String {
+    let on = (mods.iter())
         .filter(|one| one.state == ModState::Installed)
         .count();
-    let fact = match (state.mods.len(), on) {
+    match (mods.len(), on) {
         (0, _) => "Checking".to_string(),
         (_, 0) => "None installed yet".to_string(),
         (all, on) if all == on => format!("All {all} installed"),
         (all, on) => format!("{on} of {all} installed"),
-    };
+    }
+}
+
+/// The mods in a row: the installed ones stand in their slots, the others wait over theirs.
+pub(crate) fn mods_face(rect: Rect, state: &AppState, theme: &CecilTheme) -> TileFace {
+    let c = inks(theme);
+    let fact = installed_words(&state.mods);
     let (w, h) = room(rect);
     // Drawn for a height of 94.
     let k = (h / 94.0).min(1.0);
@@ -130,80 +134,8 @@ pub(crate) fn mods_face(rect: Rect, state: &AppState, theme: &CecilTheme) -> Til
     })
 }
 
-/// Every mod with what it does, its size and its one button.
-pub(crate) fn mods_panel<F>(state: &AppState, theme: &CecilTheme, on_event: &F) -> Div
-where
-    F: Fn(SettingsEvent, &mut Window, &mut App) + Clone + 'static,
-{
-    let list = rows().gap(px(20.0));
-    if state.mods.is_empty() {
-        return list.child(word("Checking"));
-    }
-    list.children(state.mods.iter().map(|one| mod_row(one, theme, on_event)))
-}
-
-fn mod_row<F>(one: &Mod, theme: &CecilTheme, on_event: &F) -> AnyElement
-where
-    F: Fn(SettingsEvent, &mut Window, &mut App) + Clone + 'static,
-{
-    /// The card's size here, next to the words.
-    const K: f32 = 0.9;
-    let c = inks(theme);
-    let picture = tween(
-        SharedString::from(format!("mods-row-{}", one.key)),
-        part(one),
-        move |part| {
-            drawing((CARD.1 + PINS) * K, move |pen| {
-                card(pen, 0.0, CARD.0 * K, K, part, c)
-            })
-        },
-    );
-    let install = SettingsEvent::InstallMod(one.key);
-    let remove = SettingsEvent::RemoveMod(one.key);
-    let (note, act) = match &one.state {
-        ModState::Out => (one.does, Some(("Install", install))),
-        ModState::Installing(_) => (one.does, None),
-        ModState::Installed => (one.does, Some(("Remove", remove))),
-        ModState::Failed(why) => (why.as_str(), Some(("Try again", install))),
-    };
-    let size = match one.state {
-        ModState::Installing(percent) => format!("{percent}% of {} MB", one.mb),
-        _ => format!("{} MB", one.mb),
-    };
-    let can_act = act.is_some();
-    let act = act.map(|(label, event)| {
-        let act = button(format!("mod-{}", one.key), label, event, theme, on_event)
-            .width(98.0)
-            .spoken(format!("{label} {}", one.title));
-        div()
-            .debug_selector(|| format!("mod-{}", one.key))
-            .child(act)
-    });
-    let side = side_by_side().gap(px(18.0)).child(word(size)).children(act);
-    let side = key_fade(
-        SharedString::from(format!("mods-side-{}", one.key)),
-        can_act,
-        move |_, _, shown| side.opacity(shown),
-    );
-    div()
-        .w_full()
-        .flex()
-        .items_center()
-        .gap(px(24.0))
-        .child(div().w(px(CARD.0 * K)).flex_shrink_0().child(picture))
-        .child(div().flex_1().min_w_0().child(setting_row(
-            one.title,
-            Some(SharedString::from(note.to_string())),
-            side,
-        )))
-        .into_any_element()
-}
-
 #[cfg(test)]
 mod tests {
-    use std::cell::RefCell;
-    use std::rc::Rc;
-
     use super::*;
 
     #[test]
@@ -232,52 +164,5 @@ mod tests {
             );
         }
         assert_eq!(card_width(248.0 / 5.0, 1.0), CARD.0, "five keep their size");
-    }
-
-    struct Panel {
-        state: AppState,
-        asked: Rc<RefCell<Vec<SettingsEvent>>>,
-    }
-
-    impl Render for Panel {
-        fn render(&mut self, _: &mut Window, _: &mut gpui::Context<Self>) -> impl IntoElement {
-            let asked = Rc::clone(&self.asked);
-            let ask = move |event, _: &mut Window, _: &mut App| asked.borrow_mut().push(event);
-            let panel = mods_panel(&self.state, &CecilTheme::dark(), &ask);
-            div().w(px(900.0)).child(panel)
-        }
-    }
-
-    #[gpui::test]
-    fn one_press_installs_or_removes_a_mod(cx: &mut gpui::TestAppContext) {
-        let mut state = AppState::default();
-        let one = |key, state| Mod {
-            key,
-            title: "A mod",
-            does: "Does one thing.",
-            mb: 20,
-            state,
-        };
-        state.mods = vec![
-            one("a", ModState::Out),
-            one("b", ModState::Installing(43)),
-            one("c", ModState::Installed),
-            one("d", ModState::Failed("No internet.".into())),
-        ];
-        let asked = Rc::<RefCell<Vec<SettingsEvent>>>::default();
-        let sent = Rc::clone(&asked);
-        cx.update(|cx| cx.set_reduce_motion(true));
-        let (_, cx) = cx.add_window_view(|_, _| Panel { state, asked });
-        assert!(cx.debug_bounds("mod-b").is_none(), "nothing to press yet");
-        for name in ["mod-a", "mod-c", "mod-d"] {
-            let act = cx.debug_bounds(name).expect(name);
-            cx.simulate_click(act.center(), gpui::Modifiers::default());
-        }
-        let want = [
-            SettingsEvent::InstallMod("a"),
-            SettingsEvent::RemoveMod("c"),
-            SettingsEvent::InstallMod("d"),
-        ];
-        assert_eq!(*sent.borrow(), want);
     }
 }

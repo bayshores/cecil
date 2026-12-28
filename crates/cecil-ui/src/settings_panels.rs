@@ -47,11 +47,11 @@ pub(crate) const SHAPES: [Shape; 4] = [
     },
 ];
 
-/// The rows of one panel, `panel_w` wide.
+/// The rows of one panel, `panel_w` wide; one that fills its panel gets all of `panel_h`.
 pub(crate) fn panel_body<F>(
     section: SettingsSection,
     state: &AppState,
-    panel_w: f32,
+    (panel_w, panel_h): (f32, f32),
     browse_packs_open: bool,
     theme: &CecilTheme,
     fonts: &BundledFonts,
@@ -69,7 +69,10 @@ where
         SettingsSection::Agents => {
             crate::settings_agents::agents_panel(state, panel_w, theme, fonts, on_event)
         }
-        SettingsSection::Mods => crate::settings_mods::mods_panel(state, theme, on_event),
+        SettingsSection::Mods => {
+            let size = (panel_w, panel_h);
+            crate::settings_mods_panel::mods_panel(state, size, theme, fonts, on_event)
+        }
         SettingsSection::Video => video_panel(state, theme, on_event),
         SettingsSection::AskFirst => stops_panel(state, theme, fonts, on_event),
         SettingsSection::Alerts => alerts_panel(state, theme, on_event),

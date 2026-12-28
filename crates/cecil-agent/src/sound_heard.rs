@@ -180,7 +180,10 @@ fn clap_paths(data_dir: &Path) -> Option<ClapModelPaths> {
 pub(crate) const EAR: LocalModel = LocalModel {
     key: "sounds",
     title: "Sound names",
-    does: "Tells an agent what a sound is, such as rain or a door.",
+    does: "Your agent can't hear, but can still tell a door from an explosion.",
+    ask: "Put an explosion sound right when the door opens",
+    without: "The agent only knows how loud and how long a sound is.",
+    needs: None,
     name: "the sound model",
     folder: "hf/Xenova/clap-htsat-unfused",
     setting: "CECIL_MUSIC_DOWNLOAD",
