@@ -1,6 +1,6 @@
 # The viewer test
 
-Contents: Intents first · The packet · The fresh viewer · Match it and record it · Fix the story, then ask again · The gate
+Contents: Intents first · The packet · The fresh viewer · Test the words alone · Match it and record it · Fix the story, then ask again · The gate
 
 Read before the final render of a video that tells something (footage, speech, a story), or
 when a cut "feels off" and the checks pass. The viewer test checks the story, not the looks:
@@ -54,6 +54,12 @@ Start a subagent that never saw the brief, the plan or this chat. Give it only t
 answer prints (the folder's paths and the protocol below). Do not add hints, the title or
 what to look for: a viewer told what to see sees it.
 
+A new AI helper is often not fresh. Many apps let it read the project's notes before it reads your question.
+Three AI viewers watched a made-up film. All three retold the story from our notes, and missed that the film never
+explains the lost key. So start the viewer in an empty folder with its memory off, and ask first: "List all you
+know about this project, its story and its notes." If the answer is not "nothing", use another viewer. If your app
+can't start one without notes, say so in the report.
+
 The protocol: for each sheet, what is happening, who this is about and what they want, what
 they expect next, what they could not follow or what pulled their attention away, and every
 text they had time to read. At the end: the story in one sentence, the moment they cared
@@ -73,6 +79,22 @@ both, one `notes critique` records both (the critique reference).
 
 When your app cannot start a subagent, say so to the person and waive the gate (step 6);
 never write the report yourself.
+
+## Test the words alone
+
+For titles, voice lines and end cards, before you build with them. You wrote the lines
+yourself, so you can't judge them. Give three fresh readers only the lines, each in another order, no pictures, and this:
+
+```
+You are at a bar. A friend says each line to you once. Judge every line alone, forget the others. For each:
+CLEAR 0-3 (3: clear after hearing it once) · HUMAN 0-3 (1: an ad or a manual, 3: a friend would say it)
+· BACK what it means, in 10 words · STOPPED the words that made you stop, or nothing.
+```
+
+A line stays when the middle one of the three scores is 2 or more for both. A reader can be sure and
+still be wrong, so compare BACK with what you meant. Rewrite the rest from what they misheard, and ask new readers.
+What failed most for us: lists of formats, a license inside a sentence, three choices in one line. What passed
+had one subject, one verb and one thing you can picture. Text a person asked for word for word stays as it is.
 
 ## 4. Match it and record it
 
