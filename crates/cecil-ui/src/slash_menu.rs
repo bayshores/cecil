@@ -1,5 +1,5 @@
-//! The commands behind "/" in the chat's note box: what a typed slash finds, what Enter does with
-//! it, and the list over the note box. The commands themselves are the command palette's
+//! The commands behind "/" in the chat's note box and in Home's prompt box: what a typed slash
+//! finds, what Enter does with it, and the list over the box. The commands themselves are the command palette's
 //! (`overlays::palette_commands`), run by the shell's `run_palette_command`.
 
 use gpui::{
@@ -9,11 +9,10 @@ use gpui::{
 
 use cecil_schema::ApprovalMode;
 
-use crate::drawer::DrawerEvent;
 use crate::motion::{MotionSpec, lerp, place_on_screen, presence_keep, tween, tween_on};
 use crate::overlays::{
     PALETTE_PICK, PaletteCommand, hold_note, overlay_glass_sheet, palette_commands, picked_fill,
-    sheet_fill,
+    sheet_fill, swarm_goal,
 };
 use crate::reach::Reach;
 use crate::state::AppState;
@@ -35,6 +34,42 @@ const TOP_ROOM: f32 = 48.0;
 // ---------------------------------------------------------------------------
 // What is typed
 // ---------------------------------------------------------------------------
+
+/// The box the slash is typed in.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum SlashBox {
+    /// The note box of a video's chat.
+    Note,
+    /// Home's prompt box, before there is a video.
+    Home,
+}
+
+/// The commands that do something on Home, in the order "/" shows them there.
+const HOME_COMMANDS: [&str; 9] = [
+    "swarm",
+    "model",
+    "tools",
+    "projects",
+    "agents",
+    "theme",
+    "settings",
+    "shortcuts",
+    "permissions",
+];
+
+/// Every command of this box.
+fn commands(state: &AppState, typed_in: SlashBox) -> Vec<PaletteCommand> {
+    let mut all = palette_commands(state);
+    if typed_in == SlashBox::Home {
+        all.retain(|command| HOME_COMMANDS.contains(&command.id));
+    }
+    all
+}
+
+/// The words for the team in "/swarm make a trailer": a message that starts a team.
+pub fn typed_swarm(draft: &str) -> Option<String> {
+    swarm_goal(draft.strip_prefix('/')?)
+}
 
 /// One command the typed words found.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -105,21 +140,33 @@ fn match_rank(command: &PaletteCommand, query: &str) -> Option<(u8, usize)> {
 }
 
 /// The commands "/" shows first, before a letter is typed. The mode is the one that is off.
-fn first_commands(state: &AppState) -> [&'static str; 6] {
+fn first_commands(state: &AppState, typed_in: SlashBox) -> Vec<&'static str> {
+    if typed_in == SlashBox::Home {
+        return HOME_COMMANDS.to_vec();
+    }
     let other_mode = match state.approval_mode {
         ApprovalMode::Ask => "auto",
         ApprovalMode::Auto => "ask",
     };
-    ["render", "draft", other_mode, "hold", "rewind", "tools"]
+    vec![
+        "render", "swarm", "model", "draft", other_mode, "hold", "rewind", "tools",
+    ]
 }
 
-/// The commands the note box's words find, best first. Empty when the words are a normal note.
-pub fn slash_rows(state: &AppState, draft: &str) -> Vec<SlashRow> {
+/// The commands a box's words find, best first. Empty when the words are for the agent.
+pub fn slash_rows(state: &AppState, typed_in: SlashBox, draft: &str) -> Vec<SlashRow> {
+    // "/swarm make a trailer": the row stays, and says what Enter starts.
+    if typed_swarm(draft).is_some() {
+        let all = commands(state, typed_in).into_iter();
+        return all.filter(|c| c.id == "swarm").map(row_of).collect();
+    }
     let Some(query) = slash_query(draft) else {
         return Vec::new();
     };
     // "/hold keep the logo": the words after it go with the hold.
-    if let Some(note) = hold_note(&draft[1..]) {
+    if typed_in == SlashBox::Note
+        && let Some(note) = hold_note(&draft[1..])
+    {
         return vec![SlashRow {
             id: "hold",
             word: "hold",
@@ -127,9 +174,9 @@ pub fn slash_rows(state: &AppState, draft: &str) -> Vec<SlashRow> {
             run: format!("hold {note}"),
         }];
     }
-    let first = first_commands(state);
-    let mut found: Vec<((u8, usize), SlashRow)> = palette_commands(state)
-        .iter()
+    let first = first_commands(state, typed_in);
+    let mut found: Vec<((u8, usize), SlashRow)> = commands(state, typed_in)
+        .into_iter()
         // The person is in the chat: "/chat" is found by its name only.
         .filter(|command| !query.is_empty() || command.id != "chat")
         .filter_map(|command| {
@@ -137,15 +184,9 @@ pub fn slash_rows(state: &AppState, draft: &str) -> Vec<SlashRow> {
                 let place = first.iter().position(|id| *id == command.id);
                 (0, place.unwrap_or(first.len()))
             } else {
-                match_rank(command, &query)?
+                match_rank(&command, &query)?
             };
-            let row = SlashRow {
-                id: command.id,
-                word: typed_word(command),
-                hint: command.hint,
-                run: command.id.to_string(),
-            };
-            Some((rank, row))
+            Some((rank, row_of(command)))
         })
         .collect();
     // Commands that fit as well keep the palette's order.
@@ -153,37 +194,57 @@ pub fn slash_rows(state: &AppState, draft: &str) -> Vec<SlashRow> {
     found.into_iter().map(|(_, row)| row).collect()
 }
 
+fn row_of(command: PaletteCommand) -> SlashRow {
+    SlashRow {
+        id: command.id,
+        word: typed_word(&command),
+        hint: command.hint,
+        run: command.id.to_string(),
+    }
+}
+
 /// What Enter does. `lit` is the row with the light on it while the list is open; with the list
 /// closed only a command typed in full runs.
-pub fn slash_enter(state: &AppState, draft: &str, lit: Option<usize>) -> SlashEnter {
+pub fn slash_enter(
+    state: &AppState,
+    typed_in: SlashBox,
+    draft: &str,
+    lit: Option<usize>,
+) -> SlashEnter {
+    // Words for a team are sent like any others.
+    if typed_swarm(draft).is_some() {
+        return SlashEnter::Note;
+    }
     let Some(query) = slash_query(draft) else {
         return SlashEnter::Note;
     };
-    let rows = slash_rows(state, draft);
+    let rows = slash_rows(state, typed_in, draft);
     if let Some(row) = lit.and_then(|lit| rows.get(lit)) {
         return SlashEnter::Run(row.run.clone());
     }
     // A hold with a note after it is typed in full.
-    if let Some(note) = hold_note(&draft[1..]) {
+    let in_note = typed_in == SlashBox::Note;
+    if in_note && let Some(note) = hold_note(&draft[1..]) {
         return SlashEnter::Run(format!("hold {note}"));
     }
-    let in_full = palette_commands(state)
+    let in_full = commands(state, typed_in)
         .into_iter()
         .find(|command| names(command).any(|name| name == query));
     match in_full {
         Some(command) => SlashEnter::Run(command.id.to_string()),
-        None if query == "hold" => SlashEnter::Say("Agent edits are on hold. Type /release."),
-        None if query == "release" => SlashEnter::Say("Agent edits are not on hold."),
+        None if in_note && query == "hold" => {
+            SlashEnter::Say("Agent edits are on hold. Type /release.")
+        }
+        None if in_note && query == "release" => SlashEnter::Say("Agent edits are not on hold."),
         None => SlashEnter::Note,
     }
 }
 
-/// What Tab makes of the note: the row's command in full. A hold gets a space, for its note.
+/// What Tab makes of the words: the row's command in full. One that takes words gets a space.
 pub fn completed(row: &SlashRow) -> String {
-    if row.word == "hold" {
-        "/hold ".to_string()
-    } else {
-        format!("/{}", row.word)
+    match row.word {
+        "hold" | "swarm" => format!("/{} ", row.word),
+        word => format!("/{word}"),
     }
 }
 
@@ -228,6 +289,13 @@ impl SlashCursor {
 // The list
 // ---------------------------------------------------------------------------
 
+/// What the list asks for.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum SlashEvent {
+    Run(String),
+    Close,
+}
+
 /// The open list, as it is drawn.
 #[derive(Clone, Debug)]
 pub struct SlashView {
@@ -258,20 +326,22 @@ fn list_height(rows: usize, note_box_top: Option<f32>) -> f32 {
     all.min(room.clamp(two, MAX_H))
 }
 
-/// The list of commands over the note box. It goes in a `relative` parent that starts where the
-/// note box does, and draws over what is above it. `None` lets it leave.
+/// The list of commands over a text box, which was drawn at the place named `over`. It goes in a
+/// `relative` parent that starts where the box does, and draws over what is above it. `None`
+/// lets it leave.
 pub(crate) fn render_slash_menu<F>(
     view: Option<SlashView>,
+    over: &'static str,
     width: f32,
     theme: &CecilTheme,
     on_event: F,
 ) -> impl IntoElement
 where
-    F: Fn(DrawerEvent, &mut Window, &mut App) + Clone + 'static,
+    F: Fn(SlashEvent, &mut Window, &mut App) + Clone + 'static,
 {
     let theme = *theme;
     presence_keep("slash-menu", view, move |view, t| {
-        let top = place_on_screen(NOTE_BOX_PLACE).map(|place| f32::from(place.origin.y));
+        let top = place_on_screen(over).map(|place| f32::from(place.origin.y));
         let height = list_height(view.rows.len(), top);
         let rise = lerp(MotionSpec::ITEM_RISE_PX, 0.0, t);
         div().absolute().top_0().left_0().child(
@@ -282,7 +352,7 @@ where
                     .snap_to_window_with_margin(px(8.0))
                     // Fewer rows after one more letter: the list eases to its new height.
                     .child(tween("slash-height", height, move |height| {
-                        slash_sheet(&view, width, height, &theme, on_event).opacity(t)
+                        slash_sheet(&view, over, width, height, &theme, on_event).opacity(t)
                     })),
             )
             .with_priority(1),
@@ -292,13 +362,14 @@ where
 
 fn slash_sheet<F>(
     view: &SlashView,
+    over: &'static str,
     width: f32,
     height: f32,
     theme: &CecilTheme,
     on_event: F,
 ) -> gpui::Stateful<gpui::Div>
 where
-    F: Fn(DrawerEvent, &mut Window, &mut App) + Clone + 'static,
+    F: Fn(SlashEvent, &mut Window, &mut App) + Clone + 'static,
 {
     let mut rows = div()
         .id("slash-rows")
@@ -330,11 +401,10 @@ where
         .p(px(PAD))
         .occlude()
         .on_mouse_down_out(move |press, window, cx| {
-            // A press on the note box goes on with the words: its Send runs the lit command.
-            let on_box = place_on_screen(NOTE_BOX_PLACE)
-                .is_some_and(|place| place.contains(&press.position));
+            // A press on the box goes on with the words: its Send runs the lit command.
+            let on_box = place_on_screen(over).is_some_and(|place| place.contains(&press.position));
             if !on_box {
-                on_event(DrawerEvent::CloseSlashMenu, window, cx);
+                on_event(SlashEvent::Close, window, cx);
             }
         })
         .child(rows)
@@ -348,7 +418,7 @@ fn slash_row<F>(
     on_event: F,
 ) -> impl IntoElement
 where
-    F: Fn(DrawerEvent, &mut Window, &mut App) + 'static,
+    F: Fn(SlashEvent, &mut Window, &mut App) + 'static,
 {
     let (theme, row) = (*theme, row.clone());
     tween_on(
@@ -378,7 +448,7 @@ where
                 .cursor_pointer()
                 .bg(picked_fill(&theme, t))
                 .on_click(move |_, window, cx| {
-                    on_event(DrawerEvent::RunSlashCommand(run.clone()), window, cx);
+                    on_event(SlashEvent::Run(run.clone()), window, cx);
                 })
                 .children((!lit).then(|| crate::components::control_wash(10.0, false, &theme)))
                 .child(
@@ -405,10 +475,11 @@ where
 
 #[cfg(test)]
 mod tests {
+    use super::SlashBox::{Home, Note};
     use super::*;
 
     fn words(state: &AppState, draft: &str) -> Vec<&'static str> {
-        slash_rows(state, draft)
+        slash_rows(state, Note, draft)
             .iter()
             .map(|row| row.word)
             .collect()
@@ -419,15 +490,17 @@ mod tests {
         let state = AppState::demo_populated();
         // The slash alone lists what is used most first, then every other command but "chat", in
         // the palette's order, each as one word.
-        let all = slash_rows(&state, "/");
+        let all = slash_rows(&state, Note, "/");
         assert_eq!(all.len(), palette_commands(&state).len() - 1);
-        let first = ["render", "draft", "auto", "hold", "rewind", "tools"];
-        assert_eq!(&words(&state, "/")[..7], [&first[..], &["notes"]].concat());
+        let first = [
+            "render", "swarm", "model", "draft", "auto", "hold", "rewind", "tools",
+        ];
+        assert_eq!(&words(&state, "/")[..9], [&first[..], &["notes"]].concat());
         assert!(!all.iter().any(|row| row.id == "chat"));
         assert_eq!(words(&state, "/chat")[0], "chat");
         let mut in_auto = state.clone();
         in_auto.approval_mode = ApprovalMode::Auto;
-        assert_eq!(words(&in_auto, "/")[2], "ask");
+        assert_eq!(words(&in_auto, "/")[4], "ask");
         for (at, row) in all.iter().enumerate() {
             assert!(!row.word.contains(' '), "{} is not one word", row.word);
             assert!(!all[..at].iter().any(|other| other.word == row.word));
@@ -443,7 +516,7 @@ mod tests {
         // "Export" is a second name of the render, not only a word of the draft.
         assert_eq!(&words(&state, "/export")[..2], ["render", "draft"]);
         assert_eq!(
-            slash_enter(&state, "/export", None),
+            slash_enter(&state, Note, "/export", None),
             SlashEnter::Run("render".to_string())
         );
         // The whole name works too, for the commands that are typed as one word of it.
@@ -466,14 +539,42 @@ mod tests {
             "/Users/me/clip.mp4 use this",
             "//",
         ] {
-            assert!(slash_rows(&state, note).is_empty(), "{note:?} opened");
+            assert!(slash_rows(&state, Note, note).is_empty(), "{note:?} opened");
             assert_eq!(
-                slash_enter(&state, note, None),
+                slash_enter(&state, Note, note, None),
                 SlashEnter::Note,
                 "{note:?}"
             );
-            assert_eq!(slash_enter(&state, note, Some(0)), SlashEnter::Note);
+            assert_eq!(slash_enter(&state, Note, note, Some(0)), SlashEnter::Note);
         }
+    }
+
+    #[test]
+    fn swarm_takes_the_words_after_it_and_home_lists_only_what_works_there() {
+        let state = AppState::demo_populated();
+        for typed_in in [Note, Home] {
+            // On its own it is a command, which asks for the words.
+            let alone = slash_enter(&state, typed_in, "/swarm ", Some(0));
+            assert_eq!(alone, SlashEnter::Run("swarm".to_string()));
+            // With words it is a message, over any number of lines, and its row stays.
+            let typed = "/Swarm make a trailer\nwith two songs";
+            let goal = typed_swarm(typed);
+            assert_eq!(goal.as_deref(), Some("make a trailer\nwith two songs"));
+            assert_eq!(slash_rows(&state, typed_in, typed)[0].id, "swarm");
+            let enter = slash_enter(&state, typed_in, typed, Some(0));
+            assert_eq!(enter, SlashEnter::Note);
+        }
+        assert_eq!(typed_swarm("swarm of bees"), None);
+        assert_eq!(typed_swarm("/swarms of bees"), None);
+
+        let on_home = slash_rows(&state, Home, "/");
+        let ids: Vec<_> = on_home.iter().map(|row| row.id).collect();
+        assert_eq!(ids, HOME_COMMANDS);
+        assert!(slash_rows(&state, Home, "/render").is_empty());
+        assert_eq!(
+            slash_enter(&state, Home, "/hold keep it", None),
+            SlashEnter::Note
+        );
     }
 
     #[test]
@@ -481,39 +582,45 @@ mod tests {
         let mut state = AppState::demo_populated();
         state.held = false;
         let run = |id: &str| SlashEnter::Run(id.to_string());
-        assert_eq!(slash_enter(&state, "/ren", Some(0)), run("render"));
-        assert_eq!(slash_enter(&state, "/re", Some(1)), run("rewind"));
+        assert_eq!(slash_enter(&state, Note, "/ren", Some(0)), run("render"));
+        assert_eq!(slash_enter(&state, Note, "/re", Some(1)), run("rewind"));
         // The list was closed: half a command is a note, a whole one still runs.
-        assert_eq!(slash_enter(&state, "/ren", None), SlashEnter::Note);
-        assert_eq!(slash_enter(&state, "/render ", None), run("render"));
-        assert_eq!(slash_enter(&state, "/cancel render", None), run("cancel"));
+        assert_eq!(slash_enter(&state, Note, "/ren", None), SlashEnter::Note);
+        assert_eq!(slash_enter(&state, Note, "/render ", None), run("render"));
+        assert_eq!(
+            slash_enter(&state, Note, "/cancel render", None),
+            run("cancel")
+        );
 
         // A screen reader hears the lit row and how many the letters found.
         let mut view = SlashView {
-            rows: slash_rows(&state, "/rew"),
+            rows: slash_rows(&state, Note, "/rew"),
             lit: 0,
             scroll: ScrollHandle::new(),
         };
         let rewind = "rewind. Roll back chat and video to an earlier note.";
         assert_eq!(view.spoken(), format!("{rewind} 1 of 1 command"));
-        view.rows = slash_rows(&state, "/re");
+        view.rows = slash_rows(&state, Note, "/re");
         view.lit = 1;
         assert!(view.spoken().starts_with(&format!("{rewind} 2 of ")));
 
         // A hold takes the words after it along.
         let hold = run("hold keep the logo");
-        assert_eq!(slash_enter(&state, "/hold keep the logo", None), hold);
-        assert_eq!(slash_enter(&state, "/Hold keep the logo", Some(0)), hold);
-        assert_eq!(slash_enter(&state, "/hold", None), run("hold"));
+        assert_eq!(slash_enter(&state, Note, "/hold keep the logo", None), hold);
+        assert_eq!(
+            slash_enter(&state, Note, "/Hold keep the logo", Some(0)),
+            hold
+        );
+        assert_eq!(slash_enter(&state, Note, "/hold", None), run("hold"));
         assert!(matches!(
-            slash_enter(&state, "/release", None),
+            slash_enter(&state, Note, "/release", None),
             SlashEnter::Say(_)
         ));
         // On hold the command is "release", and "/hold" must not let the agent go on.
         state.held = true;
-        assert_eq!(slash_enter(&state, "/release", None), run("hold"));
+        assert_eq!(slash_enter(&state, Note, "/release", None), run("hold"));
         assert!(matches!(
-            slash_enter(&state, "/hold", Some(0)),
+            slash_enter(&state, Note, "/hold", Some(0)),
             SlashEnter::Say(_)
         ));
     }

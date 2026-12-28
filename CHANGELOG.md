@@ -11,6 +11,7 @@ This becomes 0.2.3.
 ### Added
 - cecil films a web page or a Mac app: the agent opens it, clicks through it and records it, and the clips land in the video. It asks before it opens a Mac app. A red frame shows when the camera runs, and the person can pause it, stop it, send it to another address or have a clip filmed again (#243).
 - Notes sent while a team of agents works reach every agent right away. Pause all and Stop all act on the whole team.
+- `/swarm` before a request starts a team of three agents on it, on Home and in the chat, each on the picked agent, model and effort (#435).
 - `/` in the note box lists every command, and Auto mode lets the agent ask less often. Permission questions have Allow, Always allow and Deny.
 - Paste pictures and files from the clipboard with `Cmd+V`.
 - VoiceOver names for every control, a visible focus line, and Mac notifications.

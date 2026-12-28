@@ -12,7 +12,7 @@ pub(super) async fn create(
     fps: u32,
     starter: Option<String>,
     attachments: Vec<String>,
-    swarm_slots: Option<Vec<crate::state::SwarmSlotDraft>>,
+    team: Option<Vec<cecil_agent::swarm::SwarmWorkerSpec>>,
 ) {
     let (width, height) = parse_aspect_dimensions(&aspect_label);
     let mut full_prompt = combine_prompt(&prompt, starter.as_deref());
@@ -77,8 +77,8 @@ pub(super) async fn create(
                 if let Err(why) = brief {
                     problems.push(format!("Could not save the brief: {why}"));
                 }
-                if let Some(slots) = swarm_slots.filter(|s| !s.is_empty()) {
-                    match launch_swarm_on_project(ctx.service, ctx.rt, &pid, &full_prompt, slots)
+                if let Some(team) = team.filter(|team| !team.is_empty()) {
+                    match launch_swarm_on_project(ctx.service, ctx.rt, &pid, &full_prompt, team)
                         .await
                     {
                         Ok(count) => {

@@ -90,25 +90,10 @@ pub enum StageEvent {
     SelectAspect(String),
     SelectResolution(String),
     SelectFps(u32),
-    SelectNewVideoAgent(String),
-    /// Show this agent app's models beside the agent menu now (from the keyboard).
-    ShowAgentModels(String),
-    /// The pointer came to rest on this agent app's row: show its models once it stays there
-    /// for `AGENT_HOVER_REST`, so passing over a row on the way does not swap the list.
-    PointAgentModels(String),
-    /// Start this agent app with this model (`None`: the app's default).
-    SelectAgentModel {
-        app: String,
-        model: Option<String>,
-    },
-    /// Start this agent app at this effort level (`None`: the app's own).
-    SelectAgentEffort {
-        app: String,
-        effort: Option<String>,
-    },
-    OpenMcpSettings,
-    /// Unified Swarm team editor events inside the Home agent popover.
-    Swarm(crate::swarm_sheet::SwarmEvent),
+    /// A pick in Home's agent menu.
+    Agent(crate::model_switch::ModelSwitchEvent),
+    /// The list behind "/" in Home's prompt box.
+    Slash(crate::slash_menu::SlashEvent),
     DismissUnlockBanner,
     PickDecisionOption(usize),
     WatchDecisionOption(usize),

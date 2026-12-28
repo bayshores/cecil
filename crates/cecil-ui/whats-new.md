@@ -34,6 +34,8 @@ Click one in Settings and it shows you a real example.
 - The agent's work now sits under the right message.
 - Flip one switch in setup to skip permission popups.
 - If cecil restarts mid-job, the agent keeps going.
+- Drop /swarm in first and three AI agents jump on it.
+- The model menu looks the same wherever you open it.
 
 ## 2026-12-27
 

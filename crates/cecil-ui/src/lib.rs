@@ -3,6 +3,7 @@
 //! Architecture: 1 Morphing Stage ("Your video", whose Home holds the projects) + 1 Slim 3-View
 //! Drawer + the Settings screen + Lightweight Utility Overlays + `CecilWorkspaceView`.
 
+mod agent_picker;
 mod app_icons;
 mod approval_words;
 mod choice_clips;
@@ -130,11 +131,10 @@ pub use state::{
     QualityCheck, QueuedChatItem, ReactionKind, ReactionMark, RedoTurn, ReferencePayload,
     RenderRecord, STAGE_THEMES, SceneSummary, SelectAll, SettingsSection, SettingsState,
     ShareLinkItem, ShowAllApps, StageBackgroundMode, StageMode, StageMotionMode, StageThemeMeta,
-    StartRender, StepBack, StepForward, StopCheckpoint, StoppedEdit, StoryboardShot,
-    SwarmPickerField, SwarmPreset, SwarmSlotDraft, SwarmSlotPicker, TimelineLayer, ToggleDrawer,
-    ToggleFollowAgent, ToggleFullScreen, TogglePlay, ToggleShortcuts, ToggleTheme, ToggleTimeline,
-    ToolCallItem, UiSnapshot, UndoTurn, ViewerComment, VoiceState, WorkStep, ZoomWindow,
-    format_agent_label, format_short_time, format_timecode, stage_theme_by_id,
+    StartRender, StepBack, StepForward, StopCheckpoint, StoppedEdit, StoryboardShot, TimelineLayer,
+    ToggleDrawer, ToggleFollowAgent, ToggleFullScreen, TogglePlay, ToggleShortcuts, ToggleTheme,
+    ToggleTimeline, ToolCallItem, UiSnapshot, UndoTurn, ViewerComment, VoiceState, WorkStep,
+    ZoomWindow, format_agent_label, format_short_time, format_timecode, stage_theme_by_id,
 };
 pub use statusbar::render_status_toast;
 pub use theme::{

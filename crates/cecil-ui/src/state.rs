@@ -1554,7 +1554,7 @@ impl Default for SettingsState {
             reduce_motion: false,
             reduce_transparency: false,
             increase_contrast: false,
-            selected_agent_app: "Auto".to_string(),
+            selected_agent_app: "Claude Code".to_string(),
             agent_tools_read: false,
             agent_models: std::collections::BTreeMap::new(),
             agent_efforts: std::collections::BTreeMap::new(),
@@ -1640,52 +1640,6 @@ pub struct PendingModelSwitch {
     pub provider: String,
     pub model: Option<String>,
     pub effort: Option<String>,
-}
-
-/// Which field picker is currently open inside one Swarm worker slot.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
-pub enum SwarmPickerField {
-    Role,
-    Provider,
-    Model,
-}
-
-/// Identifies which Swarm worker slot and field currently shows its inline picker list.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-pub struct SwarmSlotPicker {
-    pub slot_id: String,
-    pub field: SwarmPickerField,
-}
-
-/// One-click starter team presets for Swarm mode.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
-pub enum SwarmPreset {
-    Auto,
-    Duo,
-    Full,
-}
-
-impl SwarmPreset {
-    pub const ALL: [Self; 3] = [Self::Auto, Self::Duo, Self::Full];
-
-    pub const fn label(self) -> &'static str {
-        match self {
-            Self::Auto => "Auto",
-            Self::Duo => "Duo",
-            Self::Full => "Full",
-        }
-    }
-}
-
-/// Editable draft for one worker slot inside the Swarm team editor.
-#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
-pub struct SwarmSlotDraft {
-    pub id: String,
-    pub role: String,
-    pub provider: String,
-    pub model: Option<String>,
-    pub effort: Option<String>,
-    pub focus: String,
 }
 
 /// Whether the Screen Recorder target list shows windows or displays.
@@ -1775,8 +1729,6 @@ pub struct AppState {
     /// Each agent app's own models with their effort levels, asked from the app
     /// (`provider_models`).
     pub agent_model_lists: std::collections::BTreeMap<String, AgentModelList>,
-    /// The agent app (its label) whose model list shows in the agent menu.
-    pub new_video_model_app: Option<String>,
     pub new_video_attachments: Vec<String>,
     pub stage_unlock_banner: Option<String>,
     pub last_stage_edition_id: Option<String>,
@@ -1852,24 +1804,15 @@ pub struct AppState {
     /// Short live instruction shown in the header while walking a step.
     #[serde(default)]
     pub permissions_hint: Option<String>,
-    /// Active-project composer model switcher popover state.
+    /// The chat's agent picker is open. Home's is `new_video_popover`.
     #[serde(default)]
     pub model_switch_open: bool,
-    /// Provider key currently browsed inside the model switcher popover.
+    /// The agent the picker shows although it is not on this Mac, so it cannot be picked.
     #[serde(default)]
     pub model_switch_provider: Option<String>,
-    /// Pending target waiting for confirmation inside the model switcher popover.
+    /// The switch the picker asks about before it is made.
     #[serde(default)]
     pub model_switch_pending: Option<PendingModelSwitch>,
-    /// True when the unified prompt composer is in multi-agent Swarm mode.
-    #[serde(default)]
-    pub swarm_mode: bool,
-    /// Open inline picker (Role / Provider / Model) inside the Swarm team editor.
-    #[serde(default)]
-    pub swarm_picker: Option<SwarmSlotPicker>,
-    /// Editable worker slots (2..=4) in the Swarm team editor.
-    #[serde(default)]
-    pub swarm_slots: Vec<SwarmSlotDraft>,
     /// Session id dismissed from the live Swarm strip once all workers finish.
     #[serde(default)]
     pub swarm_strip_dismissed_id: Option<String>,
@@ -2138,7 +2081,6 @@ impl AppState {
             new_video_fps: 30,
             new_video_popover: NewVideoPopover::None,
             agent_model_lists: std::collections::BTreeMap::new(),
-            new_video_model_app: None,
             new_video_attachments: Vec::new(),
             stage_unlock_banner: None,
             last_stage_edition_id: None,
@@ -2178,9 +2120,6 @@ impl AppState {
             model_switch_open: false,
             model_switch_provider: None,
             model_switch_pending: None,
-            swarm_mode: false,
-            swarm_picker: None,
-            swarm_slots: Vec::new(),
             swarm_strip_dismissed_id: None,
             dismissed_needs: Vec::new(),
             filmed_video: None,

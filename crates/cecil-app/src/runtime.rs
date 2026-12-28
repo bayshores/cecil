@@ -230,7 +230,7 @@ mod tests {
                 fps: 30,
                 starter: None,
                 attachments: Vec::new(),
-                swarm_slots: None,
+                team: None,
             });
             rt.live_bridge.send(cecil_ui::UiCommand::SaveAppearance {
                 theme_mode: ThemeMode::Light,

@@ -653,32 +653,6 @@ fn vector_mark(w: f32, h: f32, draw: impl Fn(Point<Pixels>, &mut gpui::Window) +
     )
 }
 
-/// Crisp wide `9x5` geometric downward chevron drawn via `PathBuilder` (never stretched `V`).
-pub fn chevron_down_mark(color: Hsla) -> Div {
-    vector_mark(10.0, 6.0, move |origin, window| {
-        let mut pb = PathBuilder::stroke(px(1.5));
-        pb.move_to(point(origin.x + px(1.2), origin.y + px(1.2)));
-        pb.line_to(point(origin.x + px(5.0), origin.y + px(4.8)));
-        pb.line_to(point(origin.x + px(8.8), origin.y + px(1.2)));
-        if let Ok(path) = pb.build() {
-            window.paint_path(path, color);
-        }
-    })
-}
-
-/// Crisp wide `9x5` upward chevron for the Pull-Up Videos Vault pill.
-pub fn chevron_up_mark(color: Hsla) -> Div {
-    vector_mark(10.0, 6.0, move |origin, window| {
-        let mut pb = PathBuilder::stroke(px(1.5));
-        pb.move_to(point(origin.x + px(1.2), origin.y + px(4.8)));
-        pb.line_to(point(origin.x + px(5.0), origin.y + px(1.2)));
-        pb.line_to(point(origin.x + px(8.8), origin.y + px(4.8)));
-        if let Ok(path) = pb.build() {
-            window.paint_path(path, color);
-        }
-    })
-}
-
 /// `lock_clamp_mark` whose shackle drops shut (and lifts open), whose body fills in, and
 /// whose ink mixes from `off` to `on` over `STATE_TONE` when `locked` changes.
 pub fn lock_clamp_mark_glide(id: impl Into<ElementId>, off: Hsla, on: Hsla, locked: bool) -> Div {

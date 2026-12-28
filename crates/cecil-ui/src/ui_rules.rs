@@ -179,10 +179,6 @@ mod tests {
     /// hover that changes state must be added here with that proof (a `headless_render` steady
     /// check, or why it takes no room).
     const STEADY_HOVER_EVENTS: &[(&str, &str)] = &[
-        (
-            "PointAgentModels",
-            "agent menu keeps one size: headless_render steady:agent-menu",
-        ),
         ("HoverTool", "the tool card badge is absolutely placed"),
         (
             "HoverHomeTool",
