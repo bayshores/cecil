@@ -1,11 +1,11 @@
-# Makes kino's app icons: a photo of a mannequin or a marble statue, turned into its negative inside
+# Makes cecil's app icons: a photo of a mannequin or a marble statue, turned into its negative inside
 # a film shape and printed in two inks with halftone dots and grain. Photo credits (all CC0) are in
-# THIRD_PARTY_NOTICES.md; the icons are original kino artwork, AGPL-3.0-only.
+# THIRD_PARTY_NOTICES.md; the icons are original cecil artwork, AGPL-3.0-only.
 #
 # Hand-run on a Mac from the repository root (needs Python with numpy and Pillow):
 #   python3 scripts/app-icons.py
-# Writes assets/app-icons/<icon>.webp for all six, and from the default one assets/kino-icon.png
-# and assets/kino-icon.icns.
+# Writes assets/app-icons/<icon>.webp for all six, and from the default one assets/cecil-icon.png
+# and assets/cecil-icon.icns.
 import math
 import subprocess
 import tempfile
@@ -192,15 +192,15 @@ def on_mac_grid(art, size):
 
 
 def write_default(art):
-    on_mac_grid(art, 512).save(ASSETS / "kino-icon.png", optimize=True)
+    on_mac_grid(art, 512).save(ASSETS / "cecil-icon.png", optimize=True)
     with tempfile.TemporaryDirectory() as folder:
-        iconset = Path(folder) / "kino.iconset"
+        iconset = Path(folder) / "cecil.iconset"
         iconset.mkdir()
         for size in (16, 32, 128, 256, 512):
             on_mac_grid(art, size).save(iconset / f"icon_{size}x{size}.png", optimize=True)
             on_mac_grid(art, size * 2).save(iconset / f"icon_{size}x{size}@2x.png", optimize=True)
         subprocess.run(
-            ["iconutil", "-c", "icns", iconset, "-o", ASSETS / "kino-icon.icns"], check=True
+            ["iconutil", "-c", "icns", iconset, "-o", ASSETS / "cecil-icon.icns"], check=True
         )
 
 

@@ -63,31 +63,31 @@ The pinned source set is recorded in [macos-tools.json](../scripts/macos-tools.j
 
 ## Native macOS Swift helpers
 
-All eight first-party Swift helpers live in `crates/kino-platform/swift/` and are compiled by both
+All eight first-party Swift helpers live in `crates/cecil-platform/swift/` and are compiled by both
 `scripts/build-macos-tools.sh` and `scripts/package-macos-app.sh` (or on demand in a checkout when
 `swiftc` is installed):
 
-- **`kino-voice`** ([kino-voice.swift](../crates/kino-platform/swift/kino-voice.swift)): Apple
+- **`cecil-voice`** ([cecil-voice.swift](../crates/cecil-platform/swift/cecil-voice.swift)): Apple
   `AUSoundIsolation` audio unit (macOS 13+) for the `apple` voice isolation engine.
-- **`kino-cutout`** ([kino-cutout.swift](../crates/kino-platform/swift/kino-cutout.swift)): Apple
+- **`cecil-cutout`** ([cecil-cutout.swift](../crates/cecil-platform/swift/cecil-cutout.swift)): Apple
   Vision subject/person mask generation and object tracking (`cut_out`, `track`), and following
   what was pointed at with EdgeTAM (macOS 15+).
-- **`kino-dock-tile`** ([kino-dock-tile.swift](../crates/kino-platform/swift/kino-dock-tile.swift)):
-  Dock plug-in in `Contents/PlugIns` that shows the picked app icon while kino is closed.
-- **`kino-measure`** ([kino-measure.swift](../crates/kino-platform/swift/kino-measure.swift)):
+- **`cecil-dock-tile`** ([cecil-dock-tile.swift](../crates/cecil-platform/swift/cecil-dock-tile.swift)):
+  Dock plug-in in `Contents/PlugIns` that shows the picked app icon while cecil is closed.
+- **`cecil-measure`** ([cecil-measure.swift](../crates/cecil-platform/swift/cecil-measure.swift)):
   Apple Vision optical flow, subject outlines, text recognition, feature prints, saliency, and sound classification.
-- **`kino-frames`** ([kino-frames.swift](../crates/kino-platform/swift/kino-frames.swift)):
+- **`cecil-frames`** ([cecil-frames.swift](../crates/cecil-platform/swift/cecil-frames.swift)):
   VideoToolbox motion blur and frame interpolation (macOS 15.4+ on Apple silicon).
-- **`kino-recorder`** ([kino-recorder.swift](../crates/kino-platform/swift/kino-recorder.swift)):
+- **`cecil-recorder`** ([cecil-recorder.swift](../crates/cecil-platform/swift/cecil-recorder.swift)):
   ScreenCaptureKit screen recording without the pointer, logging pointer/click/key metadata.
   `watch` also puts a small live copy of the picture in shared memory (960 px, up to 30 fps).
-- **`kino-browser`** ([kino-browser.swift](../crates/kino-platform/swift/kino-browser.swift)):
-  A web page in a window behind all others, which kino clicks, types and scrolls in while
-  `kino-recorder` films it (macOS 14+). It never uses the real pointer or keyboard.
-- **`kino-apps`** ([kino-apps.swift](../crates/kino-platform/swift/kino-apps.swift)):
+- **`cecil-browser`** ([cecil-browser.swift](../crates/cecil-platform/swift/cecil-browser.swift)):
+  A web page in a window behind all others, which cecil clicks, types and scrolls in while
+  `cecil-recorder` films it (macOS 14+). It never uses the real pointer or keyboard.
+- **`cecil-apps`** ([cecil-apps.swift](../crates/cecil-platform/swift/cecil-apps.swift)):
   Opens another Mac app behind the person's windows and clicks, types and scrolls in it while
-  `kino-recorder` films it (macOS 14+). It needs the Accessibility permission of kino.
-- **`kino-script-host`** ([kino-script-host.swift](../crates/kino-platform/swift/kino-script-host.swift)):
+  `cecil-recorder` films it (macOS 14+). It needs the Accessibility permission of cecil.
+- **`cecil-script-host`** ([cecil-script-host.swift](../crates/cecil-platform/swift/cecil-script-host.swift)):
   Sandboxed `WKWebView` frame renderer for script, Three.js 3D, and Rive layers (macOS 14+).
 
 `scripts/package-macos-app.sh` places helpers in `Contents/Helpers/` (with compatibility links in
@@ -97,46 +97,46 @@ corresponding sources into `Contents/Resources/`, verifies system-only dylibs vi
 
 ## Local ONNX embeddings (optional, downloaded on first use)
 
-`crates/kino-ml` runs optional local ONNX models through the `ort` Rust crate, which loads
-`libonnxruntime.dylib` 1.31 or newer from `KINO_ORT_DYLIB_PATH`, `Contents/Frameworks` inside
-`kino.app`, `<data>/models/onnxruntime-1.31.1`, or Homebrew. Microsoft's ONNX Runtime 1.31.1 (MIT) is
-pinned by size and SHA-256 (`crates/kino-ml/src/onnx.rs`).
+`crates/cecil-ml` runs optional local ONNX models through the `ort` Rust crate, which loads
+`libonnxruntime.dylib` 1.31 or newer from `CECIL_ORT_DYLIB_PATH`, `Contents/Frameworks` inside
+`cecil.app`, `<data>/models/onnxruntime-1.31.1`, or Homebrew. Microsoft's ONNX Runtime 1.31.1 (MIT) is
+pinned by size and SHA-256 (`crates/cecil-ml/src/onnx.rs`).
 
-- **`kino.app` carries it.** `scripts/package-macos-app.sh` fetches it once
+- **`cecil.app` carries it.** `scripts/package-macos-app.sh` fetches it once
   (`scripts/fetch-onnx-runtime.sh`), puts it into `Contents/Frameworks` and signs it. macOS lets a
   signed app open only libraries signed with it, so a fetched or Homebrew copy does not open there.
   `scripts/release-macos-app.sh` stops when the finished app cannot open its own.
 - **A build from source** on an Apple silicon Mac fetches it (37 MB) into the data folder with the
   first feature that needs it, and hashes it again before it is loaded.
 
-`kino doctor` says whether it opens ("Local AI"). Microsoft makes no Intel Mac build of this version.
-`KINO_NO_OUTSIDE=1` stops every download a running kino makes here.
+`cecil doctor` says whether it opens ("Local AI"). Microsoft makes no Intel Mac build of this version.
+`CECIL_NO_OUTSIDE=1` stops every download a running cecil makes here.
 
 People add and remove these models as **mods** in Settings > Mods, agents with
 `project {action:"mods"}`. A removed one stays away until it is installed again. The list is
-`MODELS` in `crates/kino-agent/src/mods.rs`; a new model of `local_models.rs` belongs in it.
+`MODELS` in `crates/cecil-agent/src/mods.rs`; a new model of `local_models.rs` belongs in it.
 
 - **LAION-CLAP** (`clap-htsat-unfused`, weights Apache-2.0, original code CC0) from
   `Xenova/clap-htsat-unfused` in `<data>/models/hf`. The audio half (34 MB), which names what a made
   sound is like, is downloaded by the first `make_sound`; the text half, which ranks sounds by words,
-  is put there by hand. Set `KINO_MUSIC_DOWNLOAD=0` to skip downloading. After a change to
-  `SOUND_LABELS`, `crates/kino-ml/examples/sound_label_vectors.rs` makes
+  is put there by hand. Set `CECIL_MUSIC_DOWNLOAD=0` to skip downloading. After a change to
+  `SOUND_LABELS`, `crates/cecil-ml/examples/sound_label_vectors.rs` makes
   `assets/sound-label-vectors.json` again.
 - **SigLIP** (`google/siglip-base-patch16-224`, weights Apache-2.0) from
   `Xenova/siglip-base-patch16-224`, downloaded once on first use into `<data>/models/hf` for
-  reference look embeddings. Set `KINO_LOOK_DOWNLOAD=0` to skip downloading.
+  reference look embeddings. Set `CECIL_LOOK_DOWNLOAD=0` to skip downloading.
 - **LaMa** (`advimman/lama`, weights Apache-2.0) from `Carve/LaMa-ONNX` (208 MB), downloaded once on
   first use into `<data>/models/hf` to paint what no frame shows behind a subject
-  (`cut_out {output:"background"}`). Set `KINO_PAINT_DOWNLOAD=0` to skip downloading.
+  (`cut_out {output:"background"}`). Set `CECIL_PAINT_DOWNLOAD=0` to skip downloading.
 - **SCNet** large (code by starrytong, MIT; weights `SCNet XL IHF` by ZFTurbo, who confirmed MIT for
   them in issues 245 and 254 of `ZFTurbo/Music-Source-Separation-Training`), converted to Core ML by
-  kino (110 MB, release `song-parts-1`), downloaded once on first use into
-  `<data>/models/kino/song-parts` to split a song into drums, bass, vocals and the rest (`stemMix`,
-  `detect_beats {part}`, lip sync to a song). `kino-cutout --run` runs it on the Mac's graphics chip;
+  cecil (110 MB, release `song-parts-1`), downloaded once on first use into
+  `<data>/models/cecil/song-parts` to split a song into drums, bass, vocals and the rest (`stemMix`,
+  `detect_beats {part}`, lip sync to a song). `cecil-cutout --run` runs it on the Mac's graphics chip;
   other computers split the rough way. It was trained on MUSDB18-HQ, a set of songs for research;
-  whether that limits commercial use is an open question there. Set `KINO_STEMS_DOWNLOAD=0` to skip
+  whether that limits commercial use is an open question there. Set `CECIL_STEMS_DOWNLOAD=0` to skip
   downloading.
 - **EdgeTAM** (`facebookresearch/EdgeTAM`, Apache-2.0) from the community's Core ML build
   `AhmadYarAI/EdgeTAM-CoreML-Video` (Apache-2.0, 55 MB), downloaded once on first use into
   `<data>/models/edgetam` to follow what `cut_out {points}` points at. It is the mod
-  "Point at anything" (`point`). Set `KINO_FOLLOW_DOWNLOAD=0` to skip downloading.
+  "Point at anything" (`point`). Set `CECIL_FOLLOW_DOWNLOAD=0` to skip downloading.

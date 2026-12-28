@@ -1,6 +1,6 @@
-# kino: notes for coding agents and contributors
+# cecil: notes for coding agents and contributors
 
-kino is an open-source motion design engine that coding agents drive. Agents make and change
+cecil is an open-source motion design engine that coding agents drive. Agents make and change
 videos through ten tools; the native macOS GPUI app is a dashboard that shows their work. Setup
 and commands for people: [README.md](README.md). Which crate does what:
 [docs/code-map.md](docs/code-map.md). Architecture and layers:
@@ -42,23 +42,23 @@ cargo test --locked --workspace                                          # full 
 cargo fmt --all -- --check                                               # Rust formatting check
 cargo clippy --locked --no-deps --workspace --all-targets -- -D warnings # zero-warning clippy gate
 python3 scripts/code-health.py                                           # long files, copies, unused code
-cargo test --locked -p kino-mcp default_ten_tools_match_exact_catalog_and_token_budget
-./scripts/package-macos-app.sh                                           # build and sign target/bundle/kino.app
-cargo run --release -p kino-app -- --snapshot /tmp/kino-snap.png         # offscreen Metal UI check
+cargo test --locked -p cecil-mcp default_ten_tools_match_exact_catalog_and_token_budget
+./scripts/package-macos-app.sh                                           # build and sign target/bundle/cecil.app
+cargo run --release -p cecil-app -- --snapshot /tmp/cecil-snap.png         # offscreen Metal UI check
 ```
 
 ## Layout rules
 
 - The Rust workspace (`crates/`) is strictly layered; lower layers never depend on higher layers
   (enforced in `.github/workflows/ci.yml`):
-  - Layer 1 (Pure Core Engine, cross-platform): `kino-schema`, `kino-geom`, `kino-text`,
-    `kino-program`, `kino-anim`, `kino-audio-plan`, `kino-ops`, `kino-blocks`, `kino-quality`.
-  - Layer 2 (Storage and Core Parity): `kino-store`, `kino-parity`.
-  - Layer 3 (Media, GPU, ML and macOS Platform): `kino-render-gpu`, `kino-audio`, `kino-ml`,
-    `kino-platform`.
-  - Layer 4 (Agent Service, Server, MCP and CLI): `kino-agent`, `kino-server`, `kino-mcp`,
-    `kino-cli`.
-  - Layer 5 (Native Desktop App): `kino-ui`, `kino-app` (`kino-ui` never depends on `kino-app`).
+  - Layer 1 (Pure Core Engine, cross-platform): `cecil-schema`, `cecil-geom`, `cecil-text`,
+    `cecil-program`, `cecil-anim`, `cecil-audio-plan`, `cecil-ops`, `cecil-blocks`, `cecil-quality`.
+  - Layer 2 (Storage and Core Parity): `cecil-store`, `cecil-parity`.
+  - Layer 3 (Media, GPU, ML and macOS Platform): `cecil-render-gpu`, `cecil-audio`, `cecil-ml`,
+    `cecil-platform`.
+  - Layer 4 (Agent Service, Server, MCP and CLI): `cecil-agent`, `cecil-server`, `cecil-mcp`,
+    `cecil-cli`.
+  - Layer 5 (Native Desktop App): `cecil-ui`, `cecil-app` (`cecil-ui` never depends on `cecil-app`).
 - Unit tests live alongside the code they test (`#[cfg(test)]` modules or sibling `tests.rs`);
   crate integration tests live under `crates/<crate>/tests/`.
 - No legacy JavaScript directories or Node manifests (`package.json`, `engine/`, `backend/`,
@@ -68,7 +68,7 @@ cargo run --release -p kino-app -- --snapshot /tmp/kino-snap.png         # offsc
 ## Product rules
 
 - Every engine feature (editing, animation, import, export, templates, collaboration) stays
-  reachable by agents through the ten tools and the `kino` CLI. People approve, hold, undo and
+  reachable by agents through the ten tools and the `cecil` CLI. People approve, hold, undo and
   leave notes in the dashboard; they do not edit by hand.
 - A feature is done when a test shows the agent path and the rendered result, recorded in
   [COMPATIBILITY.md](COMPATIBILITY.md). A README line, a label or a unit test alone is not proof.
@@ -83,13 +83,13 @@ cargo run --release -p kino-app -- --snapshot /tmp/kino-snap.png         # offsc
 - A call's cost grows with the project it touches, never with the number of projects, fonts or
   revisions.
 - A call parses a file at most once. A read-only call never writes the project; any call writes
-  its own bookkeeping (agent state) at most twice. `crates/kino-parity/tests/call_budget.rs`
-  counts these in real tool calls against `crates/kino-store/tests/fixtures/perf-budget.json`;
+  its own bookkeeping (agent state) at most twice. `crates/cecil-parity/tests/call_budget.rs`
+  counts these in real tool calls against `crates/cecil-store/tests/fixtures/perf-budget.json`;
   raising a budget is an edit to that file, with the reason.
 - Work that gives the same answer for the same revision or the same file is kept, keyed by the
   revision or by the file's size and modified time. Every cache has an entry or byte limit.
 - Nothing grows on disk without a size limit and oldest-first deletion.
-- Per-frame work is only what changes in that frame. No encode-then-decode between kino's own
+- Per-frame work is only what changes in that frame. No encode-then-decode between cecil's own
   steps.
 - Background work (preview segments, thumbnails, the dashboard's own checks) follows what the
   person can see: near the playhead, the newest revision only, one job at a time, at low OS
@@ -125,13 +125,13 @@ cargo run --release -p kino-app -- --snapshot /tmp/kino-snap.png         # offsc
 - One small test per behavior. Extend an existing test before adding a file; test functions
   directly before going through the server or UI. Keep tests fast and isolated from any open app
   or real data folder.
-- A change people can see in the app gets one short line in `crates/kino-ui/whats-new.md`
+- A change people can see in the app gets one short line in `crates/cecil-ui/whats-new.md`
   (the app's What's new). One of the day's three biggest gets a title, a sentence and a real
   picture of the app instead: `python3 scripts/whats-new-pictures.py` takes it, you look at it, and
-  a `kino-ui` test fails without it.
+  a `cecil-ui` test fails without it.
 - UI stays put: hover and picks never move or resize a box. Content changes cross-fade, sizes
   that must change ease, and picked words keep their width (`components::steady_weight`).
-  `kino-ui`'s `ui_rules` test and the steady-menu check in `headless_render` enforce it.
+  `cecil-ui`'s `ui_rules` test and the steady-menu check in `headless_render` enforce it.
 - No redundant controls on one screen (Rule R6): no screen may show two controls for the same
   job at once (for example, two theme switches or two project pickers). Register controls with
   `ui_rules::claim_control`; debug builds and `every_screen_has_no_redundant_controls` fail if
@@ -139,21 +139,21 @@ cargo run --release -p kino-app -- --snapshot /tmp/kino-snap.png         # offsc
 - No cheap gradients or radar sweeps (Rule R7): never paint repeating slice-sweep shimmers or
   raw unlayered animated gradients on buttons or tiles. Light under a control comes from
   `cinema::button` (`.lit`, `.glow`) or `cinema::lit_box`; a loop takes 5 s or longer (review
-  checks that). `kino-ui`'s `no_cheap_gradients_or_radar_sweeps` test finds slice sweeps.
+  checks that). `cecil-ui`'s `no_cheap_gradients_or_radar_sweeps` test finds slice sweeps.
 - No small gray labels (Rule R8): never set small dimmed text beside or under a value, such as a
   gray "of 0:46" next to the time. Give facts people need (such as the video length) full size and
   full-strength ink; remove the rest.
-- Words pass the bar test (Rule R9): app text, docs, release notes, the site and videos about kino.
-  Say the line out loud once to a friend who has never heard of kino. They can say back what it
+- Words pass the bar test (Rule R9): app text, docs, release notes, the site and videos about cecil.
+  Say the line out loud once to a friend who has never heard of cecil. They can say back what it
   means, a person would really talk like that (no ad, riddle or manual), and it needs neither the
   picture nor the line before it. The writer never judges their own line: give the words alone to a
   reader without background (a new agent with no context) and rewrite what comes back wrong.
-- When a tool or op changes, update `skills/kino/SKILL.md` and `skills/kino/references/fields.md`
+- When a tool or op changes, update `skills/cecil/SKILL.md` and `skills/cecil/references/fields.md`
   in the same change and keep its examples runnable (checked by `.github/workflows/ci.yml` and
-  `kino-cli` op-sheet sync tests).
-- Agent answers stay small: the tool list within its 5,800-token budget (`kino-mcp` tests), no
+  `cecil-cli` op-sheet sync tests).
+- Agent answers stay small: the tool list within its 5,800-token budget (`cecil-mcp` tests), no
   answer over 8k tokens.
-- Never run `kino setup` against a real home folder or real agent configs: use `--dry-run`, stub
+- Never run `cecil setup` against a real home folder or real agent configs: use `--dry-run`, stub
   `claude`/`codex` binaries and a temporary home.
 - Prefer focused modules, plain names and few dependencies; keep the data-to-screen flow readable
   for a junior developer.

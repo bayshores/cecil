@@ -4,7 +4,7 @@ Bug reports, ideas and pull requests are welcome. You do not need to ask before 
 
 ## Report a bug or suggest an idea
 
-[Open an issue](https://github.com/bayshores/kino/issues/new/choose) and pick a form. For a security
+[Open an issue](https://github.com/bayshores/cecil/issues/new/choose) and pick a form. For a security
 problem, follow [SECURITY.md](SECURITY.md) instead of opening a public issue.
 
 Issues are public. Leave out private names, emails, keys and file paths.
@@ -14,13 +14,13 @@ Issues are public. Leave out private names, emails, keys and file paths.
 1. **Find or open an issue.** Comment that you are starting, with your branch and the files you will
    touch. If someone is on it already, agree with them first, so nobody builds the same thing twice.
    New here? Look for
-   [good first issue](https://github.com/bayshores/kino/labels/good%20first%20issue).
+   [good first issue](https://github.com/bayshores/cecil/labels/good%20first%20issue).
 2. **Build it.** You need macOS 14 or newer on Apple silicon, a current Rust toolchain and the Xcode
    command-line tools.
 
    ```sh
    brew install ffmpeg gifski
-   cargo run --release -p kino-app
+   cargo run --release -p cecil-app
    ```
 
 3. **Make one small change**, with one small test for it. A bug fix starts with a test that fails for
