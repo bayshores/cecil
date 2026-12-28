@@ -25,7 +25,9 @@ revision with 0 errors, and your own `look`. "It looks right" is not a check.
 (`notes {action:"wait", id:"T1"}`); until then the storyboard and the first build answer
 `ideas_needed`. A pick in the chat: `notes {action:"tries", id:"T1", pick:"B", words:"<their reply>"}`
 (`none`: show others; `yours`: you choose). They already said exactly what to make, so nothing is
-left to pick: `notes {action:"brief", no_playback:"just start: <their words>"}`.
+left to pick: `notes {action:"brief", no_playback:"just start: <their words>"}`. Copy both from
+their message (two words or more to start): in cecil's own chat, words they never wrote answer
+`quote_not_said` or `their_pick`; elsewhere status and the final call them the agent's word for it.
 
 **Two switches, only the person's.** In Auto mode `color` and `sound` answer `allowed (Auto mode)`
 at once, unless the brief sets the stop to `"wait"` (controls reference) or the ask holds a choice

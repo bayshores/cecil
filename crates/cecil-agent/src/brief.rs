@@ -15,7 +15,7 @@ use serde_json::{Map, Value, json};
 
 use crate::brief_save::Changes;
 use crate::refusal::Refusal;
-use crate::types::AgentError;
+use crate::types::{AgentError, CallerContext};
 
 /// All brief line names in canonical display order.
 pub const BRIEF_FIELDS: &[&str] = &[
@@ -175,8 +175,9 @@ pub fn load_brief(state: &AgentState) -> BriefState {
 pub fn apply_brief_patch(
     state: &mut AgentState,
     input: &Value,
-    client: Option<&str>,
+    caller: &CallerContext,
     doc: Option<&cecil_schema::Document>,
+    start: Option<crate::brief_save::Word>,
 ) -> Result<Changes, Refusal> {
     let current = crate::brief_save::normalized(state.brief.as_ref());
     let said = crate::brief_save::said_elsewhere(state);
@@ -188,6 +189,9 @@ pub fn apply_brief_patch(
         subject,
         state.extra.get("origin"),
     )?;
+    changes.start = start;
+    changes.typed = crate::notes::by_person(caller);
+    let client = caller.client.as_deref();
     crate::brief_save::apply_changes(state, &mut changes, &input["fields"], client).map_err(
         |error| Refusal {
             code: "bad_input".into(),

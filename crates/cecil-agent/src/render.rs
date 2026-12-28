@@ -2496,14 +2496,8 @@ async fn slow_gates(
     let state = svc.agent_state().read(project_id).await?;
     let waived = crate::final_gates::waived_note_for(svc, project_id, rev, doc, &state);
     open_notes.insert_str(0, &waived);
-    let mut unseen = crate::stops::unseen_stops(&state);
-    unseen.extend((plan.unseen_approval.as_ref()).map(|id| format!("the final approval ({id})")));
-    if !unseen.is_empty() {
-        open_notes.push_str(&format!(
-            "\nNo person saw: {}. None of these is approved: say so in your last message.",
-            unseen.join(", ")
-        ));
-    }
+    let approval = plan.unseen_approval.as_deref();
+    open_notes.push_str(&crate::stops::unseen_note(&state, approval));
     let auto = svc.dashboard_state().settings().is_auto();
     let has_speech = || crate::needs::has_speech(svc, doc, state.brief.as_ref(), scene);
     let needed = crate::needs::needs_gate;

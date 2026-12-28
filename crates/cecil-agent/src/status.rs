@@ -1262,6 +1262,7 @@ pub async fn handle_status(
         step = format!("{}; then {step}", moment.step());
     }
     lines.push(direction);
+    lines.extend(crate::brief_save::agents_word(&state));
     lines.push(format!("step: {step}"));
 
     // Past the build: every gate left before the final render, computed once and also driving `next:`.

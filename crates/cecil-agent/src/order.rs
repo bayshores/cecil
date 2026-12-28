@@ -64,7 +64,7 @@ impl Step {
         (self.step, Some(call))
     }
 
-    fn next_call(&self) -> Value {
+    pub(crate) fn next_call(&self) -> Value {
         json!({ "tool": self.tool, "input": self.input })
     }
 }

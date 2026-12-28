@@ -3,6 +3,7 @@
 
 use serde_json::{Value, json};
 
+use crate::providers::ProviderKind;
 use crate::test_support::{TempWorkspace, create_sample_project};
 use crate::{AgentService, CallerContext, ToolResponse, ToolVerb};
 
@@ -10,6 +11,8 @@ use crate::{AgentService, CallerContext, ToolResponse, ToolVerb};
 struct Film {
     svc: AgentService,
     id: String,
+    /// The folder the agent works in: one of cecil's own chat, once there is a chat.
+    cwd: Option<String>,
     _ws: TempWorkspace,
 }
 
@@ -19,7 +22,12 @@ impl Film {
         let ws = TempWorkspace::new(tag);
         let svc = ws.service();
         let id = create_sample_project(&svc, "Bell").await;
-        let film = Film { svc, id, _ws: ws };
+        let film = Film {
+            svc,
+            id,
+            cwd: None,
+            _ws: ws,
+        };
         let set = film.person(
             ToolVerb::Project,
             json!({ "action": "settings", "settings": settings }),
@@ -37,7 +45,8 @@ impl Film {
 
     async fn call(&self, channel: &str, verb: ToolVerb, mut input: Value) -> ToolResponse {
         input["project"] = json!(self.id);
-        let caller = CallerContext::for_channel(channel);
+        let mut caller = CallerContext::for_channel(channel);
+        caller.cwd = self.cwd.clone().filter(|_| channel == "mcp");
         self.svc.call(verb, input, caller).await.expect("an answer")
     }
 
@@ -69,6 +78,29 @@ impl Film {
             "question": "Which idea do I build?",
             "options": [idea("The bell cracks", 80), idea("The rope burns", 600)] });
         self.agent(ToolVerb::Notes, round).await
+    }
+
+    /// The person writes `words` in cecil's chat, and the agent works for that chat from then on.
+    async fn write(&mut self, words: &str) {
+        let chats = self.svc.chat();
+        let known = chats.thread_for_project(&self.svc, &self.id).await;
+        let thread = match known.expect("chat") {
+            Some(thread) => thread,
+            None => chats
+                .create_thread(&self.svc, ProviderKind::ClaudeCode, Some(&self.id))
+                .await
+                .expect("a chat"),
+        };
+        chats
+            .append_user_message(&self.svc, &thread.id, words)
+            .expect("a message");
+        self.cwd = Some(format!("/data/agent/chat/{}/work", thread.id));
+    }
+
+    async fn start(&self, words: &str) -> ToolResponse {
+        let reason = format!("just start: {words}");
+        let input = json!({ "action": "brief", "no_playback": reason });
+        self.agent(ToolVerb::Notes, input).await
     }
 
     async fn state(&self) -> cecil_store::AgentState {
@@ -237,9 +269,23 @@ async fn the_ideas_go_on_by_a_pick_a_start_the_switch_or_nobody_there() {
     assert!(film.edit(board(54.0)).await.ok);
 
     let film = Film::briefed("ideas-start", 54.0, json!({})).await;
-    let start = json!({ "action": "brief", "no_playback": "just start: film the bell from below" });
-    film.agent(ToolVerb::Notes, start).await;
+    // cecil sees no chat of this agent's, so what the person said is only its word for it.
+    assert!(film.start("film the bell from below").await.ok);
     assert!(film.edit(board(54.0)).await.ok);
+    let status = film.agent(ToolVerb::Status, json!({})).await.text;
+    let last = crate::stops::unseen_note(&film.state().await, None);
+    for text in [status, last] {
+        assert!(
+            text.contains("\"film the bell from below\" (the agent's word for it"),
+            "{text}"
+        );
+    }
+    // What they typed in the app is theirs, whichever agent quotes it.
+    let typed = json!({ "action": "brief", "ask": "Open on the rope, nothing else" });
+    assert!(film.person(ToolVerb::Notes, typed).await.ok);
+    assert!(film.start("open on the rope").await.ok);
+    let last = crate::stops::unseen_note(&film.state().await, None);
+    assert_eq!(last, "");
 
     let film = Film::briefed("ideas-nobody", 54.0, json!({})).await;
     film.show_ideas().await;
@@ -252,4 +298,50 @@ async fn the_ideas_go_on_by_a_pick_a_start_the_switch_or_nobody_there() {
         ["ideas (T1)"]
     );
     assert!(film.edit(board(54.0)).await.ok);
+}
+
+/// In cecil's own chat, "just start" and an agent's pick count only with words the person wrote
+/// there: any case and punctuation, two words or more to start, and a pick after they saw the ideas.
+#[tokio::test]
+async fn in_cecils_chat_only_the_persons_own_words_skip_or_pick_the_ideas() {
+    let mut film = Film::briefed("ideas-quote", 54.0, json!({})).await;
+    film.write("Just start. Film the bell from BELOW, please!")
+        .await;
+    for made_up in ["burn the rope", "bell"] {
+        let refused = film.start(made_up).await;
+        assert_eq!(
+            refused.error_code.as_deref(),
+            Some("quote_not_said"),
+            "{}",
+            refused.text
+        );
+        let next = refused.next.expect("a next call");
+        assert!(next.starts_with("look {\"mode\":\"variants\""), "{next}");
+    }
+    assert!(!film.edit(board(54.0)).await.ok);
+    let quoted = film.start("film the bell,  from below").await;
+    assert!(quoted.ok, "{}", quoted.text);
+    assert!(film.edit(board(54.0)).await.ok);
+    assert_eq!(crate::stops::unseen_note(&film.state().await, None), "");
+
+    let mut film = Film::briefed("ideas-reply", 54.0, json!({})).await;
+    film.write("A bell film, take the second one").await;
+    film.show_ideas().await;
+    let pick = json!({ "action": "tries", "id": "T1", "pick": "B", "words": "the second one" });
+    let early = film.agent(ToolVerb::Notes, pick.clone()).await;
+    assert_eq!(
+        early.error_code.as_deref(),
+        Some("their_pick"),
+        "written before they saw the ideas: {}",
+        early.text
+    );
+    let shown = (chrono::Utc::now() - chrono::Duration::seconds(20)).to_rfc3339();
+    let earlier = film.svc.agent_state().update(&film.id, |state| {
+        let rounds = state.extra.get_mut("tries").expect("rounds");
+        rounds[0]["createdAt"] = json!(shown);
+    });
+    earlier.await.expect("saved");
+    film.write("The second one!").await;
+    let picked = film.agent(ToolVerb::Notes, pick).await;
+    assert!(picked.ok, "{}", picked.text);
 }

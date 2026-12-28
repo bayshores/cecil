@@ -8,6 +8,7 @@ use cecil_schema::{DashboardSettings, Document};
 use cecil_store::AgentState;
 use serde_json::{Value, json};
 
+use crate::brief_save::Chat;
 use crate::order::Step;
 use crate::refusal::Refusal;
 use crate::stops::NO_PERSON_STATUS;
@@ -187,12 +188,13 @@ pub(crate) fn refuse_before_ideas(
 }
 
 /// The person picks, not the agent: while the ideas wait, an agent's pick needs the reply they
-/// wrote in the chat, and time for them to have written it.
+/// wrote in the chat (cecil looks it up in its own chat), and time for them to have written it.
 pub(crate) fn refuse_own_pick(
     state: &AgentState,
     settings: &DashboardSettings,
     doc: &Document,
     input: &Value,
+    chat: &Chat,
 ) -> Option<Refusal> {
     let named = input["id"].as_str().or_else(|| input["roundId"].as_str());
     let round = rounds(state).iter().rev().find(|round| {
@@ -209,11 +211,18 @@ pub(crate) fn refuse_own_pick(
     let words = ["words", "note", "reason"]
         .iter()
         .find_map(|key| input[*key].as_str());
-    if words.is_none_or(|words| words.trim().is_empty()) {
+    let words = words.unwrap_or("").trim();
+    let made_up = !words.is_empty() && chat.never_replied(words, round);
+    if words.is_empty() || made_up {
+        let why = if made_up {
+            format!("They wrote no \"{words}\" in the chat since {id} was shown. ")
+        } else {
+            String::new()
+        };
         return Some(Refusal::new(
             "their_pick",
             format!(
-                "The person picks the idea: notes {{\"action\":\"wait\",\"id\":\"{id}\"}}. They answered in the chat: notes {{\"action\":\"tries\",\"id\":\"{id}\",\"pick\":\"<A, none, other or yours>\",\"words\":\"<their reply, word for word>\"}}."
+                "{why}The person picks the idea: notes {{\"action\":\"wait\",\"id\":\"{id}\"}}. They answered in the chat: notes {{\"action\":\"tries\",\"id\":\"{id}\",\"pick\":\"<A, none, other or yours>\",\"words\":\"<their reply, word for word>\"}}."
             ),
         ));
     }

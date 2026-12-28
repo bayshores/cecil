@@ -150,6 +150,24 @@ pub(crate) fn unseen_stops(state: &AgentState) -> Vec<String> {
     ideas.into_iter().chain(checkpoints).collect()
 }
 
+/// What a final render's receipt says about the work no person saw, and about what only the agent
+/// says they said. `approval`: the final approval nobody gave.
+pub(crate) fn unseen_note(state: &AgentState, approval: Option<&str>) -> String {
+    let mut unseen = unseen_stops(state);
+    unseen.extend(approval.map(|id| format!("the final approval ({id})")));
+    let mut note = String::new();
+    if !unseen.is_empty() {
+        note = format!(
+            "\nNo person saw: {}. None of these is approved: say so in your last message.",
+            unseen.join(", ")
+        );
+    }
+    if let Some(word) = crate::brief_save::agents_word(state) {
+        note.push_str(&format!("\n{word}: say so in your last message."));
+    }
+    note
+}
+
 /// Decision passed when answering a waiting stop.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum StopDecision {
@@ -392,7 +410,7 @@ pub(crate) fn passes_as_asked(state: &AgentState, kind: &str, allowed: bool, by:
 pub(crate) fn just_start(brief: &Value) -> bool {
     brief["noPlayback"]["reason"]
         .as_str()
-        .is_some_and(|reason| reason.to_lowercase().contains("just start"))
+        .is_some_and(|reason| crate::brief_save::start_quote(reason).is_some())
 }
 
 /// True when this stop never waits for the person: the brief's controls, a saved rule or their
