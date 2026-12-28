@@ -16,15 +16,9 @@ pub(super) async fn redo(ctx: &mut CommandCtx<'_>) {
     )
     .await
     {
-        Ok(resp) => {
+        Ok(_) => {
             ctx.sync().await;
-            let msg = resp
-                .text
-                .lines()
-                .next()
-                .unwrap_or("Redid the last edit.")
-                .to_string();
-            ctx.say(msg);
+            ctx.say("Okay, I put that change back in.".to_string());
         }
         Err(err) => {
             ctx.fail(format!("Could not redo: {err}"));
@@ -43,15 +37,9 @@ pub(super) async fn undo(ctx: &mut CommandCtx<'_>, turn_id: Option<String>) {
         input["turn"] = json!(turn_id);
     }
     match ask_engine(ctx.service, ToolVerb::History, input, Some(pid.clone())).await {
-        Ok(resp) => {
+        Ok(_) => {
             ctx.sync().await;
-            let msg = resp
-                .text
-                .lines()
-                .next()
-                .unwrap_or("Reverted the last edit.")
-                .to_string();
-            ctx.say(msg);
+            ctx.say("Okay, I took that change back.".to_string());
         }
         Err(err) => {
             ctx.fail(format!("Could not undo: {err}"));

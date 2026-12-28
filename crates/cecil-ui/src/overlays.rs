@@ -289,7 +289,9 @@ pub enum OverlayEvent {
     NewVideo,
     AllProjects,
     AddFiles,
-    StartExport(String),
+    StartExport(crate::export_menu::ExportChoice),
+    /// The Export panel shows the formats behind "Other formats".
+    ShowOtherFormats,
     ConfirmAction(String),
     RequestPermission(cecil_platform::PermissionKind),
     OpenPermissionSettings(cecil_platform::PermissionKind),
@@ -586,7 +588,13 @@ where
         OverlayState::ProjectSwitcher => Some(render_project_switcher(
             state, window_w, theme, travel_y, on_event,
         )),
-        OverlayState::RenderMenu => Some(render_render_menu(window_w, theme, travel_y, on_event)),
+        OverlayState::RenderMenu { others } => Some(crate::export_menu::render_export_menu(
+            *others,
+            (window_w, window_h),
+            theme,
+            travel_y,
+            on_event,
+        )),
         OverlayState::Confirm {
             title,
             detail,
@@ -1539,92 +1547,6 @@ where
     }
 
     row
-}
-
-/// The Export menu's rows: id, name, one-line detail.
-const EXPORT_CHOICES: [(&str, &str, &str); 6] = [
-    ("final-mp4", "Final MP4", "Full quality video"),
-    ("draft-mp4", "Draft MP4", "Fast preview export"),
-    ("final-gif", "Final GIF", "Looping animation"),
-    ("final-webm", "Final WebM", "Web video with alpha"),
-    ("final-mov", "Final MOV", "Studio master file"),
-    (
-        "vector-lottie",
-        "Animated vector (.json)",
-        "Lightweight vector export",
-    ),
-];
-
-/// The name the Export menu shows for one of its row ids ("final-mp4" gives "Final MP4").
-pub fn export_choice_label(id: &str) -> &str {
-    EXPORT_CHOICES
-        .iter()
-        .find(|(choice, _, _)| *choice == id)
-        .map_or(id, |(_, label, _)| *label)
-}
-
-fn render_render_menu<F>(window_w: f32, theme: &CecilTheme, travel_y: f32, on_event: F) -> Div
-where
-    F: Fn(OverlayEvent, &mut Window, &mut App) + Clone + 'static,
-{
-    let pop_w = (window_w - 16.0).clamp(248.0, 320.0);
-
-    let options = EXPORT_CHOICES;
-
-    let mut list = div().w_full().p(px(6.0)).flex().flex_col().gap(px(2.0));
-    for (row_index, (id, label, detail)) in options.iter().copied().enumerate() {
-        let on_pick = on_event.clone();
-        list = list.child(menu_row_entrance(
-            ("render-row-in", row_index),
-            row_index,
-            div()
-                .id(SharedString::from(format!("render-opt-{id}")))
-                .control(gpui::Role::MenuItem, format!("{label}, {detail}"), theme)
-                .w_full()
-                .min_h(px(46.0))
-                .px(px(12.0))
-                .py(px(8.0))
-                .rounded(px(10.0))
-                .flex()
-                .flex_col()
-                .justify_center()
-                .gap(px(2.0))
-                .cursor_pointer()
-                .child(crate::components::control_wash(10.0, false, theme))
-                .on_click(move |_, window, cx| {
-                    on_pick(OverlayEvent::StartExport(id.to_string()), window, cx);
-                })
-                .child(
-                    div()
-                        .text_size(px(16.0))
-                        .font_weight(FontWeight::SEMIBOLD)
-                        .child(label),
-                )
-                .child(div().text_size(px(14.0)).child(detail)),
-        ));
-    }
-
-    let on_backdrop = on_event;
-    div()
-        .absolute()
-        .inset_0()
-        .on_mouse_down(MouseButton::Left, move |_, window, cx| {
-            on_backdrop(OverlayEvent::Close, window, cx);
-        })
-        // The Export menu unfolds from its top right corner, under the Export button.
-        .child(
-            crate::motion::unfold(
-                "render-menu-unfold",
-                crate::reach::dialog(overlay_glass_sheet(theme, 18.0, travel_y), "Export")
-                    .absolute()
-                    .top(px(Geometry::HEAD_MENU_TOP))
-                    .right(px(Geometry::PANEL_PAD))
-                    .w(px(pop_w))
-                    .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
-                    .child(list),
-            )
-            .corner(crate::motion::MenuCorner::TopRight),
-        )
 }
 
 #[allow(clippy::too_many_arguments)]

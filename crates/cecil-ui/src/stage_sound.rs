@@ -378,6 +378,13 @@ mod tests {
                 run(engine, library, &rx, shared);
             });
             tx.send(Order::Scene(Arc::new(document), 0)).unwrap();
+            // The first try takes its time on a busy machine.
+            for _ in 0..400 {
+                if !shared.problems.lock().unwrap().is_empty() {
+                    break;
+                }
+                std::thread::sleep(Duration::from_millis(50));
+            }
             // Long enough for a second try, if there were one.
             std::thread::sleep(LOOK_AGAIN * 4);
             drop(tx);

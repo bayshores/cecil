@@ -10,6 +10,7 @@ use gpui::{
 
 use crate::cinema::{self, ButtonSize, SlabTone, choice_row, ink, slab};
 use crate::components::{control_wash, optical_glass_slider_interactive};
+use crate::export_menu::{FORMATS, format_words};
 use crate::motion::{MotionSpec, lerp};
 use crate::new_video::load_stage_theme_assets_by_id;
 use crate::settings::{PerfPreset, SettingsEvent, copy_path_words, format_bytes, note_path_copied};
@@ -1016,14 +1017,12 @@ where
         .child(choices(
             "exp-fmt",
             "Format",
-            &[
-                ("mp4", "MP4"),
-                ("mov", "MOV"),
-                ("webm", "WebM"),
-                ("gif", "GIF"),
-            ],
-            |val| s.export_format.eq_ignore_ascii_case(val),
-            |val| SettingsEvent::SetExportFormat(val.to_string()),
+            &FORMATS.map(format_words),
+            |val| format_words(s.export_format).0 == val,
+            |val| {
+                let picked = FORMATS.into_iter().find(|f| format_words(*f).0 == val);
+                SettingsEvent::SetExportFormat(picked.unwrap_or_default())
+            },
             theme,
             on_event,
         ))

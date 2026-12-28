@@ -990,7 +990,7 @@ fn main() {
             "overlay-render-menu",
             {
                 let mut s = AppState::demo_populated();
-                s.overlay = OverlayState::RenderMenu;
+                s.overlay = OverlayState::RenderMenu { others: true };
                 s
             },
             1280,

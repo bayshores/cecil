@@ -33,6 +33,7 @@ use smallvec::smallvec;
 use tokio::sync::mpsc;
 
 use crate::drawer::DrawerEvent;
+use crate::export_menu::ExportChoice;
 use crate::input::{ActiveTextField, TextKeyOutcome, apply_key_down};
 use crate::live_bridge::{
     FilesFor, LiveDesktopBridge, LiveEvent, UiCommand, note_with_files, with_frame_tag,
@@ -86,6 +87,8 @@ mod home;
 mod layout;
 #[path = "shell_light.rs"]
 mod light;
+#[path = "shell_narrow.rs"]
+mod narrow;
 #[path = "shell_note.rs"]
 mod note;
 #[path = "shell_pages.rs"]
@@ -104,6 +107,8 @@ mod slash;
 mod timeline;
 #[path = "shell_tools.rs"]
 mod tools;
+#[path = "shell_undo.rs"]
+mod undo;
 
 use note::Note;
 
@@ -274,13 +279,14 @@ impl TimelineInteraction {
 }
 
 /// The size of a panel that glides when it opens and closes.
-struct PanelGlide {
-    was_open: bool,
+/// `K` is what a new value of starts the glide; for most panels whether it is open.
+struct PanelGlide<K = bool> {
+    was_open: K,
     size: AnimatedFloat,
 }
 
-impl PanelGlide {
-    fn new(open: bool, size: f32) -> Self {
+impl<K: Copy + PartialEq> PanelGlide<K> {
+    fn new(open: K, size: f32) -> Self {
         let size = AnimatedFloat::settled(size, MotionSpec::PANEL_GLIDE);
         Self {
             was_open: open,
@@ -289,7 +295,7 @@ impl PanelGlide {
     }
 
     /// The panel is `open` from here on without a glide of its own.
-    fn arrive(&mut self, open: bool) {
+    fn arrive(&mut self, open: K) {
         self.was_open = open;
         self.size.snap(0.0);
     }
@@ -298,7 +304,7 @@ impl PanelGlide {
     /// as while its edge is `held`.
     fn step(
         &mut self,
-        (open, target): (bool, f32),
+        (open, target): (K, f32),
         held: bool,
         reduce_motion: bool,
         window: &mut Window,
@@ -364,8 +370,8 @@ pub struct CecilWorkspaceView {
     stage_word: Option<(crate::lettering::Word, crate::lettering::Ink)>,
     words_said: crate::stage_word::WordsSaid,
     word_task: Option<Task<()>>,
-    /// How far the page of a narrow window is scrolled.
-    narrow_scroll: ScrollHandle,
+    /// How a narrow window shares its height.
+    narrow: narrow::NarrowView,
     /// Where the layout puts the stage's top left corner in the window, and where the picture
     /// sits inside the stage.
     stage_origin: (f32, f32),
@@ -483,8 +489,8 @@ pub struct CecilWorkspaceView {
     editor_left: Option<home::EditorPlace>,
     /// Where the last frame drew the stage's picture, if it did.
     stage_film: Option<pages::StageFilm>,
-    /// The last export asked for (label, format, quality), to try the same again.
-    last_export: Option<(String, String, String)>,
+    /// The last export asked for, to try the same again.
+    last_export: Option<ExportChoice>,
     redo_popover_anim: AnimatedFloat,
     new_video_popover_anim: AnimatedFloat,
     last_new_video_popover: NewVideoPopover,
@@ -625,7 +631,7 @@ impl CecilWorkspaceView {
             stage_word: None,
             words_said: Default::default(),
             word_task: None,
-            narrow_scroll: ScrollHandle::new(),
+            narrow: narrow::NarrowView::new(),
             stage_origin: (0.0, 0.0),
             stage_frame_place: Rc::default(),
             stage_frame_size: Rc::default(),
@@ -828,18 +834,12 @@ impl CecilWorkspaceView {
 
     /// Starts an export and shows its progress pill. Without the engine nothing would ever
     /// finish, so it says so instead of showing a pill that stays at 5%.
-    fn begin_render(&mut self, label: String, format: String, quality: String) {
-        self.begin_render_to(label, format, quality, None);
+    fn begin_render(&mut self, choice: ExportChoice) {
+        self.begin_render_to(choice, None);
     }
 
     /// As `begin_render`, into the file `out` (without a format's ending) when one is given.
-    fn begin_render_to(
-        &mut self,
-        label: String,
-        format: String,
-        quality: String,
-        out: Option<String>,
-    ) {
+    fn begin_render_to(&mut self, choice: ExportChoice, out: Option<String>) {
         if self.engine_off() {
             return;
         }
@@ -852,26 +852,13 @@ impl CecilWorkspaceView {
             return;
         }
         self.state.voice.active_render = Some(ActiveRender {
-            format_label: label,
+            format_label: choice.label().to_string(),
             project_id: self.state.project.id.clone(),
             takes_stage: true,
             ..ActiveRender::default()
         });
-        self.last_export = Some((
-            self.state
-                .voice
-                .active_render
-                .as_ref()
-                .map(|render| render.format_label.clone())
-                .unwrap_or_default(),
-            format.clone(),
-            quality.clone(),
-        ));
-        self.send_bridge_cmd(UiCommand::StartRender {
-            format,
-            quality,
-            out,
-        });
+        self.last_export = Some(choice);
+        self.send_bridge_cmd(UiCommand::StartRender { choice, out });
     }
 
     /// True when the video and its controls are showing. Keys that play, step, undo, export
@@ -1548,6 +1535,14 @@ impl CecilWorkspaceView {
                 LiveEvent::StatusFlash(msg) => {
                     self.state.status_flash = Some(msg);
                 }
+                LiveEvent::AskUndo {
+                    project_id,
+                    question,
+                } => {
+                    if project_id == self.state.project.id {
+                        self.state.voice.inline_confirm_prompt = Some(question);
+                    }
+                }
                 LiveEvent::NoteFiles { project_id, files } => {
                     self.show_note_files(&project_id, files);
                 }
@@ -1583,6 +1578,12 @@ impl CecilWorkspaceView {
                 }
                 // The next draw collects the pictures (`request_shot_pictures`).
                 LiveEvent::ShotPictures => {}
+                LiveEvent::ChangePictures { ask, pair } => {
+                    if let Some(old) = crate::change_view::keep(&ask, pair) {
+                        cx.drop_image(old.before, None);
+                        cx.drop_image(old.after, None);
+                    }
+                }
                 LiveEvent::RenderProgress(render) => self.take_render(render),
                 LiveEvent::RenderFrames {
                     project_id,
@@ -2380,7 +2381,7 @@ impl CecilWorkspaceView {
                         true
                     }
                     ("e", false) if self.state.stage_mode != StageMode::NewVideo => {
-                        self.state.overlay = OverlayState::RenderMenu;
+                        self.state.overlay = OverlayState::RenderMenu { others: false };
                         true
                     }
                     ("[", false) | ("]", false)
@@ -3109,6 +3110,7 @@ impl CecilWorkspaceView {
 
     fn move_playhead(&mut self, secs: f64) {
         self.forget_play_end();
+        self.forget_spot();
         let max_t = self.state.project.duration_secs.max(0.0);
         self.state.playhead_secs = secs.clamp(0.0, max_t);
         self.state.opened_on_picture = false;
@@ -3222,16 +3224,17 @@ impl CecilWorkspaceView {
             }
             TopbarEvent::ToggleEdits => {
                 crate::drawer::toggle_edits_history(&mut self.state);
-                // A narrow window shows the panel at the foot of its page.
-                self.narrow_scroll.scroll_to_bottom();
             }
             TopbarEvent::ToggleRenderMenu => {
-                let was_open = matches!(self.state.overlay, OverlayState::RenderMenu)
-                    || matches!(self.overlay_at_press.take(), Some(OverlayState::RenderMenu));
+                let was_open = matches!(self.state.overlay, OverlayState::RenderMenu { .. })
+                    || matches!(
+                        self.overlay_at_press.take(),
+                        Some(OverlayState::RenderMenu { .. })
+                    );
                 if was_open {
                     self.state.overlay = OverlayState::None;
                 } else {
-                    self.state.overlay = OverlayState::RenderMenu;
+                    self.state.overlay = OverlayState::RenderMenu { others: false };
                 }
             }
             TopbarEvent::OpenRenders => {
@@ -3261,11 +3264,6 @@ impl CecilWorkspaceView {
                     self.state.stage_mode = StageMode::Decision(dec.kind);
                 } else {
                     self.state.drawer_tab = DrawerTab::Chat;
-                }
-                if self.state.asks_over_note_box() {
-                    self.narrow_scroll.set_offset(gpui::Point::default());
-                } else {
-                    self.narrow_scroll.scroll_to_bottom();
                 }
                 self.sync_ambient_player(cx);
             }
@@ -3349,13 +3347,6 @@ impl CecilWorkspaceView {
             }
             DrawerEvent::CloseTools => self.close_tools(false),
             DrawerEvent::Slash(event) => self.handle_slash_event(event, cx),
-            DrawerEvent::SwitchApprovalMode(mode) => self.run_palette_command(
-                match mode {
-                    ApprovalMode::Ask => "ask",
-                    ApprovalMode::Auto => "auto",
-                },
-                cx,
-            ),
             DrawerEvent::SwitchThreeStops(stops) => self.switch_three_stops(stops),
             DrawerEvent::FocusToolSearch => {
                 self.focus_text_field(ActiveTextField::ToolSearch, window, cx);
@@ -3534,6 +3525,13 @@ impl CecilWorkspaceView {
                     member.watched = member.id == id;
                 }
                 self.set_follow(true);
+            }
+            DrawerEvent::WatchChange(moment) => {
+                self.show_scene(moment.scene_index);
+                // A second of run-up, so the change is seen as it comes.
+                self.seek_to((moment.time_secs - 1.0).max(0.0));
+                self.state.playing = true;
+                self.sync_playback_loop(cx);
             }
             DrawerEvent::SeekToTime(secs) => {
                 self.seek_to(secs);
@@ -4445,6 +4443,7 @@ impl CecilWorkspaceView {
                     return;
                 }
                 self.state.playing = !self.state.playing;
+                self.forget_spot();
                 self.aim_play_end();
                 self.sync_playback_loop(cx);
             }
@@ -4460,13 +4459,13 @@ impl CecilWorkspaceView {
                     return;
                 }
                 if self.state.voice.can_undo {
-                    self.state.voice.inline_confirm_prompt = Some("Undo last edit?".to_string());
+                    self.ask_undo();
                 }
             }
-            StageEvent::ConfirmUndo => {
+            StageEvent::ConfirmUndo => self.undo_asked_edit(),
+            StageEvent::GoBackFurther => {
                 self.state.voice.inline_confirm_prompt = None;
-                self.state.status_flash = Some("Reverted the last edit.".to_string());
-                self.send_bridge_cmd(UiCommand::UndoLastEdit);
+                self.open_rewind_picker(None);
             }
             StageEvent::CancelUndo => {
                 self.state.voice.inline_confirm_prompt = None;
@@ -4498,6 +4497,9 @@ impl CecilWorkspaceView {
                     .pointed_spot
                     .is_some_and(|(px, py)| (px - x).abs() < 0.01 && (py - y).abs() < 0.01);
                 self.state.pointed_spot = (!same).then_some((x, y));
+                self.comment_on_frame = !same;
+                self.state.drawer_open = true;
+                self.state.drawer_tab = DrawerTab::Chat;
                 self.active_field = ActiveTextField::ChatComposer;
                 self.pending_focus_window = true;
             }
@@ -5122,10 +5124,6 @@ impl CecilWorkspaceView {
                 self.state.settings.export_encoder = enc;
                 self.send_settings_sync();
             }
-            SettingsEvent::SetExportPreset(preset) => {
-                self.state.settings.export_preset = preset;
-                self.send_settings_sync();
-            }
             SettingsEvent::SetRenderGpu(gpu) => {
                 self.state.settings.render_gpu = gpu;
                 self.send_settings_sync();
@@ -5287,11 +5285,12 @@ impl CecilWorkspaceView {
                 self.state.overlay = OverlayState::None;
                 self.open_native_project_files_dialog(cx);
             }
-            OverlayEvent::StartExport(choice_id) => {
+            OverlayEvent::StartExport(choice) => {
                 self.state.overlay = OverlayState::None;
-                let (format, quality) = parse_export_choice(&choice_id);
-                let label = crate::overlays::export_choice_label(&choice_id).to_string();
-                self.begin_render(label, format, quality);
+                self.begin_render(choice);
+            }
+            OverlayEvent::ShowOtherFormats => {
+                self.state.overlay = OverlayState::RenderMenu { others: true };
             }
             OverlayEvent::ConfirmAction(action_id) => {
                 self.state.overlay = OverlayState::None;
@@ -5680,16 +5679,10 @@ impl CecilWorkspaceView {
                 }
             }
             "render" | "export" => {
-                let label = self.state.settings.export_preset.clone();
-                let (format, quality) = parse_export_choice(&label);
-                self.begin_render(label, format, quality);
+                self.begin_render(ExportChoice::for_setting(self.state.settings.export_format));
             }
             "draft" => {
-                self.begin_render(
-                    "Draft MP4".to_string(),
-                    "mp4".to_string(),
-                    "draft".to_string(),
-                );
+                self.begin_render(ExportChoice::Draft);
             }
             "cancel" => {
                 if !self.stop_saving() {
@@ -6215,11 +6208,9 @@ impl CecilWorkspaceView {
         }
         self.last_undo_action_at = Some(Instant::now());
         if self.state.voice.inline_confirm_prompt.is_some() {
-            self.state.voice.inline_confirm_prompt = None;
-            self.state.status_flash = Some("Reverted the last edit.".to_string());
-            self.send_bridge_cmd(UiCommand::UndoLastEdit);
+            self.undo_asked_edit();
         } else if self.state.voice.can_undo {
-            self.state.voice.inline_confirm_prompt = Some("Undo last edit?".to_string());
+            self.ask_undo();
         } else {
             self.send_bridge_cmd(UiCommand::UndoLastEdit);
         }
@@ -6232,9 +6223,7 @@ impl CecilWorkspaceView {
         }
         // A film being saved is out of sight while cecil films, so this key does not end it.
         if self.films_here() || !self.stop_saving() {
-            let label = self.state.settings.export_preset.clone();
-            let (format, quality) = parse_export_choice(&label);
-            self.begin_render(label, format, quality);
+            self.begin_render(ExportChoice::for_setting(self.state.settings.export_format));
         }
         cx.notify();
     }
@@ -6487,7 +6476,7 @@ impl CecilWorkspaceView {
         } else if self.state.screen == AppScreen::YourVideo
             && self.state.voice.inline_confirm_prompt.is_some()
         {
-            // Escape answers "Undo last edit?" with Cancel.
+            // Escape answers the question about an undo with "Keep it".
             self.state.voice.inline_confirm_prompt = None;
             cx.notify();
         } else if self.state.screen == AppScreen::YourVideo && self.video_on_screen() {
@@ -6773,6 +6762,19 @@ impl CecilWorkspaceView {
         if let (Some(desk), Some(bridge)) = (job, &self.live_bridge) {
             bridge.request_shot_pictures(document, desk);
         }
+        if may_make
+            && let Some(bridge) = &self.live_bridge
+            && let Some(ask) = crate::change_view::next_ask(&self.state)
+        {
+            bridge.request_change_pictures(ask);
+        }
+    }
+
+    /// The spot was picked on the frame that was shown; another frame has none.
+    fn forget_spot(&mut self) {
+        if self.state.pointed_spot.take().is_some() {
+            self.comment_on_frame = false;
+        }
     }
 
     /// Gives each song on the stage's desk its wave from the kept peaks (the bridge sends them
@@ -6886,29 +6888,6 @@ fn toast_needs_frames(age: f32, hold: f32) -> bool {
 const EXPORT_WAITS: &str = "I still need your answer before you can save your video.";
 /// Shown when an action needs cecil's engine and the app started without it.
 const ENGINE_OFF_NOTICE: &str = "cecil's engine is not running. Restart cecil.";
-
-fn parse_export_choice(label: &str) -> (String, String) {
-    let lower = label.to_ascii_lowercase();
-    let format = if lower.contains("webm") {
-        "webm"
-    } else if lower.contains("mov") || lower.contains("prores") {
-        "mov"
-    } else if lower.contains("gif") {
-        "gif"
-    } else if lower.contains("png") {
-        "png"
-    } else if lower.contains("lottie") {
-        "lottie"
-    } else {
-        "mp4"
-    };
-    let quality = if lower.contains("draft") || lower.contains("preview") {
-        "draft"
-    } else {
-        "final"
-    };
-    (format.to_string(), quality.to_string())
-}
 
 impl Focusable for CecilWorkspaceView {
     fn focus_handle(&self, _cx: &App) -> FocusHandle {
@@ -8348,27 +8327,6 @@ mod tests {
     }
 
     #[test]
-    fn parse_export_choice_maps_format_and_quality() {
-        assert_eq!(
-            parse_export_choice("Final MP4 (1080p)"),
-            ("mp4".to_string(), "final".to_string())
-        );
-        assert_eq!(
-            parse_export_choice("Draft MP4 (720p)"),
-            ("mp4".to_string(), "draft".to_string())
-        );
-        assert_eq!(
-            parse_export_choice("Animated GIF"),
-            ("gif".to_string(), "final".to_string())
-        );
-        // The progress pill names the export as the menu does, never by its id.
-        assert_eq!(
-            crate::overlays::export_choice_label("final-mp4"),
-            "Final MP4"
-        );
-    }
-
-    #[test]
     fn theme_wipe_reverse_plan_handles_fast_toggles_cleanly() {
         let reach = 1000.0;
         let band = 0.5;
@@ -9199,8 +9157,8 @@ mod tests {
     /// An engine on an empty folder of its own, gone with this value.
     pub(super) struct TestEngine {
         folder: std::path::PathBuf,
-        rt: tokio::runtime::Runtime,
-        service: Arc<AgentService>,
+        pub(super) rt: tokio::runtime::Runtime,
+        pub(super) service: Arc<AgentService>,
     }
 
     impl TestEngine {
@@ -9338,22 +9296,14 @@ mod tests {
         });
         assert!(sent().is_empty());
 
-        // "/auto" and the button switch the same thing, by the same command.
+        // "/auto" and "/ask" switch how often cecil asks.
         cx.simulate_keystrokes("/ a u t o enter");
         view.read_with(cx, |v, _| {
             assert_eq!(v.state.approval_mode, ApprovalMode::Auto)
         });
-        cx.update(|window, cx| window.draw(cx).clear(cx));
-        let button = cx.debug_bounds("chat-mode").expect("the mode button");
-        cx.simulate_click(button.center(), gpui::Modifiers::default());
-        // The keyboard stays with the note: a space is typed there and presses nothing.
-        cx.simulate_keystrokes("space");
-        cx.simulate_event(gpui::KeyUpEvent {
-            keystroke: gpui::Keystroke::parse("space").expect("space"),
-        });
-        view.update(cx, |v, _| {
-            assert_eq!(v.state.approval_mode, ApprovalMode::Ask);
-            assert_eq!(std::mem::take(&mut v.chat_draft), " ");
+        cx.simulate_keystrokes("/ a s k enter");
+        view.read_with(cx, |v, _| {
+            assert_eq!(v.state.approval_mode, ApprovalMode::Ask)
         });
         // Each switch says which project was on screen.
         let shown = view.read_with(cx, |v, _| v.state.project.id.clone());

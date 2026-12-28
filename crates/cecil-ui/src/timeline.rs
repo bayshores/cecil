@@ -305,6 +305,10 @@ const RULER_H: f32 = 24.0;
 /// The whole film at the foot, with the room above and below it.
 const OVERVIEW_H: f32 = 21.0;
 const OVERVIEW_GAP: f32 = 7.0;
+/// What the whole film takes at the foot of the open timeline.
+pub const FOOT_H: f32 = OVERVIEW_H + 2.0 * OVERVIEW_GAP;
+/// Rows lower than this hold only the shots, as high as there is room; the lanes under them scroll.
+const ROWS_LOW: f32 = 70.0;
 /// Space the overview keeps at both ends.
 const SIDE: f32 = crate::stage::FILM_SIDE;
 
@@ -359,6 +363,7 @@ impl RowPlan {
 }
 
 /// Picks the roomiest row sizes that fit `avail_h`; the tightest step when none fits (rows scroll).
+/// Under `ROWS_LOW` the shots take it all.
 fn plan_rows(
     avail_h: f32,
     groups: &[RowGroup],
@@ -371,11 +376,18 @@ fn plan_rows(
         group_gap,
         lane_gap,
     });
+    let tightest = steps[steps.len() - 1];
+    if avail_h < ROWS_LOW {
+        return RowPlan {
+            film_h: avail_h - tightest.group_gap,
+            ..tightest
+        };
+    }
     steps
         .iter()
         .copied()
         .find(|plan| plan.total(groups) <= avail_h)
-        .unwrap_or(steps[steps.len() - 1])
+        .unwrap_or(tightest)
 }
 
 /// Packs `(start, end)` spans into as few lanes as possible, keeping the given order.
@@ -646,7 +658,7 @@ where
         RowGroup::Lanes(n) | RowGroup::Sounds(n) => *n > 0,
     })
     .collect();
-    let rows_h = (frame.height - RULER_H - OVERVIEW_H - 2.0 * OVERVIEW_GAP).max(40.0);
+    let rows_h = (frame.height - RULER_H - FOOT_H).max(40.0);
     let plan = plan_rows(
         rows_h,
         &groups,

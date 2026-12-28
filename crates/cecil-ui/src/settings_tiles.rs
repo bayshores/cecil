@@ -304,10 +304,7 @@ fn video_face(rect: Rect, state: &AppState, theme: &CecilTheme) -> TileFace {
         .iter()
         .find(|shape| shape.value == s.export_aspect)
         .map_or(s.export_aspect.as_str(), |shape| shape.name);
-    let format = match s.export_format.to_lowercase().as_str() {
-        "webm" => "WebM".to_string(),
-        other => other.to_uppercase(),
-    };
+    let (_, format) = crate::export_menu::format_words(s.export_format);
     let ratios: Vec<f32> = shapes.iter().map(|shape| shape.ratio).collect();
     let picked = shapes
         .iter()

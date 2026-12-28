@@ -239,13 +239,7 @@ pub(super) fn build_synced_settings(
     s.limit_final_render_frames = dash.limits.final_render_frames as u32;
     s.limit_import_mb = dash.limits.import_megabytes as u32;
 
-    s.export_format = match dash.exports.format {
-        ExportFormat::Mp4 => "mp4",
-        ExportFormat::Webm => "webm",
-        ExportFormat::Mov => "mov",
-        ExportFormat::Gif => "gif",
-    }
-    .to_string();
+    s.export_format = dash.exports.format;
     s.export_aspect = dash.exports.aspect.clone();
     s.export_resolution = dash.exports.resolution.clone();
     s.export_fps = dash.exports.fps.as_f64().round().max(1.0) as u32;
@@ -262,17 +256,6 @@ pub(super) fn build_synced_settings(
         VideoEncoder::Software => "software".to_string(),
         other => format!("{other:?}").to_ascii_lowercase(),
     };
-    s.export_preset = format!(
-        "{} {} ({})",
-        match dash.exports.video_quality {
-            VideoQuality::High => "Final",
-            VideoQuality::Small => "Compact",
-            VideoQuality::Standard => "Standard",
-        },
-        s.export_format.to_ascii_uppercase(),
-        s.export_resolution
-    );
-
     s.render_gpu = dash.compute.graphics.clone();
     s.render_frames_at_once = match dash.compute.frames_at_once {
         FramesAtOnce::Auto(_) => 0,
@@ -404,12 +387,7 @@ pub(super) fn apply_ui_settings_to_schema(
     dst.limits.final_render_frames = u64::from(ui.limit_final_render_frames.clamp(1, 100_000));
     dst.limits.import_megabytes = u64::from(ui.limit_import_mb.clamp(1, 100_000));
 
-    dst.exports.format = match ui.export_format.as_str() {
-        "webm" => ExportFormat::Webm,
-        "mov" => ExportFormat::Mov,
-        "gif" => ExportFormat::Gif,
-        _ => ExportFormat::Mp4,
-    };
+    dst.exports.format = ui.export_format;
     dst.exports.aspect = ui.export_aspect.clone();
     dst.exports.resolution = ui.export_resolution.clone();
     dst.exports.fps =

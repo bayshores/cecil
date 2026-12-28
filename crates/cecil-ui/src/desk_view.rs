@@ -335,29 +335,6 @@ fn collect_stream_artifacts(state: &AppState) -> Vec<StreamArtifact> {
         }
     }
 
-    // Recent live work steps ensure the stream always has real items from second 1.
-    for step in state.live_steps.iter().rev().take(8) {
-        let detail = step.detail.trim();
-        let summary = step.summary.trim();
-        let title = if !detail.is_empty() { detail } else { summary };
-        if title.is_empty() {
-            continue;
-        }
-        let key = format!("step:{title}");
-        if seen.insert(key.clone()) {
-            let sub = if !detail.is_empty() && !summary.eq_ignore_ascii_case(detail) {
-                summary
-            } else {
-                ""
-            };
-            out.push(StreamArtifact::NoteSlip {
-                key,
-                title: truncate_chars(title, 36),
-                detail: truncate_chars(sub, 30),
-            });
-        }
-    }
-
     out
 }
 
@@ -413,8 +390,14 @@ fn resolve_stage_mode(state: &AppState, working: bool) -> StageModeKind {
 
     // Priority 2: Active crafting stage with its rising stream.
     if working {
-        let subtitle = live_activity_subtitle(state);
-        let access_notice = active_access.map(|(places, _)| {
+        // The open panel says what goes on, in the note box (`work_box`): once is enough.
+        let told = state.drawer_open;
+        let subtitle = if told {
+            String::new()
+        } else {
+            live_activity_subtitle(state)
+        };
+        let access_notice = active_access.filter(|_| !told).map(|(places, _)| {
             format!(
                 "Looking in {}. macOS may ask you to allow cecil.",
                 crate::drawer::join_places(places)
@@ -1531,6 +1514,13 @@ mod tests {
             StageModeKind::Crafting { .. }
         ));
 
+        // The open panel says it in the note box; the stage says it while the panel is closed.
+        s.drawer_open = true;
+        assert!(matches!(
+            resolve_stage_mode(&s, true),
+            StageModeKind::Crafting { access_notice: None, ref subtitle } if subtitle.is_empty()
+        ));
+        s.drawer_open = false;
         // Active macOS guarded-folder prompt while working stays in Crafting with an inline
         // amber notice instead of unmounting the rising stream.
         s.desk.push(DeskEntry {

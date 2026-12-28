@@ -6,9 +6,12 @@ use gpui::{AnyElement, Context, PathPromptOptions, Window, div, prelude::*, px};
 use super::{CecilWorkspaceView, PanelResizeKind};
 use crate::decision::render_panel_question;
 use crate::drawer::{
-    DrawerInputState, PanelEvent, render_drawer_with, render_panel_problem, render_panel_status,
+    DrawerInputState, PanelEvent, PanelParts, render_drawer_with, render_panel_problem,
+    render_panel_team,
 };
+use crate::export_menu::ExportChoice;
 use crate::input::ActiveTextField;
+use crate::light_field::{Edge, soft_edge};
 use crate::live_bridge::UiCommand;
 use crate::motion::{MotionSpec, entrance};
 use crate::stage::FILM_SIDE;
@@ -19,6 +22,15 @@ use crate::topbar::{PanelIs, render_panel_head, render_title_pill, title_w};
 
 /// How far the light of a button reaches under it.
 const GLOW_ROOM: f32 = 30.0;
+/// The row over the conversation where the filter for frame notes comes up.
+const CHIPS_H: f32 = 38.0;
+/// How far the foot of a question that goes on fades in a low window.
+const MORE_H: f32 = 28.0;
+
+thread_local! {
+    /// Where the panel's question is scrolled to.
+    static QUESTION_SCROLL: gpui::ScrollHandle = gpui::ScrollHandle::new();
+}
 
 /// How the side panel is drawn while its box is `shown_w` wide: the width to lay it out at
 /// and its opacity. The panel keeps `full_w` and fades with how much of it shows.
@@ -30,16 +42,21 @@ pub(super) fn gliding_drawer_layout(shown_w: f32, full_w: f32) -> (f32, f32) {
     }
 }
 
+/// A panel lower than this has room for the open video only.
+const LOW_PANEL: f32 = 420.0;
+
 /// What the side panel holds and how high it is.
 #[derive(Clone, Copy)]
 pub(super) struct PanelRoom {
     pub(super) height: f32,
     /// Edits and Export are in it; else they float at the window's top right.
     pub(super) head: bool,
-    /// Pause and Stop are in it; else they are in the floating row.
+    /// The agent's state with Pause and Stop is in it; in a low window it is in the floating row.
     pub(super) controls: bool,
-    /// The question about the storyboard is in it; else it stands under the film.
-    pub(super) board_question: bool,
+    /// How high the note box is, where a question may have all the room but that.
+    pub(super) note_h: Option<f32>,
+    /// The open question is in it; else it stands under the film.
+    pub(super) question: bool,
 }
 
 impl CecilWorkspaceView {
@@ -113,15 +130,19 @@ impl CecilWorkspaceView {
         let status = {
             // However many agents there are, the conversation keeps its room. In a low panel an
             // open question comes before the agents' rows.
-            let team_h = if asks && room.height < 760.0 {
+            let low = room.height < LOW_PANEL;
+            let asked = asks || crate::drawer::card_need(&self.state, low).is_some();
+            let team_h = if asked && room.height < 760.0 {
                 0.0
             } else {
                 (room.height * 0.34).clamp(110.0, 330.0)
             };
             let on_event = on_event.clone();
-            render_panel_status(&self.state, theme, team_h, room.controls, on_event)
-                .into_any_element()
+            render_panel_team(&self.state, theme, team_h, on_event).into_any_element()
         };
+        let note_head =
+            crate::work_box::render_work_head(&self.state, theme, room.controls, on_event.clone())
+                .into_any_element();
         let top = div()
             .id("panel-top")
             .w_full()
@@ -140,11 +161,13 @@ impl CecilWorkspaceView {
             .flex()
             .flex_col()
             .child(render_panel_problem(&self.state, theme, on_event));
+        let scroll = QUESTION_SCROLL.with(Clone::clone);
+        let below = f32::from(scroll.max_offset().y + scroll.offset().y);
         let question = self
             .state
             .decision
             .as_ref()
-            .filter(|_| asks && (room.board_question || !self.state.asks_over_note_box()))
+            .filter(|_| asks && room.question)
             .map(|decision| {
                 let id = gpui::SharedString::from(format!("question-in-{}", decision.question));
                 let question = div()
@@ -154,6 +177,7 @@ impl CecilWorkspaceView {
                     .flex_shrink(1.0)
                     .min_h(px(if on_stage { 60.0 } else { 100.0 }))
                     .overflow_y_scroll()
+                    .track_scroll(&scroll)
                     .px(px(Geometry::PANEL_PAD))
                     .pb(px(Geometry::PANEL_PAD))
                     // In a column the box is as tall as its words are once they wrap.
@@ -186,10 +210,24 @@ impl CecilWorkspaceView {
         } else {
             (question, status)
         };
-        let chat = self.render_chat_panel(theme, width, Some(status), body_reveal, window, cx);
+        let parts = PanelParts {
+            over_note: room.controls.then_some(status),
+            note_head: Some(note_head),
+            low: room.height < LOW_PANEL,
+        };
+        let chat = self.render_chat_panel(theme, width, parts, body_reveal, window, cx);
         // While the panel asks, its answers come first: the note box and Pause and Stop stay.
         let part = if asks { 0.34 } else { 0.5 };
-        let chat_h = (room.height * part).clamp(212.0, 330.0);
+        let chat_h = match room.note_h {
+            Some(note_h) if self.state.chat_messages.iter().any(|m| m.is_frame_note) => {
+                note_h + CHIPS_H
+            }
+            Some(note_h) => note_h,
+            None => (room.height * part).clamp(212.0, 330.0),
+        };
+        // In a low window answers that go on under the edge fade out over the note box.
+        let more = (question.is_some() && room.note_h.is_some())
+            .then(|| soft_edge(Edge::Bottom, MORE_H, (below / 24.0).clamp(0.0, 1.0)));
         div()
             .w_full()
             .h_full()
@@ -206,6 +244,16 @@ impl CecilWorkspaceView {
                     .min_h(px(chat_h))
                     .flex()
                     .flex_col()
+                    .relative()
+                    .children(more.map(|edge| {
+                        div()
+                            .absolute()
+                            .left_0()
+                            .right_0()
+                            .top(px(-MORE_H))
+                            .h(px(MORE_H))
+                            .child(edge)
+                    }))
                     .child(chat),
             )
             .into_any_element()
@@ -253,12 +301,9 @@ impl CecilWorkspaceView {
 
     /// Exports once more in the last chosen format, into the file `out` when one is given.
     fn save_again(&mut self, out: Option<std::path::PathBuf>) {
-        let (label, format, quality) = self
-            .last_export
-            .clone()
-            .unwrap_or_else(|| ("MP4".into(), "mp4".into(), "final".into()));
+        let choice = self.last_export.unwrap_or(ExportChoice::Video);
         let out = out.map(|path| path.display().to_string());
-        self.begin_render_to(label, format, quality, out);
+        self.begin_render_to(choice, out);
     }
 
     /// Edits and Export; see `topbar::render_panel_head`.
@@ -322,12 +367,21 @@ impl CecilWorkspaceView {
         &self,
         theme: &CecilTheme,
         width: f32,
-        status: Option<AnyElement>,
+        parts: PanelParts,
         body_reveal: (f32, f32),
         window: (f32, f32),
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let entity = cx.entity().clone();
+        let project = &self.state.project;
+        let aspect = project.width.max(1) as f32 / project.height.max(1) as f32;
+        let picture = self.shown.picture.clone();
+        let spot =
+            (picture.zip(self.state.pointed_spot)).map(|(picture, at)| crate::spot_note::Spot {
+                picture,
+                at,
+                aspect,
+            });
         let slash = self.slash_view();
         let tools = BrowserView {
             search_focused: self.active_field == ActiveTextField::ToolSearch,
@@ -349,10 +403,11 @@ impl CecilWorkspaceView {
                 composer_text: &self.chat_draft,
                 composer_focused: self.active_field == ActiveTextField::ChatComposer,
                 comment_on_frame: self.comment_on_frame,
+                spot: spot.as_ref(),
                 body_reveal: Some(body_reveal),
                 activity_filter_focused: self.active_field == ActiveTextField::ActivityFilter,
             },
-            status,
+            parts,
             move |event, window, cx| {
                 entity.update(cx, |view, cx| {
                     view.handle_drawer_event(event, window, cx);
@@ -373,5 +428,123 @@ impl CecilWorkspaceView {
         let needs_count = u32::try_from(self.state.needs_items.len()).unwrap_or(999);
         cecil_platform::set_dock_badge((needs_count > 0).then_some(needs_count));
         self.send_bridge_cmd(UiCommand::DismissNeedsItem(target));
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::super::tests::TestEngine;
+    use super::*;
+    use crate::change_view::ChangeAsk;
+    use crate::live_bridge::LiveEvent;
+    use crate::theme::BundledFonts;
+
+    fn shown<'a>(
+        name: &str,
+        cx: &'a mut gpui::TestAppContext,
+    ) -> (
+        gpui::Entity<CecilWorkspaceView>,
+        &'a mut gpui::VisualTestContext,
+    ) {
+        let (view, cx) = cx.add_window_view(|_, cx| {
+            let mut state = crate::fixtures::fixture(name).expect(name);
+            state.settings.reduce_motion = true;
+            CecilWorkspaceView::with_exact_state(state, BundledFonts::default(), None, cx)
+        });
+        cx.simulate_resize(gpui::size(px(1280.0), px(800.0)));
+        cx.run_until_parked();
+        (view, cx)
+    }
+
+    /// R11, C13: whatever else the panel holds, the whole note box stays in it.
+    #[gpui::test]
+    fn nothing_pushes_the_note_box_out_of_the_panel(cx: &mut gpui::TestAppContext) {
+        let rest = shown("finished", cx)
+            .1
+            .debug_bounds("note-box")
+            .expect("at rest");
+        for name in [
+            "cutting",
+            "team",
+            "waiting",
+            "needs-elsewhere",
+            "rough-question",
+            "after-change",
+            "spot",
+            "long-answer",
+        ] {
+            let note = shown(name, cx).1.debug_bounds("note-box").expect(name);
+            assert!(note.bottom() <= rest.bottom() + px(1.0), "{name}: {note:?}");
+        }
+    }
+
+    /// A click on the paused picture picks the spot and opens a note about it; the same click
+    /// again, or another frame, takes it back.
+    #[gpui::test]
+    fn a_click_on_the_paused_picture_starts_a_note_about_that_spot(cx: &mut gpui::TestAppContext) {
+        let (view, cx) = shown("after-change", cx);
+        let spot = |cx: &mut gpui::VisualTestContext| {
+            view.read_with(cx, |v, _| {
+                (v.state.pointed_spot.is_some(), v.comment_on_frame)
+            })
+        };
+        let on_picture = gpui::point(px(440.0), px(300.0));
+        cx.simulate_click(on_picture, gpui::Modifiers::default());
+        cx.run_until_parked();
+        assert_eq!(spot(cx), (true, true));
+        cx.simulate_click(on_picture, gpui::Modifiers::default());
+        cx.run_until_parked();
+        assert_eq!(spot(cx), (false, false));
+
+        cx.simulate_click(on_picture, gpui::Modifiers::default());
+        view.update(cx, |v, _| v.seek_to(1.0));
+        assert_eq!(spot(cx), (false, false), "the spot was on another frame");
+    }
+
+    /// The engine draws the two saved versions of a video, and a sound that was added shows none.
+    #[test]
+    fn the_engine_draws_a_change_from_the_two_saved_versions() {
+        let (engine, bridge, _commands) = TestEngine::start("cecil-change-pictures");
+        let store = engine.service.store();
+        let mut doc = cecil_schema::create_document();
+        let mut title = cecil_schema::create_layer(cecil_schema::LayerType::Text);
+        title.text = "One".into();
+        doc.scenes[0].layers.push(title);
+        let made = engine
+            .rt
+            .block_on(store.create_project(doc, None))
+            .expect("made");
+        let (id, mut doc) = (made.document.id.clone(), made.document.clone());
+        let save = |doc: &cecil_schema::Document, rev| {
+            let options = Default::default();
+            let saved = store.update_project(&id, doc.clone(), rev, options);
+            engine.rt.block_on(saved).expect("saved");
+        };
+        doc.scenes[0].layers[0].font_size *= 2.0;
+        save(&doc, made.revision);
+        let sound = cecil_schema::create_layer(cecil_schema::LayerType::Audio);
+        doc.scenes[0].layers.push(sound);
+        save(&doc, made.revision + 1);
+
+        for (after, before, seen) in [(1, 0, true), (2, 1, false)] {
+            bridge.request_change_pictures(ChangeAsk {
+                project_id: id.clone(),
+                before_rev: made.revision + before,
+                after_rev: made.revision + after,
+            });
+            let pair = engine.rt.block_on(async {
+                // The pictures are drawn at low priority: a busy machine takes its time.
+                for _ in 0..3600 {
+                    tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+                    for event in bridge.drain_events() {
+                        if let LiveEvent::ChangePictures { pair, .. } = event {
+                            return pair;
+                        }
+                    }
+                }
+                panic!("no pictures came");
+            });
+            assert_eq!(pair.is_some(), seen, "{before} to {after}");
+        }
     }
 }

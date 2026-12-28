@@ -105,7 +105,7 @@ Single keys work when no text box has the cursor. `?` shows the whole list in th
 | `[` `]`, `{` `}` | Older or newer turn, previous or next scene |
 | `1`, `2`, `3` | Video, side panel, timeline |
 | `<` `>`, `+` `_` | Zoom the timeline, zoom the video |
-| `a`, `d` | Approve, or ask for a redo |
+| `a`, `d` | Say that this frame is good, or bad |
 | `h`, `Esc`, `Esc Esc` | Pause the agent, stop it, go back to an earlier note |
 | `Cmd+Z` or `u` | Undo the last edit |
 | `r`, `x` | Export the final video, cancel an export |
@@ -134,3 +134,4 @@ The bindings are in `crates/cecil-ui/src/shell.rs`.
 - `cecil --snapshot <folder> --drive <script>`: photographs hover, press and movement
   ([rust-architecture.md](rust-architecture.md#unified-cecil-binary-modes)).
 - The rules for new UI are in [AGENTS.md](../AGENTS.md) (Engineering rules).
+- Whether a screen is easy to understand: [clear-screens.md](clear-screens.md).

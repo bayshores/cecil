@@ -35,10 +35,9 @@ use cecil_platform::{
     PlatformError, UpdateStatus, running_app_bundle,
 };
 use cecil_schema::{
-    AgentTools, ApprovalMode, ApprovalPolicy, DashboardSettings, DockLayoutId, Document,
-    ExportFormat, FrameRate, FramesAtOnce, FramesAtOnceAuto, LayerType,
-    StageMode as SchemaStageMode, StageMotion as SchemaStageMotion, ThreeStops, VideoEncoder,
-    VideoQuality,
+    AgentTools, ApprovalMode, ApprovalPolicy, DashboardSettings, DockLayoutId, Document, FrameRate,
+    FramesAtOnce, FramesAtOnceAuto, LayerType, StageMode as SchemaStageMode,
+    StageMotion as SchemaStageMotion, ThreeStops, VideoEncoder, VideoQuality,
 };
 use cecil_store::{
     AccessRole, AgentState, CachePruner, DraftRenderPruneOptions, EXPORT_ANYWAY, FILE_MODE,
@@ -50,6 +49,7 @@ use tokio::io::AsyncWriteExt;
 use tokio::sync::{broadcast, mpsc};
 
 use crate::approval_words::{approval_question, film_ask, may_always_allow};
+use crate::export_menu::ExportChoice;
 use crate::lanes::{HeldPart, SpokenLine, TimelineLanes};
 use crate::notices::{NoticeChange, NoticeSource, NoticeStep, NoticeView, Notices};
 use crate::state::{
@@ -74,6 +74,7 @@ mod engine_call;
 mod mods;
 mod needs;
 mod notes;
+mod project_title;
 mod projects;
 mod recorder;
 mod renders;
@@ -85,6 +86,7 @@ mod stop_words;
 mod storage;
 mod swarm;
 mod timeline;
+mod undo_words;
 mod updates;
 
 pub use board_screen::{BoardWork, VersionPart};
@@ -204,6 +206,8 @@ pub enum UiCommand {
     ApprovePlan,
     /// Start the agent app again on the open video's last note (after it was not found).
     RetryAgent,
+    /// Look up what an undo would take back, and ask the person about it (`LiveEvent::AskUndo`).
+    AskUndo,
     UndoLastEdit,
     /// Take back one turn the person reviewed, newest or older (`history` undo of that turn).
     RevertTurn {
@@ -231,8 +235,7 @@ pub enum UiCommand {
         used: bool,
     },
     StartRender {
-        format: String,
-        quality: String,
+        choice: ExportChoice,
         /// The file to write, without a format's ending; `None` writes into cecil's own folder.
         out: Option<String>,
     },
@@ -532,7 +535,6 @@ pub struct WorkspaceSyncPayload {
     pub stop_on_color: bool,
     pub stop_on_sound: bool,
     pub selected_agent_app: String,
-    pub export_preset: String,
     pub synced_settings: SettingsState,
     /// The saved mode: Ask, or Auto.
     pub approval_mode: ApprovalMode,
@@ -618,7 +620,6 @@ impl WorkspaceSyncPayload {
         state.settings.stop_on_color = self.stop_on_color;
         state.settings.stop_on_sound = self.stop_on_sound;
         state.settings.selected_agent_app = self.selected_agent_app.clone();
-        state.settings.export_preset = self.export_preset.clone();
         state.studying = self.studying.clone();
         if let Some(url) = &self.last_created_share_url {
             state.share_last_created_url = Some(url.clone());
@@ -632,7 +633,11 @@ impl WorkspaceSyncPayload {
             .filter(|need| !state.dismissed_needs.contains(&need.target()))
             .cloned()
             .collect();
+        // The question about an undo stays while the edit it asks about is still the last one.
+        let same = project.is_some_and(|open| !switched_project && open.rev == state.project.rev);
+        let asked = state.voice.inline_confirm_prompt.take().filter(|_| same);
         state.voice = self.voice.clone();
+        state.voice.inline_confirm_prompt = asked;
 
         if let Some(proj) = project {
             let prev_selected_layers: Vec<String> = (state.layers.iter())
@@ -735,6 +740,11 @@ pub enum LiveEvent {
         active_document: Option<Document>,
     },
     StatusFlash(String),
+    /// Asks the person about undoing the last edit of this video.
+    AskUndo {
+        project_id: String,
+        question: crate::undo_ask::UndoQuestion,
+    },
     /// Restores a rewound note's text back into the chat composer and focuses it.
     RestoreDraft(String),
     /// A message that could not be sent: its words go back into the chat box.
@@ -791,6 +801,11 @@ pub enum LiveEvent {
     },
     /// Small pictures of the open video's shots were made: the next draw collects them.
     ShotPictures,
+    /// The pictures of what the newest change did; `None` when it cannot be seen.
+    ChangePictures {
+        ask: crate::change_view::ChangeAsk,
+        pair: Option<crate::change_view::ChangePair>,
+    },
     /// The film or the picture of one version of a storyboard's shot.
     Version {
         shot: String,
@@ -1908,6 +1923,34 @@ impl LiveDesktopBridge {
         );
     }
 
+    /// Makes the two pictures of what changed between the versions in `ask`, on the same thread as
+    /// the shot pictures.
+    pub fn request_change_pictures(&self, ask: crate::change_view::ChangeAsk) {
+        let service = Arc::clone(&self.service);
+        let queue = Arc::clone(&self.event_rx);
+        let notify = self.notify_tx.clone();
+        let painter = self.shot_painter.clone();
+        self.rt.spawn(async move {
+            let version = async |rev| {
+                let found = service
+                    .store()
+                    .get_project_revision(&ask.project_id, rev)
+                    .await;
+                found.ok().flatten().map(Arc::new)
+            };
+            // An old version that is not kept any more has no "before" to show.
+            let (Some(before), Some(after)) =
+                (version(ask.before_rev).await, version(ask.after_rev).await)
+            else {
+                return;
+            };
+            painter.paint_change(before, after, move |made| {
+                let pair = made.and_then(crate::change_view::ChangePair::from_pictures);
+                push_event(&queue, &notify, LiveEvent::ChangePictures { ask, pair });
+            });
+        });
+    }
+
     /// Brings files into the open video's media, beside the command queue: a long clip that has
     /// to be converted never holds up a click.
     pub fn import_files(&self, paths: Vec<PathBuf>, wanted: FilesFor) {
@@ -2708,6 +2751,7 @@ async fn handle_ui_command(
             work,
         } => board_screen::work(&mut ctx, project_id, shot, work).await,
 
+        UiCommand::AskUndo => undo_words::ask(&mut ctx).await,
         UiCommand::UndoLastEdit => timeline::undo(&mut ctx, None).await,
         UiCommand::RevertTurn { turn_id } => timeline::undo(&mut ctx, Some(turn_id)).await,
         UiCommand::RedoLastEdit => timeline::redo(&mut ctx).await,
@@ -2728,11 +2772,7 @@ async fn handle_ui_command(
             entries,
         } => notes::log_viewing(&mut ctx, project_id, entries).await,
 
-        UiCommand::StartRender {
-            format,
-            quality,
-            out,
-        } => start_render(&mut ctx, &format, &quality, out).await,
+        UiCommand::StartRender { choice, out } => start_render(&mut ctx, choice, out).await,
         UiCommand::CancelRender { job_id, project_id } => {
             cancel_render(&mut ctx, job_id, project_id).await
         }
@@ -3283,17 +3323,6 @@ async fn build_workspace_snapshot_inner(
     let selected_agent_app = ProviderKind::parse(&dash_settings.agents.app)
         .map(|p| p.label().to_string())
         .unwrap_or_else(|| "Claude Code".to_string());
-    let export_preset = format!(
-        "{} {} ({})",
-        match dash_settings.exports.video_quality {
-            VideoQuality::High => "Final",
-            VideoQuality::Small => "Compact",
-            VideoQuality::Standard => "Standard",
-        },
-        format!("{:?}", dash_settings.exports.format).to_ascii_uppercase(),
-        dash_settings.exports.resolution
-    );
-
     let storage_snap = bridge_state.storage_snapshot(data_dir);
     let active_stage_theme_id = match dash_settings.appearance.stage_mode {
         SchemaStageMode::Pinned => dash_settings.appearance.pinned_stage_id.clone(),
@@ -3375,7 +3404,6 @@ async fn build_workspace_snapshot_inner(
         stop_on_color: stop_enabled("checkpoint-color"),
         stop_on_sound: stop_enabled("checkpoint-sound"),
         selected_agent_app,
-        export_preset,
         synced_settings,
         approval_mode: dash_settings.approval_mode,
         three_stops: dash_settings.three_stops,
@@ -5220,36 +5248,6 @@ fn format_aspect_label(width: u32, height: u32) -> String {
     }
 }
 
-fn normalize_render_format(raw: &str) -> String {
-    let lower = raw.trim().to_ascii_lowercase();
-    if lower.contains("webm") {
-        "webm".to_string()
-    } else if lower.contains("mov") || lower.contains("prores") {
-        "mov".to_string()
-    } else if lower.contains("gif") {
-        "gif".to_string()
-    } else if lower.contains("apng") {
-        "apng".to_string()
-    } else if lower.contains("png-zip") || lower.contains("zip") {
-        "png-zip".to_string()
-    } else if lower.contains("lottie") {
-        "lottie".to_string()
-    } else if lower.contains("still") || lower.contains("png") {
-        "still".to_string()
-    } else {
-        "mp4".to_string()
-    }
-}
-
-fn normalize_render_quality(raw: &str) -> String {
-    let lower = raw.trim().to_ascii_lowercase();
-    if lower.contains("final") || lower.contains("high") {
-        "final".to_string()
-    } else {
-        "draft".to_string()
-    }
-}
-
 fn qual_label(quality: &str) -> &'static str {
     if quality.eq_ignore_ascii_case("final") {
         "Final"
@@ -5557,7 +5555,6 @@ impl WorkspaceSyncPayload {
             stop_on_color: false,
             stop_on_sound: false,
             selected_agent_app: "Claude Code".to_string(),
-            export_preset: "Standard MP4 (1080p)".to_string(),
             synced_settings: state.settings.clone(),
             approval_mode: ApprovalMode::Ask,
             three_stops: ThreeStops::On,
@@ -6408,7 +6405,22 @@ mod tests {
                     wait_for_sync_until(&bridge, &mut wake, |p, _| !p.layers.is_empty()).await;
                 assert!(!patch_redone.layers.is_empty());
                 bridge.send(UiCommand::UndoLastEdit);
-                wait_for_sync_until(&bridge, &mut wake, |p, _| p.layers.is_empty()).await;
+                // It says so in plain words, without turn or version numbers.
+                let mut told = None;
+                for _ in 0..400 {
+                    told = bridge
+                        .drain_events()
+                        .into_iter()
+                        .find_map(|event| match event {
+                            LiveEvent::StatusFlash(words) => Some(words),
+                            _ => None,
+                        });
+                    if told.is_some() {
+                        break;
+                    }
+                    tokio::time::sleep(Duration::from_millis(20)).await;
+                }
+                assert_eq!(told.as_deref(), Some("Okay, I took that change back."));
 
                 // 5. Toggle hold on and off.
                 bridge.send(UiCommand::ToggleHold { held: true });

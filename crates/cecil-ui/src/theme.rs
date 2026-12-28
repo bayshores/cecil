@@ -177,7 +177,7 @@ pub enum Breakpoint {
     Wide,
     /// Medium desktop (`720px <= w < 1160px`): side panel at full height, timeline under the video.
     Medium,
-    /// Narrow window (`w < 720px`): single scrolling column inside fixed window chrome.
+    /// Narrow window (`w < 720px`): one column that fits the window (`shell_narrow.rs`).
     Narrow,
 }
 
@@ -502,8 +502,6 @@ impl Geometry {
     pub const EDITOR_TIMELINE_MIN_H: f32 = 190.0;
     pub const STAGE_MIN_H_WIDE: f32 = 220.0;
     pub const STAGE_MIN_H_MED: f32 = 200.0;
-    pub const STACKED_DRAWER_MIN_H: f32 = 180.0;
-    pub const STACKED_DRAWER_MAX_H_NARROW: f32 = 600.0;
     pub const SPLITTER_HIT_PX: f32 = 10.0;
 
     // The side panel
@@ -672,29 +670,6 @@ impl Geometry {
                 Self::TIMELINE_MIN_H,
                 Self::max_timeline_height(inner_h, timeline_gap, min_stage_h),
             ),
-        }
-    }
-
-    /// Effective stacked drawer height in compact medium (`scrollable = false`) or narrow
-    /// (`scrollable = true`) layouts.
-    pub fn clamp_stacked_drawer_height(
-        requested: Option<f32>,
-        inner_h: f32,
-        timeline_h: f32,
-        gaps: f32,
-        default_h: f32,
-        scrollable: bool,
-    ) -> f32 {
-        let max_h = if scrollable {
-            Self::STACKED_DRAWER_MAX_H_NARROW
-        } else {
-            (inner_h - timeline_h - gaps - Self::STACKED_DRAWER_MIN_H)
-                .max(Self::STACKED_DRAWER_MIN_H)
-        };
-        match requested {
-            None => default_h,
-            Some(h) if !h.is_finite() => default_h,
-            Some(h) => h.clamp(Self::STACKED_DRAWER_MIN_H, max_h),
         }
     }
 
@@ -890,24 +865,6 @@ mod tests {
         assert_eq!(
             Geometry::clamp_timeline_height(Some(400.0), 300.0, 200.0, 16.0, 220.0, 180.0),
             Geometry::TIMELINE_MIN_H
-        );
-
-        // Stacked drawer height.
-        assert_eq!(
-            Geometry::clamp_stacked_drawer_height(None, 700.0, 150.0, 20.0, 290.0, false),
-            290.0
-        );
-        assert_eq!(
-            Geometry::clamp_stacked_drawer_height(Some(50.0), 700.0, 150.0, 20.0, 290.0, false),
-            Geometry::STACKED_DRAWER_MIN_H
-        );
-        assert_eq!(
-            Geometry::clamp_stacked_drawer_height(Some(900.0), 700.0, 150.0, 20.0, 290.0, false),
-            350.0
-        );
-        assert_eq!(
-            Geometry::clamp_stacked_drawer_height(Some(900.0), 700.0, 150.0, 20.0, 340.0, true),
-            Geometry::STACKED_DRAWER_MAX_H_NARROW
         );
     }
 }

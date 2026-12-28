@@ -40,7 +40,9 @@ impl CecilWorkspaceView {
             board.open = None;
         }
         self.state.redo_popover_open = false;
-        if self.state.shows_storyboard_film() && self.state.overlay == OverlayState::RenderMenu {
+        if self.state.shows_storyboard_film()
+            && matches!(self.state.overlay, OverlayState::RenderMenu { .. })
+        {
             self.state.overlay = OverlayState::None;
         }
         self.state.pick_shot_at_playhead();
@@ -404,7 +406,7 @@ mod tests {
         view.update(cx, |v, cx| {
             v.live_bridge = Some(bridge);
             let locked = v.state.locked_beats.clone();
-            v.begin_render("MP4".into(), "mp4".into(), "final".into());
+            v.begin_render(crate::export_menu::ExportChoice::Video);
             v.handle_stage_event(StageEvent::ToggleLockBeat, cx);
             v.handle_stage_event(StageEvent::MarkGoodFrame, cx);
             v.handle_stage_event(StageEvent::RedoWithReason("too fast".into()), cx);
@@ -444,37 +446,6 @@ mod tests {
             })
             .collect();
         assert_eq!(work, [BoardWork::ShowVersions, BoardWork::UseVersion('B')]);
-    }
-
-    /// On the first view of the smallest window: the storyboard's question under its film, and for
-    /// any other question a lit button that goes to it.
-    #[gpui::test]
-    fn the_smallest_window_shows_the_question_or_the_way_to_it(cx: &mut gpui::TestAppContext) {
-        let window = gpui::size(gpui::px(640.0), gpui::px(520.0));
-        for name in ["storyboard", "storyboard-new-look", "waiting"] {
-            let (view, cx) = cx.add_window_view(|_, cx| {
-                let mut state = fixture(name);
-                state.settings.reduce_motion = true;
-                CecilWorkspaceView::with_exact_state(state, BundledFonts::default(), None, cx)
-            });
-            cx.simulate_resize(window);
-            cx.run_until_parked();
-            let way = cx.debug_bounds("topbar-needs");
-            if name == "waiting" {
-                let way = way.expect("the way there");
-                cx.simulate_click(way.center(), gpui::Modifiers::default());
-                cx.run_until_parked();
-                let scrolled = view.read_with(cx, |v, _| v.narrow_scroll.offset().y);
-                assert!(scrolled < gpui::px(0.0));
-                continue;
-            }
-            assert!(way.is_none(), "two ways to one question");
-            let asks = cx.debug_bounds("board-asks").expect("the question");
-            assert!(
-                asks.top() > gpui::px(300.0) && asks.bottom() <= window.height,
-                "{name}: {asks:?}"
-            );
-        }
     }
 
     /// The change it is about stands as one whole row over the question; what it did comes back

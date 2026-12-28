@@ -103,6 +103,11 @@ fn sound_kind(name: &str) -> &'static str {
     }
 }
 
+/// True for a sound layer named as music.
+pub(crate) fn is_music(name: &str) -> bool {
+    sound_kind(name) == "music"
+}
+
 /// When a layer is on screen, in scene seconds: a video or sound layer while it plays, any other
 /// layer the whole scene, minus the times its hide and show operations hide it.
 fn on_screen(layer: &Layer, duration: f64) -> Vec<(f64, f64)> {

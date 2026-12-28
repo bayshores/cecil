@@ -26,8 +26,16 @@ Click one in Settings and it shows you a real example.
 
 ![settings-mods 476 110 804](whats-new/2026-12-28-mods.jpg)
 
+- There's one big button to save your video now.
+- Undo tells you what it will undo before it does it.
+- Your new videos get short names now.
+- You can always reach Stop, even in a tiny window.
 - Do not like my ideas? Say so, or type your own.
 - Reply to a question anytime and I pick right back up.
+- After a change, I put before and after pics in chat.
+- Pause the video and click any spot to write a note.
+- When I write a lot, I hide the rest behind a button.
+- You can see what I'm doing right above where you type.
 - You get a rough video and one question with 3 buttons.
 - Dismiss waiting review cards from the side panel.
 - The agent answers you first before it gets to work.

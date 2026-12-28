@@ -467,7 +467,7 @@ pub fn voice_banner(
     let active_text = if let Some(render) = &voice.active_render {
         format!("Rendering {} {}%", render.format_label, render.progress_pct)
     } else if let Some(confirm) = &voice.inline_confirm_prompt {
-        confirm.clone()
+        confirm.words.clone()
     } else {
         voice.headline.clone()
     };
