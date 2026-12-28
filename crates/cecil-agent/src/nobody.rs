@@ -114,6 +114,10 @@ pub(crate) async fn pass_open_stops(
             let open = crate::order::open_stops(state, settings, doc);
             let kinds: Vec<&str> = open.into_iter().map(|(kind, _)| kind).collect();
             for kind in kinds {
+                if kind == crate::new_look::KIND {
+                    lines.extend(crate::new_look::pass_unseen(state, doc));
+                    continue;
+                }
                 let on = crate::stop_ask::Asked {
                     doc,
                     rev,

@@ -82,7 +82,8 @@ pub use types::{
     WrapWidths, quote_text, role_str,
 };
 pub use variety::{
-    Origin, VarietyFacts, shots_changed, variety_facts, variety_line, variety_narrow,
+    Origin, VarietyFacts, families_of, is_grade, shots_changed, variety_facts, variety_line,
+    variety_narrow,
 };
 pub use waivers::{
     DRAWN_HOLD_SECONDS, EITHER_LAYER_WAIVERS, WaiverScope, apply_waivers, is_drawn_hold_waiver,

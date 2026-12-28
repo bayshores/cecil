@@ -144,6 +144,13 @@ pub(crate) fn record_answer(
     {
         crate::board::record_board_answer(state, doc, &id, read_as, board_by);
     }
+    // They saw the whole video at a later stop: what it shows needs no question any more.
+    if matches!(kind.as_str(), "rough" | "color" | "sound")
+        && !matches!(read_as, "redo" | NO_PERSON)
+        && let Some(doc) = doc
+    {
+        crate::new_look::keep_all(state, doc);
+    }
     if read_as == "stop asking" {
         state.stop_asking = Some(json!({
             "stop": id,
@@ -271,6 +278,21 @@ pub async fn answer_in_app(
     caller: &CallerContext,
 ) -> Result<(), String> {
     let failed = |what: &str, why: StoreError| format!("{what} failed: {why}");
+    let known =
+        (svc.agent_state().read(project_id).await).map_err(|why| failed("Read stops", why))?;
+    if (known.stops.iter()).any(|round| {
+        round["kind"] == crate::new_look::KIND
+            && round["id"]
+                .as_str()
+                .is_some_and(|own| own.eq_ignore_ascii_case(id))
+    }) {
+        let answer = crate::new_look::LookAnswer::of_decision(decision, words);
+        let answered = crate::new_look::answer_look(svc, project_id, id, answer, Some(words));
+        return answered.await.map_err(|why| match why {
+            crate::AgentError::InvalidInput(said) => said,
+            other => other.to_string(),
+        });
+    }
     let entry = svc
         .store()
         .get_project_readonly(project_id)

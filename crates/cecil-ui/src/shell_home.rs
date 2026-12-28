@@ -604,7 +604,7 @@ mod tests {
         ];
         for way in back {
             view.update_in(cx, |v, window, cx| {
-                v.state.stage_mode = StageMode::Storyboard;
+                v.state.stage_mode = StageMode::Reference;
                 v.state.playhead_secs = 3.5;
                 v.state.seen_rev = 1;
                 v.state.drawer_open = true;
@@ -620,7 +620,7 @@ mod tests {
             cx.refresh().ok();
             view.read_with(cx, |v, _| {
                 assert_eq!(v.state.screen, AppScreen::YourVideo);
-                assert_eq!(v.state.stage_mode, StageMode::Storyboard);
+                assert_eq!(v.state.stage_mode, StageMode::Reference);
                 assert_eq!(v.state.playhead_secs, 3.5);
                 assert_eq!(v.state.seen_rev, 1);
                 assert!(v.state.drawer_open && !v.state.timeline_open);

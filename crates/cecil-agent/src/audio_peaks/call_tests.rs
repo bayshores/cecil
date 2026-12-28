@@ -634,6 +634,13 @@ async fn an_imported_sound_keeps_peaks_so_cuts_read_its_level() {
     let mix = crate::mix_peaks::mix_peaks_of(&svc, &doc.scenes[0], false, &[]).await;
     let mix = mix.expect("a mix");
     assert!(mix.places.is_empty(), "{:?}", mix.places);
+    // The same sounds under new ids, as a build makes them, are not measured again.
+    let mut again = doc.scenes[0].clone();
+    for layer in &mut again.layers {
+        layer.id = uuid::Uuid::new_v4().to_string();
+    }
+    let kept = crate::mix_peaks::mix_peaks_of(&svc, &again, false, &[]).await;
+    assert!(std::sync::Arc::ptr_eq(&mix, &kept.expect("a mix")));
     // The same click put down by hand at twice its level passes the limiter: check names the
     // place on its "mix:" line, and check {fix:"auto"} turns it down and measures the mix
     // before and after.

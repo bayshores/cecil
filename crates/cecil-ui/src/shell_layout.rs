@@ -7,12 +7,12 @@ use super::pages::PANEL_SETTLE_PX;
 use super::side::PanelRoom;
 use super::timeline::SHOT_STRIP_TOTAL_H;
 use super::{ActiveResize, CecilWorkspaceView, PanelResizeDrag, PanelResizeKind};
-use crate::input::ActiveTextField;
 use crate::shoot_strips::UNDER_H;
 use crate::stage::{
     FILM_SIDE, FILM_TOP, StageOptions, TRANSPORT_BELOW_H, render_stage_with_options, transport_row,
 };
 use crate::theme::{Breakpoint, CecilTheme, Geometry};
+use crate::topbar::PanelIs;
 
 /// Space between the boxes of the scrolling page of a narrow window.
 const NARROW_GAP: f32 = 10.0;
@@ -27,6 +27,8 @@ const TIMELINE_SNAP: f32 = 16.0;
 /// How far the side panel stands in from the right: its right edge is then `FILM_SIDE` from the
 /// window's, as far as the film is from the left.
 const PANEL_IN: f32 = FILM_SIDE - Geometry::PANEL_PAD;
+/// How high the panel is under a narrow window's timeline.
+const NARROW_PANEL_H: f32 = 340.0;
 
 impl CecilWorkspaceView {
     pub(super) fn apply_panel_resize(
@@ -86,7 +88,7 @@ impl CecilWorkspaceView {
                     body_h,
                     timeline_h,
                     2.0 * NARROW_GAP,
-                    340.0,
+                    NARROW_PANEL_H,
                     true,
                 );
                 self.state.panel_sizes.stacked_drawer_height = Some(clamped);
@@ -176,8 +178,6 @@ impl CecilWorkspaceView {
             show_grid: self.show_grid,
             show_bounds: self.show_bounds,
             pin_armed: self.comment_on_frame,
-            shot_note_draft: Some(self.shot_note_draft.clone()),
-            shot_note_focused: self.active_field == ActiveTextField::ShotNote,
             redo_popover_t,
             frame_size: self.stage_frame_size.clone(),
             frame_place: self.stage_frame_place.clone(),
@@ -393,6 +393,7 @@ impl CecilWorkspaceView {
                     height: panel_h,
                     head: true,
                     controls: true,
+                    board_question: true,
                 },
                 drawer_reveal,
                 (viewport_w, viewport_h),
@@ -447,7 +448,7 @@ impl CecilWorkspaceView {
             .children(self.film_shoot(theme, under_film));
         let head_shown = head_shown * shown;
         if head_shown > 0.01 {
-            let mut build = || self.floating_head(theme, drawer_w, left_col_w, false, cx);
+            let mut build = || self.floating_head(theme, drawer_w, left_col_w, PanelIs::Shut, cx);
             // The panel's own row still counts until the last of it is gone.
             let head = if drawer_w > 1.0 {
                 crate::ui_rules::without_claims(&mut build)
@@ -474,7 +475,7 @@ impl CecilWorkspaceView {
         theme: &CecilTheme,
         right: f32,
         room_w: f32,
-        panel_open: bool,
+        panel: PanelIs,
         cx: &mut Context<Self>,
     ) -> gpui::Div {
         let (left, _, pill_w, _) = crate::cinema::TRAFFIC_PILL;
@@ -485,7 +486,24 @@ impl CecilWorkspaceView {
             .top(px(Geometry::PANEL_PAD))
             .right(px(right + FILM_SIDE))
             .max_w(px(max_w))
-            .child(self.panel_head(&theme.over_picture(), !panel_open, cx))
+            .child(self.panel_head(&theme.over_picture(), panel, cx))
+    }
+
+    /// In a narrow window the question about the storyboard comes right after the film it is about,
+    /// `shown` (0 to 1) while a film grows over it.
+    fn question_under_film(&self, theme: &CecilTheme, shown: f32) -> Option<gpui::Div> {
+        let decision = self.state.decision.as_ref();
+        let asked = decision.filter(|_| shown > 0.01 && self.state.asks_over_note_box())?;
+        let handler = self.stage_event_handler();
+        let question = crate::decision::board_question(asked, theme, true, &handler);
+        Some(
+            div()
+                .w_full()
+                .flex_shrink_0()
+                .px(px(FILM_SIDE))
+                .opacity(shown)
+                .child(question),
+        )
     }
 
     /// Narrow windows (`w < 720px`): the video, timeline and side panel under each other on one
@@ -564,6 +582,7 @@ impl CecilWorkspaceView {
             .flex_col()
             .gap(px(NARROW_GAP * keep))
             .child(self.stage_or_page(theme, (col_w, stage_h), stage_el));
+        scroll_body = scroll_body.children(self.question_under_film(theme, shown));
         if timeline_h >= 1.0 {
             let timeline_el =
                 self.render_timeline_interactive(theme, col_w, open_timeline_h, window, cx);
@@ -611,7 +630,7 @@ impl CecilWorkspaceView {
                 body_h,
                 timeline_h,
                 2.0 * NARROW_GAP,
-                340.0,
+                NARROW_PANEL_H,
                 true,
             );
             let drawer_reveal = self.drawer_reveal.sample(window, reduce_motion);
@@ -622,6 +641,7 @@ impl CecilWorkspaceView {
                     height: narrow_drawer_h,
                     head: false,
                     controls: true,
+                    board_question: false,
                 },
                 drawer_reveal,
                 (viewport_w, viewport_h),
@@ -655,7 +675,11 @@ impl CecilWorkspaceView {
             scroll_body = scroll_body.child(drawer_box);
         }
 
-        let drawer_open = self.state.drawer_open;
+        let panel = match (self.state.drawer_open, self.state.asks_over_note_box()) {
+            (_, true) => PanelIs::Here,
+            (true, false) => PanelIs::DownThePage,
+            (false, false) => PanelIs::Shut,
+        };
         div()
             .relative()
             .flex_1()
@@ -665,7 +689,7 @@ impl CecilWorkspaceView {
             .flex_col()
             .child(scroll_body)
             .when(shown > 0.01, |el| {
-                let head = self.floating_head(theme, 0.0, col_w, drawer_open, cx);
+                let head = self.floating_head(theme, 0.0, col_w, panel, cx);
                 el.child(head.when(shown < 1.0, |el| el.opacity(shown)))
             })
             .children(self.title_pill(&theme.over_picture(), (viewport_w, col_w), shown, cx))

@@ -37,7 +37,8 @@ use cecil_platform::{
 use cecil_schema::{
     AgentTools, ApprovalMode, ApprovalPolicy, DashboardSettings, DockLayoutId, Document,
     ExportFormat, FrameRate, FramesAtOnce, FramesAtOnceAuto, LayerType,
-    StageMode as SchemaStageMode, StageMotion as SchemaStageMotion, VideoEncoder, VideoQuality,
+    StageMode as SchemaStageMode, StageMotion as SchemaStageMotion, ThreeStops, VideoEncoder,
+    VideoQuality,
 };
 use cecil_store::{
     AccessRole, AgentState, CachePruner, DraftRenderPruneOptions, EXPORT_ANYWAY, FILE_MODE,
@@ -52,7 +53,7 @@ use crate::approval_words::{approval_question, film_ask, may_always_allow};
 use crate::lanes::{HeldPart, SpokenLine, TimelineLanes};
 use crate::notices::{NoticeChange, NoticeSource, NoticeStep, NoticeView, Notices};
 use crate::state::{
-    ActiveRender, ActivityTurn, AppState, CREW_RECENT_SHOWN, ChatMessage, CheckSeverity,
+    ActiveRender, ActivityTurn, AppState, BoardView, CREW_RECENT_SHOWN, ChatMessage, CheckSeverity,
     CrewCallChip, CrewMember, DecisionKind, DecisionOption, DecisionPayload, DecisionTarget,
     DockLayout, FilmedVideo, FoundRef, InspectedFrame, InstalledStagePack, LayerKind, MaterialNeed,
     MediaItem, NeedOption, NeedsItem, NoteFile, NoteRow, NoteStatus, NotesView, OpenVideo,
@@ -64,6 +65,7 @@ use crate::state::{
 };
 use crate::theme::{ThemeMode, ThemePreference};
 
+pub(crate) mod board_screen;
 mod chat;
 mod chat_feed;
 mod connections;
@@ -84,6 +86,7 @@ mod swarm;
 mod timeline;
 mod updates;
 
+pub use board_screen::{BoardWork, VersionPart};
 pub(crate) use chat::with_frame_tag;
 use chat::{AgentStart, Outgoing};
 use chat_feed::{call_steps, project_chat_messages};
@@ -257,6 +260,18 @@ pub enum UiCommand {
         mode: ApprovalMode,
         /// The project shown at the click: Auto lets go on what waits there, and nowhere else.
         project_id: Option<String>,
+    },
+    /// The switch "Show me first", for every video. The next `WorkspaceSynced` says what is saved.
+    SetThreeStops {
+        stops: ThreeStops,
+        /// The project shown at the click: off lets go on what waits there, and nowhere else.
+        project_id: Option<String>,
+    },
+    /// What the person does with a shot of the storyboard that waits for an answer.
+    Board {
+        project_id: String,
+        shot: String,
+        work: BoardWork,
     },
     /// A good or bad mark on the viewing log; made while playing, it covers the seconds before.
     MarkReaction {
@@ -512,6 +527,10 @@ pub struct WorkspaceSyncPayload {
     pub synced_settings: SettingsState,
     /// The saved mode: Ask, or Auto.
     pub approval_mode: ApprovalMode,
+    /// The saved switch "Show me first".
+    pub three_stops: ThreeStops,
+    /// The storyboard, or a new look, the person decides about.
+    pub board: Option<BoardView>,
     /// The `rev` of the last `UiCommand::SaveSettings` this snapshot includes (0 before any).
     pub settings_rev: u64,
 }
@@ -540,6 +559,7 @@ impl WorkspaceSyncPayload {
         state.projects = self.projects.clone();
         state.held = self.held;
         state.approval_mode = self.approval_mode;
+        state.three_stops = self.three_stops;
         let filmed = |screen: &cecil_agent::shoot_screen::ShootScreen| FilmedVideo {
             project: screen.project.clone(),
             signs_in: screen.now == cecil_agent::shoot_screen::ShootNow::SigningIn,
@@ -614,9 +634,6 @@ impl WorkspaceSyncPayload {
                 .filter(|s| s.selected)
                 .map(|s| s.id.clone())
                 .collect();
-            let prev_shot_notes: HashMap<String, String> = (state.storyboard.iter())
-                .filter_map(|s| s.note.clone().map(|n| (s.id.clone(), n)))
-                .collect();
 
             state.project = proj.clone();
             let shoot = self.filming.clone();
@@ -654,29 +671,16 @@ impl WorkspaceSyncPayload {
             state.renders = self.renders.clone();
             state.storyboard = self.storyboard.clone();
             state.cuts = self.cuts.clone();
-            if !state.storyboard.is_empty() {
-                if !prev_selected_shots.is_empty()
-                    && state
-                        .storyboard
-                        .iter()
-                        .any(|s| prev_selected_shots.iter().any(|id| id == &s.id))
-                {
-                    for shot in &mut state.storyboard {
-                        shot.selected = prev_selected_shots.iter().any(|id| id == &shot.id);
-                    }
-                }
+            if (state.storyboard.iter()).any(|shot| prev_selected_shots.contains(&shot.id)) {
                 for shot in &mut state.storyboard {
-                    if shot.note.is_none()
-                        && let Some(local_note) = prev_shot_notes.get(&shot.id)
-                    {
-                        shot.note = Some(local_note.clone());
-                    }
+                    shot.selected = prev_selected_shots.contains(&shot.id);
                 }
             }
             // A question the window already knows does not pull the person off Home.
             let known_decision = matches!((&state.decision, &self.decision), (Some(old), Some(new))
                     if old.kind == new.kind && old.question == new.question);
-            state.decision = self.decision.clone();
+            state.follow_decision(self.decision.clone());
+            state.follow_board(self.board.clone());
 
             let max_t = proj.duration_secs.max(0.0);
             if state.active_scene_index > 0 {
@@ -775,6 +779,12 @@ pub enum LiveEvent {
     },
     /// Small pictures of the open video's shots were made: the next draw collects them.
     ShotPictures,
+    /// The film or the picture of one version of a storyboard's shot.
+    Version {
+        shot: String,
+        letter: char,
+        part: VersionPart,
+    },
     /// Results of probing macOS Screen Recording permissions and capture targets.
     RecorderProbe {
         screen_permission: Option<bool>,
@@ -899,6 +909,8 @@ struct BridgeRuntimeState {
     check_worker: Option<CheckWorker>,
     /// Spoken sentences by project and revision (at most `MAX_CHECK_CACHE_ENTRIES`, oldest out).
     spoken_cache: VecDeque<((String, u64), Vec<SpokenLine>)>,
+    /// The open video as it was when its approved storyboard was asked about.
+    before_build: Option<board_screen::BeforeBuild>,
     project_meta_cache: HashMap<String, CachedProjectDimensions>,
     storage_cache: Option<CachedStorageSnapshot>,
     storage_dirty: bool,
@@ -1480,6 +1492,7 @@ impl BridgeRuntimeState {
             check_worker: None,
             cmd_tx: None,
             spoken_cache: VecDeque::new(),
+            before_build: None,
             project_meta_cache: HashMap::new(),
             storage_cache: None,
             storage_dirty: true,
@@ -2672,6 +2685,14 @@ async fn handle_ui_command(
         UiCommand::SetApprovalMode { mode, project_id } => {
             decisions::set_mode(&mut ctx, mode, project_id).await
         }
+        UiCommand::SetThreeStops { stops, project_id } => {
+            board_screen::set_stops(&mut ctx, stops, project_id).await
+        }
+        UiCommand::Board {
+            project_id,
+            shot,
+            work,
+        } => board_screen::work(&mut ctx, project_id, shot, work).await,
 
         UiCommand::UndoLastEdit => timeline::undo(&mut ctx, None).await,
         UiCommand::RevertTurn { turn_id } => timeline::undo(&mut ctx, Some(turn_id)).await,
@@ -2903,6 +2924,7 @@ async fn build_workspace_snapshot_inner(
     let mut storyboard = Vec::new();
     let mut cuts = Vec::new();
     let mut decision = None;
+    let mut said_yes = None;
     let mut share_links = Vec::new();
     let mut active_render: Option<ActiveRender> = None;
     let mut chat_working = false;
@@ -3057,6 +3079,9 @@ async fn build_workspace_snapshot_inner(
 
         // Open decision priority: pending approval -> waiting stop -> waiting try round.
         decision = project_open_decision(service, &pid, &agent_state);
+        said_yes =
+            board_screen::said_yes(service, &mut bridge_state.before_build, &agent_state, &doc)
+                .await;
 
         // Media records used in this project.
         let media_records = service.media().read_all_records().unwrap_or_default();
@@ -3263,7 +3288,7 @@ async fn build_workspace_snapshot_inner(
         apply_update_state(&mut synced_settings, &updater.state());
     }
 
-    let payload = WorkspaceSyncPayload {
+    let mut payload = WorkspaceSyncPayload {
         projects,
         active_project,
         filming: service.shoot_screen(),
@@ -3321,9 +3346,12 @@ async fn build_workspace_snapshot_inner(
         export_preset,
         synced_settings,
         approval_mode: dash_settings.approval_mode,
+        three_stops: dash_settings.three_stops,
+        board: None,
         settings_rev: bridge_state.settings_rev,
     };
 
+    board_screen::show(service, &mut payload, &mut active_doc, said_yes).await;
     (payload, active_doc)
 }
 
@@ -3502,6 +3530,10 @@ fn project_open_decision(
         });
     }
 
+    if let Some(look) = board_screen::look_question(project_id, agent_state) {
+        return Some(look);
+    }
+
     // 3. Waiting try / sketch / question round
     if let Some(round) = list_tries(agent_state)
         .into_iter()
@@ -3552,9 +3584,7 @@ fn project_open_decision(
                     .collect()
             })
             .unwrap_or_default();
-        let watched_index = options.iter().position(|o| o.recommended).unwrap_or(0);
-        let primary_label = options
-            .get(watched_index)
+        let primary_label = (options.iter().find(|o| o.recommended).or(options.first()))
             .map(|o| o.pick_label.clone())
             .unwrap_or_else(|| "Pick A".to_string());
 
@@ -3564,7 +3594,7 @@ fn project_open_decision(
             question,
             context_detail: None,
             options,
-            watched_index,
+            watched_index: 0,
             span_start_secs: round.get("from").and_then(Value::as_f64),
             span_end_secs: round.get("to").and_then(Value::as_f64),
             note_text: String::new(),
@@ -4778,13 +4808,8 @@ pub(crate) fn storyboard_from_document(doc: &Document) -> Vec<StoryboardShot> {
             .map(|(idx, shot)| StoryboardShot {
                 id: shot.id.clone(),
                 index: idx + 1,
-                title: if shot.why.trim().is_empty() {
-                    format!("Shot {}", idx + 1)
-                } else {
-                    shot.why.clone()
-                },
+                title: shot.plain_name(idx + 1),
                 duration_secs: shot.dur.max(0.1),
-                note: None,
                 selected: idx == 0,
             })
             .collect();
@@ -4806,7 +4831,6 @@ pub(crate) fn storyboard_from_document(doc: &Document) -> Vec<StoryboardShot> {
                 scene.name.clone()
             },
             duration_secs: scene.duration.max(0.1),
-            note: None,
             selected: idx == 0,
         })
         .collect()
@@ -5545,6 +5569,8 @@ impl WorkspaceSyncPayload {
             export_preset: "Standard MP4 (1080p)".to_string(),
             synced_settings: state.settings.clone(),
             approval_mode: ApprovalMode::Ask,
+            three_stops: ThreeStops::On,
+            board: None,
             settings_rev: 3,
         }
     }
@@ -6008,6 +6034,19 @@ mod tests {
         payload.needs_items = vec![dismissed, newer.clone()];
         payload.apply_to(&mut state);
         assert_eq!(state.needs_items, vec![newer]);
+
+        // The idea on the big picture stays there too, until another round asks.
+        let mut asks = AppState::demo_decision_try();
+        let mut payload = WorkspaceSyncPayload::from_state(&asks);
+        payload.active_project = Some(asks.project.clone());
+        payload.decision = asks.decision.clone();
+        let watched = |state: &AppState| state.decision.as_ref().map(|d| d.watched_index);
+        asks.decision.as_mut().expect("a round").watched_index = 2;
+        payload.apply_to(&mut asks);
+        assert_eq!(watched(&asks), Some(2));
+        payload.decision.as_mut().expect("a round").target.item_id = "T2".to_string();
+        payload.apply_to(&mut asks);
+        assert_eq!(watched(&asks), Some(0));
     }
 
     pub(super) async fn wait_for_sync_until<F>(
@@ -6548,20 +6587,17 @@ mod tests {
     }
 
     #[test]
-    fn apply_to_preserves_layer_and_storyboard_selection_and_notes() {
+    fn apply_to_preserves_layer_and_storyboard_selection() {
         let mut state = AppState::demo_populated();
-        // User selects layer 2 and storyboard shot 2 with a custom local note.
+        // User selects layer 2 and storyboard shot 2.
         for (idx, layer) in state.layers.iter_mut().enumerate() {
             layer.selected = idx == 2;
         }
         for (idx, shot) in state.storyboard.iter_mut().enumerate() {
             shot.selected = idx == 1;
-            if idx == 1 {
-                shot.note = Some("Keep rim glow crisp".to_string());
-            }
         }
 
-        // Incoming background sync resets layers to idx == 0 and storyboard notes to None.
+        // Incoming background sync picks the first layer and the first shot.
         let mut fresh_layers = state.layers.clone();
         for (idx, layer) in fresh_layers.iter_mut().enumerate() {
             layer.selected = idx == 0;
@@ -6569,7 +6605,6 @@ mod tests {
         let mut fresh_shots = state.storyboard.clone();
         for (idx, shot) in fresh_shots.iter_mut().enumerate() {
             shot.selected = idx == 0;
-            shot.note = None;
         }
 
         let mut payload = WorkspaceSyncPayload::from_state(&state);
@@ -6613,10 +6648,6 @@ mod tests {
         assert!(!state.layers[0].selected);
         assert!(state.storyboard[1].selected);
         assert!(!state.storyboard[0].selected);
-        assert_eq!(
-            state.storyboard[1].note.as_deref(),
-            Some("Keep rim glow crisp")
-        );
 
         // A new question opens over Home; once known, later syncs leave the person on Home.
         payload.decision = AppState::demo_decision_try().video.decision;
@@ -7217,7 +7248,8 @@ mod tests {
                     "follow": "none",
                     "text": "none",
                     "sound": "music",
-                    "why": "Cold open"
+                    "name": "Cold open",
+                    "why": "a quiet start"
                 }]
             }))
             .expect("valid board json"),

@@ -6,7 +6,7 @@ use std::fs::File;
 use std::io::Cursor;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, LazyLock, Mutex};
 use std::time::UNIX_EPOCH;
 
 use rubato::audioadapter_buffers::direct::SequentialSliceOfSlices;
@@ -745,8 +745,31 @@ impl ClipSound {
 
 /// Parts start and end on this grid (s), so layers near each other in a film share one.
 const PART_GRID_SECONDS: f64 = 5.0;
-/// File lengths a cache remembers; past it they are read again.
-const LENGTHS_KEPT: usize = 256;
+/// Files whose facts are remembered; past it they are read again.
+const FACTS_KEPT: usize = 256;
+
+/// What reading a file once said about its sound, the same for every cache.
+#[derive(Default, Clone, Copy)]
+struct FileFacts {
+    /// Its length (s) once asked for; inside, `None` when no reader says.
+    seconds: Option<Option<f64>>,
+    no_sound: bool,
+}
+
+static FACTS: LazyLock<Mutex<HashMap<ClipCacheKey, FileFacts>>> = LazyLock::new(Mutex::default);
+
+fn facts_of(key: &ClipCacheKey) -> FileFacts {
+    let facts = FACTS.lock().unwrap_or_else(|e| e.into_inner());
+    facts.get(key).copied().unwrap_or_default()
+}
+
+fn learn(key: &ClipCacheKey, fact: impl FnOnce(&mut FileFacts)) {
+    let mut facts = FACTS.lock().unwrap_or_else(|e| e.into_inner());
+    if facts.len() >= FACTS_KEPT && !facts.contains_key(key) {
+        facts.clear();
+    }
+    fact(facts.entry(key.clone()).or_default());
+}
 
 /// The grid steps a kept part covers; `WHOLE` is the whole file.
 type Part = (u32, u32);
@@ -760,7 +783,6 @@ struct CacheEntry {
 
 struct CacheInner {
     map: HashMap<(ClipCacheKey, Part), CacheEntry>,
-    lengths: HashMap<ClipCacheKey, Option<f64>>,
     current_bytes: usize,
     max_bytes: usize,
     clock: u64,
@@ -831,7 +853,6 @@ impl DecodedClipCache {
         Self {
             inner: Mutex::new(CacheInner {
                 map: HashMap::new(),
-                lengths: HashMap::new(),
                 current_bytes: 0,
                 max_bytes,
                 clock: 0,
@@ -861,11 +882,7 @@ impl DecodedClipCache {
     /// How long a file's sound is, from its header; `None` when no reader says.
     pub fn file_seconds(&self, path: &Path) -> Result<Option<f64>, AudioError> {
         let key = ClipCacheKey::from_path(path)?;
-        let kept = |inner: &Mutex<CacheInner>| {
-            let guard = inner.lock().unwrap_or_else(|e| e.into_inner());
-            guard.lengths.get(&key).copied()
-        };
-        if let Some(known) = kept(&self.inner) {
+        if let Some(known) = facts_of(&key).seconds {
             return Ok(known);
         }
         let seconds = probe_audio_file(path)
@@ -873,11 +890,7 @@ impl DecodedClipCache {
             .and_then(|info| info.duration_seconds)
             .or_else(|| ffprobe_seconds(path))
             .filter(|s| s.is_finite() && *s > 0.0);
-        let mut guard = self.inner.lock().unwrap_or_else(|e| e.into_inner());
-        if guard.lengths.len() >= LENGTHS_KEPT {
-            guard.lengths.clear();
-        }
-        guard.lengths.insert(key, seconds);
+        learn(&key, |facts| facts.seconds = Some(seconds));
         Ok(seconds)
     }
 
@@ -911,8 +924,12 @@ impl DecodedClipCache {
         }
 
         let (path, rate) = (&key.0.path, self.target_sample_rate);
-        let sound = if key.1 == WHOLE {
-            decode_media_sound(path, rate)?
+        let sound = if facts_of(&key.0).no_sound {
+            None
+        } else if key.1 == WHOLE {
+            let sound = decode_media_sound(path, rate)?;
+            learn(&key.0, |facts| facts.no_sound = sound.is_none());
+            sound
         } else {
             let second = |step: u32| f64::from(step) * PART_GRID_SECONDS;
             decode_media_sound_part(path, rate, (second(key.1.0), second(key.1.1)))?

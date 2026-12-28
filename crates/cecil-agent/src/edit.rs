@@ -2080,7 +2080,8 @@ pub async fn handle_edit(
     // 6. Persist updated codes, turn edit entry, and settle approved storyboard in ONE state write.
     let now_ms = Utc::now().timestamp_millis();
     let building = crate::order::builds_something(&entry.document, final_doc).is_some();
-    let board_diff = svc
+    let film = crate::new_look::film_of_approval(svc, &state, &entry.document).await;
+    let (board_diff, new_look) = svc
         .agent_state()
         .update(&project_id, |draft| {
             crate::references::note_first_build(draft, building, new_rev);
@@ -2102,7 +2103,15 @@ pub async fn handle_edit(
                 "layers": touched_layer_ids(&entry.document, final_doc),
             }));
             crate::references::save_ids(draft, &borrowed_refs);
-            settle_board(draft, &entry.document, final_doc, new_rev)
+            let board = settle_board(draft, &entry.document, final_doc, new_rev);
+            crate::new_look::remember_film(draft, film);
+            let change = crate::new_look::Change {
+                before: &entry.document,
+                after: final_doc,
+                rev: new_rev,
+                trusted: crate::order::by_person(caller),
+            };
+            (board, crate::new_look::settle(draft, &settings, &change))
         })
         .await?;
 
@@ -2175,6 +2184,7 @@ pub async fn handle_edit(
         });
     }
 
+    summary_parts.extend(new_look.as_ref().map(crate::new_look::receipt));
     if let Some(plan) = &plan {
         summary_parts.push(format!("plan: {}", plan.join("; ")));
     }
@@ -2241,6 +2251,9 @@ pub async fn handle_edit(
         "created": receipt_codes,
         "board": board_diff,
     });
+    if let Some(asked) = new_look {
+        data["look"] = asked;
+    }
     if let Some(cd) = check_delta {
         data["checkDelta"] = cd;
     }

@@ -3,7 +3,7 @@
 use cecil_agent::shoot_screen::{ShootClip, ShootEnd, ShootNow, ShootScreen};
 use serde::{Deserialize, Serialize};
 
-use super::{AppState, StageMode};
+use super::AppState;
 
 /// The page of a shoot that is not open yet, in points.
 const PLANNED_PAGE: (f64, f64) = (1280.0, 800.0);
@@ -238,8 +238,7 @@ impl AppState {
         }
         // A video that is saved, or was just saved, has the stage.
         let saves = (self.voice.active_render.as_ref()).is_some_and(|render| render.takes_stage);
-        let looks_elsewhere = self.stage_mode == StageMode::Storyboard;
-        if saves || self.render_done.is_some() || looks_elsewhere {
+        if saves || self.render_done.is_some() || self.board.is_some() {
             return None;
         }
         let end = self.film_end()?;
@@ -471,9 +470,9 @@ mod tests {
     #[test]
     fn the_storyboard_takes_the_stage_from_the_filmed_clips() {
         let mut state = fixture("filming-stopped").expect("the fixture");
-        state.stage_mode = StageMode::Storyboard;
+        state.board = fixture("storyboard").expect("the fixture").board.clone();
         assert_eq!(moment(&state), None);
-        state.stage_mode = StageMode::Live;
+        state.board = None;
         assert_eq!(moment(&state), Some(FilmMoment::SomeFilmed));
     }
 

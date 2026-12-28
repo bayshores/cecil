@@ -14,6 +14,12 @@ newest day's big changes once, one at a time; Settings > Updates has every day.
 
 ## 2026-12-28
 
+### I show you a draft first
+
+You watch a rough version and change what you want before I make the real video.
+
+![storyboard 440 140 1000](whats-new/2026-12-28-draft.jpg)
+
 ### You can see what mods do
 
 Click one in Settings and it shows you a real example.

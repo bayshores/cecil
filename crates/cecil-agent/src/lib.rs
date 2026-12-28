@@ -17,6 +17,7 @@ pub mod blocks_bridge;
 pub mod board;
 mod board_ask;
 mod board_beats;
+pub mod board_film;
 mod board_look;
 pub mod board_op;
 mod board_pace;
@@ -143,6 +144,7 @@ mod move_cutout;
 mod move_picks;
 mod music_maps;
 pub mod needs;
+pub mod new_look;
 pub mod nobody;
 pub mod note;
 pub mod notes;
@@ -363,6 +365,9 @@ pub struct AgentService {
     /// check's bare background and bare strip lines, kept by (project, revision, scene), at most
     /// [`MAX_BARE_LINES_ENTRIES`], oldest dropped first.
     bare_lines: Arc<StdMutex<VecDeque<BareLinesEntry>>>,
+    /// The storyboards played as rough videos, by project, revision and the version shown, at most
+    /// [`board_film::MAX_FILMS`], oldest dropped first.
+    board_films: Arc<StdMutex<VecDeque<board_film::KeptFilm>>>,
     /// The fonts every edit starts from (cecil's bundled faces, the kept catalog faces and the
     /// media library's fonts), one entry, kept by [`BaseFontsKey`].
     base_fonts: Arc<StdMutex<Option<(BaseFontsKey, cecil_text::FontRegistry)>>>,
@@ -443,6 +448,7 @@ impl AgentService {
             render_jobs: Arc::new(RwLock::new(HashMap::new())),
             check_cache: Arc::new(StdMutex::new(BoundedCheckCache::default())),
             bare_lines: Arc::new(StdMutex::new(VecDeque::new())),
+            board_films: Arc::default(),
             base_fonts: Arc::new(StdMutex::new(None)),
             recorder: Arc::new(recorder::Recorder::default()),
             shoots: Arc::new(shoot::Shoots::default()),

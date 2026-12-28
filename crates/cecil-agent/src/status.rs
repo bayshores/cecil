@@ -849,7 +849,7 @@ pub(crate) fn status_move(
         .stops
         .iter()
         .rev()
-        .find(|round| is_waiting(round))
+        .find(|round| is_waiting(round) && round["kind"] != crate::new_look::KIND)
         .or_else(|| {
             let target = stop?;
             state
@@ -866,7 +866,9 @@ pub(crate) fn status_move(
                 .rev()
                 // An "open" round is a nameless stop an older cecil made: no person was asked.
                 .find(|round| {
-                    round["kind"] != "critique" && StopStatus::of(round) != Some(StopStatus::Open)
+                    round["kind"] != "critique"
+                        && round["kind"] != crate::new_look::KIND
+                        && StopStatus::of(round) != Some(StopStatus::Open)
                 })
         });
     let Some(round) = active_round else {
@@ -1105,6 +1107,7 @@ pub async fn handle_status(
     if let Some(sl) = &stop_line {
         lines.push(sl.clone());
     }
+    lines.extend(crate::new_look::status_line(&state));
     if !pending_approvals.is_empty() {
         lines.push(format!(
             "awaiting approval: {}",
@@ -1266,7 +1269,8 @@ pub async fn handle_status(
     lines.push(format!("step: {step}"));
 
     // Past the build: every gate left before the final render, computed once and also driving `next:`.
-    let prebuild = state.stops.iter().any(is_waiting)
+    let holds = |round: &Value| is_waiting(round) && round["kind"] != crate::new_look::KIND;
+    let prebuild = state.stops.iter().any(holds)
         || crate::order::open_stops(&state, &settings, doc)
             .iter()
             .any(|(kind, _)| *kind == "board");

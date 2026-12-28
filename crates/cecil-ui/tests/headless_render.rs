@@ -80,6 +80,7 @@ fn timeline_lanes_state() -> AppState {
             block(8.4, 11.9, "Made in an afternoon.", "l-vo"),
             block(12.5, 15.0, "Out today.", "l-vo"),
         ],
+        effects: Vec::new(),
         captions: vec![
             block(0.4, 3.1, "MEET THE NEW PULSE", "l-cap"),
             block(3.6, 7.8, "EVERY BEAT LANDS", "l-cap"),
@@ -216,11 +217,7 @@ fn main() {
         ),
         (
             "storyboard",
-            {
-                let mut s = AppState::demo_populated();
-                s.stage_mode = StageMode::Storyboard;
-                s
-            },
+            cecil_ui::fixtures::fixture("storyboard").expect("the fixture"),
             1280,
             800,
         ),

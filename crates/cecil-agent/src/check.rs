@@ -1729,6 +1729,10 @@ pub async fn handle_check(
                     UpdateProjectOptions::with_ops_merge(),
                 )
                 .await?;
+            // cecil's own fix is no new look, so nobody is asked about it.
+            let fixed = &updated.entry;
+            crate::new_look::keep_added(svc, &project_id, &doc, &fixed.document, fixed.revision)
+                .await?;
             doc = updated.entry.document;
             rev = updated.entry.revision;
             // Reuse the grouped solver's final reports when no concurrent merge, mix trims, or

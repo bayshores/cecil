@@ -31,8 +31,11 @@ use crate::stage_media::scene_sound;
 /// Measured mixes kept in memory.
 const KEPT: usize = 32;
 
+/// A layer the mix plays: the mixer leaves out those at volume 0, so they change no measure.
 fn is_sound(layer: &Layer) -> bool {
-    matches!(layer.layer_type, LayerType::Audio | LayerType::Video) && !layer.src.is_empty()
+    matches!(layer.layer_type, LayerType::Audio | LayerType::Video)
+        && !layer.src.is_empty()
+        && !cecil_audio::dsp::is_silent(layer)
 }
 
 /// Each stretch a layer is heard (`sceneSoundClips`' clips): its layer, start and end (s).
@@ -133,7 +136,9 @@ fn measure_mix(
     if mixer.tracks().is_empty() {
         return None;
     }
-    let limited_lufs = if heard.true_peak.is_some() {
+    let limited_lufs = if !limiter_works(&mixer, &heard.windows, 0.0) {
+        heard.integrated
+    } else if heard.true_peak.is_some() {
         mixer.set_limiter_enabled(true);
         analyze_loudness(&mixer.render_all(duration))
             .ok()
@@ -276,23 +281,29 @@ fn measure_mix(
     })
 }
 
-/// The 0.1 s windows of `mixer` with `gain_db` and the limiter on, as a render plays it. While no
-/// window comes within 0.5 dB of the ceiling after the gain (and no bus compressor runs), the
-/// limiter leaves the mix alone and the gain is linear: the windows are `unlimited` moved by the
-/// gain, with no second render.
+/// Whether the limiter changes a mix of these windows after `gain_db`: not while every one stays
+/// 0.5 dB under the ceiling (and no bus compressor runs).
+fn limiter_works(
+    mixer: &cecil_audio::dsp::AudioMixer,
+    unlimited: &[PeakWindow],
+    gain_db: f64,
+) -> bool {
+    let config = mixer.config();
+    let ceiling_db = config.limiter_ceiling_db;
+    config.bus_compressor.enabled || (unlimited.iter()).any(|w| w.peak + gain_db > ceiling_db - 0.5)
+}
+
+/// The 0.1 s windows of `mixer` with `gain_db` and the limiter on, as a render plays it. While the
+/// limiter leaves the mix alone the gain is linear: the windows are `unlimited` moved by the gain,
+/// with no second render.
 fn played_windows(
     mixer: &mut cecil_audio::dsp::AudioMixer,
     unlimited: &[PeakWindow],
     gain_db: f64,
     duration: f64,
 ) -> Option<HeardMix> {
-    let config = mixer.config();
-    let ceiling_db = config.limiter_ceiling_db;
-    if !config.bus_compressor.enabled
-        && unlimited
-            .iter()
-            .all(|w| w.peak + gain_db <= ceiling_db - 0.5)
-    {
+    let ceiling_db = mixer.config().limiter_ceiling_db;
+    if !limiter_works(mixer, unlimited, gain_db) {
         let windows = unlimited
             .iter()
             .map(|w| PeakWindow {
@@ -339,10 +350,11 @@ fn played_windows(
 /// What a mix's measure is kept by, the same in every run (the store on disk reads it): the
 /// store's version, the parts measured, the scene's length, the saved references' loudness ("auto"
 /// follows it, `mixSoundKey`'s options), its sound layers as they are, and each file's size and
-/// modified time.
+/// modified time. `ids`: each layer's id by its place, as a build gives the same sounds new ids.
 fn key_of(
     library: &MediaLibrary,
     scene: &Scene,
+    ids: &mut Vec<String>,
     per_layer: bool,
     song: bool,
     refs: &[crate::loudness::RefLoudness],
@@ -364,7 +376,9 @@ fn key_of(
         hash.update(format!("ref {} {lufs}\n", reference.id).as_bytes());
     }
     for layer in scene.layers.iter().filter(|l| is_sound(l)) {
-        hash.update(serde_json::to_string(layer).unwrap_or_default().as_bytes());
+        let mut plain = serde_json::to_value(layer).unwrap_or_default();
+        number_ids(&mut plain, ids);
+        hash.update(plain.to_string().as_bytes());
         if let Some(src) = parse_media_source(&layer.src) {
             let path = library.media_path(&src.id);
             hash.update(file_stamp(&path).as_bytes());
@@ -372,6 +386,47 @@ fn key_of(
         hash.update(b"\n");
     }
     format!("{:x}", hash.finalize())
+}
+
+/// Gives every id in a layer, its animations and its parent its number in `ids`.
+fn number_ids(value: &mut Value, ids: &mut Vec<String>) {
+    match value {
+        Value::Array(items) => items.iter_mut().for_each(|item| number_ids(item, ids)),
+        Value::Object(fields) => {
+            for (key, value) in fields {
+                match value {
+                    Value::String(id) if matches!(key.as_str(), "id" | "parentId" | "groupId") => {
+                        *id = numbered(id, ids);
+                    }
+                    value => number_ids(value, ids),
+                }
+            }
+        }
+        _ => {}
+    }
+}
+
+fn numbered(id: &str, ids: &mut Vec<String>) -> String {
+    let at = ids.iter().position(|known| known == id).unwrap_or_else(|| {
+        ids.push(id.to_string());
+        ids.len() - 1
+    });
+    format!("#{at}")
+}
+
+/// A kept mix with the ids the scene's layers have now.
+fn with_ids(mix: &Arc<MixPeaks>, ids: &[String]) -> Arc<MixPeaks> {
+    if mix.places.is_empty() {
+        return mix.clone();
+    }
+    let mut mix = (**mix).clone();
+    for clip in mix.places.iter_mut().flat_map(|place| &mut place.playing) {
+        let at = clip.layer_id.strip_prefix('#').and_then(|n| n.parse().ok());
+        if let Some(id) = at.and_then(|at: usize| ids.get(at)) {
+            clip.layer_id.clone_from(id);
+        }
+    }
+    Arc::new(mix)
 }
 
 /// ` <bytes> <modified ns>`, or ` none` for a missing file.
@@ -414,15 +469,17 @@ pub(crate) async fn mix_peaks_of(
                     .any(|suffix| Path::new(&format!("{file}{suffix}")).is_file())
             })
     });
-    let key = key_of(&library, scene, per_layer, song, refs);
+    let mut ids = Vec::new();
+    let key = key_of(&library, scene, &mut ids, per_layer, song, refs);
     if let Some(kept) = MEASURED
         .lock()
         .ok()
         .and_then(|kept| kept.iter().find(|(k, _)| *k == key).map(|(_, m)| m.clone()))
     {
-        return Some(kept);
+        return Some(with_ids(&kept, &ids));
     }
     let owned = scene.clone();
+    let mut known = ids.clone();
     let dir = crate::mix_store::store_dir(&svc.config().data_dir);
     let stored = key.clone();
     let refs = refs.to_vec();
@@ -430,7 +487,10 @@ pub(crate) async fn mix_peaks_of(
         if let Some(kept) = crate::mix_store::get(&dir, &stored) {
             return Some(kept);
         }
-        let measured = measure_mix(&library, &owned, per_layer, song, &refs)?;
+        let mut measured = measure_mix(&library, &owned, per_layer, song, &refs)?;
+        for clip in (measured.places.iter_mut()).flat_map(|place| &mut place.playing) {
+            clip.layer_id = numbered(&clip.layer_id, &mut known);
+        }
         let _ = crate::mix_store::set(&dir, &stored, &measured);
         Some(measured)
     })
@@ -444,7 +504,7 @@ pub(crate) async fn mix_peaks_of(
             kept.remove(0);
         }
     }
-    Some(measured)
+    Some(with_ids(&measured, &ids))
 }
 
 /// The 0.1 s windows of `scene`'s mix without the layers on `ids`, over its first `seconds`

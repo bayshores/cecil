@@ -238,6 +238,19 @@ fn gates_of(
         .into_iter()
         .filter(|(kind, _)| Some(*kind) != waiting_kind)
         .collect();
+    let (looks, open): (Vec<_>, Vec<_>) =
+        (open.into_iter()).partition(|(kind, _)| *kind == crate::new_look::KIND);
+    if let Some((_, Some(round))) = looks.first() {
+        let id = round["id"].as_str().unwrap_or("");
+        gates.push(
+            gate(
+                "stops_open",
+                format!("{id} (new look) waits for the person in cecil"),
+                call("notes", json!({ "action": "wait", "id": id })),
+            )
+            .named(format!("the person's answer to {id} (new look) in cecil")),
+        );
+    }
     let stops: Vec<&str> = open.iter().map(|(kind, _)| *kind).collect();
     if let Some(first) = stops.first() {
         let words: Vec<String> = open

@@ -71,6 +71,8 @@ use crate::topbar::{TopbarEvent, render_page_strip};
 
 // Parts of this view, in flat files beside this one: `ui_rules` reads only the files right in
 // `src/`, so a `shell/` folder would skip its rules.
+#[path = "shell_board.rs"]
+pub(crate) mod board;
 #[path = "shell_choices.rs"]
 mod choices;
 #[path = "shell_film.rs"]
@@ -237,6 +239,8 @@ struct ShownVideo {
     /// The frame asked for last: document count, frame number, drawn size and fade.
     last_ask: Option<(u64, u64, (u32, u32))>,
     timeline: TimelineInteraction,
+    /// The versions of a storyboard's shot, while they are open.
+    versions: board::VersionFilms,
     /// The timeline opened by itself once there was something in it.
     auto_timeline_applied: bool,
     timeline_user_toggled: bool,
@@ -325,7 +329,6 @@ pub struct CecilWorkspaceView {
     pub comment_on_frame: bool,
     pub share_label_draft: String,
     pub share_role_draft: String,
-    pub shot_note_draft: String,
     pub pack_path_draft: String,
     pub browse_packs_open: bool,
     /// The open Settings page asked for what it shows.
@@ -598,7 +601,6 @@ impl CecilWorkspaceView {
             comment_on_frame: false,
             share_label_draft: String::new(),
             share_role_draft: "Watch".to_string(),
-            shot_note_draft: String::new(),
             pack_path_draft: String::new(),
             browse_packs_open: false,
             settings_asked: false,
@@ -844,6 +846,10 @@ impl CecilWorkspaceView {
         }
         if self.films_here() {
             self.state.status_flash = Some("Export when the filming is done.".to_string());
+            return;
+        }
+        if self.state.shows_storyboard_film() {
+            self.state.status_flash = Some(EXPORT_WAITS.to_string());
             return;
         }
         self.state.voice.active_render = Some(ActiveRender {
@@ -1573,6 +1579,9 @@ impl CecilWorkspaceView {
                         cx.drop_image(image, None);
                     }
                 }
+                LiveEvent::Version { shot, letter, part } => {
+                    self.take_version(&shot, letter, part, cx);
+                }
                 // The next draw collects the pictures (`request_shot_pictures`).
                 LiveEvent::ShotPictures => {}
                 LiveEvent::RenderProgress(render) => self.take_render(render),
@@ -1725,7 +1734,7 @@ impl CecilWorkspaceView {
         if self.active_resize.is_some() || self.choice_on_stage() || self.films_here() {
             return;
         }
-        let Some(document) = self.shown.document.clone() else {
+        let Some(document) = self.played_document() else {
             return;
         };
         let shown_height = self.stage_frame_size.get().1 * self.stage_scale;
@@ -1841,7 +1850,12 @@ impl CecilWorkspaceView {
 
     /// Follow mode: takes the stage to the scene, time and layer of the agent's newest save.
     fn follow_agent_save(&mut self) {
-        let Some(doc) = self.shown.document.clone() else {
+        let Some(doc) = self
+            .shown
+            .document
+            .clone()
+            .filter(|_| self.state.board.is_none())
+        else {
             return;
         };
         let Some(target) = crate::turn_review::follow_move(&mut self.state, &doc) else {
@@ -1916,6 +1930,10 @@ impl CecilWorkspaceView {
 
     /// Playing starts or goes on: the viewing log follows the open scene's time.
     fn viewing_play(&mut self) {
+        // A storyboard's film is not the video: the viewing log is about the video.
+        if self.state.shows_storyboard_film() {
+            return;
+        }
         let Some(scene) = self.shown_scene_id() else {
             return;
         };
@@ -2063,7 +2081,9 @@ impl CecilWorkspaceView {
                         if this.state.playing {
                             let dur = this.state.project.duration_secs.max(0.1);
                             let next = this.next_playhead(dt);
-                            if next < dur - 1e-3 {
+                            if this.ends_at_shot(next) {
+                                // It stays on the last frame of the shot that was pressed.
+                            } else if next < dur - 1e-3 {
                                 this.state.playhead_secs = next;
                             } else if this.loop_playback && this.state.render_done.is_none() {
                                 // The loop wrapping is not a seek: the viewing log sees it as a wrap.
@@ -2391,8 +2411,7 @@ impl CecilWorkspaceView {
                         true
                     }
                     ("[", false) | ("]", false)
-                        if self.state.stage_mode != StageMode::Storyboard
-                            && !self.state.activity_turns.is_empty() =>
+                        if self.state.board.is_none() && !self.state.activity_turns.is_empty() =>
                     {
                         self.step_turn_review(k == "[");
                         true
@@ -2405,7 +2424,7 @@ impl CecilWorkspaceView {
                             .position(|s| s.selected)
                             .unwrap_or(0);
                         let prev = cur.saturating_sub(1);
-                        self.handle_stage_event(StageEvent::SelectStoryboardShot(prev), cx);
+                        self.go_to_shot(prev, cx);
                         true
                     }
                     ("]", false) if !self.state.storyboard.is_empty() => {
@@ -2416,7 +2435,7 @@ impl CecilWorkspaceView {
                             .position(|s| s.selected)
                             .unwrap_or(0);
                         let next = (cur + 1).min(self.state.storyboard.len() - 1);
-                        self.handle_stage_event(StageEvent::SelectStoryboardShot(next), cx);
+                        self.go_to_shot(next, cx);
                         true
                     }
                     ("{", _) => {
@@ -2568,12 +2587,6 @@ impl CecilWorkspaceView {
             ActiveTextField::ShareLabel => apply_key_down(
                 field,
                 &mut self.share_label_draft,
-                event,
-                clipboard.as_deref(),
-            ),
-            ActiveTextField::ShotNote => apply_key_down(
-                field,
-                &mut self.shot_note_draft,
                 event,
                 clipboard.as_deref(),
             ),
@@ -2757,10 +2770,6 @@ impl CecilWorkspaceView {
                 let role = self.share_role_draft.clone();
                 self.active_field = ActiveTextField::None;
                 self.create_share_link(role, label);
-            }
-            ActiveTextField::ShotNote => {
-                let shot = self.state.storyboard.iter().position(|s| s.selected);
-                self.send_shot_note(shot);
             }
             ActiveTextField::DecisionNote => {
                 self.active_field = ActiveTextField::None;
@@ -3046,25 +3055,6 @@ impl CecilWorkspaceView {
         self.state.voice.start(phase.to_string());
     }
 
-    /// Saves the drafted note on `shot` and sends it. The draft stays when nothing can take it.
-    fn send_shot_note(&mut self, shot: Option<usize>) {
-        let text = self.shot_note_draft.trim().to_string();
-        if !text.is_empty() {
-            if self.engine_off() {
-                return;
-            }
-            if let Some(shot) = shot.and_then(|idx| self.state.storyboard.get_mut(idx)) {
-                shot.note = Some(text.clone());
-                let saved = format!("Saved note on shot {}.", shot.index);
-                self.state.status_flash = Some(saved);
-            }
-            let time = self.state.playhead_secs;
-            self.send_note(Note::new(text, Some(time)), ChatSendIntent::Normal);
-        }
-        self.shot_note_draft.clear();
-        self.active_field = ActiveTextField::None;
-    }
-
     fn create_share_link(&mut self, role: String, label: String) {
         let next_idx = self.state.settings.share_links.len() + 1;
         let final_label = if label.trim().is_empty() {
@@ -3129,6 +3119,7 @@ impl CecilWorkspaceView {
     }
 
     fn move_playhead(&mut self, secs: f64) {
+        self.forget_play_end();
         let max_t = self.state.project.duration_secs.max(0.0);
         self.state.playhead_secs = secs.clamp(0.0, max_t);
         self.state.opened_on_picture = false;
@@ -3282,6 +3273,11 @@ impl CecilWorkspaceView {
                 } else {
                     self.state.drawer_tab = DrawerTab::Chat;
                 }
+                if self.state.asks_over_note_box() {
+                    self.narrow_scroll.set_offset(gpui::Point::default());
+                } else {
+                    self.narrow_scroll.scroll_to_bottom();
+                }
                 self.sync_ambient_player(cx);
             }
         }
@@ -3374,6 +3370,7 @@ impl CecilWorkspaceView {
                 },
                 cx,
             ),
+            DrawerEvent::SwitchThreeStops(stops) => self.switch_three_stops(stops),
             DrawerEvent::FocusToolSearch => {
                 self.focus_text_field(ActiveTextField::ToolSearch, window, cx);
             }
@@ -3922,6 +3919,9 @@ impl CecilWorkspaceView {
     }
 
     fn handle_timeline_event(&mut self, event: TimelineEvent, cx: &mut Context<Self>) {
+        let Some(event) = self.board_timeline_event(event, cx) else {
+            return;
+        };
         match event {
             TimelineEvent::SeekTo(secs) => {
                 self.seek_to(secs);
@@ -4342,6 +4342,8 @@ impl CecilWorkspaceView {
                 self.state.pointed_range = Some((start, end));
             }
             TimelineEvent::ClearRange => self.state.pointed_range = None,
+            // Only a storyboard has versions (`board_timeline_event`).
+            TimelineEvent::WatchVersion(_) => {}
             TimelineEvent::NoteRange => {
                 // The note box opens on the pointed range, as a note on a frame does.
                 self.state.drawer_open = true;
@@ -4480,6 +4482,9 @@ impl CecilWorkspaceView {
     }
 
     fn handle_stage_event(&mut self, event: StageEvent, cx: &mut Context<Self>) {
+        if self.board_refuses(&event) {
+            return;
+        }
         match event {
             StageEvent::TogglePlay => {
                 // A media key too: the page that is filmed covers the video.
@@ -4493,6 +4498,7 @@ impl CecilWorkspaceView {
                     return;
                 }
                 self.state.playing = !self.state.playing;
+                self.aim_play_end();
                 self.sync_playback_loop(cx);
             }
             StageEvent::SeekFraction(frac) => {
@@ -4779,10 +4785,7 @@ impl CecilWorkspaceView {
                 self.active_field = ActiveTextField::DecisionNote;
                 self.pending_focus_window = true;
             }
-            StageEvent::FocusStoryboardNote => {
-                self.active_field = ActiveTextField::ShotNote;
-                self.pending_focus_window = true;
-            }
+            StageEvent::Board(event) => self.handle_board_event(event, cx),
             StageEvent::WatchDecisionOption(idx) => {
                 self.watch_choice(idx);
             }
@@ -4792,8 +4795,13 @@ impl CecilWorkspaceView {
                     .state
                     .decision
                     .as_ref()
-                    .and_then(|d| d.options.get(idx))
-                    .map(|o| format!("Picked option {}: {}", o.letter, o.title))
+                    .and_then(|d| Some((d.kind, d.options.get(idx)?)))
+                    .map(|(kind, o)| match kind {
+                        DecisionKind::Storyboard | DecisionKind::NewLook => {
+                            crate::decision::THANKS.to_string()
+                        }
+                        _ => format!("Picked option {}: {}", o.letter, o.title),
+                    })
                     .unwrap_or_else(|| "That option is gone.".to_string());
                 self.answer_open_decision(Some(idx), Some(true), None, picked);
             }
@@ -4852,46 +4860,33 @@ impl CecilWorkspaceView {
                 self.sync_playback_loop(cx);
             }
             StageEvent::NextScene => self.step_scene(1),
-            StageEvent::SelectStoryboardShot(idx) => {
-                let mut accum = 0.0_f64;
-                for (i, shot) in self.state.storyboard.iter_mut().enumerate() {
-                    shot.selected = i == idx;
-                    if i < idx {
-                        accum += shot.duration_secs;
-                    }
-                }
-                if let Some(shot) = self.state.storyboard.get(idx) {
-                    self.shot_note_draft = shot.note.clone().unwrap_or_default();
-                }
-                // A storyboard made of the scenes themselves: the shot is its scene.
-                let scene = self.state.storyboard.get(idx).and_then(|shot| {
-                    self.state
-                        .scenes
-                        .iter()
-                        .position(|scene| scene.id == shot.id)
-                });
-                match scene {
-                    Some(scene) if self.state.scenes.len() > 1 => {
-                        self.show_scene(scene);
-                        self.seek_to(0.0);
-                    }
-                    _ => self.seek_to(accum),
-                }
+        }
+    }
+
+    /// `[` and `]`: the playhead goes to shot `idx`; a storyboard plays it.
+    fn go_to_shot(&mut self, idx: usize, cx: &mut Context<Self>) {
+        let pick = TimelineEvent::SelectShot {
+            idx,
+            toggle: false,
+            range: false,
+        };
+        if self.board_timeline_event(pick, cx).is_none() {
+            return;
+        }
+        let start = (self.state.shot_spans().get(idx)).map_or(0.0, |(start, _)| *start);
+        for (i, shot) in self.state.storyboard.iter_mut().enumerate() {
+            shot.selected = i == idx;
+        }
+        // Shots that are the scenes themselves: the shot is its scene.
+        let scenes = &self.state.scenes;
+        let scene = (self.state.storyboard.get(idx))
+            .and_then(|shot| scenes.iter().position(|scene| scene.id == shot.id));
+        match scene.filter(|_| scenes.len() > 1) {
+            Some(scene) => {
+                self.show_scene(scene);
+                self.seek_to(0.0);
             }
-            StageEvent::AddStoryboardShotNote(idx) => {
-                for (i, shot) in self.state.storyboard.iter_mut().enumerate() {
-                    shot.selected = i == idx;
-                }
-                if !self.shot_note_draft.trim().is_empty() {
-                    self.send_shot_note(Some(idx));
-                } else if let Some(shot) = self.state.storyboard.get(idx) {
-                    self.shot_note_draft = shot.note.clone().unwrap_or_default();
-                    self.active_field = ActiveTextField::ShotNote;
-                    self.pending_focus_window = true;
-                    self.state.status_flash =
-                        Some(format!("Note for shot {}: {}", shot.index, shot.title));
-                }
-            }
+            None => self.seek_to(start),
         }
     }
 
@@ -5795,11 +5790,6 @@ impl CecilWorkspaceView {
                 self.go_crew_or_agents();
                 self.sync_ambient_player(cx);
             }
-            "board" | "storyboard" => {
-                self.state.screen = AppScreen::YourVideo;
-                self.state.stage_mode = StageMode::Storyboard;
-                self.sync_ambient_player(cx);
-            }
             "try" | "variants" | "picks" => {
                 let open = self.state.decision.as_ref().map(|open| open.kind);
                 if let Some(kind) = open.filter(|kind| kind.compares_options()) {
@@ -6208,7 +6198,6 @@ impl CecilWorkspaceView {
             },
             ActiveTextField::ToolSearch => &mut self.state.tool_query,
             ActiveTextField::ShareLabel => &mut self.share_label_draft,
-            ActiveTextField::ShotNote => &mut self.shot_note_draft,
             ActiveTextField::DecisionNote => &mut self.state.decision.as_mut()?.note_text,
             ActiveTextField::ProjectsSearch => &mut self.state.projects_query,
             ActiveTextField::SettingsPackPath => &mut self.pack_path_draft,
@@ -6549,6 +6538,9 @@ impl CecilWorkspaceView {
             cx.notify();
         } else if self.state.overlay == OverlayState::None && self.leave_film_desk(cx) {
             // The address field or the filmed clip on the stage, and the agent goes on.
+            cx.notify();
+        } else if self.state.overlay == OverlayState::None && self.close_versions(cx) {
+            // Only the versions of a storyboard's shot: the question goes on waiting.
             cx.notify();
         } else if self.active_field.is_active() {
             let field = self.active_field;
@@ -7004,6 +6996,8 @@ fn toast_needs_frames(age: f32) -> bool {
     age < TOAST_ARRIVE_SECS || age >= TOAST_HOLD_SECS - 0.05
 }
 
+/// Said when an export is asked for while a storyboard is on the screen.
+const EXPORT_WAITS: &str = "I still need your answer before you can save your video.";
 /// Shown when an action needs cecil's engine and the app started without it.
 const ENGINE_OFF_NOTICE: &str = "cecil's engine is not running. Restart cecil.";
 
@@ -7130,6 +7124,7 @@ impl Render for CecilWorkspaceView {
             .animate_to(self.zoom_aim(), crate::motion::now(), reduce_motion);
         self.timeline_zoom_anim.sample(window, reduce_motion);
         self.aim_choices(window, reduce_motion, cx);
+        self.aim_board();
         self.aim_shoot(window, reduce_motion, cx);
         self.aim_film(window, reduce_motion, cx);
 
@@ -9568,21 +9563,16 @@ mod tests {
             CecilWorkspaceView::with_exact_state(state, BundledFonts::default(), None, cx)
         });
 
-        // Without the engine the words stay in their field, and nothing says they were saved.
         view.update(cx, |v, cx| {
-            v.shot_note_draft = "slower".to_string();
-            v.handle_stage_event(StageEvent::AddStoryboardShotNote(0), cx);
-            assert_eq!(v.shot_note_draft, "slower");
+            // Without the engine nothing says a note was sent.
+            v.handle_stage_event(StageEvent::RedoWithReason("slower".into()), cx);
             assert_eq!(v.state.status_flash.as_deref(), Some(ENGINE_OFF_NOTICE));
 
-            // While the agent works, these notes wait their turn as a typed one does.
+            // While the agent works, a button's note waits its turn as a typed one does.
             v.live_bridge = Some(bridge);
-            v.handle_stage_event(StageEvent::AddStoryboardShotNote(0), cx);
-            assert_eq!(v.shot_note_draft, "");
-            assert_eq!(v.state.storyboard[0].note.as_deref(), Some("slower"));
             v.handle_stage_event(StageEvent::RedoWithReason("too fast".into()), cx);
-            v.shot_note_draft = "warmer".to_string();
-            v.submit_active_field(ActiveTextField::ShotNote, false, cx);
+            v.chat_draft = "warmer".to_string();
+            v.submit_active_field(ActiveTextField::ChatComposer, false, cx);
         });
         let queued: Vec<String> = (sent().into_iter())
             .filter_map(|cmd| match cmd {
@@ -9591,7 +9581,7 @@ mod tests {
                 _ => None,
             })
             .collect();
-        assert_eq!(queued.len(), 3, "{queued:?}");
+        assert_eq!(queued.len(), 2, "{queued:?}");
     }
 
     #[gpui::test]
@@ -9605,8 +9595,6 @@ mod tests {
         view.update(cx, |v, cx| {
             v.live_bridge = Some(bridge);
             v.state.playhead_secs = 2.0;
-            v.shot_note_draft = "slower".to_string();
-            v.submit_active_field(ActiveTextField::ShotNote, false, cx);
             v.handle_stage_event(StageEvent::RedoWithReason("too fast".into()), cx);
             v.chat_draft = "warmer".to_string();
             v.submit_active_field(ActiveTextField::ChatComposer, false, cx);
@@ -9622,7 +9610,7 @@ mod tests {
             .collect();
         // The team is told which moment a note is about.
         let redo = "[0:02] Redo around 0:02: too fast.";
-        assert_eq!(steered, ["[0:02] slower", redo, "warmer"]);
+        assert_eq!(steered, [redo, "warmer"]);
     }
 
     #[gpui::test]

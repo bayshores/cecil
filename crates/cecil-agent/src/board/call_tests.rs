@@ -57,6 +57,8 @@ async fn brief_and_board_diff_roundtrip() {
         speed: None,
         lift: None,
         drop: None,
+        name: None,
+        ops: None,
         extra: Default::default(),
     };
     let b1 = Board {
@@ -272,6 +274,7 @@ async fn brief_and_board_diff_roundtrip() {
     };
     let nothing = Value::Null;
     let given = board_ask::Given {
+        unshown: &[],
         all: false,
         fresh: None,
         words: &nothing,

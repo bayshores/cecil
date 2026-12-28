@@ -19,9 +19,9 @@ use crate::reach::Reach;
 use crate::situation::{Mood, Situation, Work, just_saved, shown_mood, situation_of};
 use crate::slash_menu::{NOTE_BOX_PLACE, SlashView, render_slash_menu};
 use crate::state::{
-    ActivityTurn, AppState, ChatMessage, DrawerTab, FoundRef, InspectedFrame, MaterialNeed,
-    NeedsItem, NoteRow, NoteStatus, OverlayState, StoppedEdit, StudyingView, ToolCallItem,
-    WorkStep, approval_mode_name, format_moment, format_short_time,
+    ActivityTurn, AppState, ChatMessage, DecisionKind, DrawerTab, FoundRef, InspectedFrame,
+    MaterialNeed, NeedsItem, NoteRow, NoteStatus, OverlayState, StoppedEdit, StudyingView,
+    ToolCallItem, WorkStep, approval_mode_name, format_moment, format_short_time,
 };
 use crate::theme::{BundledFonts, CecilTheme, Geometry, ThemeMode, hex, hexa};
 use crate::tool_browser::{BrowserView, render_tool_browser, render_tool_chips};
@@ -176,6 +176,8 @@ pub enum DrawerEvent {
     CloseSlashMenu,
     /// Ask or Auto: whether cecil goes on without asking.
     SwitchApprovalMode(cecil_schema::ApprovalMode),
+    /// Whether the agent shows its ideas, the storyboard and the rough cut first.
+    SwitchThreeStops(cecil_schema::ThreeStops),
     FocusToolSearch,
     /// Adds a tool to the note, or takes it off.
     ToggleTool(&'static str),
@@ -297,12 +299,10 @@ where
 
     // The card fades and rises in when a new item needs the person, and its height eases open
     // and shut, so the panel below slides instead of jumping.
-    let first_need = state
-        .needs_items
-        .first()
+    let first_need = (state.needs_beside_question().next())
         // An open question stands above the chat already.
         .filter(|_| !state.asks_in_panel())
-        .map(|item| (item.clone(), state.needs_items.len()));
+        .map(|item| (item.clone(), state.needs_beside_question().count()));
     let need_theme = *theme;
     shell = shell.child(presence_keep_h(
         "needs-you-room",
@@ -505,8 +505,9 @@ fn panel_state(state: &AppState) -> Option<PanelState> {
     if let Some(line) = status_line(state) {
         return Some(PanelState::Words(line));
     }
-    // A question or a problem says it already.
-    let busy = situation_of(state) != Situation::Ready;
+    // A question or a problem says it already, and what is wrong with the video is not on the
+    // screen while its storyboard is.
+    let busy = situation_of(state) != Situation::Ready || state.shows_storyboard_film();
     let left = state.open_check_count().filter(|left| *left > 0 && !busy);
     left.map(PanelState::Fixes)
 }
@@ -1109,18 +1110,19 @@ where
             move |t| div().w_full().opacity(t).children(studying),
         ));
 
-        if visible.is_empty() && !any_working {
-            let empty_copy = if state.chat_notes_only {
-                "No frame notes on this cut yet."
-            } else {
-                "Ask for a cut, drop a file, or leave a note on any frame."
-            };
+        let empty_copy = match state.chat_notes_only {
+            true => Some("No frame notes on this cut yet."),
+            // The question says what to do now.
+            false if state.question_waits() => None,
+            false => Some("Ask for a cut, drop a file, or leave a note on any frame."),
+        };
+        if let Some(copy) = empty_copy.filter(|_| visible.is_empty() && !any_working) {
             list = list.child(
                 div()
                     .py(px(12.0))
                     .text_size(px(13.5))
                     .text_color(theme.fg1)
-                    .child(empty_copy),
+                    .child(copy),
             );
         } else if !visible.is_empty() {
             // While rewinding, the note it would roll back to is marked and every message from it on
@@ -1174,10 +1176,9 @@ where
                 && (plan.awaiting_approval
                     || state.open_steps.contains(crate::state::PLAN_STEPS_ID))
             {
-                let has_stop_decision = state
-                    .decision
-                    .as_ref()
-                    .is_some_and(|d| d.kind == crate::state::DecisionKind::Stop);
+                let has_stop_decision = state.decision.as_ref().is_some_and(|d| {
+                    matches!(d.kind, DecisionKind::Stop | DecisionKind::Storyboard)
+                });
                 let plan_open = plan.awaiting_approval
                     || state.open_steps.contains(crate::state::PLAN_STEPS_ID);
                 list = list.child(render_plan_card(
@@ -1266,7 +1267,18 @@ where
                 on_event,
             )
         } else {
-            render_chat_composer(state, theme, fonts, width, input, on_event)
+            let on_switch = on_event.clone();
+            div()
+                .w_full()
+                .flex_shrink_0()
+                .child(crate::show_first::render_show_first(
+                    state.three_stops,
+                    theme,
+                    on_switch,
+                ))
+                .child(render_chat_composer(
+                    state, theme, fonts, width, input, on_event,
+                ))
         },
     )
 }
@@ -3086,6 +3098,9 @@ fn composer_hint(state: &AppState, on_frame: bool, steered: Option<&str>) -> Str
     if state.swarm_mode {
         return "What should the team make?".to_string();
     }
+    if state.asks_over_note_box() {
+        return "Or tell me what to change".to_string();
+    }
     if state.decision.is_some() || state.open_render_failed().is_some() {
         return "Or tell me something else".to_string();
     }
@@ -4362,6 +4377,22 @@ mod status_and_edits_tests {
             let line = status_line(&state).map(|line| line.words);
             assert_eq!((mood_of(&state), line.as_deref()), (mood, words), "{name}");
         }
+    }
+
+    #[test]
+    fn a_storyboard_has_no_button_to_fix_the_video() {
+        let fixes = |state: &AppState| matches!(panel_state(state), Some(PanelState::Fixes(_)));
+        let mut state = AppState::demo_populated();
+        (state.needs_items, state.crew) = (Vec::new(), Vec::new());
+        state.voice = Default::default();
+        state.live_steps.clear();
+        (state.notes_view, state.plan_progress) = Default::default();
+        assert!(fixes(&state));
+        state.board = crate::fixtures::fixture("storyboard")
+            .expect("the fixture")
+            .board
+            .clone();
+        assert!(state.shows_storyboard_film() && !fixes(&state));
     }
 
     #[test]

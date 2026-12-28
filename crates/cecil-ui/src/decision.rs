@@ -75,6 +75,8 @@ pub fn render_decision(
         | DecisionKind::Variants
         | DecisionKind::TryQuestion
         | DecisionKind::Stop
+        | DecisionKind::Storyboard
+        | DecisionKind::NewLook
         | DecisionKind::Approval => div(),
         DecisionKind::Judge | DecisionKind::Pick => render_blind_compare(
             decision,
@@ -128,6 +130,12 @@ pub fn render_panel_question(
     note_focused: bool,
     on_event: &StageEventHandler,
 ) -> Div {
+    if matches!(
+        decision.kind,
+        DecisionKind::Storyboard | DecisionKind::NewLook
+    ) {
+        return board_question(decision, theme, false, on_event);
+    }
     let ink = crate::cinema::ink(theme);
     let answer = |id: SharedString, label: String, event: StageEvent| {
         let on_event = on_event.clone();
@@ -194,10 +202,6 @@ pub fn render_panel_question(
             decision.kind,
             DecisionKind::TrySketch | DecisionKind::Variants
         );
-        let none = decision
-            .reject_label
-            .clone()
-            .filter(|label| by_eye && !label.trim().is_empty());
         // Long words scroll; the way out under them always shows.
         return div()
             .w_full()
@@ -212,13 +216,9 @@ pub fn render_panel_question(
                     .min_h(px(0.0))
                     .overflow_y_scroll(),
             )
-            .children(none.map(|label| {
-                let on_event = on_event.clone();
-                div().w_full().flex_none().pt(px(8.0)).child(
-                    crate::cinema::button("decision-reject", label, theme)
-                        .wide()
-                        .on_click(move |_, _, _| on_event(StageEvent::RejectDecision)),
-                )
+            .children(by_eye.then(|| {
+                let ways = ways_out(decision, theme, on_event);
+                div().w_full().flex_none().pt(px(8.0)).child(ways)
             }));
     }
 
@@ -233,34 +233,7 @@ pub fn render_panel_question(
                 column = column.child(words(option.detail.clone()).px(px(18.0)));
             }
         }
-        // The two ways out share a line, so they never read as answers.
-        let way_out = |id: &'static str, label: String, event: StageEvent| {
-            let on_event = on_event.clone();
-            div().flex_1().min_w(px(0.0)).child(
-                crate::cinema::button(id, label, theme)
-                    .wide()
-                    .on_click(move |_, _, _| on_event(event.clone())),
-            )
-        };
-        let leave = way_out(
-            "decision-q-your-call",
-            "You decide".to_string(),
-            StageEvent::DecisionYourCall,
-        );
-        let reject = decision
-            .reject_label
-            .clone()
-            .filter(|label| !label.trim().is_empty())
-            .map(|label| way_out("decision-q-reject", label, StageEvent::RejectDecision));
-        return column.child(
-            div()
-                .w_full()
-                .flex()
-                .flex_row()
-                .gap(px(8.0))
-                .child(leave)
-                .children(reject),
-        );
+        return column.child(ways_out(decision, theme, on_event));
     }
 
     if decision.kind == DecisionKind::Approval {
@@ -308,6 +281,111 @@ pub fn render_panel_question(
             reject,
             StageEvent::RejectDecision,
         ))
+}
+
+/// "You decide" and the no to all the answers. They share a line, so they never read as answers.
+fn ways_out(decision: &DecisionPayload, theme: &CecilTheme, on_event: &StageEventHandler) -> Div {
+    let way_out = |id: &'static str, label: String, event: StageEvent| {
+        let on_event = on_event.clone();
+        div().flex_1().min_w(px(0.0)).child(
+            crate::cinema::button(id, label, theme)
+                .wide()
+                .on_click(move |_, _, _| on_event(event.clone())),
+        )
+    };
+    let leave = way_out(
+        "decision-your-call",
+        "You decide".to_string(),
+        StageEvent::DecisionYourCall,
+    )
+    .debug_selector(|| "decision-your-call".into());
+    let reject = decision
+        .reject_label
+        .clone()
+        .filter(|label| !label.trim().is_empty())
+        .map(|label| way_out("decision-reject", label, StageEvent::RejectDecision));
+    div()
+        .w_full()
+        .flex()
+        .flex_row()
+        .gap(px(8.0))
+        .child(leave)
+        .children(reject)
+}
+
+/// What the person reads when their answer is on its way to the agent.
+pub(crate) const THANKS: &str = "Thanks, I'll use what you picked.";
+
+/// The question about the storyboard, or about a look it did not have: what it is about, the
+/// question, the yes, and the other answers on one line. The note box under it is one more. In a
+/// low place (`low`) all the answers stand on one line.
+pub(crate) fn board_question(
+    decision: &DecisionPayload,
+    theme: &CecilTheme,
+    low: bool,
+    on_event: &StageEventHandler,
+) -> Div {
+    let press = |index: usize| {
+        let on_event = on_event.clone();
+        move |_: &gpui::ClickEvent, _: &mut gpui::Window, _: &mut gpui::App| {
+            on_event(StageEvent::PickDecisionOption(index));
+        }
+    };
+    let mut answers = decision.options.iter().enumerate();
+    let yes = answers.next().map(|(index, option)| {
+        let yes = crate::cinema::button("board-answer-0", option.title.clone(), theme);
+        let yes = if low {
+            yes.wide().lit(0.5)
+        } else {
+            yes.answer()
+        };
+        yes.on_click(press(index))
+    });
+    let (line_yes, own_yes) = if low { (yes, None) } else { (None, yes) };
+    let line_yes = line_yes.map(|yes| div().flex_1().min_w(px(0.0)).child(yes));
+    let others = answers.map(|(index, option)| {
+        let id = SharedString::from(format!("board-answer-{index}"));
+        let button = crate::cinema::button(id, option.title.clone(), theme).wide();
+        div()
+            .flex_1()
+            .min_w(px(0.0))
+            .child(button.on_click(press(index)))
+    });
+    let about = (decision.context_detail.iter()).filter(|about| !about.trim().is_empty());
+    div()
+        .debug_selector(|| "board-asks".into())
+        .w_full()
+        .flex()
+        .flex_col()
+        .gap(px(8.0))
+        .text_color(crate::cinema::ink(theme))
+        .children(about.map(|about| {
+            div()
+                .px(px(4.0))
+                .pb(px(if low { 0.0 } else { 14.0 }))
+                .text_size(px(15.0))
+                .line_height(px(22.0))
+                .child(crate::reach::says(about.clone()))
+        }))
+        .child(
+            div()
+                .px(px(4.0))
+                .pb(px(8.0))
+                .text_size(px(24.0))
+                .line_height(px(30.0))
+                .font_weight(FontWeight::SEMIBOLD)
+                .child(crate::reach::says(decision.question.clone())),
+        )
+        .children(own_yes)
+        .child(
+            div()
+                .w_full()
+                .flex()
+                .flex_row()
+                .gap(px(8.0))
+                .children(line_yes)
+                .children(others),
+        )
 }
 
 /// What the yes says when a final goes out with problems cecil could not clear.

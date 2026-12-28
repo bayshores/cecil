@@ -3,83 +3,12 @@
 
 use serde_json::{Value, json};
 
+use crate::ToolResponse;
+use crate::ToolVerb;
 use crate::providers::ProviderKind;
-use crate::test_support::{TempWorkspace, create_sample_project};
-use crate::{AgentService, CallerContext, ToolResponse, ToolVerb};
-
-/// One open project, called as its agent and as the person in the app.
-struct Film {
-    svc: AgentService,
-    id: String,
-    /// The folder the agent works in: one of cecil's own chat, once there is a chat.
-    cwd: Option<String>,
-    _ws: TempWorkspace,
-}
+use crate::test_support::Film;
 
 impl Film {
-    /// A briefed video of `seconds`, with the person's settings.
-    async fn briefed(tag: &str, seconds: f64, settings: Value) -> Film {
-        let ws = TempWorkspace::new(tag);
-        let svc = ws.service();
-        let id = create_sample_project(&svc, "Bell").await;
-        let film = Film {
-            svc,
-            id,
-            cwd: None,
-            _ws: ws,
-        };
-        let set = film.person(
-            ToolVerb::Project,
-            json!({ "action": "settings", "settings": settings }),
-        );
-        assert!(set.await.ok);
-        let long = json!([{ "op": "update_scene", "properties": { "duration": seconds } }]);
-        assert!(film.edit(long).await.ok);
-        let ask = format!("Make a {seconds} second film about a bell that wakes a village");
-        let brief = film
-            .agent(ToolVerb::Notes, json!({ "action": "brief", "ask": ask }))
-            .await;
-        assert!(brief.ok, "{}", brief.text);
-        film
-    }
-
-    async fn call(&self, channel: &str, verb: ToolVerb, mut input: Value) -> ToolResponse {
-        input["project"] = json!(self.id);
-        let mut caller = CallerContext::for_channel(channel);
-        caller.cwd = self.cwd.clone().filter(|_| channel == "mcp");
-        self.svc.call(verb, input, caller).await.expect("an answer")
-    }
-
-    async fn agent(&self, verb: ToolVerb, input: Value) -> ToolResponse {
-        self.call("mcp", verb, input).await
-    }
-
-    async fn person(&self, verb: ToolVerb, input: Value) -> ToolResponse {
-        self.call("desktop", verb, input).await
-    }
-
-    async fn edit(&self, ops: Value) -> ToolResponse {
-        self.agent(ToolVerb::Edit, json!({ "ops": ops })).await
-    }
-
-    /// The agent asks the person at a stop.
-    async fn ask(&self, stop: &str) -> ToolResponse {
-        let input = json!({ "action": "checkpoint", "id": stop, "fresh": "skipped" });
-        self.agent(ToolVerb::Notes, input).await
-    }
-
-    /// Two sketched ideas shown to the person.
-    async fn show_ideas(&self) -> ToolResponse {
-        let idea = |name: &str, x: u32| {
-            json!({ "name": name, "ops": [{ "op": "add_layer", "layerType": "rectangle",
-                "name": name, "properties": { "x": x, "y": 80, "width": 200, "height": 200 } }] })
-        };
-        let round = json!({ "action": "tries", "kind": "sketch", "from": 0, "to": 1,
-            "question": "Which idea do I build?",
-            "options": [idea("The bell cracks", 80), idea("The rope burns", 600)] });
-        self.agent(ToolVerb::Notes, round).await
-    }
-
     /// The person writes `words` in cecil's chat, and the agent works for that chat from then on.
     async fn write(&mut self, words: &str) {
         let chats = self.svc.chat();
@@ -101,10 +30,6 @@ impl Film {
         let reason = format!("just start: {words}");
         let input = json!({ "action": "brief", "no_playback": reason });
         self.agent(ToolVerb::Notes, input).await
-    }
-
-    async fn state(&self) -> cecil_store::AgentState {
-        self.svc.agent_state().read(&self.id).await.expect("state")
     }
 }
 
@@ -191,9 +116,11 @@ async fn in_auto_the_ideas_the_storyboard_and_the_rough_cut_each_wait() {
         "a plan without steps"
     );
 
-    // 3. The rough cut: a final waits for it.
+    // 3. The rough cut: a final waits for it. The title was not in the storyboard: theirs to keep.
     let built = film.edit(title()).await;
     assert!(built.ok, "{}", built.text);
+    let kept = json!({ "action": "approve", "id": built.data["look"]["id"] });
+    assert!(film.person(ToolVerb::Notes, kept).await.ok);
     let last = film
         .agent(ToolVerb::Render, json!({ "quality": "final" }))
         .await;

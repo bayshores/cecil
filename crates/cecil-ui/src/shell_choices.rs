@@ -25,6 +25,8 @@ pub(super) struct ChoiceView {
     pictures: Vec<Option<Option<Arc<RenderImage>>>>,
     /// The choice to play as soon as the window is in front.
     wants: Option<usize>,
+    /// The choice that plays now.
+    plays: Option<usize>,
     /// A choice is on the big picture, not the film.
     on_stage: bool,
     /// 1 = the choices stand where the row and the timeline were.
@@ -41,6 +43,7 @@ impl ChoiceView {
             task: None,
             pictures: Vec::new(),
             wants: None,
+            plays: None,
             on_stage: false,
             shown: SoftValue::fade(if picking { 1.0 } else { 0.0 }, MotionSpec::REVEAL),
             leaving: None,
@@ -62,7 +65,7 @@ impl CecilWorkspaceView {
         if round != self.choices.round {
             self.choices.clips = None;
             self.choices.task = None;
-            self.choices.wants = decision.map(|decision| decision.watched_index);
+            self.choices.plays = None;
             let letters: Vec<char> = decision
                 .map(|decision| decision.options.iter().map(|o| o.letter).collect())
                 .unwrap_or_default();
@@ -105,12 +108,18 @@ impl CecilWorkspaceView {
                 self.shown.last_ask = None;
             }
             self.choices.round = round;
+            self.watch_first_choice();
         }
         if let Some(clips) = &self.choices.clips {
             if !self.window_active {
-                clips.stop();
+                // It waits while the window is at the back, and goes on in front.
+                if let Some(index) = self.choices.plays.take() {
+                    clips.stop();
+                    self.choices.wants.get_or_insert(index);
+                }
             } else if let Some(index) = self.choices.wants.take() {
                 clips.play(index, reduce_motion);
+                self.choices.plays = Some(index);
             }
         }
         self.choices
@@ -124,7 +133,19 @@ impl CecilWorkspaceView {
         }
     }
 
-    /// The pointer came over a choice: it plays on the big picture.
+    /// A new round begins on the choice the state names, or on the first one that has a clip.
+    fn watch_first_choice(&mut self) {
+        let named = self.state.decision.as_ref().map(|d| d.watched_index);
+        let has_clip = |index: &usize| matches!(self.choices.pictures.get(*index), Some(Some(_)));
+        let first = named
+            .filter(has_clip)
+            .or_else(|| (0..self.choices.pictures.len()).find(has_clip));
+        if let Some(index) = first {
+            self.watch_choice(index);
+        }
+    }
+
+    /// The person pressed a choice: it plays on the big picture.
     pub(super) fn watch_choice(&mut self, index: usize) {
         let Some(decision) = &mut self.state.decision else {
             return;
@@ -132,13 +153,21 @@ impl CecilWorkspaceView {
         if index >= decision.options.len() {
             return;
         }
-        let same = std::mem::replace(&mut decision.watched_index, index) == index;
-        if self.choices.clips.is_some() {
+        decision.watched_index = index;
+        if self.choices.clips.is_some() && self.choices.plays != Some(index) {
             self.choices.wants = Some(index);
-        } else if let Some(Some(picture)) = self.choices.pictures.get(index).filter(|_| !same) {
-            let picture = picture.clone();
+        }
+        if let Some(Some(Some(picture))) = self.choices.pictures.get(index) {
+            self.show_still_choice(picture.clone());
+        }
+    }
+
+    /// The small picture of a choice stands on the stage until its clip plays, so the stage is
+    /// never empty: not while the clip opens, and not in a window at the back.
+    fn show_still_choice(&mut self, picture: Arc<RenderImage>) {
+        if self.choices.plays.is_none() {
             self.dissolve_stage();
-            self.show_stage_image(picture);
+            self.show_stage_image(Some(picture));
             self.choices.on_stage = true;
         }
     }
@@ -147,7 +176,11 @@ impl CecilWorkspaceView {
         match frame {
             ChoiceFrame::Small(index, image) => {
                 if let Some(place) = self.choices.pictures.get_mut(index) {
-                    *place = Some(Some(image));
+                    *place = Some(Some(image.clone()));
+                }
+                let watched = self.state.decision.as_ref().map(|d| d.watched_index);
+                if watched == Some(index) && self.state.picks_on_film() && !self.choices.on_stage {
+                    self.show_still_choice(image);
                 }
             }
             ChoiceFrame::Large {
@@ -169,7 +202,7 @@ impl CecilWorkspaceView {
     }
 
     /// Keeps the picture on the stage for a moment, over the one that is shown next.
-    fn dissolve_stage(&mut self) {
+    pub(super) fn dissolve_stage(&mut self) {
         let Some(old) = self.stage_picture() else {
             return;
         };
@@ -231,9 +264,78 @@ impl CecilWorkspaceView {
 
 #[cfg(test)]
 mod tests {
+    use super::super::tests::TestEngine;
     use super::*;
     use crate::state::AppScreen;
     use crate::theme::BundledFonts;
+
+    /// A round of ideas can be left to the agent.
+    #[gpui::test]
+    fn ideas_can_be_left_to_the_agent(cx: &mut gpui::TestAppContext) {
+        let (_engine, bridge, mut commands) = TestEngine::start("cecil-ideas-yours");
+        let (view, cx) = cx.add_window_view(|_, cx| {
+            let mut state = crate::fixtures::fixture("pick").expect("fixture");
+            state.settings.reduce_motion = true;
+            CecilWorkspaceView::with_exact_state(state, BundledFonts::default(), None, cx)
+        });
+        view.update(cx, |view, _| view.live_bridge = Some(bridge));
+        cx.simulate_resize(gpui::size(gpui::px(1280.0), gpui::px(800.0)));
+        cx.run_until_parked();
+        let button = cx.debug_bounds("decision-your-call").expect("the button");
+        cx.simulate_click(button.center(), gpui::Modifiers::default());
+        let left = std::iter::from_fn(|| commands.try_recv().ok()).any(|cmd| {
+            matches!(
+                cmd,
+                crate::UiCommand::AnswerDecision {
+                    choice_index: None,
+                    approved: None,
+                    ..
+                }
+            )
+        });
+        assert!(left);
+    }
+
+    /// The big picture shows an idea from the start, in a window at the back too, and another one
+    /// only when it is pressed.
+    #[gpui::test]
+    fn the_big_picture_shows_the_idea_that_was_pressed(cx: &mut gpui::TestAppContext) {
+        let (view, cx) = cx.add_window_view(|_, cx| {
+            let mut state = crate::fixtures::fixture("pick").expect("fixture");
+            state.settings.reduce_motion = true;
+            CecilWorkspaceView::with_exact_state(state, BundledFonts::default(), None, cx)
+        });
+        cx.simulate_resize(gpui::size(gpui::px(1280.0), gpui::px(800.0)));
+        cx.run_until_parked();
+        let image = || crate::shell::rgba_to_render_image(2, 2, &[9; 16]).expect("a picture");
+        view.update(cx, |view, cx| {
+            // The first idea has no clip.
+            view.choices.pictures = vec![None, Some(Some(image())), Some(Some(image()))];
+            view.watch_first_choice();
+            cx.notify();
+        });
+        cx.run_until_parked();
+        let watched = |view: &CecilWorkspaceView| {
+            assert!(view.choice_on_stage(), "the big picture has no idea on it");
+            view.state.decision.as_ref().map(|d| d.watched_index)
+        };
+        view.read_with(cx, |view, _| assert_eq!(watched(view), Some(1)));
+        let other = cx.debug_bounds("decision-watch-2").expect("the third");
+        cx.simulate_mouse_move(other.center(), None, gpui::Modifiers::default());
+        cx.run_until_parked();
+        view.read_with(cx, |view, _| assert_eq!(watched(view), Some(1)));
+        cx.simulate_click(other.center(), gpui::Modifiers::default());
+        view.read_with(cx, |view, _| assert_eq!(watched(view), Some(2)));
+
+        // The small picture of a clip stands in until the clip plays.
+        view.update(cx, |view, _| {
+            view.choices.on_stage = false;
+            view.take_choice_frame(ChoiceFrame::Small(1, image()));
+            assert!(!view.choice_on_stage());
+            view.take_choice_frame(ChoiceFrame::Small(2, image()));
+            assert!(view.choice_on_stage());
+        });
+    }
 
     /// A choice plays many large pictures while the film's own frame is not drawn: only the ones
     /// on screen may stay in memory.

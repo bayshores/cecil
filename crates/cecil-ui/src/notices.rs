@@ -121,7 +121,8 @@ pub fn read_answer(answer: &NotifyAnswer) -> Option<NoticeStep> {
                 (DecisionKind::Stop, NotifyAction::Button(id)) if id == "redo" => {
                     (None, Some(false), None)
                 }
-                (DecisionKind::Stop, NotifyAction::Button(_)) => return Some(open),
+                (DecisionKind::Stop, NotifyAction::Button(_))
+                | (DecisionKind::Storyboard | DecisionKind::NewLook, _) => return Some(open),
                 (_, NotifyAction::Button(id)) => {
                     let picked = id
                         .strip_prefix("pick-")
@@ -304,6 +305,8 @@ fn answer_kind(kind: &str) -> Option<DecisionKind> {
         "material" | "stopped" => return None,
         "approval" => DecisionKind::Approval,
         "stop" => DecisionKind::Stop,
+        "board" => DecisionKind::Storyboard,
+        "look" => DecisionKind::NewLook,
         "question" => DecisionKind::TryQuestion,
         "variants" => DecisionKind::Variants,
         "pick" => DecisionKind::Pick,
@@ -325,7 +328,10 @@ fn question_notice(item: &NeedsItem, project: &str) -> Notification {
         })
     };
     let (body, buttons, reply) = match kind {
-        None => (item.label.clone(), Vec::new(), None),
+        // A storyboard is looked at before it is answered: the notification only opens it.
+        None | Some(DecisionKind::Storyboard | DecisionKind::NewLook) => {
+            (item.label.clone(), Vec::new(), None)
+        }
         Some(DecisionKind::Approval) => (
             item.label.clone(),
             vec![

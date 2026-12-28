@@ -47,6 +47,9 @@ pub struct AgentLane {
 pub struct TimelineLanes {
     pub voice: Vec<LaneBlock>,
     pub captions: Vec<LaneBlock>,
+    /// What each shot of a storyboard does, while the person decides about it.
+    #[serde(default)]
+    pub effects: Vec<LaneBlock>,
     /// Sound layers the voice lane shows (left out of the sound rows).
     pub voice_ids: Vec<String>,
     /// Caption text layers the captions lane shows (left out of the layer rows).

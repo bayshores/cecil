@@ -7,7 +7,8 @@ use std::sync::Arc;
 
 use gpui::{
     AnyElement, Bounds, ContentMask, Corners, Div, FontWeight, Hsla, Pixels, RenderImage,
-    SharedString, TextAlign, TextRun, Window, canvas, div, point, prelude::*, px, size,
+    ShapedLine, SharedString, TextAlign, TextRun, TruncateFrom, Window, canvas, div, point,
+    prelude::*, px, size,
 };
 
 /// The width over which the right edge fades out.
@@ -50,7 +51,7 @@ pub enum Mark {
         /// Width and color of a line inside the box's edge.
         line: Option<(f32, Hsla)>,
     },
-    /// Words on one line, centered on `place`'s height and cut at its right edge.
+    /// Words on one line, centered on `place`'s height. What does not fit ends in "...".
     Words {
         place: Place,
         text: SharedString,
@@ -130,10 +131,7 @@ impl Mark {
                     underline: None,
                     strikethrough: None,
                 };
-                let line =
-                    window
-                        .text_system()
-                        .shape_line(text.clone(), px(*text_size), &[run], None);
+                let line = fit_line(text, run, px(*text_size), bounds.size.width, window);
                 window.with_content_mask(Some(ContentMask { bounds }), |window| {
                     let _ = line.paint(
                         bounds.origin,
@@ -180,6 +178,26 @@ impl Mark {
             )),
         }
     }
+}
+
+/// `text` on one line at most `room` wide: what is longer ends in "..." after a whole letter.
+fn fit_line(
+    text: &SharedString,
+    mut run: TextRun,
+    size: Pixels,
+    room: Pixels,
+    window: &Window,
+) -> ShapedLine {
+    let system = window.text_system();
+    let line = system.shape_line(text.clone(), size, std::slice::from_ref(&run), None);
+    if line.width() <= room {
+        return line;
+    }
+    let mut cutter = system.line_wrapper(run.font.clone(), size);
+    let runs = std::slice::from_ref(&run);
+    let (cut, _) = cutter.truncate_line(text.clone(), room, "\u{2026}", runs, TruncateFrom::End);
+    run.len = cut.len();
+    system.shape_line(cut, size, &[run], None)
 }
 
 /// Where `image` is drawn so that it covers `bounds` without being stretched.
@@ -297,5 +315,32 @@ impl Sheet {
                 part.into_any_element()
             })
             .collect()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[gpui::test]
+    fn words_that_do_not_fit_end_at_a_whole_letter(cx: &mut gpui::TestAppContext) {
+        let (_, cx) = cx.add_window_view(|_, _| gpui::Empty);
+        cx.update(|window, _| {
+            let text = SharedString::from("HARBOR MARKET");
+            let run = TextRun {
+                len: text.len(),
+                font: gpui::font("Helvetica"),
+                color: gpui::white(),
+                background_color: None,
+                underline: None,
+                strikethrough: None,
+            };
+            let fit = |room| fit_line(&text, run.clone(), px(12.5), room, window);
+            let whole = fit(px(1000.0));
+            assert_eq!(whole.text, text);
+            let cut = fit(whole.width() * 0.7).text.clone();
+            let kept = cut.strip_suffix('\u{2026}').expect("ends in dots");
+            assert!(kept.len() > 3 && text.starts_with(kept), "{cut}");
+        });
     }
 }

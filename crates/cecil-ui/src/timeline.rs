@@ -5,12 +5,19 @@
 //! What is seen is listed once a frame and painted by `timeline_paint`; what the pointer meets
 //! are clear boxes over it. `timeline_glide` says where everything is while it moves.
 
+#[path = "timeline_board.rs"]
+mod board;
+
 use std::rc::Rc;
+use std::sync::Arc;
 
 use gpui::{
     AnyElement, App, BorderStyle, Bounds, Corners, Div, FontWeight, Hsla, MouseButton,
-    MouseDownEvent, Pixels, SharedString, Stateful, Window, canvas, div, point, prelude::*, px,
+    MouseDownEvent, Pixels, RenderImage, SharedString, Stateful, Window, canvas, div, point,
+    prelude::*, px,
 };
+
+use board::{BOARD_DENSITY, shot_to_play, shot_versions};
 
 use crate::cinema;
 use crate::lanes::LaneBlock;
@@ -250,6 +257,8 @@ pub enum TimelineEvent {
     NoteRange,
     /// Clear the pointed range.
     ClearRange,
+    /// Put this version of the storyboard's picked shot on the big picture.
+    WatchVersion(usize),
 }
 
 /// How far the pointer moves along the ruler before a press becomes a range (px).
@@ -350,8 +359,12 @@ impl RowPlan {
 }
 
 /// Picks the roomiest row sizes that fit `avail_h`; the tightest step when none fits (rows scroll).
-fn plan_rows(avail_h: f32, groups: &[RowGroup]) -> RowPlan {
-    let steps = DENSITY.map(|(film_h, lane_h, sound_h, group_gap, lane_gap)| RowPlan {
+fn plan_rows(
+    avail_h: f32,
+    groups: &[RowGroup],
+    density: [(f32, f32, f32, f32, f32); 5],
+) -> RowPlan {
+    let steps = density.map(|(film_h, lane_h, sound_h, group_gap, lane_gap)| RowPlan {
         film_h,
         lane_h,
         sound_h,
@@ -451,6 +464,8 @@ pub struct TimelineFrame<'a> {
     pub height: f32,
     pub zoom: f32,
     pub edit: TimelineEditUi<'a>,
+    /// A picture of each version of the storyboard's picked shot, once it is made.
+    pub versions: &'a [Option<Arc<RenderImage>>],
 }
 
 /// The open timeline, or the film as one strip while it is folded.
@@ -583,11 +598,13 @@ where
         .x(glide.playhead(now).clamp(0.0, duration))
         .clamp(1.0, width - 1.0);
 
+    // A storyboard shows each shot's words and effect and the song, not what they are built from.
+    let on_board = state.board.is_some();
     let lanes = &state.lanes;
     let visual: Vec<&TimelineLayer> = state
         .layers
         .iter()
-        .filter(|l| l.kind != LayerKind::Audio && !lanes.caption_ids.contains(&l.id))
+        .filter(|l| !on_board && l.kind != LayerKind::Audio && !lanes.caption_ids.contains(&l.id))
         .collect();
     // Sound splits into the voice lane (drawn from its sentences), music and the other sounds.
     let audio = |music: bool| -> Vec<&TimelineLayer> {
@@ -598,6 +615,7 @@ where
                 l.kind == LayerKind::Audio
                     && !lanes.voice_ids.contains(&l.id)
                     && lanes.music_ids.contains(&l.id) == music
+                    && (music || !on_board)
             })
             .collect()
     };
@@ -615,6 +633,7 @@ where
         RowGroup::Lanes(lanes.agents.len()),
         RowGroup::Film,
         RowGroup::Lanes(usize::from(!lanes.captions.is_empty())),
+        RowGroup::Lanes(usize::from(!lanes.effects.is_empty())),
         RowGroup::Lanes(visual.len()),
         RowGroup::Lanes(usize::from(!lanes.voice.is_empty())),
         RowGroup::Sounds(music.len()),
@@ -627,7 +646,11 @@ where
     })
     .collect();
     let rows_h = (frame.height - RULER_H - OVERVIEW_H - 2.0 * OVERVIEW_GAP).max(40.0);
-    let plan = plan_rows(rows_h, &groups);
+    let plan = plan_rows(
+        rows_h,
+        &groups,
+        if on_board { BOARD_DENSITY } else { DENSITY },
+    );
     let content_h = plan.total(&groups).max(rows_h);
 
     let mut rows = Rows {
@@ -705,9 +728,16 @@ where
         );
         y += plan.film_h + plan.group_gap;
     }
-    if !lanes.captions.is_empty() {
-        blocks_row(&mut rows, y, "timeline-caption", &lanes.captions, None);
-        y += plan.lane_h + plan.group_gap;
+    let film = (std::mem::take(&mut rows.sheet), rows.hits.len());
+    let under_film = y;
+    for (id, blocks) in [
+        ("timeline-caption", &lanes.captions),
+        ("timeline-effect", &lanes.effects),
+    ] {
+        if !blocks.is_empty() {
+            blocks_row(&mut rows, y, id, blocks, None);
+            y += plan.lane_h + plan.group_gap;
+        }
     }
     let shown = |layer: &TimelineLayer| if layer.muted { 0.42 } else { 1.0 };
     let clip_hits = |rows: &mut Rows, layer: &TimelineLayer, span: (f64, f64), place: Place| {
@@ -724,7 +754,7 @@ where
             )
             .into_any_element(),
         );
-        if layer.changed {
+        if layer.changed && !on_board {
             // The agent changed this clip since the person looked: a line along its foot.
             rows.sheet.add(
                 1.0,
@@ -792,7 +822,7 @@ where
                 rows.sheet.join(own, shown(layer));
                 clip_hits(&mut rows, layer, (from, to), place);
             }
-            if is_music {
+            if is_music && !on_board {
                 beat_marks(&mut rows.sheet, state, track, y, theme);
             }
             y += plan.sound_h + plan.lane_gap;
@@ -801,6 +831,14 @@ where
             y += plan.group_gap - plan.lane_gap;
         }
     }
+
+    // The versions of the storyboard's picked shot stand in the place of the lanes.
+    let lanes_shown = glide.lanes_shown(now);
+    rows.fade_lanes(film, lanes_shown);
+    let room = (RULER_H + under_film, RULER_H + rows_h);
+    let versions = shot_versions(frame, track, room, on_event.clone());
+    // The playhead runs over what is on the timeline, so it ends above the versions.
+    let line_h = rows_h - (rows_h - under_film) * (1.0 - lanes_shown);
 
     let Rows { sheet, hits, boxes } = rows;
     MARQUEE_BOXES.with(|slot| *slot.borrow_mut() = boxes);
@@ -912,7 +950,8 @@ where
                     (track.start as f32 * track.px_per_sec() / 44.0).clamp(0.0, 1.0),
                 )),
         )
-        .child(over_rows(frame, track, playhead_x, rows_h))
+        .child(over_rows(frame, track, playhead_x, line_h))
+        .child(versions)
         .child(
             div()
                 .absolute()
@@ -1073,6 +1112,7 @@ fn film_row<F>(
         ..
     } = frame;
     let shades = Shades::of(theme);
+    let on_board = state.board.is_some();
     let spans = preview_shot_spans(state, edit.preview);
     let reorder_to = edit.preview.and_then(|p| match &p.kind {
         ClipDragKind::ReorderShot { .. } => p.target_shot_index,
@@ -1091,10 +1131,8 @@ fn film_row<F>(
         let place = Place::new(left, y, (w - 3.0).max(4.0), height);
         let shown = moving.shown.value_at(now);
         let picked = moving.picked.value_at(now);
-        let locked = state
-            .locked_beats
-            .iter()
-            .any(|&beat| beat >= start && beat < end);
+        let locked =
+            !on_board && (state.locked_beats.iter()).any(|&beat| beat >= start && beat < end);
         film_card(
             rows,
             shot,
@@ -1110,6 +1148,12 @@ fn film_row<F>(
         rows.boxes
             .push(TimelineHitBox::of(None, Some(index), place));
         let cut_before = index.checked_sub(1).map(|i| &state.storyboard[i]);
+        if on_board {
+            // A storyboard is not cut by hand: a press only picks and plays the shot.
+            let hit = shot_to_play(shot, index, place, on_event.clone());
+            rows.hits.push(hit);
+            continue;
+        }
         rows.hits.push(shot_handles(
             shot,
             cut_before,
@@ -1263,16 +1307,7 @@ fn film_card(
     // Over a picture the name is white in both themes, on a shade that comes up from the foot.
     let words = mix(shades.ink, gpui::white(), pictured);
     if right - left >= 18.0 && pictured > 0.0 {
-        let high = (CARD_FOOT * 1.9).min(place.h);
-        sheet.add(
-            shown * pictured,
-            Mark::Shade {
-                place: Place::new(place.x, place.y + place.h - high, place.w, high),
-                round: (CARD_ROUND, CARD_ROUND),
-                angle: 180.0,
-                colors: (gpui::black().opacity(0.0), gpui::black().opacity(0.78)),
-            },
-        );
+        sheet.add(shown * pictured, name_shade(place));
     }
     if locked && right - left >= 14.0 {
         lock_marks(sheet, shown, left, foot + 4.0, words);
@@ -1290,7 +1325,8 @@ fn film_card(
             },
         );
     }
-    if picked > 0.01 {
+    // A storyboard's shot has no ends to pull: its lit pictures say enough.
+    if picked > 0.01 && frame.state.board.is_none() {
         // Its pictures are lit; without room for the grips at its ends, a line rounds it.
         if place.w < 40.0 {
             sheet.add(
@@ -1313,6 +1349,18 @@ fn film_card(
                 sheet.add(shown, plain(grip, 1.5, words.opacity(picked)));
             }
         }
+    }
+}
+
+/// Darkens the pictures of the card at `place` toward its foot, so that a white name reads on
+/// any picture, a white one too.
+fn name_shade(place: Place) -> Mark {
+    let high = (CARD_FOOT * 2.5).min(place.h);
+    Mark::Shade {
+        place: Place::new(place.x, place.y + place.h - high, place.w, high),
+        round: (CARD_ROUND, CARD_ROUND),
+        angle: 180.0,
+        colors: (gpui::black().opacity(0.0), gpui::black().opacity(0.96)),
     }
 }
 
@@ -2362,6 +2410,22 @@ mod tests {
         assert_eq!(format_ruler_tick(4.0, 2.0), "0:04");
     }
 
+    /// White on white, darkened: 4.5 to 1 at the top of the letters, where it is lightest.
+    #[test]
+    fn a_shot_name_reads_on_a_white_picture() {
+        const LETTERS_H: f32 = 17.0;
+        for (film_h, ..) in DENSITY.into_iter().chain(BOARD_DENSITY) {
+            let card = Place::new(0.0, 0.0, 200.0, film_h);
+            let Mark::Shade { place, colors, .. } = name_shade(card) else {
+                panic!("a shade");
+            };
+            let down = (card.h - LETTERS_H - place.y) / place.h;
+            let left = 1.0 - (colors.0.a + (colors.1.a - colors.0.a) * down);
+            let light = ((left + 0.055) / 1.055).powf(2.4);
+            assert!(1.05 / (light + 0.05) >= 4.5, "{film_h}: {left}");
+        }
+    }
+
     #[test]
     fn a_ruler_drag_points_at_a_range_and_a_click_does_not() {
         // A few pixels is still a click (it seeks); farther is a range, in either direction.
@@ -2387,9 +2451,9 @@ mod tests {
         // Rows shrink a density step at a time until they fit.
         use RowGroup::{Film, Lanes, Sounds};
         let usual = [Film, Lanes(1), Lanes(1), Sounds(1)];
-        assert_eq!(plan_rows(187.0, &usual).film_h, 82.0);
+        assert_eq!(plan_rows(187.0, &usual, DENSITY).film_h, 82.0);
         // The tightest step still shows a film row, four layer lanes and the sound row.
-        let tight = plan_rows(187.0, &[Film, Lanes(4), Sounds(1)]);
+        let tight = plan_rows(187.0, &[Film, Lanes(4), Sounds(1)], DENSITY);
         assert!(tight.total(&[Film, Lanes(4), Sounds(1)]) <= 187.0);
     }
 

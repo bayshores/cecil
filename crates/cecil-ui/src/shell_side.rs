@@ -15,7 +15,7 @@ use crate::stage::FILM_SIDE;
 use crate::state::StageMode;
 use crate::theme::{CecilTheme, Geometry};
 use crate::tool_browser::{BrowserView, ToolClip};
-use crate::topbar::{render_panel_head, render_title_pill, title_w};
+use crate::topbar::{PanelIs, render_panel_head, render_title_pill, title_w};
 
 /// How far the light of a button reaches under it.
 const GLOW_ROOM: f32 = 30.0;
@@ -38,6 +38,8 @@ pub(super) struct PanelRoom {
     pub(super) head: bool,
     /// Pause and Stop are in it; else they are in the floating row.
     pub(super) controls: bool,
+    /// The question about the storyboard is in it; else it stands under the film.
+    pub(super) board_question: bool,
 }
 
 impl CecilWorkspaceView {
@@ -120,7 +122,6 @@ impl CecilWorkspaceView {
             render_panel_status(&self.state, theme, team_h, room.controls, on_event)
                 .into_any_element()
         };
-        let chat = self.render_chat_panel(theme, width, Some(status), body_reveal, window, cx);
         let top = div()
             .id("panel-top")
             .w_full()
@@ -134,7 +135,7 @@ impl CecilWorkspaceView {
             .mb(px(-GLOW_ROOM))
             .when(room.head, |top| {
                 top.pt(px(Geometry::PANEL_PAD))
-                    .child(self.panel_head(theme, false, cx).mb(px(12.0)))
+                    .child(self.panel_head(theme, PanelIs::Here, cx).mb(px(12.0)))
             })
             .flex()
             .flex_col()
@@ -143,7 +144,7 @@ impl CecilWorkspaceView {
             .state
             .decision
             .as_ref()
-            .filter(|_| asks)
+            .filter(|_| asks && (room.board_question || !self.state.asks_over_note_box()))
             .map(|decision| {
                 let id = gpui::SharedString::from(format!("question-in-{}", decision.question));
                 let question = div()
@@ -166,6 +167,24 @@ impl CecilWorkspaceView {
                     ));
                 entrance(id, question).duration(MotionSpec::REVEAL)
             });
+        // A question about the storyboard stands where the talk ends, over the note box.
+        let (question, status) = if self.state.asks_over_note_box() {
+            let both = div()
+                .id("board-question")
+                // In a low window it scrolls, so every answer can be reached.
+                .overflow_y_scroll()
+                .w_full()
+                .flex()
+                .flex_col()
+                .flex_shrink(1.0)
+                .min_h(px(0.0))
+                .child(status)
+                .children(question);
+            (None, both.into_any_element())
+        } else {
+            (question, status)
+        };
+        let chat = self.render_chat_panel(theme, width, Some(status), body_reveal, window, cx);
         // While the panel asks, its answers come first: the note box and Pause and Stop stay.
         let part = if asks { 0.34 } else { 0.5 };
         let chat_h = (room.height * part).clamp(212.0, 330.0);
@@ -244,11 +263,11 @@ impl CecilWorkspaceView {
     pub(super) fn panel_head(
         &self,
         theme: &CecilTheme,
-        alone: bool,
+        panel: PanelIs,
         cx: &mut Context<Self>,
     ) -> gpui::Div {
         let entity = cx.entity().clone();
-        render_panel_head(&self.state, theme, alone, move |event, window, cx| {
+        render_panel_head(&self.state, theme, panel, move |event, window, cx| {
             entity.update(cx, |view, cx| {
                 view.handle_topbar_event(event, window, cx);
                 cx.notify();

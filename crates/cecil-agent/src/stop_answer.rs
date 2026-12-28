@@ -97,6 +97,10 @@ pub(crate) async fn notes_answer(
     if crate::tries::is_round_id(id) {
         return crate::tries::answer(svc, project_id, input).await;
     }
+    let look = crate::new_look::answer_from_chat(svc, project_id, input, caller);
+    if let Some(answered) = Box::pin(look).await? {
+        return Ok(answered);
+    }
 
     // The project as it is now: one read-only parse for its revision, workPrint and board.
     let entry = svc.store().get_project_readonly(project_id).await?;

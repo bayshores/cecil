@@ -2001,6 +2001,7 @@ async fn action_pick(
     // picking A/B/C commits the chosen sketch or sound audition in one step.
     let mut applied_rev: Option<u64> = None;
     let mut applied_count: usize = 0;
+    let mut saved_pick = None;
     if let Some(chosen) = outcome.get("chosen").and_then(Value::as_object) {
         if let Some(ops) = chosen
             .get("ops")
@@ -2035,6 +2036,7 @@ async fn action_pick(
                 )
                 .await?;
             applied_rev = Some(saved.entry.revision);
+            saved_pick = Some(saved.entry);
             applied_count = ops.len();
         }
         if let Some(dna) = chosen.get("directionDna").filter(|v| v.is_object()) {
@@ -2073,6 +2075,11 @@ async fn action_pick(
     let direction_dna_val = state.extra.get("directionDna").cloned();
     let sound_dir_val = state.extra.get("soundDirection").cloned();
     let inbox_val = state.inbox.clone();
+    if let (Some(entry), Some(saved)) = (&entry, &saved_pick) {
+        // They picked it: that is their yes to how it looks.
+        let (before, after) = (&entry.document, &saved.document);
+        crate::new_look::keep_added(svc, project_id, before, after, saved.revision).await?;
+    }
     svc.agent_state()
         .update(project_id, |st| {
             if let Some(t) = tries_val {

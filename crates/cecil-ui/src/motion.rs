@@ -572,15 +572,6 @@ impl WashTone {
             press: gpui::hsla(0.0, 0.0, 0.0, 0.24),
         }
     }
-
-    /// Quiet wash for large surfaces (cards, list rows), where a full wash would flash.
-    pub fn surface(dark: bool) -> Self {
-        let base = Self::neutral(dark);
-        Self {
-            hover: base.hover.opacity(0.55),
-            press: base.press.opacity(0.5),
-        }
-    }
 }
 
 /// Pointer feedback for one control: fades a wash in on hover (`HOVER_IN`), out on leave

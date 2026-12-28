@@ -2,7 +2,7 @@
 
 The brief comes first (direction reference); its examples include a checkpoint and an answer.
 
-Contents: Stops · Asking · Their answer · Fresh-eyes check · After the storyboard · Finishing · Questions (and the sound-first pick)
+Contents: Stops · Asking · Their answer · Fresh-eyes check · After the storyboard (and a new look) · Finishing · Questions (and the sound-first pick)
 
 ## Stops
 
@@ -16,7 +16,7 @@ done: `notes {action:"checkpoint", id:"rough"}` (`kind` or `stop` mean the same 
 - `waiting_for_you` with `id` (C1) and `ask`: the person decides (even if their settings
   allow it, while the ask holds a treatment pick or guessed bans).
 - refused: `brief_first`, or `bad_input` for a name that is no stop (nothing is made); for the
-  storyboard `board_first`, `board_gap` or `open_items` (storyboard reference).
+  storyboard `board_first`, `board_gap`, `effect_needed` or `open_items` (storyboard reference).
 
 Before you ask (not the storyboard): a full `check` (no `scene`, no rule list) of this
 revision with 0 errors, and your own `look`. "It looks right" is not a check.
@@ -96,7 +96,7 @@ questions for the person go out, in one message. At most 2 rounds. Then ask with
 
 Build it in one call, `edit {ops:[{op:"compose", from:"board"}]}`: a layer per shot in board
 order, board music kept; sent again it replaces only its board-* layers. cecil keeps a copy of the
-approved board: build to it. These lapse the approval: media, text, sound, pacing, follow, move,
+approved board: build to it. These lapse the approval (never the person's own change in the app): media, text, sound, pacing, follow, move, a shot's `ops`,
 music (or its file), shot order, a shot added or removed, a new open item; a cut, in-point or end
 moved over 6 frames; a crop changed over 5% of the frame width. `board.lapsed` and `status` say
 so: ask again (only changed shots show). A gap lapses it until covered. Smaller changes are logged
@@ -104,6 +104,22 @@ so: ask again (only changed shots show). A gap lapses it until covered. Smaller 
 the words, font, size, y or fill still lapse. "Approve with notes": make the changes. After the
 person answers rough, color or sound, only another song, media or shot list lapses it. Approved
 with only "your call": fix what a viewer finds (cut a repeat), never waive it.
+
+**A new look.** After a person approved the storyboard, an edit that shows something its film does
+not have is saved, and cecil asks them about it: any shape, picture or clip, a program or effect,
+another kind of text animation or shot change, a font, a text color, new words. The receipt says
+`C4 waits for the person in cecil: ...` (`data.look`). Never asked: timing, small moves, trims,
+sound, grading and what `check {fix}` does.
+- Leave out what the storyboard has no need of: no box behind each text. A look you do need goes in
+  the storyboard before they approve it.
+- Name a layer or effect in words a stranger understands ("a light that spreads out"): the question
+  uses that name. A code name (`ring_02`) is not shown to them.
+- Go on editing while it waits; a final render waits. Further new looks join the same question. Tell
+  them in one line, then `notes {action:"wait", id:"C4"}`.
+- Kept: it is approved. Left out: cecil took it out, do not add it again (it says so when something
+  is still in: take that out yourself). Try another: it is out; make another one from their words.
+- Answered in the chat: `notes {action:"answer", id:"C4", rev:<its rev>, words:"<their reply>",
+  read_as:"keep"}` (or `leave out`, `try another`).
 
 ## Finishing
 

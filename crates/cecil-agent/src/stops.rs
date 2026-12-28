@@ -147,7 +147,10 @@ pub(crate) fn unseen_stops(state: &AgentState) -> Vec<String> {
             .find(|round| round["kind"] == *kind)?;
         unseen(round).then(|| format!("{kind} ({})", round["id"].as_str().unwrap_or("")))
     });
-    ideas.into_iter().chain(checkpoints).collect()
+    let look = (state.stops.iter().rev())
+        .find(|round| round["kind"] == crate::new_look::KIND && unseen(round))
+        .map(|round| format!("new look ({})", round["id"].as_str().unwrap_or("")));
+    ideas.into_iter().chain(checkpoints).chain(look).collect()
 }
 
 /// What a final render's receipt says about the work no person saw, and about what only the agent
@@ -267,7 +270,6 @@ pub fn ask_stop(
     work_fingerprint: Option<String>,
 ) -> StopRecord {
     let id_num = state.next_stop.max(1);
-    state.next_stop = id_num + 1;
     let record = StopRecord {
         id: format!("C{id_num}"),
         kind,
@@ -282,14 +284,21 @@ pub fn ask_stop(
         reason: None,
         extra: Map::new(),
     };
+    state.next_stop = id_num;
     if let Ok(val) = serde_json::to_value(&record) {
-        state.stops.push(val);
-        if state.stops.len() > cecil_store::MAX_STOPS {
-            let excess = state.stops.len() - cecil_store::MAX_STOPS;
-            state.stops.drain(0..excess);
-        }
+        push_round(state, val);
     }
     record
+}
+
+/// Adds a round that took the next stop's number, drops the oldest over the limit, and returns its
+/// place.
+pub(crate) fn push_round(state: &mut AgentState, round: Value) -> usize {
+    state.next_stop = state.next_stop.max(1) + 1;
+    state.stops.push(round);
+    let excess = state.stops.len().saturating_sub(cecil_store::MAX_STOPS);
+    state.stops.drain(0..excess);
+    state.stops.len() - 1
 }
 
 /// Closes the open stops an older cecil left (all, or the one with `id`) and returns how many. A
@@ -452,6 +461,14 @@ pub(crate) fn for_the_person(state: &AgentState, kind: &str) -> bool {
     guessed_never || guessed_avoids
 }
 
+/// True when a round was asked about the project in this state (`work_print`), or the person
+/// themselves brought it there while the storyboard waited (`prints`).
+pub(crate) fn stands_for(round: &Value, work: &str) -> bool {
+    let asked = round["work"].as_str().or(round["workPrint"].as_str());
+    let prints = round["prints"].as_array().into_iter().flatten();
+    asked == Some(work) || prints.filter_map(Value::as_str).any(|print| print == work)
+}
+
 /// Closes the waiting round when it no longer stands for what the person would answer, and
 /// returns it (else `None`): if the project moved on from the work it
 /// showed (`work` is the project's workPrint now, so Trash and back or a new name do not count),
@@ -466,7 +483,9 @@ pub(crate) fn settle_waiting(
     rev: u64,
     work: Option<&str>,
 ) -> Option<Value> {
-    let index = state.stops.iter().rposition(is_waiting)?;
+    // A question about a new look follows each edit by itself (new_look::settle).
+    let stands = |round: &Value| is_waiting(round) && round["kind"] != crate::new_look::KIND;
+    let index = state.stops.iter().rposition(stands)?;
     let round = state.stops[index].clone();
     let kind = round["kind"].as_str().unwrap_or("").to_string();
     let (skip_under, allowed, by) = stop_rule(state, settings, &kind);
@@ -480,12 +499,9 @@ pub(crate) fn settle_waiting(
         (Some(seconds), Some(under)) if seconds < under as f64 => Some(format!("under {under} s")),
         _ => None,
     };
-    let round_work = round["work"]
-        .as_str()
-        .or_else(|| round["workPrint"].as_str());
     // A round asked without a revision (the notes stop action) has nothing to compare.
     let moved = round["rev"].as_u64().is_some_and(|asked| asked != rev)
-        && !(work.is_some() && round_work == work);
+        && !work.is_some_and(|work| stands_for(&round, work));
     let at = Utc::now().to_rfc3339_opts(chrono::SecondsFormat::Millis, true);
     let id = round["id"].as_str().unwrap_or("").to_string();
     if moved || skipped.is_some() {
@@ -556,6 +572,7 @@ pub(crate) fn label_of(kind: &str) -> &str {
         "color" => "color pass",
         "sound" => "sound pass",
         "critique" => "critic's open lines",
+        crate::new_look::KIND => "new look",
         other => other,
     }
 }
