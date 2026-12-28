@@ -1219,7 +1219,8 @@ fn render_transport_row(
             .spoken("Ask for this shot again")
             .on_click(send(StageEvent::ToggleRedoPopover));
         // While the first cut is laid out there is no finished shot to lock or ask for again.
-        let laying_out = state.scenes.iter().any(|scene| scene.empty);
+        let laying_out =
+            state.stage_awaiting_visuals() || state.scenes.iter().any(|scene| scene.empty);
         div()
             .flex()
             .flex_shrink_0()

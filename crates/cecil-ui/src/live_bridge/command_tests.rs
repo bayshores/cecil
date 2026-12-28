@@ -803,4 +803,35 @@ async fn a_waiting_storyboard_plays_in_place_of_the_project() {
     let (seen, own) = sync(desk.run(UiCommand::KeepShareLinks).await);
     seen.apply_to(&mut window);
     assert!(window.board.is_none() && own.scenes[0].layers.len() == 2);
+
+    // The rough cut asks as the storyboard does: over the note box, in plain words.
+    let now = desk.service.store().get_project(&pid).await.unwrap();
+    let rev = now.expect("the project").revision;
+    let rough = move |state: &mut AgentState| {
+        let ask = "Rough cut (C4), 9 s: do the story, the order and the pacing work?";
+        let kind = cecil_agent::stops::StopKind::Rough;
+        // This video is shorter than those that have a rough cut.
+        let brief = state.brief.get_or_insert_with(|| json!({}));
+        brief["controls"]["skipUnder"]["rough"] = json!(1);
+        cecil_agent::stops::ask_stop(state, kind, ask, rev, None);
+    };
+    let states = |desk: &Desk| desk.service.agent_state().clone();
+    states(&desk).update(&pid, rough).await.unwrap();
+    let (seen, _) = sync(desk.run(UiCommand::KeepShareLinks).await);
+    seen.apply_to(&mut window);
+    let asked = window.decision.clone().expect("the rough cut's question");
+    assert!(asked.kind == DecisionKind::RoughCut && window.asks_over_note_box());
+    assert!(!format!("{asked:?}").contains("(C4)"), "{asked:?}");
+    let yes = UiCommand::AnswerDecision {
+        target: asked.target,
+        kind: asked.kind,
+        choice_index: Some(0),
+        approved: None,
+        always: false,
+        note: None,
+    };
+    desk.run(yes).await;
+    let state = states(&desk).read(&pid).await.unwrap();
+    let answered = state.stops.last().map(|round| round["status"].clone());
+    assert_eq!(answered, Some(json!("approved")));
 }

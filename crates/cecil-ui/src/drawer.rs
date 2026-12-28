@@ -711,6 +711,7 @@ where
             .child(div().flex_1().min_w(px(0.0)).children(words))
             .child(controls)
     });
+    let next = state.next_to_see().filter(|_| agent_can_pause(state));
     div()
         .w_full()
         .flex_shrink_0()
@@ -719,6 +720,7 @@ where
         .flex_col()
         .child(team)
         .child(row)
+        .child(crate::show_first::render_next(next, &theme))
 }
 
 /// Room between the parts of the panel.
@@ -1265,15 +1267,11 @@ where
                 on_event,
             )
         } else {
-            let on_switch = on_event.clone();
+            let switch = crate::show_first::render_show_first(state, theme, on_event.clone());
             div()
                 .w_full()
                 .flex_shrink_0()
-                .child(crate::show_first::render_show_first(
-                    state.three_stops,
-                    theme,
-                    on_switch,
-                ))
+                .children(switch)
                 .child(render_chat_composer(
                     state, theme, fonts, width, input, on_event,
                 ))
@@ -3273,12 +3271,12 @@ where
     };
     let queue = send(
         "chat-queue",
-        "Queue",
-        "Queue for after this turn",
+        "Send after this",
+        "Send when the agent is done with this",
         DrawerEvent::QueueChat,
     );
     let (label, spoken, event) = if two_ways {
-        ("Steer", "Steer agent now", DrawerEvent::SteerChat)
+        ("Send right away", "Send right away", DrawerEvent::SteerChat)
     } else {
         ("Send", "Send", DrawerEvent::SendChat)
     };
@@ -3496,7 +3494,11 @@ where
     } else {
         format!("Next up ({})", queued.len())
     };
-    let send_label = if any_working { "Steer" } else { "Send" };
+    let send_label = if any_working {
+        "Send right away"
+    } else {
+        "Send"
+    };
     let items_list = div()
         .id("chat-queued-list")
         .w_full()

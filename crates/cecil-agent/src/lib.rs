@@ -94,7 +94,7 @@ mod heard_speech;
 mod heroes;
 pub mod history;
 mod idea_sheet;
-mod ideas_stop;
+pub mod ideas_stop;
 mod import_jobs;
 pub mod inspect;
 mod inspect_lists;

@@ -81,12 +81,15 @@ mod settings;
 mod shares;
 mod shoot;
 mod stage_packs;
+mod stop_words;
 mod storage;
 mod swarm;
 mod timeline;
 mod updates;
 
 pub use board_screen::{BoardWork, VersionPart};
+use cecil_agent::ideas_stop::ShowsNext;
+use cecil_agent::stops::StopKind;
 pub(crate) use chat::with_frame_tag;
 use chat::{AgentStart, Outgoing};
 use chat_feed::{call_steps, project_chat_messages};
@@ -104,6 +107,7 @@ pub use settings::{
     read_dismissed_needs, read_panel_sizes, read_permissions_prefs, read_whats_new_seen,
     save_dismissed_need, save_panel_sizes, save_permissions_prefs, save_whats_new_seen,
 };
+pub(crate) use stop_words::{stop_headline, stop_person_lines};
 use updates::start_updater;
 
 /// Maximum queued `LiveEvent` items buffered before dropping oldest unread events.
@@ -464,6 +468,10 @@ pub struct WorkspaceSyncPayload {
     pub lanes: TimelineLanes,
     pub scenes: Vec<SceneSummary>,
     pub agent_next: Option<crate::state::AgentNext>,
+    /// The next stop of a new video, for the line under the agent's work.
+    pub shows_next: Option<ShowsNext>,
+    /// "Show me first" still changes something for this video.
+    pub stops_left: bool,
     pub brief_summary: String,
     pub plan_steps: Vec<String>,
     pub live_steps: Vec<WorkStep>,
@@ -655,6 +663,8 @@ impl WorkspaceSyncPayload {
             }
             state.scenes = self.scenes.clone();
             state.agent_next = self.agent_next;
+            state.shows_next = self.shows_next;
+            state.stops_left = self.stops_left;
             state.brief_summary = self.brief_summary.clone();
             state.plan_steps = self.plan_steps.clone();
             state.live_steps = self.live_steps.clone();
@@ -1814,7 +1824,9 @@ impl LiveDesktopBridge {
                     {
                         let _ = cmd_tx.send(UiCommand::KeepShareLinks);
                     }
-                    if answered.is_ok() && kind == DecisionKind::Stop {
+                    if answered.is_ok()
+                        && matches!(kind, DecisionKind::Stop | DecisionKind::RoughCut)
+                    {
                         release_beside(&service, &rt, project_id.clone(), &queue, &notify);
                     }
                     answered.is_ok()
@@ -2909,6 +2921,8 @@ async fn build_workspace_snapshot_inner(
     let mut spoken: Vec<SpokenLine> = Vec::new();
     let mut scenes = Vec::new();
     let mut agent_next = None;
+    let mut shows_next = None;
+    let mut stops_left = false;
     let mut brief_summary = String::new();
     let mut plan_steps = Vec::new();
     let mut chat_messages = Vec::new();
@@ -3091,6 +3105,12 @@ async fn build_workspace_snapshot_inner(
         if film_stays.is_some() || stage_awaiting_visuals(&layers) {
             agent_next = board_screen::agent_next(&agent_state);
         }
+        shows_next = cecil_agent::ideas_stop::shows_next(&agent_state, &dash_settings, &doc);
+        // What the switch would still turn on, whether or not it is on now.
+        let mut switched_on = dash_settings.clone();
+        switched_on.three_stops = ThreeStops::On;
+        stops_left =
+            cecil_agent::ideas_stop::shows_next(&agent_state, &switched_on, &doc).is_some();
 
         // Media records used in this project.
         let media_records = service.media().read_all_records().unwrap_or_default();
@@ -3308,6 +3328,8 @@ async fn build_workspace_snapshot_inner(
         lanes,
         scenes,
         agent_next,
+        shows_next,
+        stops_left,
         brief_summary,
         plan_steps,
         live_steps,
@@ -3416,56 +3438,6 @@ fn checks_from_findings(findings: &[Value]) -> Vec<QualityCheck> {
         .collect()
 }
 
-/// The stage headline of a waiting stop: a few words, never the whole ask (the ask is written
-/// for the agent and can run past a thousand characters). A storyboard reads "Storyboard: 14
-/// shots, 0:30"; another stop keeps the first sentence of its ask.
-pub(crate) fn stop_headline(kind: &str, ask: &str) -> String {
-    let first = ask.lines().next().unwrap_or("").trim();
-    if kind == "board" || first.starts_with("The storyboard is ready") {
-        // The ask opens "The storyboard is ready (C1): 14 shots, 30 s, 1920x1080, ...".
-        let words: Vec<&str> = first
-            .split([' ', ','])
-            .filter(|word| !word.is_empty())
-            .collect();
-        let number_before = |unit: &str| {
-            words
-                .windows(2)
-                .find(|pair| pair[1] == unit)
-                .and_then(|pair| pair[0].parse::<f64>().ok())
-        };
-        let mut facts = Vec::new();
-        if let Some(shots) = number_before("shots") {
-            facts.push(format!("{shots} shots"));
-        }
-        if let Some(secs) = number_before("s") {
-            facts.push(format_short_time(secs));
-        }
-        return if facts.is_empty() {
-            "Storyboard".to_string()
-        } else {
-            format!("Storyboard: {}", facts.join(", "))
-        };
-    }
-    let sentence = first.split(". ").next().unwrap_or(first);
-    if sentence.chars().count() > 80 {
-        let cut: String = sentence.chars().take(79).collect();
-        format!("{}\u{2026}", cut.trim_end())
-    } else {
-        sentence.to_string()
-    }
-}
-
-/// The lines of a stop's ask only the person can answer (the shape cecil guessed, the bans the
-/// agent guessed), shown under the headline; the rest stays the agent's.
-fn stop_person_lines(ask: &str) -> Option<String> {
-    let lines: Vec<&str> = ask
-        .lines()
-        .map(str::trim)
-        .filter(|line| line.starts_with("Shape:") || line.starts_with("Bans I guessed"))
-        .collect();
-    (!lines.is_empty()).then(|| lines.join("\n"))
-}
-
 fn project_open_decision(
     service: &AgentService,
     project_id: &str,
@@ -3502,9 +3474,13 @@ fn project_open_decision(
 
     // 2. Waiting checkpoint stop (`stops::StopRecord` or `notes` open stop)
     if let Some(stop) = waiting_stop(agent_state) {
+        let target = DecisionTarget::new(project_id, stop.id.clone());
+        if stop.kind == StopKind::Rough {
+            return Some(board_screen::rough_question(target, &stop.question));
+        }
         return Some(DecisionPayload {
             kind: DecisionKind::Stop,
-            target: DecisionTarget::new(project_id, stop.id.clone()),
+            target,
             question: stop_headline(stop.kind.as_str(), &stop.question),
             context_detail: stop_person_lines(&stop.question),
             options: Vec::new(),
@@ -5532,6 +5508,8 @@ impl WorkspaceSyncPayload {
             lanes: Default::default(),
             scenes: state.scenes.clone(),
             agent_next: state.agent_next,
+            shows_next: state.shows_next,
+            stops_left: state.stops_left,
             brief_summary: state.brief_summary.clone(),
             plan_steps: state.plan_steps.clone(),
             live_steps: state.live_steps.clone(),
@@ -5999,9 +5977,9 @@ mod tests {
         assert_eq!(first.len(), 1);
         assert_eq!(
             (first[0].id.as_str(), first[0].kind.as_str()),
-            ("S1", "stop")
+            ("S1", "rough")
         );
-        assert_eq!(first[0].label, "Approve the rough cut?");
+        assert_eq!(first[0].label, "Should I finish the video like this?");
         // Same size and modified time: the remembered answer, no read.
         let when = fs::metadata(&path)
             .and_then(|m| m.modified())

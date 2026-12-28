@@ -54,6 +54,15 @@ pub(super) fn answer_of(
             Storyboard(ApproveWithNotes, "You decide"),
             AgentNext::Decides.words(),
         ),
+        (DecisionKind::RoughCut, 0) => (Storyboard(Approve, ""), AgentNext::Finishes.words()),
+        (DecisionKind::RoughCut, 1) => (
+            Storyboard(Reject, START_OVER),
+            AgentNext::StartsOver.words(),
+        ),
+        (DecisionKind::RoughCut, 2) => (
+            Storyboard(ApproveWithNotes, "You decide"),
+            AgentNext::Decides.words(),
+        ),
         (DecisionKind::NewLook, 0) => (
             Look(LookAnswer::Keep),
             if several {
@@ -268,6 +277,22 @@ pub(crate) const BOARD_WORDS: (&str, &str, [&str; 3]) = (
     "Should I make the real video from this?",
     ["Make it", START_OVER, "You decide"],
 );
+
+/// The message, the question and the answers about the rough cut.
+pub(crate) const ROUGH_WORDS: (&str, &str, [&str; 3]) = (
+    "I made a rough version of your video. Press Play to watch it.",
+    "Should I finish the video like this?",
+    ["Finish it", START_OVER, "You decide"],
+);
+
+/// The question about the rough cut that waits. Of the agent's long ask only what the person alone
+/// can answer is there.
+pub(super) fn rough_question(target: DecisionTarget, ask: &str) -> DecisionPayload {
+    let (about, asked, answers) = ROUGH_WORDS;
+    let lines = std::iter::once(about.to_string()).chain(stop_person_lines(ask));
+    let about = lines.collect::<Vec<_>>().join("\n");
+    question(DecisionKind::RoughCut, target, asked, about, answers)
+}
 
 fn question(
     kind: DecisionKind,

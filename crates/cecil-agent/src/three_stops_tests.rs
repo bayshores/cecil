@@ -5,6 +5,7 @@ use serde_json::{Value, json};
 
 use crate::ToolResponse;
 use crate::ToolVerb;
+use crate::ideas_stop::ShowsNext;
 use crate::providers::ProviderKind;
 use crate::test_support::Film;
 
@@ -24,6 +25,14 @@ impl Film {
             .append_user_message(&self.svc, &thread.id, words)
             .expect("a message");
         self.cwd = Some(format!("/data/agent/chat/{}/work", thread.id));
+    }
+
+    /// What the app says the person sees next.
+    async fn next_shown(&self) -> Option<ShowsNext> {
+        let state = self.svc.agent_state().read(&self.id).await.expect("state");
+        let entry = self.svc.store().get_project_readonly(&self.id).await;
+        let doc = entry.expect("read").expect("the project").document;
+        crate::ideas_stop::shows_next(&state, &self.svc.dashboard_state().settings(), &doc)
     }
 
     async fn start(&self, words: &str) -> ToolResponse {
@@ -59,6 +68,7 @@ async fn in_auto_the_ideas_the_storyboard_and_the_rough_cut_each_wait() {
     let brief = film.agent(ToolVerb::Notes, none).await;
     assert!(brief.ok, "{}", brief.text);
 
+    assert_eq!(film.next_shown().await, Some(ShowsNext::Ideas));
     // 1. The ideas: no storyboard and no build before the person saw some and picked.
     for ops in [board(54.0), title()] {
         let refused = film.edit(ops).await;
@@ -77,6 +87,11 @@ async fn in_auto_the_ideas_the_storyboard_and_the_rough_cut_each_wait() {
     );
     let shown = film.show_ideas().await;
     assert!(shown.ok, "{}", shown.text);
+    assert_eq!(
+        film.next_shown().await,
+        None,
+        "they wait for the person now"
+    );
     let refused = film.edit(board(54.0)).await;
     let next = refused.next.as_deref();
     assert_eq!(next, Some(r#"notes {"action":"wait","id":"T1"}"#));
@@ -94,6 +109,7 @@ async fn in_auto_the_ideas_the_storyboard_and_the_rough_cut_each_wait() {
     assert_eq!(waits.data["status"], "waiting", "{}", waits.text);
     let picked = film.person(ToolVerb::Notes, pick).await;
     assert!(picked.ok, "{}", picked.text);
+    assert_eq!(film.next_shown().await, Some(ShowsNext::Storyboard));
 
     // 2. The storyboard: the picked idea's own layers do not open the way past it.
     let early = film.edit(title()).await;
@@ -116,6 +132,7 @@ async fn in_auto_the_ideas_the_storyboard_and_the_rough_cut_each_wait() {
         "a plan without steps"
     );
 
+    assert_eq!(film.next_shown().await, Some(ShowsNext::RoughCut));
     // 3. The rough cut: a final waits for it. The title was not in the storyboard: theirs to keep.
     let built = film.edit(title()).await;
     assert!(built.ok, "{}", built.text);

@@ -122,7 +122,9 @@ pub fn read_answer(answer: &NotifyAnswer) -> Option<NoticeStep> {
                     (None, Some(false), None)
                 }
                 (DecisionKind::Stop, NotifyAction::Button(_))
-                | (DecisionKind::Storyboard | DecisionKind::NewLook, _) => return Some(open),
+                | (DecisionKind::Storyboard | DecisionKind::RoughCut | DecisionKind::NewLook, _) => {
+                    return Some(open);
+                }
                 (_, NotifyAction::Button(id)) => {
                     let picked = id
                         .strip_prefix("pick-")
@@ -306,6 +308,7 @@ fn answer_kind(kind: &str) -> Option<DecisionKind> {
         "approval" => DecisionKind::Approval,
         "stop" => DecisionKind::Stop,
         "board" => DecisionKind::Storyboard,
+        "rough" => DecisionKind::RoughCut,
         "look" => DecisionKind::NewLook,
         "question" => DecisionKind::TryQuestion,
         "variants" => DecisionKind::Variants,
@@ -329,7 +332,7 @@ fn question_notice(item: &NeedsItem, project: &str) -> Notification {
     };
     let (body, buttons, reply) = match kind {
         // A storyboard is looked at before it is answered: the notification only opens it.
-        None | Some(DecisionKind::Storyboard | DecisionKind::NewLook) => {
+        None | Some(DecisionKind::Storyboard | DecisionKind::RoughCut | DecisionKind::NewLook) => {
             (item.label.clone(), Vec::new(), None)
         }
         Some(DecisionKind::Approval) => (

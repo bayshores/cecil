@@ -531,7 +531,9 @@ pub(super) async fn send_chat_message_live(
         .await
         .map_err(|why| Unsent { why, saved: true })?;
     let flash = match (&start, frame_time, steer) {
-        (AgentStart::Started(label), _, true) => format!("Steering {label} now."),
+        (AgentStart::Started(_), _, true) => {
+            "Stopping what I'm doing to read this now.".to_string()
+        }
         (AgentStart::Started(label), _, false) => format!("Sent to {label}."),
         (AgentStart::Missing(label), _, _) => format!("{label} is not set up on this Mac."),
         (AgentStart::Off, _, true) => "Steer note saved for Agent.".to_string(),
@@ -580,7 +582,10 @@ async fn queue_chat_message_live(
             message.spot,
         )
         .map_err(|e| format!("Could not queue message: {e}"))?;
-    Ok(("Queued for after this turn.".to_string(), None))
+    Ok((
+        "I'll read this once I finish what I'm doing.".to_string(),
+        None,
+    ))
 }
 
 /// What happened to the agent app when a note was sent.

@@ -2301,16 +2301,6 @@ impl CecilWorkspaceView {
                     // nothing on Home or Settings.
                     // While cecil films, the ones about the agent and its question still work.
                     ("x" | "h" | "/", false) if films => self.agent_key(k, cx),
-                    ("a" | "d", _) | ("y", false) if films && self.state.decision.is_some() => {
-                        self.handle_stage_event(
-                            match k {
-                                "d" => StageEvent::RejectDecision,
-                                _ => StageEvent::ApproveDecision { with_note: false },
-                            },
-                            cx,
-                        );
-                        true
-                    }
                     (key, _) if !video && key != "1" => false,
                     ("x" | "h" | "/", false) => self.agent_key(k, cx),
                     ("backspace", false) | ("delete", false)
@@ -2374,33 +2364,16 @@ impl CecilWorkspaceView {
                         true
                     }
                     ("a", false) => {
-                        if self.state.decision.is_some() {
-                            self.handle_stage_event(
-                                StageEvent::ApproveDecision { with_note: false },
-                                cx,
-                            );
-                        } else {
+                        // While a question waits, a letter typed beside the note box is no answer.
+                        if self.state.decision.is_none() {
                             self.handle_stage_event(StageEvent::MarkGoodFrame, cx);
                         }
                         true
                     }
                     ("d", false) => {
-                        if self.state.decision.is_some() {
-                            self.handle_stage_event(StageEvent::RejectDecision, cx);
-                        } else {
+                        if self.state.decision.is_none() {
                             self.handle_stage_event(StageEvent::MarkBadFrame, cx);
                         }
-                        true
-                    }
-                    ("a", true) | ("y", false) if self.state.decision.is_some() => {
-                        self.handle_stage_event(
-                            StageEvent::ApproveDecision { with_note: false },
-                            cx,
-                        );
-                        true
-                    }
-                    ("d", true) if self.state.decision.is_some() => {
-                        self.handle_stage_event(StageEvent::RejectDecision, cx);
                         true
                     }
                     ("n", false) | ("c", false) if self.state.stage_mode == StageMode::Live => {
@@ -3017,7 +2990,8 @@ impl CecilWorkspaceView {
                     text: shown,
                     frame_time_secs: frame_time,
                 });
-            self.state.status_flash = Some("Queued for after this turn.".to_string());
+            self.state.status_flash =
+                Some("I'll read this once I finish what I'm doing.".to_string());
             self.send_bridge_cmd(UiCommand::QueueChat {
                 text,
                 frame_time,
@@ -3064,8 +3038,8 @@ impl CecilWorkspaceView {
     /// The agent starts on a note, or takes it in the middle of its turn (`steer`).
     fn show_note_at_work(&mut self, steer: bool) {
         let phase = if steer {
-            self.state.status_flash = Some("Steering agent now.".to_string());
-            "Steering agent"
+            self.state.status_flash = Some("Stopping what I'm doing to read this now.".to_string());
+            "Reading your message"
         } else {
             "Working on your note"
         };
@@ -4814,9 +4788,9 @@ impl CecilWorkspaceView {
                     .as_ref()
                     .and_then(|d| Some((d.kind, d.options.get(idx)?)))
                     .map(|(kind, o)| match kind {
-                        DecisionKind::Storyboard | DecisionKind::NewLook => {
-                            crate::decision::THANKS.to_string()
-                        }
+                        DecisionKind::Storyboard
+                        | DecisionKind::RoughCut
+                        | DecisionKind::NewLook => crate::decision::THANKS.to_string(),
                         _ => format!("Picked option {}: {}", o.letter, o.title),
                     })
                     .unwrap_or_else(|| "That option is gone.".to_string());
@@ -5726,7 +5700,8 @@ impl CecilWorkspaceView {
             "x" if self.state.voice.active_render.is_some() && !self.films_here() => {
                 self.handle_stage_event(StageEvent::CancelRender, cx);
             }
-            "x" => self.stop_active_agent(),
+            // A stray letter stops nobody: Stop and Escape do.
+            "x" => return false,
             "h" if self.state.held && self.state.steers_shoot() => {
                 self.steer_shoot(ShootButton::GoOn, cx)
             }
@@ -6545,6 +6520,10 @@ impl CecilWorkspaceView {
             cx.notify();
         } else if self.state.tools_open {
             self.close_tools(true);
+            cx.notify();
+        } else if self.state.model_switch_open {
+            // Only the menu: the agent goes on.
+            self.state.model_switch_open = false;
             cx.notify();
         } else if self.close_slash_menu() {
             // Only the list: the words stay and the agent goes on.
@@ -9450,7 +9429,7 @@ mod tests {
             assert_eq!(v.state.chat_messages.len(), initial_msgs + 1);
             assert_eq!(v.state.chat_messages.last().unwrap().text, with_file);
             assert!(v.state.note_files.is_empty());
-            assert_eq!(v.state.voice.work_phase, "Steering agent");
+            assert_eq!(v.state.voice.work_phase, "Reading your message");
             // The previously queued item remains waiting in the queue.
             assert_eq!(v.state.queued_messages.len(), 1);
         });
@@ -9634,7 +9613,7 @@ mod tests {
     }
 
     #[gpui::test]
-    fn the_x_key_stops_the_team_too(cx: &mut gpui::TestAppContext) {
+    fn stray_letters_answer_and_stop_nothing(cx: &mut gpui::TestAppContext) {
         cx.update(register_workspace_keybindings);
         let (_engine, bridge, mut commands) = TestEngine::start("cecil-shell-stop");
         let mut state = crate::fixtures::fixture("team").expect("fixture");
@@ -9648,8 +9627,34 @@ mod tests {
         });
         cx.focus(&view);
         cx.simulate_keystrokes("x");
+        view.update(cx, |v, _| {
+            let asks = crate::fixtures::fixture("rough-question").expect("fixture");
+            v.state.decision = asks.decision.clone();
+            v.state.stage_mode = asks.stage_mode;
+        });
+        cx.simulate_keystrokes("a d y shift-a shift-d");
         let sent: Vec<_> = std::iter::from_fn(|| commands.try_recv().ok()).collect();
-        assert!((sent.iter()).any(|cmd| matches!(cmd, UiCommand::StopAgent)));
-        assert!((sent.iter()).any(|cmd| matches!(cmd, UiCommand::StopAllSwarm)));
+        let answers = |cmd: &UiCommand| {
+            matches!(
+                cmd,
+                UiCommand::StopAgent | UiCommand::StopAllSwarm | UiCommand::AnswerDecision { .. }
+            )
+        };
+        assert!(!sent.iter().any(answers), "{sent:?}");
+
+        // Escape shuts the model menu and leaves the agent alone; the next one stops the team.
+        view.update(cx, |v, _| {
+            v.state.decision = None;
+            v.state.stage_mode = StageMode::Live;
+            v.state.model_switch_open = true;
+        });
+        let stops = |commands: &mut tokio::sync::mpsc::UnboundedReceiver<UiCommand>| {
+            std::iter::from_fn(|| commands.try_recv().ok())
+                .any(|cmd| matches!(cmd, UiCommand::StopAllSwarm))
+        };
+        cx.simulate_keystrokes("escape");
+        assert!(!view.read_with(cx, |v, _| v.state.model_switch_open) && !stops(&mut commands));
+        cx.simulate_keystrokes("escape");
+        assert!(stops(&mut commands));
     }
 }

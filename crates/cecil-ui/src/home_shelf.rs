@@ -529,7 +529,7 @@ impl HomeShelf {
             placed.push(Placed {
                 id: item.id.clone(),
                 title: project.title.clone(),
-                day: day_words(project),
+                day: day_words(project, waits_on_person(state, &project.id)),
                 trashed: project.trashed,
                 broken: project.broken,
                 rect: here,
@@ -711,10 +711,24 @@ impl HomeShelf {
     }
 }
 
+/// What stands under a video whose agent stopped and waits for the person's answer.
+const WAITS: &str = "Waiting on you";
+
+fn waits_on_person(state: &AppState, project: &str) -> bool {
+    let open = state.project.id == project && state.decision.is_some();
+    open || state
+        .needs_items
+        .iter()
+        .any(|need| need.project_id == project)
+}
+
 /// The line under a project's name: the day it was last opened, its length and its folder.
-fn day_words(project: &ProjectMeta) -> String {
+fn day_words(project: &ProjectMeta, waits: bool) -> String {
     if project.broken {
         return "Won't open, but your work is safe".to_string();
+    }
+    if waits && !project.trashed {
+        return WAITS.to_string();
     }
     let day = crate::projects::last_opened_day(&project.updated_label);
     // A video that was not read yet stands at one second: its length is not known.
@@ -817,11 +831,15 @@ mod tests {
             folder: Some("Ads".to_string()),
             ..ProjectMeta::default()
         };
-        assert_eq!(day_words(&video), "Today, 0:46, in Ads");
+        assert_eq!(day_words(&video, false), "Today, 0:46, in Ads");
+        assert_eq!(day_words(&video, true), "Waiting on you");
         // The length of a video that was not read yet is not known.
         video.duration_secs = 1.0;
-        assert_eq!(day_words(&video), "Today, in Ads");
+        assert_eq!(day_words(&video, false), "Today, in Ads");
         video.broken = true;
-        assert_eq!(day_words(&video), "Won't open, but your work is safe");
+        assert_eq!(
+            day_words(&video, false),
+            "Won't open, but your work is safe"
+        );
     }
 }

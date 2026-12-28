@@ -76,6 +76,7 @@ pub fn render_decision(
         | DecisionKind::TryQuestion
         | DecisionKind::Stop
         | DecisionKind::Storyboard
+        | DecisionKind::RoughCut
         | DecisionKind::NewLook
         | DecisionKind::Approval => div(),
         DecisionKind::Judge | DecisionKind::Pick => render_blind_compare(
@@ -132,7 +133,7 @@ pub fn render_panel_question(
 ) -> Div {
     if matches!(
         decision.kind,
-        DecisionKind::Storyboard | DecisionKind::NewLook
+        DecisionKind::Storyboard | DecisionKind::RoughCut | DecisionKind::NewLook
     ) {
         return board_question(decision, theme, false, on_event);
     }

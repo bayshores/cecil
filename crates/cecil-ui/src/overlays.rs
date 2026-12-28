@@ -832,8 +832,6 @@ where
                 ("Undo last edit", "Cmd+Z / u"),
                 ("Stop agent", "Esc"),
                 ("Rewind to an earlier note", "Esc Esc"),
-                ("Approve decision", "a"),
-                ("Redo decision", "d"),
                 ("Close overlay", "Esc"),
                 ("Toggle shortcuts", "?"),
             ],
