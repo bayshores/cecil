@@ -2056,7 +2056,7 @@ pub fn timeline_layers_for_scene(doc: &Document, scene_index: usize) -> Vec<Time
     let Some(scene) = doc.scenes.get(scene_index) else {
         return Vec::new();
     };
-    let scene_dur = scene.duration.max(0.1);
+    let (scene_dur, board) = (scene.duration.max(0.1), doc.board.as_ref());
     scene
         .layers
         .iter()
@@ -2079,15 +2079,12 @@ pub fn timeline_layers_for_scene(doc: &Document, scene_index: usize) -> Vec<Time
                 cecil_agent::timeline_edit::layer_time_span(layer, scene_dur);
             TimelineLayer {
                 id: layer.id.clone(),
-                name: if layer.name.trim().is_empty() {
-                    format!("Layer {}", idx + 1)
-                } else {
-                    layer.name.clone()
-                },
+                name: crate::lanes::layer_label(layer, idx + 1, board),
                 kind,
                 start_secs,
                 end_secs,
-                selected: idx == 0,
+                // What has no lane of its own is not picked: Delete would take it unseen.
+                selected: idx == 0 && !crate::lanes::repeats_shot(layer, board, scene_dur),
                 muted: !layer.visible,
                 active_agent_index: None,
                 changed: false,
@@ -3213,8 +3210,8 @@ async fn build_workspace_snapshot_inner(
         .collect();
     let lanes = active_doc
         .as_ref()
-        .and_then(|doc| doc.scenes.first())
-        .map(|scene| crate::lanes::build_lanes(scene, &spoken, &held_parts))
+        .and_then(|doc| Some((doc.scenes.first()?, doc.board.as_ref())))
+        .map(|(scene, board)| crate::lanes::build_lanes(scene, board, &spoken, &held_parts))
         .unwrap_or_default();
 
     let any_crew_working = crew.iter().any(|c| c.working);
@@ -6294,7 +6291,7 @@ mod tests {
                             && p.crew.first().is_some_and(|agent| !agent.recent.is_empty())
                     })
                     .await;
-                assert_eq!(patch_after_edit.layers[0].name, "Headline");
+                assert_eq!(patch_after_edit.layers[0].name, "Live Engine");
                 let (done, mut checked) = mpsc::unbounded_channel();
                 let mut own = BridgeRuntimeState::new();
                 own.check_worker = Some(CheckWorker {

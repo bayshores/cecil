@@ -226,27 +226,47 @@ fn effect_of(shot: &BoardShot) -> String {
 }
 
 fn versions_of(shot: &BoardShot, n: usize) -> Vec<FilmVersion> {
-    let version = |letter: char, name: String, media: &str, in_point: &BoardInPoint| FilmVersion {
-        letter,
-        name,
-        media: (media != NONE).then(|| media.to_string()),
-        in_s: match in_point {
-            BoardInPoint::Seconds(at) => *at,
-            BoardInPoint::None(_) => 0.0,
-        },
-    };
-    let now = version('A', shot.plain_name(n), &shot.media, &shot.in_point);
+    let version =
+        |letter: char, name: String, media: &str, in_point: Option<&BoardInPoint>| FilmVersion {
+            letter,
+            name,
+            media: (media != NONE).then(|| media.to_string()),
+            in_s: match in_point {
+                Some(BoardInPoint::Seconds(at)) => *at,
+                _ => 0.0,
+            },
+        };
+    let now = version('A', shot.plain_name(n), &shot.media, Some(&shot.in_point));
     let others = shot.alts.iter().zip(&LETTERS[1..]).map(|(alt, letter)| {
         let subject = match &alt.subject {
             Some(BoardSubject::Detail(detail)) => Some(detail.what.clone()),
             _ => None,
         };
         let name = (alt.name.clone().or(subject)).unwrap_or_else(|| format!("Version {letter}"));
-        let media = alt.media.as_deref().unwrap_or(&shot.media);
-        let in_point = alt.in_point.as_ref().unwrap_or(&shot.in_point);
-        version(*letter, name, media, in_point)
+        let all = shown_by(shot, alt);
+        let media = all.media.as_deref().unwrap_or(NONE);
+        version(*letter, name, media, all.in_point.as_ref())
     });
     std::iter::once(now).chain(others).collect()
+}
+
+/// The shot a layer of the build was made for, and what follows the shot in its name: "text" in
+/// "board-S2-text", "" for the shot's own clip. The shot is unknown once the storyboard is gone.
+pub fn shot_of_layer<'n>(board: Option<&Board>, name: &'n str) -> Option<(Option<usize>, &'n str)> {
+    let made = name.strip_prefix(crate::board_op::BUILT_PREFIX)?;
+    let after = |shot: &BoardShot| match made.strip_prefix(shot.id.as_str())? {
+        "" => Some(""),
+        rest => rest.strip_prefix('-'),
+    };
+    let shots = board.iter().flat_map(|board| &board.shots).enumerate();
+    // An id can begin with another one: the longest is the shot.
+    let found = shots
+        .filter_map(|(index, shot)| Some((index, after(shot)?)))
+        .min_by_key(|(_, rest)| rest.len());
+    Some(match found {
+        Some((index, rest)) => (Some(index), rest),
+        None => (None, made.split_once('-').map_or("", |(_, rest)| rest)),
+    })
 }
 
 fn round3(value: f64) -> f64 {
@@ -254,7 +274,7 @@ fn round3(value: f64) -> f64 {
 }
 
 /// The storyboard with a shot's other version in it; the version it had becomes the alternative.
-/// A field the alternative leaves out stays as the shot has it.
+/// Every version goes on showing what it showed, whatever the shot it stands under is now.
 pub(crate) fn with_version(board: &Board, shot: &str, letter: char) -> Result<Board, String> {
     let mut board = board.clone();
     let index = shot_index(&board, shot)?;
@@ -263,46 +283,78 @@ pub(crate) fn with_version(board: &Board, shot: &str, letter: char) -> Result<Bo
     }
     let name = board.shots[index].plain_name(index + 1);
     let shot = &mut board.shots[index];
+    let mut alts: Vec<BoardAlt> = shot.alts.iter().map(|alt| shown_by(shot, alt)).collect();
     let place = LETTERS[1..].iter().position(|own| *own == letter);
-    let Some(kept) = place.and_then(|place| shot.alts.get_mut(place)) else {
+    let Some(kept) = place.and_then(|place| alts.get_mut(place)) else {
         return Err(format!("\"{name}\" has no version {letter}."));
     };
-    let next = kept.clone();
-    *kept = BoardAlt {
-        name: shot.name.take(),
+    let next = std::mem::replace(kept, as_version(shot));
+    shot.name = next.name;
+    shot.media = next.media.unwrap_or_else(|| NONE.to_string());
+    shot.in_point = next.in_point.unwrap_or_else(|| shot.in_point.clone());
+    shot.crop = next.crop.unwrap_or_else(|| shot.crop.clone());
+    shot.subject = next.subject.unwrap_or_else(|| shot.subject.clone());
+    shot.follow = next.follow.unwrap_or(shot.follow);
+    shot.text = next.text.unwrap_or_else(|| shot.text.clone());
+    shot.why = next.why;
+    shot.ops = next.ops.filter(|ops| !ops.is_empty());
+    for alt in &mut alts {
+        // An empty list only where it says something: no effect, though the shot has one.
+        if !has_effect(&alt.ops) {
+            alt.ops = shot.ops.is_some().then(Vec::new);
+        }
+    }
+    shot.alts = alts;
+    Ok(board)
+}
+
+pub(crate) fn has_effect(ops: &Option<Vec<serde_json::Value>>) -> bool {
+    ops.as_ref().is_some_and(|ops| !ops.is_empty())
+}
+
+/// What a shot shows now, as a version that leaves nothing out.
+fn as_version(shot: &BoardShot) -> BoardAlt {
+    BoardAlt {
+        name: shot.name.clone(),
         media: Some(shot.media.clone()),
         in_point: Some(shot.in_point.clone()),
         crop: Some(shot.crop.clone()),
         subject: Some(shot.subject.clone()),
+        follow: Some(shot.follow),
         text: Some(shot.text.clone()),
-        ops: Some(shot.ops.clone().unwrap_or_default()),
-        why: std::mem::replace(&mut shot.why, next.why),
+        ops: shot.ops.clone(),
+        why: shot.why.clone(),
         extra: Default::default(),
-    };
-    shot.name = next.name;
-    if let Some(media) = next.media {
+    }
+}
+
+/// A shot's other version with nothing left out: a field it does not say is as the shot has it.
+fn shown_by(shot: &BoardShot, alt: &BoardAlt) -> BoardAlt {
+    let mut all = as_version(shot);
+    if let Some(media) = &alt.media {
         // Another file: how the old one was framed says nothing about it.
         let framing = if media == NONE { NONE } else { "whole" };
-        shot.in_point = BoardInPoint::None(NONE.to_string());
-        shot.crop = BoardCrop::Keyword(framing.to_string());
-        shot.subject = BoardSubject::None(NONE.to_string());
-        shot.media = media;
+        all.media = Some(media.clone());
+        all.in_point = Some(BoardInPoint::None(NONE.to_string()));
+        all.crop = Some(BoardCrop::Keyword(framing.to_string()));
+        all.subject = Some(BoardSubject::None(NONE.to_string()));
     }
-    shot.in_point = next.in_point.unwrap_or_else(|| shot.in_point.clone());
-    shot.crop = next.crop.unwrap_or_else(|| shot.crop.clone());
-    shot.subject = next.subject.unwrap_or_else(|| shot.subject.clone());
-    shot.text = next.text.unwrap_or_else(|| shot.text.clone());
-    if let Some(ops) = next.ops {
-        shot.ops = (!ops.is_empty()).then_some(ops);
-    }
-    match shot.in_point {
-        _ if shot.media == NONE => shot.follow = BoardFollow::None,
-        BoardInPoint::Seconds(_) if shot.follow == BoardFollow::None => {
-            shot.follow = BoardFollow::Steady;
+    all.name.clone_from(&alt.name);
+    all.why.clone_from(&alt.why);
+    all.in_point = alt.in_point.clone().or(all.in_point);
+    all.crop = alt.crop.clone().or(all.crop);
+    all.subject = alt.subject.clone().or(all.subject);
+    all.follow = alt.follow.or(all.follow);
+    all.text = alt.text.clone().or(all.text);
+    all.ops = alt.ops.clone().or(all.ops);
+    match all.in_point {
+        _ if all.media.as_deref() == Some(NONE) => all.follow = Some(BoardFollow::None),
+        Some(BoardInPoint::Seconds(_)) if all.follow == Some(BoardFollow::None) => {
+            all.follow = Some(BoardFollow::Steady);
         }
         _ => {}
     }
-    Ok(board)
+    all
 }
 
 fn shot_index(board: &Board, shot: &str) -> Result<usize, String> {
@@ -337,8 +389,9 @@ fn fit_clip(svc: &AgentService, board: &mut Board, shot: &str) -> Result<(), Str
     let latest = length - shot.dur * speed_of(shot);
     if latest < -ONE_FRAME {
         return Err(format!(
-            "\"{name}\" is too short here: its clip is {length} s and the shot is {} s.",
-            shot.dur
+            "\"{name}\" is too short here: its clip is {} s and the shot is {} s.",
+            crate::numbers::round(length, 2),
+            crate::numbers::round(shot.dur, 2)
         ));
     }
     if *at > latest + ONE_FRAME && shot.ops.is_some() {

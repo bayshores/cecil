@@ -179,6 +179,13 @@ pub fn follow_move(state: &mut AppState, doc: &Document) -> Option<FollowMove> {
     })
 }
 
+/// The turns the edit history lists: every edit, and the turn the person opened by its frames
+/// ("/seen"), which may have changed nothing.
+pub(crate) fn history_turns(state: &AppState) -> impl Iterator<Item = &ActivityTurn> {
+    let opened = state.reviewed_turn.as_deref();
+    (state.activity_turns.iter()).filter(move |t| t.edited() || opened == Some(t.id.as_str()))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

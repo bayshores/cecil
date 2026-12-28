@@ -8,7 +8,7 @@ use cecil_agent::stops::StopKind;
 use cecil_schema::{Layer, LayerType, ThreeStops};
 
 use super::*;
-use crate::lanes::LaneBlock;
+use crate::lanes::{LaneBlock, from_capital};
 use crate::state::{AgentNext, BoardMoment, BoardVersion};
 
 /// What the person does with one shot of the storyboard.
@@ -91,12 +91,11 @@ pub(super) async fn set_stops(
     }
 }
 
-/// What the person reads when a change was not saved. Only a refusal says why in plain words.
+/// What the person reads when a change was not saved: a refusal in its own words, nothing broke.
 fn not_saved(why: &AgentError) -> String {
-    let sorry = "Sorry, something broke and I couldn't save your change.";
     match why {
-        AgentError::InvalidInput(reason) => format!("{sorry} {}", sentence(reason)),
-        _ => sorry.to_string(),
+        AgentError::InvalidInput(reason) => sentence(reason),
+        _ => "Sorry, something broke and I couldn't save your change.".to_string(),
     }
 }
 
@@ -524,7 +523,7 @@ fn show_film(payload: &mut WorkspaceSyncPayload, film: &BoardFilm, question: Str
     let effects = effects.map(effect).collect();
     let words = |shot: &FilmShot| (shot.id.clone(), shot.words.clone(), (shot.from, shot.to));
     let words = film.shots.iter().map(words).collect();
-    payload.lanes = board_lanes(document, &payload.layers, words, effects);
+    payload.lanes = board_lanes(document, words, effects);
     payload.board = Some(BoardView {
         moment: BoardMoment::Storyboard,
         question,
@@ -544,12 +543,6 @@ fn versions_of(shot: &FilmShot) -> Vec<BoardVersion> {
         },
     };
     shot.versions.iter().map(version).collect()
-}
-
-fn from_capital(words: &str) -> String {
-    let mut letters = words.chars();
-    let first = letters.next().map(|first| first.to_uppercase().to_string());
-    first.unwrap_or_default() + letters.as_str()
 }
 
 /// The new things of the question, each from where it starts to where it ends.
@@ -588,7 +581,7 @@ fn show_look(
     // A little after it begins, so what fades in is there to see.
     let opens_at =
         (items.first()).map_or(0.0, |new| new.start + (new.end - new.start).min(1.2) / 2.0);
-    payload.lanes = board_lanes(document, &payload.layers, words, items);
+    payload.lanes = board_lanes(document, words, items);
     payload.board = Some(BoardView {
         moment: BoardMoment::NewLook,
         question,
@@ -600,27 +593,20 @@ fn show_look(
 }
 
 /// The lanes under the shots: each shot's words (id, words, span), the effects, and the song.
-/// Words stand where their text layer does.
 fn board_lanes(
     document: &Document,
-    layers: &[TimelineLayer],
     words: Vec<(String, String, (f64, f64))>,
     effects: Vec<LaneBlock>,
 ) -> TimelineLanes {
     let scene = document.scenes.first();
-    let built = scene.map(|scene| crate::lanes::build_lanes(scene, &[], &[]));
+    let built = scene.map(|scene| crate::lanes::build_lanes(scene, None, &[], &[]));
     let captions = (words.into_iter())
         .filter(|(_, text, _)| !text.trim().is_empty())
-        .map(|(shot, text, (from, to))| {
-            let layer_id = format!("board-{shot}-text");
-            let layer = layers.iter().find(|layer| layer.id == layer_id);
-            let (start, end) = layer.map_or((from, to), |own| (own.start_secs, own.end_secs));
-            LaneBlock {
-                start,
-                end,
-                text,
-                layer_id,
-            }
+        .map(|(layer_id, text, (start, end))| LaneBlock {
+            start,
+            end,
+            text,
+            layer_id,
         })
         .collect();
     TimelineLanes {
@@ -744,16 +730,13 @@ mod tests {
     }
 
     #[test]
-    fn a_change_that_was_not_saved_says_why_only_in_plain_words() {
+    fn a_refused_change_says_why_and_only_a_real_error_says_sorry() {
         let told = [
             AgentError::InvalidInput("a video keeps one shot".into()),
             AgentError::Internal("lock poisoned".into()),
         ]
         .map(|why| not_saved(&why));
         let sorry = "Sorry, something broke and I couldn't save your change.";
-        assert_eq!(
-            told,
-            [format!("{sorry} A video keeps one shot."), sorry.into()]
-        );
+        assert_eq!(told, ["A video keeps one shot.".to_string(), sorry.into()]);
     }
 }

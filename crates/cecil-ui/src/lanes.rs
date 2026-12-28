@@ -8,7 +8,8 @@
 //!   agents    a pinned lane per agent holding a part of this scene (crew locks)
 //! A lane with nothing in it is not shown.
 
-use cecil_schema::{Layer, LayerRole, LayerType, Scene};
+use cecil_agent::board_film::shot_of_layer;
+use cecil_schema::{Board, Layer, LayerRole, LayerType, Scene};
 use serde::{Deserialize, Serialize};
 
 /// One block on a lane: where it is (scene seconds), its words (may be empty) and its layer.
@@ -54,6 +55,9 @@ pub struct TimelineLanes {
     pub voice_ids: Vec<String>,
     /// Caption text layers the captions lane shows (left out of the layer rows).
     pub caption_ids: Vec<String>,
+    /// Clips that only repeat a shot of the film row (left out of the layer rows).
+    #[serde(default)]
+    pub shot_ids: Vec<String>,
     /// Sound layers of the music row.
     pub music_ids: Vec<String>,
     pub agents: Vec<AgentLane>,
@@ -132,9 +136,55 @@ fn on_screen(layer: &Layer, duration: f64) -> Vec<(f64, f64)> {
     ranges
 }
 
-/// The lanes of `scene` from its layers, the open video's spoken sentences and the parts the
-/// agents hold now.
-pub fn build_lanes(scene: &Scene, spoken: &[SpokenLine], held: &[HeldPart]) -> TimelineLanes {
+/// `words` with a capital first. A name that has its own capitals keeps them.
+pub(crate) fn from_capital(words: &str) -> String {
+    let first = words.split_whitespace().next().unwrap_or_default();
+    if first.chars().any(char::is_uppercase) {
+        return words.to_string();
+    }
+    let mut letters = words.chars();
+    let first = letters.next().map(|first| first.to_uppercase().to_string());
+    first.unwrap_or_default() + letters.as_str()
+}
+
+/// What a person reads for a layer: its words, else its shot's name, else what the agent called
+/// it, without the code a storyboard's build puts before it. `n` counts from 1.
+pub(crate) fn layer_label(layer: &Layer, n: usize, board: Option<&Board>) -> String {
+    let words = layer.text.split_whitespace().collect::<Vec<_>>().join(" ");
+    if layer.layer_type == LayerType::Text && !words.is_empty() {
+        return words;
+    }
+    let name = match shot_of_layer(board, &layer.name) {
+        Some((Some(index), "")) => board.map(|b| b.shots[index].plain_name(index + 1)),
+        Some((None, "")) => None,
+        Some((_, own)) => Some(from_capital(own)),
+        None => Some(from_capital(&layer.name)),
+    };
+    name.filter(|name| !name.trim().is_empty())
+        .unwrap_or_else(|| format!("Layer {n}"))
+}
+
+/// True for the clip of a storyboard's shot while it plays through that shot: the film row shows
+/// it already. It may stay a little longer, under the next shot's fade.
+pub(crate) fn repeats_shot(layer: &Layer, board: Option<&Board>, duration: f64) -> bool {
+    let shot = match shot_of_layer(board, &layer.name) {
+        Some((Some(index), "")) if layer.layer_type != LayerType::Text => {
+            board.map(|board| &board.shots[index])
+        }
+        _ => None,
+    };
+    let (from, to) = cecil_agent::timeline_edit::layer_time_span(layer, duration);
+    shot.is_some_and(|shot| (from - shot.cue).abs() < 0.1 && to > shot.cue + shot.dur - 0.1)
+}
+
+/// The lanes of `scene` from its layers, the storyboard it was built from, the open video's
+/// spoken sentences and the parts the agents hold now.
+pub fn build_lanes(
+    scene: &Scene,
+    board: Option<&Board>,
+    spoken: &[SpokenLine],
+    held: &[HeldPart],
+) -> TimelineLanes {
     let duration = scene.duration.max(0.0);
     let by_id = |id: &str| scene.layers.iter().find(|l| l.id == id);
     let said: Vec<LaneBlock> = spoken
@@ -148,7 +198,14 @@ pub fn build_lanes(scene: &Scene, spoken: &[SpokenLine], held: &[HeldPart]) -> T
         .filter_map(|b| by_id(&b.layer_id).map(|l| l.src.as_str()))
         .collect();
 
-    let mut lanes = TimelineLanes::default();
+    let repeats = scene
+        .layers
+        .iter()
+        .filter(|l| repeats_shot(l, board, duration));
+    let mut lanes = TimelineLanes {
+        shot_ids: repeats.map(|l| l.id.clone()).collect(),
+        ..TimelineLanes::default()
+    };
     let mut clips = Vec::new();
     for layer in &scene.layers {
         if layer.layer_type != LayerType::Audio || layer.src.is_empty() {
@@ -372,7 +429,7 @@ mod tests {
             holder: "Claude".into(),
             key: format!("layer:{}/fx", scene.id),
         }];
-        let lanes = build_lanes(&scene, &spoken, &held);
+        let lanes = build_lanes(&scene, None, &spoken, &held);
         // The sentence covers the voice clip, so no extra clip block.
         assert_eq!(lanes.voice.len(), 1);
         assert_eq!(lanes.voice[0].text, "Hello there.");
@@ -389,14 +446,79 @@ mod tests {
     fn empty_lanes_stay_empty() {
         let mut scene = scene();
         scene.layers.retain(|l| l.id == "fx");
-        let lanes = build_lanes(&scene, &[], &[]);
+        let lanes = build_lanes(&scene, None, &[], &[]);
         assert!(lanes.voice.is_empty() && lanes.captions.is_empty());
         assert!(lanes.music_ids.is_empty() && lanes.agents.is_empty());
         // Without a transcript a voice layer is still a block per clip.
-        let lanes = build_lanes(&self::scene(), &[], &[]);
+        let lanes = build_lanes(&self::scene(), None, &[], &[]);
         assert_eq!(lanes.voice.len(), 1);
         assert!(lanes.voice[0].text.is_empty());
         assert!((lanes.voice[0].end - 6.0).abs() < 1e-9);
+    }
+
+    /// What the storyboard's build calls its layers is for agents. A person reads the words, the
+    /// shot's name or what the thing is, and no lane that only repeats a shot.
+    #[test]
+    fn a_built_storyboard_reads_in_the_persons_words() {
+        let shot = |id: &str, name: &str, cue: f64| {
+            serde_json::json!({ "id": id, "name": name, "cue": cue, "dur": 3.0, "pacing": "free",
+                "media": "/api/media/a.mp4", "in": 0.0, "crop": "whole", "subject": "none",
+                "follow": "steady", "text": "none", "sound": "none", "why": "w" })
+        };
+        let shots = [
+            shot("S1", "Fog in the pines", 0.0),
+            shot("S1-b", "Open sea", 3.0),
+        ];
+        let board = serde_json::json!({ "rev": 1, "music": "none", "shots": shots });
+        let mut scene = cecil_schema::create_scene_with_id("s1");
+        scene.duration = 6.0;
+        let layer = |name: &str, kind: LayerType, (start, end): (f64, f64)| {
+            let mut layer = create_layer(kind);
+            (layer.id, layer.name) = (format!("{name} {start}"), name.into());
+            let step = |id: &str, start: f64| cecil_schema::VisibilityAnimation {
+                id: format!("{name}.{id}"),
+                name: id.into(),
+                start,
+                enabled: None,
+                extra: Default::default(),
+            };
+            layer.animations = vec![
+                cecil_schema::Animation::Show(step("show", start)),
+                cecil_schema::Animation::Hide(step("hide", end)),
+            ];
+            layer
+        };
+        let mut words = layer("board-S1-text", LayerType::Text, (0.0, 3.0));
+        words.text = "Rain is on\nits way".into();
+        scene.layers = vec![
+            layer("board-S1", LayerType::Image, (0.0, 3.0)),
+            words,
+            layer("board-S1-b", LayerType::Image, (3.0, 6.0)),
+            // The person moved this copy of the clip: it says more than its shot.
+            layer("board-S1", LayerType::Image, (4.0, 5.0)),
+            layer("board-S1-b-a ring of light", LayerType::Ellipse, (3.5, 5.0)),
+            layer("a moon", LayerType::Ellipse, (1.0, 2.0)),
+        ];
+        let mut doc = cecil_schema::create_document();
+        doc.board = Some(serde_json::from_value(board).expect("a storyboard"));
+        doc.scenes = vec![scene];
+        let layers = crate::live_bridge::timeline_layers_from_document(&doc);
+        let names: Vec<&str> = layers.iter().map(|layer| layer.name.as_str()).collect();
+        assert_eq!(
+            names,
+            [
+                "Fog in the pines",
+                "Rain is on its way",
+                "Open sea",
+                "Fog in the pines",
+                "A ring of light",
+                "A moon"
+            ]
+        );
+        let lanes = build_lanes(&doc.scenes[0], doc.board.as_ref(), &[], &[]);
+        assert_eq!(lanes.shot_ids, ["board-S1 0", "board-S1-b 3"]);
+        // What Delete takes is what the timeline shows as picked.
+        assert!(!layers[0].selected);
     }
 
     #[test]
@@ -446,7 +568,7 @@ mod tests {
         bg.name = "Main clip".into();
 
         scene.layers = vec![bg, container, page, w1, w2];
-        let lanes = build_lanes(&scene, &[], &[]);
+        let lanes = build_lanes(&scene, None, &[], &[]);
 
         assert_eq!(lanes.captions.len(), 1);
         assert_eq!(lanes.captions[0].text, "Testing the effect");

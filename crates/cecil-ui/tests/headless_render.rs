@@ -87,6 +87,7 @@ fn timeline_lanes_state() -> AppState {
             block(12.5, 15.0, "OUT TODAY", "l-cap"),
         ],
         voice_ids: vec!["l-vo".into()],
+        shot_ids: Vec::new(),
         caption_ids: Vec::new(),
         music_ids: vec!["l-audio".into()],
         agents: vec![AgentLane {

@@ -2632,7 +2632,7 @@ fn board_alts(
     p: &mut Problems,
     notes: &mut Vec<String>,
 ) -> Vec<Value> {
-    const SHAPE: &str = "{name?, media?, in?, crop?, subject?, text?, ops?, why}";
+    const SHAPE: &str = "{name?, media?, in?, crop?, subject?, follow?, text?, ops?, why}";
     let alts = alts.cloned().unwrap_or(json!([]));
     let list = alts.as_array().cloned().unwrap_or_default();
     if !alts.is_array() || list.len() > MAX_ALTS {
@@ -2646,7 +2646,7 @@ fn board_alts(
         ));
     }
     let keys = [
-        "name", "media", "in", "crop", "subject", "text", "ops", "why",
+        "name", "media", "in", "crop", "subject", "follow", "text", "ops", "why",
     ];
     let mut options = Vec::new();
     for (index, alt) in list.iter().enumerate() {
@@ -2684,7 +2684,7 @@ fn board_alts(
                 sec(file.duration)
             ));
         }
-        for key in ["name", "ops"] {
+        for key in ["name", "follow", "ops"] {
             if let Some(value) = given.get(key).filter(|value| !value.is_null()) {
                 option.insert(key.into(), value.clone());
             }

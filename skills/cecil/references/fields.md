@@ -154,7 +154,7 @@ An `easing` is a name (CSS `ease-in-out`, `easeOutCubic`, `backOut`), `cubic-bez
 - `deblock_upscaled {layer? | layers?, ratio?, scene?, remove?}`
 - `split_image {layer, boxes:[{name, rect:[x, y, w, h]}]}`
 - `source {name, text}`
-- `board {music, shots:[{cue, dur, pacing, media, in, crop, subject, follow, text, sound, move: {kind: drawn|type|transition|camera|ui, own:"<what happens, made of what>"} | {kind, name, ref} | {none:"cut"}, why, name?, ops?:[edit ops], speed?, lift?, drop?, alts?:[{name?, media?, in?, crop?, subject?, text?, ops?, why}], id?}], calls?, open?}, {snap:"beats"} or {shot, ops?, name?}` (a scene with nothing built yet takes the length of a longer board)
+- `board {music, shots:[{cue, dur, pacing, media, in, crop, subject, follow, text, sound, move: {kind: drawn|type|transition|camera|ui, own:"<what happens, made of what>"} | {kind, name, ref} | {none:"cut"}, why, name?, ops?:[edit ops], speed?, lift?, drop?, alts?:[{name?, media?, in?, crop?, subject?, follow?, text?, ops?, why}], id?}], calls?, open?}, {snap:"beats"} or {shot, ops?, name?}` (a scene with nothing built yet takes the length of a longer board)
 - `split_layer {layer, at} or {layer, from, to}`
 - `trace_image {layer|media, time?, region?, colors?:4, smooth?:1, minArea?:16, background?, as?, name?} or {layer, lines:true, detail?, frameRate?, name?}`
 - `use_piece {piece,scene?,at?:s,x?,y?,name?}`, or an effect: `use_piece {piece, clip?: <layer>, values?: {setting: value}, name?}` and `use_piece {change: "<its name>", values}` ([effects](effects.md))

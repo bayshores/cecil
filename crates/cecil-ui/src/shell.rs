@@ -58,7 +58,7 @@ use crate::state::{
     ToggleDrawer, ToggleFollowAgent, TogglePlay, ToggleShortcuts, ToggleTheme, ToggleTimeline,
     UndoTurn, format_moment,
 };
-use crate::statusbar::{render_crash_notice, render_status_toast_in};
+use crate::statusbar::{render_crash_notice, render_status_toast_in, toast_hold_secs};
 use crate::theme::{Breakpoint, BundledFonts, CecilTheme, Geometry, ThemeMode, ThemePreference};
 use crate::timeline::{
     ClipDragKind, TimelineClipDrag, TimelineContextMenu, TimelineEvent, TimelineMarqueeDrag,
@@ -1826,6 +1826,7 @@ impl CecilWorkspaceView {
             self.state.layers = crate::live_bridge::timeline_layers_for_scene(&doc, index);
             self.state.lanes = crate::lanes::build_lanes(
                 &doc.scenes[index],
+                doc.board.as_ref(),
                 &self.state.spoken,
                 &self.state.held_parts,
             );
@@ -6703,8 +6704,7 @@ impl CecilWorkspaceView {
     }
 }
 
-/// How long a status toast stays fully visible, and how long it takes to fade out (seconds).
-const TOAST_HOLD_SECS: f32 = 2.4;
+/// How long a status toast takes to fade out (seconds).
 const TOAST_FADE_SECS: f32 = 0.35;
 
 impl CecilWorkspaceView {
@@ -6949,7 +6949,7 @@ impl CecilWorkspaceView {
         cx: &mut Context<Self>,
     ) -> Option<(String, f32)> {
         let text = self.state.status_flash.clone().filter(|t| !t.is_empty())?;
-        let now = crate::motion::now();
+        let (now, hold) = (crate::motion::now(), toast_hold_secs(&text));
         let started = match &self.toast_shown {
             Some((shown, at)) if *shown == text => *at,
             _ => {
@@ -6957,7 +6957,7 @@ impl CecilWorkspaceView {
                 // One wake-up when the hold ends, so the held toast needs no frames.
                 cx.spawn(async move |weak, cx| {
                     cx.background_executor()
-                        .timer(Duration::from_secs_f32(TOAST_HOLD_SECS))
+                        .timer(Duration::from_secs_f32(hold))
                         .await;
                     weak.update(cx, |_, cx| cx.notify()).ok();
                 })
@@ -6966,20 +6966,20 @@ impl CecilWorkspaceView {
             }
         };
         let age = now.duration_since(started).as_secs_f32();
-        if age >= TOAST_HOLD_SECS + TOAST_FADE_SECS {
+        if age >= hold + TOAST_FADE_SECS {
             self.state.status_flash = None;
             self.toast_shown = None;
             return None;
         }
-        if toast_needs_frames(age) {
+        if toast_needs_frames(age, hold) {
             window.request_animation_frame();
         }
         let alpha = if self.state.settings.reduce_motion {
             1.0
         } else if age < TOAST_ARRIVE_SECS {
             age / TOAST_ARRIVE_SECS
-        } else if age > TOAST_HOLD_SECS {
-            1.0 - (age - TOAST_HOLD_SECS) / TOAST_FADE_SECS
+        } else if age > hold {
+            1.0 - (age - hold) / TOAST_FADE_SECS
         } else {
             1.0
         };
@@ -6992,8 +6992,8 @@ const TOAST_ARRIVE_SECS: f32 = 0.24;
 
 /// True while a toast of this age is arriving or leaving. While it is held it does not change,
 /// so it asks for no frames; a timer wakes the window when the hold ends.
-fn toast_needs_frames(age: f32) -> bool {
-    age < TOAST_ARRIVE_SECS || age >= TOAST_HOLD_SECS - 0.05
+fn toast_needs_frames(age: f32, hold: f32) -> bool {
+    age < TOAST_ARRIVE_SECS || age >= hold - 0.05
 }
 
 /// Said when an export is asked for while a storyboard is on the screen.
@@ -8227,9 +8227,13 @@ mod tests {
 
     #[test]
     fn held_toast_asks_for_no_frames() {
-        assert!(toast_needs_frames(0.0));
-        assert!(!toast_needs_frames(TOAST_HOLD_SECS / 2.0));
-        assert!(toast_needs_frames(TOAST_HOLD_SECS));
+        let (short, long) = (toast_hold_secs("Saved."), toast_hold_secs(&"a".repeat(90)));
+        assert!(
+            long >= 2.0 * short,
+            "a long refusal is gone before it is read"
+        );
+        assert!(toast_needs_frames(0.0, short) && toast_needs_frames(short, short));
+        assert!(!toast_needs_frames(short / 2.0, short) && !toast_needs_frames(short, long));
     }
 
     #[test]

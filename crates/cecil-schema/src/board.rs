@@ -208,6 +208,8 @@ pub struct BoardAlt {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub subject: Option<BoardSubject>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub follow: Option<BoardFollow>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub text: Option<BoardText>,
     /// This version's own effect; an empty list is a version without one.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -629,6 +631,12 @@ fn normalize_media_fields(
     Ok(())
 }
 
+fn normalize_follow(value: &Value, path: &str) -> Result<Value, String> {
+    let known = matches!(value.as_str(), Some("none" | "steady" | "track" | "sweep"));
+    (known.then(|| value.clone()))
+        .ok_or_else(|| format!("{path}.follow must be steady, track, sweep or \"none\"."))
+}
+
 /// The ops of a shot's own effect, with the shot's name: the two fields a shot and its other
 /// versions share.
 fn normalize_name_and_ops(
@@ -679,7 +687,7 @@ fn normalize_board_alts(
         return Ok(Vec::new());
     };
     let alt_keys = [
-        "name", "media", "in", "crop", "subject", "text", "ops", "why",
+        "name", "media", "in", "crop", "subject", "follow", "text", "ops", "why",
     ];
     let alts = value
         .as_array()
@@ -694,10 +702,13 @@ fn normalize_board_alts(
             .as_object()
             .filter(|m| m.keys().all(|k| alt_keys.contains(&k.as_str())))
             .ok_or_else(|| {
-                format!("{path} must be {{name?, media?, in?, crop?, subject?, text?, ops?, why}}.")
+                format!("{path} must be {{name?, media?, in?, crop?, subject?, follow?, text?, ops?, why}}.")
             })?;
         let mut option = Map::new();
         normalize_media_fields(alt, &path, &mut option)?;
+        if let Some(follow) = alt.get("follow").filter(|follow| !follow.is_null()) {
+            option.insert("follow".to_string(), normalize_follow(follow, &path)?);
+        }
         normalize_name_and_ops(alt, &path, &mut option)?;
         if let Some(text) = alt.get("text").filter(|text| !text.is_null()) {
             let text = normalize_board_text(text, &format!("{path}.text"), id_re, hex_re)?;
@@ -841,12 +852,8 @@ pub fn normalize_board_value(doc: &mut Map<String, Value>) -> Result<(), String>
                 return Err(format!("{path}.drop must be true or left out."));
             }
         }
-        let follow = shot
-            .get("follow")
-            .and_then(Value::as_str)
-            .filter(|f| matches!(*f, "none" | "steady" | "track" | "sweep"))
-            .ok_or_else(|| format!("{path}.follow must be steady, track, sweep or \"none\"."))?;
-        result.insert("follow".to_string(), Value::String(follow.to_string()));
+        let follow = normalize_follow(&shot["follow"], &path)?;
+        result.insert("follow".to_string(), follow);
         result.insert(
             "text".to_string(),
             normalize_board_text(

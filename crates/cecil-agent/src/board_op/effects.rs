@@ -123,7 +123,7 @@ pub(super) async fn check(
     let Some(board) = &doc.board else {
         return Ok(());
     };
-    let has = |ops: &Option<Vec<Value>>| ops.as_ref().is_some_and(|ops| !ops.is_empty());
+    let has = crate::board_film::has_effect;
     if board.shots.iter().any(|shot| has(&shot.ops)) {
         build(svc, doc, records, state, fonts).await?;
     }

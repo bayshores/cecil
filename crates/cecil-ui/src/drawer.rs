@@ -26,6 +26,7 @@ use crate::state::{
 use crate::theme::{BundledFonts, CecilTheme, Geometry, ThemeMode, hex, hexa};
 use crate::tool_browser::{BrowserView, render_tool_browser, render_tool_chips};
 use crate::topbar::TopbarEvent;
+use crate::turn_review::history_turns;
 
 /// Live interactive composer state passed into `render_drawer_with`.
 #[derive(Clone, Copy, Debug, Default)]
@@ -850,13 +851,6 @@ pub(crate) fn edit_count(state: &AppState) -> usize {
     state.activity_turns.iter().filter(|t| t.edited()).count()
 }
 
-/// The turns the edit history lists: every edit, and the turn the person opened by its frames
-/// ("/seen"), which may have changed nothing.
-fn history_turns(state: &AppState) -> impl Iterator<Item = &ActivityTurn> {
-    let opened = state.reviewed_turn.as_deref();
-    (state.activity_turns.iter()).filter(move |t| t.edited() || opened == Some(t.id.as_str()))
-}
-
 /// Opens the edit history on the newest turn in which the agent looked at frames. `false` when it
 /// has not looked at any.
 pub(crate) fn open_looked_frames(state: &mut AppState) -> bool {
@@ -1045,8 +1039,11 @@ where
     }
 
     if dedicated_edits || external_turns_only {
+        // A question over the note box takes the room: the newest change stands there as one row.
+        let asked = external_turns_only && state.asks_over_note_box();
         let turns: Vec<&ActivityTurn> = history_turns(state)
             .filter(|turn| turn_matches_filter(turn, &state.activity_filter))
+            .take(if asked { 1 } else { usize::MAX })
             .collect();
         if turns.is_empty() && !state.activity_filter.is_empty() {
             list = list.child(
@@ -1065,6 +1062,7 @@ where
                             SharedString::from(format!("activity-turn-{}", turn.id)),
                             render_activity_turn(
                                 turn,
+                                turn.expanded && !asked,
                                 state.reviewed_turn.as_deref() == Some(turn.id.as_str()),
                                 state.activity_raw_calls,
                                 state.show_crew_bar(),
@@ -3854,8 +3852,10 @@ where
         )
 }
 
+#[allow(clippy::too_many_arguments)]
 fn render_activity_turn<F>(
     turn: &ActivityTurn,
+    open: bool,
     reviewed: bool,
     raw_calls: bool,
     multi_agent: bool,
@@ -3956,6 +3956,7 @@ where
     }
 
     let section = div()
+        .debug_selector(|| format!("turn-{}", turn.id))
         .w_full()
         .rounded(px(10.0))
         .relative()
@@ -3966,7 +3967,7 @@ where
         .child(turn_header);
 
     let mut opened = div().w_full().flex().flex_col();
-    if turn.expanded {
+    if open {
         // Opening a turn fades its saves in.
         for call in &turn.calls {
             opened = opened.child(
@@ -4024,7 +4025,7 @@ where
     // The saves open and close by height, so the turns below slide instead of jumping.
     let section = section.child(crate::motion::presence_h(
         SharedString::from(format!("turn-open-{}", turn.id)),
-        turn.expanded,
+        open,
         move |t| opened.opacity(t),
     ));
     // The rim over the turn fades in while it is open for review; it takes no room.

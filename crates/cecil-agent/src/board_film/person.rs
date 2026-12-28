@@ -113,7 +113,7 @@ pub(super) fn without_shot(
     let before = index.checked_sub(1).map(|i| room(&board.shots[i]));
     let after = board.shots.get(index + 1);
     let as_one = after.is_some_and(|shot| {
-        shot.ops.is_some() || shot.alts.iter().any(|version| version.ops.is_some())
+        has_effect(&shot.ops) || shot.alts.iter().any(|version| has_effect(&version.ops))
     });
     let after = after.map(room).map(|room| match as_one {
         true => Room {
@@ -252,9 +252,11 @@ async fn change(
     let state = svc.agent_state().read(project_id).await?;
     let made =
         (crate::board_op::film(svc, &entry.document, &state, &next).await).map_err(|why| {
-            AgentError::InvalidInput(format!(
-                "The storyboard would not play after that, so nothing was changed. {why}"
-            ))
+            // Why is in an agent's words: for the log, not for the person.
+            eprintln!("cecil: the changed storyboard does not play: {why}");
+            AgentError::InvalidInput(
+                "The storyboard would not play after that, so nothing was changed.".into(),
+            )
         })?;
     let shots = film_shots(&next);
     let mut document = entry.document.clone();

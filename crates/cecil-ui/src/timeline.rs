@@ -601,10 +601,11 @@ where
     // A storyboard shows each shot's words and effect and the song, not what they are built from.
     let on_board = state.board.is_some();
     let lanes = &state.lanes;
+    let elsewhere = |id: &String| lanes.caption_ids.contains(id) || lanes.shot_ids.contains(id);
     let visual: Vec<&TimelineLayer> = state
         .layers
         .iter()
-        .filter(|l| !on_board && l.kind != LayerKind::Audio && !lanes.caption_ids.contains(&l.id))
+        .filter(|l| !on_board && l.kind != LayerKind::Audio && !elsewhere(&l.id))
         .collect();
     // Sound splits into the voice lane (drawn from its sentences), music and the other sounds.
     let audio = |music: bool| -> Vec<&TimelineLayer> {

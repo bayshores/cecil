@@ -322,9 +322,72 @@ fn a_shot_goes_only_when_its_neighbors_can_fill_its_time() {
     own.shots[2].ops = Some(vec![json!({ "op": "fit_music" })]);
     let refused = without_shot(&own, "S2", &whole).expect_err("timed to the song");
     assert!(refused.contains("cannot start earlier"), "{refused}");
+    // A version without an effect, an empty list, does not hold its shot in place.
+    let mut plain = board.clone();
+    plain.shots[1].alts = serde_json::from_value(json!([{ "ops": [], "why": "w" }])).unwrap();
+    without_shot(&plain, "S1", &room(0.0, 3.0)).expect("the clip starts earlier");
     let (one, _) = without_shot(&board, "S1", &endless).expect("the second starts first");
     let (one, _) = without_shot(&one, "S3", &endless).expect("one is left");
     assert!(without_shot(&one, "S2", &endless).is_err());
+}
+
+/// A shot with three clips to choose from: B says only what is different, C has no clip.
+fn three_versions(ops: Value) -> Board {
+    let shot = json!({ "id": "S2", "name": "Open sea", "cue": 3.0, "dur": 3.0, "pacing": "free",
+        "media": "/api/media/sea.mp4", "in": 1.0, "crop": [10.0, 0.0, 50.0, 100.0],
+        "subject": { "what": "the boat", "boxes": [[20.0, 30.0, 10.0, 10.0]] }, "follow": "track",
+        "text": { "text": "Stay", "family": "Inter", "weight": 700, "size": 60.0, "y": 78.0,
+            "fill": "#ffffff", "until": "S3" },
+        "sound": { "keep": "all" }, "move": { "none": "a quiet hold" }, "why": "wide",
+        "speed": 0.5, "lift": true, "ops": ops, "alts": [
+            { "name": "Same sea, later", "in": 2.4, "why": "calmer" },
+            { "name": "Only words", "media": "none", "text": "none", "ops": [], "why": "bold" }] });
+    let mut first = shot.clone();
+    first["id"] = json!("S1");
+    first["cue"] = json!(0.0);
+    for own in ["ops", "alts"] {
+        first.as_object_mut().unwrap().remove(own);
+    }
+    let shots = json!([first, shot]);
+    serde_json::from_value(json!({ "rev": 1, "music": "none", "shots": shots })).expect("board")
+}
+
+#[test]
+fn every_version_shows_what_it_showed_before_another_was_used() {
+    let shows = |board: &Board, letter: char| {
+        let mut shot = with_version(board, "S2", letter).unwrap().shots.remove(1);
+        shot.alts.clear();
+        shot
+    };
+    for ops in [ring(), json!(null)] {
+        let start = three_versions(ops);
+        let [sea, later, words] = ['A', 'B', 'C'].map(|letter| shows(&start, letter));
+        assert_eq!(
+            (later.media.as_str(), later.ops.is_some()),
+            ("/api/media/sea.mp4", sea.ops.is_some())
+        );
+
+        let used = with_version(&start, "S2", 'C').unwrap();
+        let now = ['A', 'B', 'C'].map(|letter| shows(&used, letter));
+        assert_eq!(now, [words.clone(), later.clone(), sea.clone()]);
+        let back = with_version(&used, "S2", 'C').unwrap();
+        let now = ['A', 'B', 'C'].map(|letter| shows(&back, letter));
+        assert_eq!(now, [sea, later, words]);
+        // What stands on the cards is what each shows.
+        assert_eq!(
+            versions_of(&back.shots[1], 2),
+            versions_of(&start.shots[1], 2)
+        );
+
+        // The words alone have no effect to move, so the shot before them can go.
+        let room = |_: &BoardShot| Room {
+            after: 0.0,
+            after_cut: 0.0,
+            ..Room::ENDLESS
+        };
+        let gone = without_shot(&used, "S1", &room);
+        assert_eq!(gone.is_ok(), start.shots[1].ops.is_none(), "{gone:?}");
+    }
 }
 
 #[test]

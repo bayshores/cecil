@@ -7,6 +7,17 @@ use gpui::{AnyElement, App, ClickEvent, FontWeight, Role, Window, div, prelude::
 use crate::components::{OpticalMaterial, optical_drop_shadows};
 use crate::theme::CecilTheme;
 
+/// How long a short toast stays fully visible (seconds).
+const TOAST_HOLD_SECS: f32 = 2.4;
+
+/// Letters that surely fit on one line of the toast.
+const ONE_LINE: usize = 60;
+
+/// A toast stays until its words are read: about 18 letters a second, 9 s at most.
+pub(crate) fn toast_hold_secs(text: &str) -> f32 {
+    (text.chars().count() as f32 / 18.0).clamp(TOAST_HOLD_SECS, 9.0)
+}
+
 /// Renders `text` centered near the bottom edge at the given opacity. It rises a few
 /// pixels as it fades in.
 /// `bottom` is the gap under the toast: more on Home, where the "Your video" button sits there.
@@ -32,6 +43,11 @@ pub fn render_status_toast_in(
     let alpha = toast_ease(alpha);
     // It rises a few points into place, and sinks the same way as it fades out.
     let rise = (1.0 - alpha) * TOAST_TRAVEL_PX;
+    // Words that swap stay on one line; a long message takes the lines it needs.
+    let words = match text.chars().count() > ONE_LINE {
+        true => div().child(text.to_string()).into_any_element(),
+        false => crate::motion::text_swap("toast-words", text.to_string()).into_any_element(),
+    };
     div()
         .absolute()
         .left(px(left))
@@ -44,8 +60,9 @@ pub fn render_status_toast_in(
         .child(
             div()
                 .max_w(px(520.0))
-                .h(px(38.0))
+                .min_h(px(38.0))
                 .px(px(18.0))
+                .py(px(8.0))
                 .rounded(px(19.0))
                 .bg(crate::overlays::sheet_fill(theme))
                 .shadow(optical_drop_shadows(mat, theme))
@@ -54,13 +71,11 @@ pub fn render_status_toast_in(
                 .child(
                     div()
                         .min_w(px(0.0))
-                        .overflow_hidden()
-                        .text_ellipsis()
-                        .whitespace_nowrap()
                         .text_size(px(15.0))
+                        .line_height(px(22.0))
                         .font_weight(FontWeight::MEDIUM)
                         .text_color(theme.fg0)
-                        .child(crate::motion::text_swap("toast-words", text.to_string())),
+                        .child(words),
                 ),
         )
         .into_any_element()

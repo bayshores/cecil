@@ -356,7 +356,7 @@ impl CecilWorkspaceView {
 mod tests {
     use super::super::tests::TestEngine;
     use super::*;
-    use crate::state::AppState;
+    use crate::state::{ActivityTurn, AppState, StageMode};
     use crate::theme::BundledFonts;
 
     fn pick(idx: usize) -> TimelineEvent {
@@ -474,6 +474,46 @@ mod tests {
                 asks.top() > gpui::px(300.0) && asks.bottom() <= window.height,
                 "{name}: {asks:?}"
             );
+        }
+    }
+
+    /// The change it is about stands as one whole row over the question; what it did comes back
+    /// after the answer.
+    #[gpui::test]
+    fn a_question_leaves_the_newest_change_one_whole_row(cx: &mut gpui::TestAppContext) {
+        for name in ["storyboard", "storyboard-new-look"] {
+            let (view, cx) = cx.add_window_view(|_, cx| {
+                let mut state = fixture(name);
+                state.settings.reduce_motion = true;
+                let mut turn = AppState::demo_populated().activity_turns.remove(0);
+                turn.expanded = true;
+                assert!(!turn.calls.is_empty());
+                let turns = ["new", "old", "older"].map(|id| ActivityTurn {
+                    id: id.to_string(),
+                    ..turn.clone()
+                });
+                state.activity_turns = turns.to_vec();
+                state.chat_messages.clear();
+                CecilWorkspaceView::with_exact_state(state, BundledFonts::default(), None, cx)
+            });
+            cx.simulate_resize(gpui::size(gpui::px(1280.0), gpui::px(800.0)));
+            cx.run_until_parked();
+            let asks = cx.debug_bounds("board-asks").expect("the question");
+            let row = cx.debug_bounds("turn-new").expect("the change");
+            assert!(
+                row.size.height < gpui::px(50.0) && row.bottom() <= asks.top(),
+                "{name}: {row:?} over {asks:?}"
+            );
+            assert!(cx.debug_bounds("turn-old").is_none(), "{name}");
+            view.update(cx, |v, cx| {
+                (v.state.decision, v.state.board) = (None, None);
+                v.state.stage_mode = StageMode::Live;
+                cx.notify();
+            });
+            cx.run_until_parked();
+            let row = cx.debug_bounds("turn-new").expect("the change");
+            assert!(row.size.height > gpui::px(50.0), "{name}: {row:?}");
+            assert!(cx.debug_bounds("turn-old").is_some(), "{name}");
         }
     }
 
