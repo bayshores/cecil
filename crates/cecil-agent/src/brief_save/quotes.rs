@@ -1,7 +1,12 @@
 //! The person's own words: is a quote really something they said?
 
+use chrono::DateTime;
+
 use super::*;
+use crate::chat::{ChatManager, ChatRole};
+use crate::ideas_stop::Stand;
 use crate::stops::StopStatus;
+use crate::types::CallerContext;
 
 /// The words of a text, lowercase, apostrophes kept inside a word ("don't").
 pub(super) fn words_of(text: &str) -> Vec<String> {
@@ -205,4 +210,129 @@ pub(super) fn not_said_about(place: &str, quote: &str, said: &Said) -> Refusal {
 
 pub(super) fn quote_problem(place: &str, quote: &str, said: &Said) -> Option<Refusal> {
     (said.missing || !is_said(quote, &said.texts)).then(|| not_said(place, quote, said))
+}
+
+/// Whose word it is that the person said something.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Word {
+    /// It is in a message of theirs that cecil has.
+    Person,
+    /// Only the agent says so: it talks with them where cecil does not see it.
+    Agent,
+}
+
+impl Word {
+    pub(super) const fn as_str(self) -> &'static str {
+        match self {
+            Self::Person => "person",
+            Self::Agent => "agent",
+        }
+    }
+}
+
+/// What the person wrote in the chat cecil keeps for this video.
+#[derive(Default)]
+pub(crate) struct Chat {
+    /// Their messages, each with its time.
+    messages: Vec<(String, String)>,
+    /// This call comes from the agent of that chat, so whatever they told it is in there.
+    inside: bool,
+}
+
+impl Chat {
+    pub(crate) fn of(state: &AgentState, chats: &ChatManager, caller: &CallerContext) -> Self {
+        let Some(id) = state.extra.get("chat").and_then(|chat| chat["id"].as_str()) else {
+            return Self::default();
+        };
+        // The chat's agent runs in the chat's own folder (`agent/chat/<id>/work`).
+        let folder = std::path::Path::new(caller.cwd.as_deref().unwrap_or(""));
+        let thread = chats.load_thread(id).ok().flatten();
+        let messages = thread.into_iter().flat_map(|thread| thread.messages);
+        Self {
+            messages: messages
+                .filter(|message| message.role == ChatRole::User)
+                .map(|message| (message.text, message.at))
+                .collect(),
+            inside: folder.iter().any(|part| part == id),
+        }
+    }
+
+    /// True when this agent gives a reply the person did not write in the chat since `round`.
+    pub(crate) fn never_replied(&self, quote: &str, round: &Value) -> bool {
+        let time = |at: &str| DateTime::parse_from_rfc3339(at).ok();
+        let shown = round["createdAt"].as_str().and_then(time);
+        let since = self.messages.iter().filter(|(_, at)| time(at) >= shown);
+        let texts: Vec<String> = since.map(|(text, _)| text.clone()).collect();
+        self.inside && !is_said(quote, &texts)
+    }
+}
+
+/// The person's words a "just start" rests on: what follows it, or "just start" itself. None for
+/// any other reason to skip the playback.
+pub(crate) fn start_quote(reason: &str) -> Option<&str> {
+    static START: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"(?i)just start").unwrap());
+    let start = START.find(reason)?;
+    let after = reason[start.end()..].trim_matches(|c: char| !c.is_alphanumeric());
+    Some(if after.is_empty() {
+        start.as_str()
+    } else {
+        after
+    })
+}
+
+/// Whose word an agent's "just start" is, or None when the call sends none. Refused when the
+/// quote is under two words, or when cecil has the agent's chat and the person never wrote it.
+pub(crate) fn start_word(
+    state: &AgentState,
+    settings: &cecil_schema::DashboardSettings,
+    doc: Option<&cecil_schema::Document>,
+    input: &Value,
+    chats: &ChatManager,
+    caller: &CallerContext,
+) -> Result<Option<Word>, Refusal> {
+    let Some(quote) = input["no_playback"].as_str().and_then(start_quote) else {
+        return Ok(None);
+    };
+    let chat = Chat::of(state, chats, caller);
+    let mut said = said_elsewhere(state);
+    let asks = state.brief.as_ref().map(|b| &b["fields"]["ask"]);
+    let asks = asks.and_then(Value::as_array).into_iter().flatten();
+    let typed = asks.filter(|ask| ask["typed"] == true);
+    said.extend(typed.filter_map(|ask| ask["text"].as_str().map(String::from)));
+    said.extend(chat.messages.iter().map(|(text, _)| text.clone()));
+    let long_enough = words_of(quote).len() >= 2 || (unspaced(quote) && length(quote) >= 2);
+    if crate::notes::by_person(caller) || (long_enough && is_said(quote, &said)) {
+        return Ok(Some(Word::Person));
+    }
+    if long_enough && !chat.inside {
+        return Ok(Some(Word::Agent));
+    }
+    let why = if long_enough {
+        let near = closest_sentence(quote, &said);
+        let near = Some(near).filter(|near| !near.is_empty());
+        let near = near.map_or_else(String::new, |near| format!(" (closest: \"{near}\")"));
+        format!("the person never wrote \"{quote}\"{near}")
+    } else {
+        format!("\"{quote}\" is under two words, too few to know they said it")
+    };
+    let open = doc.filter(|doc| crate::ideas_stop::stand(state, settings, doc) == Stand::Open);
+    let call = open.map_or_else(
+        || json!({ "tool": "notes", "input": { "action": "brief" } }),
+        |_| crate::ideas_stop::step(state).next_call(),
+    );
+    Err(Refusal::new(
+        "quote_not_said",
+        format!("Nothing was saved: {why}. Only their own words, copied from their message, skip the ideas. Send the rest of this call again without no_playback, then show them the ideas."),
+    )
+    .with("nextCall", call))
+}
+
+/// What every answer about the video says while only the agent reports that the person wanted to
+/// start at once.
+pub(crate) fn agents_word(state: &AgentState) -> Option<String> {
+    let start = &state.brief.as_ref()?["noPlayback"];
+    let quote = start_quote(start["reason"].as_str()?)?;
+    (start["word"] == Word::Agent.as_str()).then(|| {
+        format!("no pick of an idea needed: the person said \"{quote}\" (the agent's word for it, cecil has no such message)")
+    })
 }

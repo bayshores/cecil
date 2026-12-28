@@ -65,6 +65,10 @@ pub struct Changes {
     pub controls: Option<Option<Value>>,
     pub log: Vec<Value>,
     pub no_playback: Option<String>,
+    /// Whose word the "just start" in `no_playback` is.
+    pub start: Option<Word>,
+    /// The person sent this call in the app, so its ask is as they typed it.
+    pub typed: bool,
     pub rejected_dropped: Vec<String>,
     /// True when minimal intent (`ask` only) auto-seeded missing required brief lines.
     pub auto_seeded: bool,
@@ -1464,7 +1468,7 @@ pub fn apply_changes(
             changes
                 .ask
                 .iter()
-                .map(|text| json!({ "text": text, "at": at })),
+                .map(|text| json!({ "text": text, "at": at, "typed": changes.typed })),
         );
         brief["fields"]["ask"] = json!(asks);
     } else if changes.ask_none {
@@ -1551,7 +1555,9 @@ pub fn apply_changes(
         brief["autoSeeded"] = json!(true);
     }
     if let Some(reason) = &changes.no_playback {
-        brief["noPlayback"] = json!({ "reason": reason, "rev": rev, "client": client, "at": at });
+        let word = changes.start.map(Word::as_str);
+        brief["noPlayback"] =
+            json!({ "reason": reason, "word": word, "rev": rev, "client": client, "at": at });
     }
     // Text the person turned down joins the style spec's never list (the newest 12 kept).
     let rejected: Vec<String> = changes

@@ -32,7 +32,7 @@ answer or settings let one pass.
    one: `"30-40 s"`, `{from:30, to:40}`, `"about 35 s"`, `"under a minute"`.
 3. Don't ask what they can't judge yet (loudness, colors). Before the playback, check
    for clashes ("dark and moody" against "faces readable on a phone").
-4. "Just start": save what you have not heard as guessed, with `no_playback:"just start"`;
+4. They wrote "just start": save what you have not heard as guessed, with `no_playback:"just start"`;
    say your main calls (and the treatment you picked) in one line and go on.
 
 ## Saving
