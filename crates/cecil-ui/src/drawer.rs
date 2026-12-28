@@ -17,7 +17,7 @@ use crate::live_bridge::{NoteActionKind, without_addresses};
 use crate::motion::presence_keep_h;
 use crate::reach::Reach;
 use crate::situation::{Mood, Situation, Work, just_saved, shown_mood, situation_of};
-use crate::slash_menu::{NOTE_BOX_PLACE, SlashView, render_slash_menu};
+use crate::slash_menu::{NOTE_BOX_PLACE, SlashEvent, SlashView, render_slash_menu};
 use crate::state::{
     ActivityTurn, AppState, ChatMessage, DecisionKind, DrawerTab, FoundRef, InspectedFrame,
     MaterialNeed, NeedsItem, NoteRow, NoteStatus, OverlayState, StoppedEdit, StudyingView,
@@ -172,9 +172,8 @@ pub enum DrawerEvent {
     /// The + button: opens or closes the tool browser.
     ToggleTools,
     CloseTools,
-    /// Runs a command from the list behind "/", in the words `run_palette_command` takes.
-    RunSlashCommand(String),
-    CloseSlashMenu,
+    /// The list behind "/".
+    Slash(SlashEvent),
     /// Ask or Auto: whether cecil goes on without asking.
     SwitchApprovalMode(cecil_schema::ApprovalMode),
     /// Whether the agent shows its ideas, the storyboard and the rough cut first.
@@ -3091,9 +3090,6 @@ fn composer_hint(state: &AppState, on_frame: bool, steered: Option<&str>) -> Str
     if crate::swarm_sheet::active_swarm_count(state) > 0 {
         return "What should the team change?".to_string();
     }
-    if state.swarm_mode {
-        return "What should the team make?".to_string();
-    }
     if let Some(or) = state.other_answer_words() {
         return or.to_string();
     }
@@ -3443,9 +3439,10 @@ where
                 .h(px(0.0))
                 .child(render_slash_menu(
                     input.slash.cloned(),
+                    NOTE_BOX_PLACE,
                     width - 2.0 * COMPOSER_INSET,
                     theme,
-                    on_event,
+                    move |event, window, cx| on_event(DrawerEvent::Slash(event), window, cx),
                 )),
         )
         .child(

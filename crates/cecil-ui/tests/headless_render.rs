@@ -1473,16 +1473,13 @@ fn steady_menus() {
     .map(|(k, l)| (k.to_string(), l))
     .collect();
 
-    let apps = ["Auto", "Claude Code", "Codex", "Antigravity"];
+    let apps = ["Claude Code", "Codex", "Antigravity"];
     let mut cases: Vec<(NewVideoPopover, String, AppState)> = Vec::new();
     for selected in apps {
-        for shown in apps {
-            let mut s = base.clone();
-            s.new_video_popover = NewVideoPopover::Agent;
-            s.settings.selected_agent_app = selected.to_string();
-            s.new_video_model_app = Some(shown.to_string());
-            cases.push((NewVideoPopover::Agent, format!("{selected} / {shown}"), s));
-        }
+        let mut s = base.clone();
+        s.new_video_popover = NewVideoPopover::Agent;
+        s.settings.selected_agent_app = selected.to_string();
+        cases.push((NewVideoPopover::Agent, selected.to_string(), s));
     }
     for aspect in ["16:9", "9:16", "1:1", "4:5"] {
         for resolution in ["720p", "1080p", "4K"] {
@@ -2135,7 +2132,7 @@ fn capture_model_swarm_recorder_qa_pngs() {
     use cecil_agent::swarm::{SwarmSession, SwarmWorkerSpec, SwarmWorkerState, SwarmWorkerStatus};
     use cecil_ui::state::{
         AgentModelChoice, AgentModelList, NewVideoPopover, PendingModelSwitch, RecorderTargetMode,
-        RecorderTargetOption, SwarmPickerField, SwarmSlotDraft, SwarmSlotPicker,
+        RecorderTargetOption,
     };
 
     let out_dir = match std::env::var_os("CECIL_MODEL_SWARM_RECORDER_QA") {
@@ -2153,7 +2150,9 @@ fn capture_model_swarm_recorder_qa_pngs() {
                     AgentModelChoice {
                         id: "opus-4.6".into(),
                         name: "Opus 4.6".into(),
-                        efforts: vec!["low".into(), "medium".into(), "high".into()],
+                        efforts: ["low", "medium", "high", "xhigh", "max"]
+                            .map(String::from)
+                            .to_vec(),
                         watches_video: true,
                     },
                     AgentModelChoice {
@@ -2227,83 +2226,35 @@ fn capture_model_swarm_recorder_qa_pngs() {
             model: Some("sonnet-4.6".to_string()),
             effort: Some("high".to_string()),
         });
-        capture_workspace_png(
-            s_model,
-            1440,
-            900,
-            &out_dir.join(format!("model-switch-{suffix}.png")),
-        )
-        .expect("model-switch png");
+        // In a low window its reasons scroll, and its buttons stay in the window.
+        for (state, size, height) in [(s_model.clone(), "low", 620), (s_model, "wide", 900)] {
+            let file = out_dir.join(format!("model-switch-{size}-{suffix}.png"));
+            capture_workspace_png(state, 1440, height, &file).expect("model-switch png");
+        }
 
-        // 2a. Home screen with Agent popover open in Swarm mode (open Model dropdown list).
-        let sample_slots = vec![
-            SwarmSlotDraft {
-                id: "director-1".into(),
-                role: "director".into(),
-                provider: "claude-code".into(),
-                model: Some("opus-4.6".into()),
-                effort: Some("high".into()),
-                focus: "Pacing and scene flow".into(),
-            },
-            SwarmSlotDraft {
-                id: "motion-2".into(),
-                role: "motion".into(),
-                provider: "codex".into(),
-                model: Some("gpt-5-codex".into()),
-                effort: Some("high".into()),
-                focus: "Typography and transitions".into(),
-            },
-            SwarmSlotDraft {
-                id: "sound-3".into(),
-                role: "sound".into(),
-                provider: "agy".into(),
-                model: Some("gemini-3-pro".into()),
-                effort: Some("low".into()),
-                focus: "Beat sync and loudness".into(),
-            },
-        ];
-        let mut s_home_swarm = AppState::demo_new_video(DockLayout::TahoeGlass);
-        set_mode(&mut s_home_swarm);
-        s_home_swarm.stage_mode = StageMode::NewVideo;
-        s_home_swarm.drawer_open = false;
-        s_home_swarm.timeline_open = false;
-        s_home_swarm.agent_model_lists = base_models();
-        s_home_swarm.new_video_popover = NewVideoPopover::Agent;
-        s_home_swarm.swarm_mode = true;
-        s_home_swarm.swarm_slots = sample_slots.clone();
-        s_home_swarm.swarm_picker = Some(SwarmSlotPicker {
-            slot_id: "director-1".into(),
-            field: SwarmPickerField::Model,
-        });
-        capture_workspace_png(
-            s_home_swarm,
-            1440,
-            900,
-            &out_dir.join(format!("swarm-home-{suffix}.png")),
-        )
-        .expect("swarm-home png");
+        // 2. The same agent picker on Home and over the chat's note box.
+        let mut s_home = AppState::demo_new_video(DockLayout::TahoeGlass);
+        set_mode(&mut s_home);
+        s_home.stage_mode = StageMode::NewVideo;
+        s_home.drawer_open = false;
+        s_home.timeline_open = false;
+        s_home.new_video_popover = NewVideoPopover::Agent;
+        let mut s_chat = AppState::demo_populated();
+        set_mode(&mut s_chat);
+        s_chat.model_switch_open = true;
+        for (state, place, width) in [
+            (s_home, "home", 1440),
+            (s_chat.clone(), "chat", 1440),
+            (s_chat, "narrow", 860),
+        ] {
+            let file = out_dir.join(format!("agent-picker-{place}-{suffix}.png"));
+            capture_workspace_png(state, width, 900, &file).expect("agent picker png");
+        }
 
-        // 2b. Project chat composer popover open in Swarm mode.
-        let mut s_chat_swarm = AppState::demo_populated();
-        set_mode(&mut s_chat_swarm);
-        s_chat_swarm.agent_model_lists = base_models();
-        s_chat_swarm.model_switch_open = true;
-        s_chat_swarm.swarm_mode = true;
-        s_chat_swarm.swarm_slots = sample_slots.clone();
-        capture_workspace_png(
-            s_chat_swarm,
-            1440,
-            900,
-            &out_dir.join(format!("swarm-chat-popover-{suffix}.png")),
-        )
-        .expect("swarm-chat-popover png");
-
-        // 2c. Project chat with compact live Swarm strip (one worker expanded + steer target).
+        // 3. Project chat with compact live Swarm strip (one worker expanded + steer target).
         let mut s_live = AppState::demo_populated();
         set_mode(&mut s_live);
         s_live.agent_model_lists = base_models();
-        s_live.swarm_mode = true;
-        s_live.swarm_slots = sample_slots;
         s_live.swarm_expanded_worker = Some("director-1".into());
         s_live.swarm_steer_target = Some("director-1".into());
         s_live.swarm_session = Some(SwarmSession {
@@ -2373,7 +2324,7 @@ fn capture_model_swarm_recorder_qa_pngs() {
         )
         .expect("swarm-live-strip png");
 
-        // 3. Unified Screen Recorder topbar pod + open setup popover with last-saved notice.
+        // 4. Unified Screen Recorder topbar pod + open setup popover with last-saved notice.
         let mut s_rec = AppState::demo_populated();
         set_mode(&mut s_rec);
         s_rec.recorder_popover_open = true;

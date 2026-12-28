@@ -18,20 +18,22 @@ use gpui::{
 };
 use serde::Deserialize;
 
+use crate::agent_picker;
 use crate::cinema::{self, ButtonSize, SlabTone};
 use crate::components::{
-    OpticalMaterial, agent_app_mark, aspect_icon_mark, optical_surface_backdrop, picked_weight,
-    steady_weight, steady_words,
+    OpticalMaterial, aspect_icon_mark, optical_surface_backdrop, picked_weight, steady_weight,
 };
 use crate::home_cards::{CARDS_TOP, CardsView, card_size};
 use crate::input::render_editable_multiline_sized;
-use crate::motion::{MotionSpec, entrance, key_fade, lerp, mix, presence_keep, tween, tween_on};
+use crate::model_switch::normalize_provider_key;
+use crate::motion::{MotionSpec, entrance, lerp, mix, presence_keep, tween, tween_on};
 use crate::prompt_hint::PromptHint;
 use crate::reach::Reach;
+use crate::slash_menu::{SlashView, render_slash_menu};
 use crate::stage::{StageEvent, StageEventHandler};
 use crate::state::{
-    AgentModelChoice, AppState, NewVideoPopover, STAGE_THEMES, StageBackgroundMode,
-    StageMotionMode, stage_theme_by_id,
+    AppState, NewVideoPopover, STAGE_THEMES, StageBackgroundMode, StageMotionMode,
+    stage_theme_by_id,
 };
 use crate::theme::{BundledFonts, CecilTheme, Geometry, hex, hexa};
 use crate::tool_browser;
@@ -42,6 +44,8 @@ const CARD_MAX_W: f32 = 840.0;
 const CARD_H: f32 = 156.0;
 /// The file row, when there are files.
 const FILES_H: f32 = 36.0;
+/// The list of commands is as wide as over a chat, not as the whole prompt box.
+const SLASH_MAX_W: f32 = 440.0;
 /// Space around the words of the prompt box, both sides together.
 const PROMPT_PAD: f32 = 48.0;
 /// One line of the prompt's 20 px text.
@@ -113,20 +117,19 @@ fn prompt_extra_height(text: &str, line_w: f32, spare: f32) -> f32 {
 /// crystal with crisp luminous ink in both Dark and Light modes (never opaque white bricks).
 /// In Plain mode (`over_stage = false`), surfaces use standard Light/Dark theme tokens.
 #[derive(Clone, Copy)]
-struct DockPalette {
-    over_stage: bool,
+pub(crate) struct DockPalette {
+    pub(crate) over_stage: bool,
     /// The dock sits on a dark surface (dark theme, or glass over the stage in any theme).
-    dark_surface: bool,
-    ink: Hsla,
-    ink_mid: Hsla,
+    pub(crate) dark_surface: bool,
+    pub(crate) ink: Hsla,
+    pub(crate) ink_mid: Hsla,
     /// The words an empty prompt box shows.
-    hint: Hsla,
-    ink_muted: Hsla,
-    pill_border: Hsla,
+    pub(crate) hint: Hsla,
+    pub(crate) ink_muted: Hsla,
 }
 
 impl DockPalette {
-    fn for_stage(over_stage: bool, theme: &CecilTheme) -> Self {
+    pub(crate) fn for_stage(over_stage: bool, theme: &CecilTheme) -> Self {
         if over_stage {
             Self {
                 over_stage: true,
@@ -135,7 +138,6 @@ impl DockPalette {
                 ink_mid: hexa(0xeef2f8d4),
                 hint: hex(0xffffff),
                 ink_muted: hexa(0xd6deeb99),
-                pill_border: hexa(0xffffff26),
             }
         } else {
             Self {
@@ -145,13 +147,12 @@ impl DockPalette {
                 ink_mid: theme.dock_ink_mid,
                 hint: theme.dock_ink_mid,
                 ink_muted: theme.dock_ink_muted,
-                pill_border: theme.glass_border,
             }
         }
     }
 
     /// Animated hover and press layer in the right tone for this surface.
-    fn wash(&self, radius: f32) -> crate::motion::HoverWash {
+    pub(crate) fn wash(&self, radius: f32) -> crate::motion::HoverWash {
         crate::motion::hover_wash(
             "wash",
             radius,
@@ -443,6 +444,8 @@ pub(crate) struct HomeParts {
     pub(crate) tools: f32,
     /// The tool cards under the prompt box.
     pub(crate) cards: CardsView,
+    /// The open list behind "/".
+    pub(crate) slash: Option<SlashView>,
     /// A tool on its way into the prompt box: its chip there shows when it lands.
     pub(crate) flying: Option<String>,
 }
@@ -503,6 +506,7 @@ pub(crate) fn render_home_page(
         line,
         tools,
         cards,
+        slash,
         flying,
     } = parts;
     let is_plain = state.settings.stage_mode == StageBackgroundMode::Plain;
@@ -694,6 +698,26 @@ pub(crate) fn render_home_page(
             ),
     );
 
+    // The commands behind "/" hang over the prompt box, as they do over a chat's note box.
+    let on_slash = on_event.cloned();
+    root = root.child(
+        div()
+            .absolute()
+            .top(px(card_top))
+            .left(px((width - card_w) * 0.5))
+            .child(render_slash_menu(
+                slash,
+                crate::shell::HOME_PROMPT_PLACE,
+                card_w.min(SLASH_MAX_W),
+                &over,
+                move |event, _, _| {
+                    if let Some(h) = &on_slash {
+                        h(StageEvent::Slash(event));
+                    }
+                },
+            )),
+    );
+
     // Easter-egg unlock confirmation chip
     if let Some(banner) = &state.stage_unlock_banner {
         let cb = on_event.cloned();
@@ -729,7 +753,7 @@ pub(crate) fn render_home_page(
     let card_left = (width - card_w) * 0.5;
     let menu_top = card_top + card_h + 8.0;
     let menu_h = match state.new_video_popover {
-        NewVideoPopover::Agent => AGENT_MENU_H,
+        NewVideoPopover::Agent => agent_picker::PICKER_H + 20.0,
         _ => 200.0,
     };
     let place = if menu_top + menu_h <= height {
@@ -751,7 +775,6 @@ pub(crate) fn render_home_page(
         popover_t,
         palette,
         theme,
-        fonts,
         on_event,
     ))
     .into_any_element()
@@ -812,7 +835,7 @@ fn glass_shell(theme: &CecilTheme, sheet: bool, over_stage: bool, radius: f32) -
 
 /// Glass panel for a menu. A menu opens over other controls, so it gets a nearly solid base:
 /// what is under it must not read through its rows.
-fn menu_shell(theme: &CecilTheme, palette: DockPalette, radius: f32) -> Div {
+pub(crate) fn menu_shell(theme: &CecilTheme, palette: DockPalette, radius: f32) -> Div {
     let base = if palette.dark_surface {
         hexa(0x0a0d14f2)
     } else {
@@ -960,30 +983,6 @@ fn shape_word(aspect: &str) -> &str {
     }
 }
 
-/// The agent a new video starts with, and its model and level when one is picked.
-fn agent_words(state: &AppState) -> String {
-    let app = &state.settings.selected_agent_app;
-    if state.swarm_mode {
-        let count = state.swarm_slots.len().clamp(
-            crate::swarm_sheet::MIN_SWARM_SLOTS,
-            crate::swarm_sheet::MAX_SWARM_SLOTS,
-        );
-        return format!("Swarm of {count}");
-    }
-    let name = if app.eq_ignore_ascii_case("auto") {
-        "Claude Code"
-    } else {
-        app
-    };
-    let model = chosen_model(state, app).map(|m| m.name);
-    let effort = chosen_effort(state, app).map(|e| effort_label(&e));
-    match (model, effort) {
-        (Some(model), Some(level)) => format!("{name}, {model} {level}"),
-        (Some(one), None) | (None, Some(one)) => format!("{name}, {one}"),
-        (None, None) => name.to_string(),
-    }
-}
-
 /// A button of the prompt box that opens a menu; it stays lit while its menu is open.
 #[allow(clippy::too_many_arguments)]
 fn menu_button(
@@ -1076,458 +1075,6 @@ fn picked_tools(
     out
 }
 
-/// The settings key of an agent menu app (Auto starts Claude Code).
-pub(crate) fn agent_kind_key(app: &str) -> &'static str {
-    match app.to_ascii_lowercase().as_str() {
-        "codex" => "codex",
-        "antigravity" => "agy",
-        _ => "claude-code",
-    }
-}
-
-/// The model chosen for `app`, while the app still lists it; `None` is Default.
-pub(crate) fn chosen_model(state: &AppState, app: &str) -> Option<AgentModelChoice> {
-    let kind = agent_kind_key(app);
-    let saved = state.settings.agent_models.get(kind)?;
-    state
-        .agent_model_lists
-        .get(kind)?
-        .models
-        .iter()
-        .find(|m| &m.id == saved)
-        .cloned()
-}
-
-/// The effort levels `app` takes with its chosen model (or its own default model), lowest
-/// first; `None` when there is no choice of effort.
-pub(crate) fn effort_levels(state: &AppState, app: &str) -> Option<Vec<String>> {
-    let levels = match chosen_model(state, app) {
-        Some(model) => model.efforts,
-        None if state
-            .settings
-            .agent_models
-            .contains_key(agent_kind_key(app)) =>
-        {
-            Vec::new()
-        }
-        None => state
-            .agent_model_lists
-            .get(agent_kind_key(app))?
-            .default_efforts
-            .clone(),
-    };
-    (!levels.is_empty()).then_some(levels)
-}
-
-/// The level chosen for `app`, while its chosen model takes it; `None` is Default.
-pub(crate) fn chosen_effort(state: &AppState, app: &str) -> Option<String> {
-    let saved = state.settings.agent_efforts.get(agent_kind_key(app))?;
-    effort_levels(state, app)?
-        .into_iter()
-        .find(|level| level == saved)
-}
-
-/// A level as the menu shows it: `xhigh` is Extra high, others start with a capital.
-pub(crate) fn effort_label(level: &str) -> String {
-    if level == "xhigh" {
-        return "Extra high".to_string();
-    }
-    let mut chars = level.chars();
-    chars
-        .next()
-        .map(|c| c.to_uppercase().chain(chars).collect())
-        .unwrap_or_default()
-}
-
-/// The color of an effort level, `x` from the lowest level (0) to the highest (1): cool cyan,
-/// then sapphire, violet and a hot pink at the top, so a harder think reads hotter.
-fn effort_tone(x: f32, dark_surface: bool) -> Hsla {
-    let x = x.clamp(0.0, 1.0);
-    let hue = 195.0 + x * 140.0;
-    let saturation = 0.6 + x * 0.25;
-    let lightness = if dark_surface { 0.64 } else { 0.5 };
-    gpui::hsla(hue / 360.0, saturation, lightness, 1.0)
-}
-
-/// The tone at slider position `p` (0 is Default, 1 the lowest level, `last` the highest):
-/// Default stays the quiet ink, the levels run up the effort colors.
-fn effort_tone_at(p: f32, last: f32, quiet: Hsla, dark_surface: bool) -> Hsla {
-    if p <= 1.0 {
-        return mix(quiet, effort_tone(0.0, dark_surface), p.max(0.0));
-    }
-    let span = (last - 1.0).max(1.0);
-    effort_tone((p - 1.0) / span, dark_surface)
-}
-
-/// A soft glow of `tone`, `size` px across.
-fn effort_glow(tone: Hsla, size: f32, alpha: f32) -> Vec<gpui::BoxShadow> {
-    vec![gpui::BoxShadow {
-        color: tone.opacity(alpha),
-        offset: gpui::point(px(0.0), px(0.0)),
-        blur_radius: px(size),
-        spread_radius: px(0.0),
-        inset: false,
-    }]
-}
-
-/// The effort slider under the agent menu, across both columns: Default, then each level the
-/// chosen model (or the app's own default model) takes. The knob glides between stops; the
-/// filled track, its glow and the picked word take a hotter color the higher the level.
-/// Click a stop or drag across them; the menu stays open so the slide shows.
-fn agent_effort_row(
-    state: &AppState,
-    app: &str,
-    palette: DockPalette,
-    theme: &CecilTheme,
-    on_event: Option<&StageEventHandler>,
-) -> Option<Div> {
-    let levels = effort_levels(state, app)?;
-    let chosen = chosen_effort(state, app);
-    let choices: Vec<Option<String>> = std::iter::once(None)
-        .chain(levels.into_iter().map(Some))
-        .collect();
-    let stops = choices.len();
-    let picked = choices.iter().position(|c| *c == chosen).unwrap_or(0);
-    let last = (stops - 1) as f32;
-    let cell = 1.0 / stops as f32;
-    let dark = palette.dark_surface;
-    let quiet = palette.ink_muted;
-    let rail = palette.pill_border;
-    let knob = if dark { hex(0xf6f8fc) } else { gpui::white() };
-
-    // Track, fill, stop dots and knob, all placed from the eased knob position.
-    let track = tween(
-        SharedString::from(format!("effort-knob-{}", agent_kind_key(app))),
-        picked as f32,
-        move |p| {
-            let energy = if last > 0.0 { p / last } else { 0.0 };
-            let tone = effort_tone_at(p, last, quiet, dark);
-            let start = effort_tone_at(p.min(1.0), last, quiet, dark);
-            let lit = p.clamp(0.0, 1.0);
-            let mut layer = div().absolute().top_0().left_0().size_full().child(
-                div()
-                    .absolute()
-                    .top(px(12.0))
-                    .left(gpui::relative(cell * 0.5))
-                    .w(gpui::relative(1.0 - cell))
-                    .h(px(4.0))
-                    .rounded(px(2.0))
-                    .bg(rail),
-            );
-            if p > 0.001 {
-                layer = layer.child(
-                    div()
-                        .absolute()
-                        .top(px(12.0))
-                        .left(gpui::relative(cell * 0.5))
-                        .w(gpui::relative(cell * p))
-                        .h(px(4.0))
-                        .rounded(px(2.0))
-                        .bg(linear_gradient(
-                            90.0,
-                            linear_color_stop(start.opacity(0.55 + 0.45 * lit), 0.0),
-                            linear_color_stop(tone, 1.0),
-                        ))
-                        .shadow(effort_glow(tone, 4.0 + 12.0 * energy, 0.25 + 0.5 * energy)),
-                );
-            }
-            for index in 0..stops {
-                let at = index as f32;
-                let on = at <= p + 0.01;
-                let dot = if on && index > 0 {
-                    effort_tone_at(at, last, quiet, dark)
-                } else {
-                    rail
-                };
-                layer = layer.child(
-                    div()
-                        .absolute()
-                        .top(px(12.0))
-                        .left(gpui::relative(cell * (at + 0.5)))
-                        .ml(px(-2.0))
-                        .size(px(4.0))
-                        .rounded_full()
-                        .bg(dot),
-                );
-            }
-            let size = 14.0 + 4.0 * energy;
-            layer.child(
-                div()
-                    .absolute()
-                    .top(px(14.0 - size * 0.5))
-                    .left(gpui::relative(cell * (p + 0.5)))
-                    .ml(px(-size * 0.5))
-                    .size(px(size))
-                    .rounded_full()
-                    .bg(knob)
-                    .border_2()
-                    .border_color(tone)
-                    .shadow(effort_glow(tone, 6.0 + 14.0 * energy, 0.3 + 0.5 * energy)),
-            )
-        },
-    )
-    .duration(MotionSpec::SELECT_SLIDE);
-
-    // One cell per stop over the track: its word, the click and the drag.
-    let ring = theme.sapphire_ink.opacity(0.14);
-    let mut cells = div()
-        .absolute()
-        .top_0()
-        .left_0()
-        .size_full()
-        .flex()
-        .flex_row();
-    for (index, effort) in choices.into_iter().enumerate() {
-        let active = index == picked;
-        let label = effort
-            .as_deref()
-            .map_or("Default".to_string(), effort_label);
-        let tone = effort_tone_at(index as f32, last, quiet, dark);
-        let ink = palette.ink_mid;
-        let select = {
-            let cb = on_event.cloned();
-            let app = app.to_string();
-            move || {
-                if let Some(h) = &cb {
-                    h(StageEvent::SelectAgentEffort {
-                        app: app.clone(),
-                        effort: effort.clone(),
-                    });
-                }
-            }
-        };
-        let drag = select.clone();
-        cells = cells.child(
-            div()
-                .id(ElementId::Name(SharedString::from(format!(
-                    "nv-age-{index}"
-                ))))
-                .control(gpui::Role::RadioButton, format!("Effort: {label}"), theme)
-                .aria_selected(active)
-                .flex_1()
-                .h_full()
-                .rounded(px(9.0))
-                .flex()
-                .flex_col()
-                .items_center()
-                .justify_end()
-                .pb(px(3.0))
-                .cursor_pointer()
-                .focus_visible(move |s| s.bg(ring))
-                .on_click(move |_, _, _| select())
-                .on_mouse_move(move |event, _, _| {
-                    if !active && event.pressed_button == Some(MouseButton::Left) {
-                        drag();
-                    }
-                })
-                .child(tween_on("effort-word", active, move |t| {
-                    steady_words(
-                        label,
-                        picked_weight(t, (FontWeight::MEDIUM, FontWeight::SEMIBOLD)),
-                        FontWeight::SEMIBOLD,
-                    )
-                    .text_size(px(11.0))
-                    .text_color(mix(ink, tone, t))
-                })),
-        );
-    }
-
-    Some(
-        div()
-            .size_full()
-            .flex()
-            .flex_row()
-            .items_start()
-            .gap(px(8.0))
-            .pt(px(8.0))
-            // The divider belongs to the row, so it fades out with it for an app with no levels.
-            .border_t_1()
-            .border_color(palette.pill_border)
-            .child(
-                // Level with the track, not the words under it.
-                div()
-                    .mt(px(6.0))
-                    .px(px(6.0))
-                    .text_size(px(11.0))
-                    .text_color(palette.ink_muted)
-                    .child("Effort"),
-            )
-            .child(
-                div()
-                    .flex_1()
-                    .relative()
-                    .h(px(46.0))
-                    .child(track)
-                    .child(cells),
-            ),
-    )
-}
-
-/// How long the pointer rests on an agent row before its models show.
-pub(crate) const AGENT_HOVER_REST: std::time::Duration = std::time::Duration::from_millis(90);
-
-/// The agent menu's width: the same for every app, so pointing at another never resizes it.
-const AGENT_MENU_W: f32 = 474.0;
-
-/// The agent menu's height, with room for a margin below it; it opens above the card when the
-/// window has less room than this under the card. Steady across Single and Swarm modes.
-const AGENT_MENU_H: f32 = 352.0;
-
-/// The effort row's height, kept even for an app with no choice of effort.
-const AGENT_EFFORT_H: f32 = 54.0;
-
-/// The row under the effort levels for the "Can view video and audio" note.
-const AGENT_NOTE_H: f32 = 20.0;
-
-/// The agent apps with models of their own, by settings key, with the name the menu uses.
-const AGENT_KINDS: [(&str, &str); 3] = [
-    ("claude-code", "Claude Code"),
-    ("codex", "Codex"),
-    ("agy", "Antigravity"),
-];
-
-/// One of several layers filling its parent, picked by `key`; when the key changes the old
-/// layer fades out over the new one fading in (`key_fade`), so a swap never pops.
-fn cross_fade_layers(
-    id: &'static str,
-    key: &'static str,
-    layers: Vec<(&'static str, Option<AnyElement>)>,
-) -> crate::motion::KeyFade<&'static str> {
-    key_fade(id, key, move |previous, key, t| {
-        let mut stack = div().absolute().inset_0();
-        let mut layers = layers;
-        for (kind, opacity) in [(previous, 1.0 - t), (Some(key), t)] {
-            let Some(kind) = kind else { continue };
-            if opacity <= 0.001 {
-                continue;
-            }
-            let Some(layer) = layers
-                .iter_mut()
-                .find(|(k, _)| *k == kind)
-                .and_then(|(_, l)| l.take())
-            else {
-                continue;
-            };
-            stack = stack.child(
-                div()
-                    .id(SharedString::from(format!("{id}-{kind}")))
-                    .absolute()
-                    .inset_0()
-                    .opacity(opacity)
-                    .child(layer),
-            );
-        }
-        stack
-    })
-    .duration(AGENT_FADE)
-}
-
-/// How long one app's models take to fade into another's.
-const AGENT_FADE: std::time::Duration = std::time::Duration::from_millis(140);
-
-/// The models beside the agent menu for `app`: Default first, then the app's own list by its
-/// own names. Each is a button the keyboard reaches; the list scrolls past the menu's height.
-fn agent_model_column(
-    state: &AppState,
-    app: &str,
-    palette: DockPalette,
-    theme: &CecilTheme,
-    on_event: Option<&StageEventHandler>,
-) -> Stateful<Div> {
-    let kind = agent_kind_key(app);
-    let chosen = chosen_model(state, app).map(|m| m.id);
-    let listed = state
-        .agent_model_lists
-        .get(kind)
-        .map(|list| list.models.clone())
-        .unwrap_or_default();
-    let choices = std::iter::once((None, "Default".to_string(), false)).chain(
-        listed
-            .into_iter()
-            .map(|m| (Some(m.id), m.name, m.watches_video)),
-    );
-    let ring = theme.sapphire_ink.opacity(0.14);
-    let mut column = div()
-        .id("nv-ag-models")
-        .flex()
-        .flex_col()
-        .gap(px(2.0))
-        .size_full()
-        .overflow_y_scroll()
-        .pr(px(6.0));
-    for (index, (model, name, watches_video)) in choices.enumerate() {
-        let active = model == chosen;
-        let cb = on_event.cloned();
-        let app = app.to_string();
-        let mut item = div()
-            .id(ElementId::Name(SharedString::from(format!(
-                "nv-agm-{index}"
-            ))))
-            .control(gpui::Role::RadioButton, name.clone(), theme)
-            .aria_selected(active)
-            .relative()
-            .flex_shrink_0()
-            .h(px(30.0))
-            .px(px(11.0))
-            .rounded(px(10.0))
-            .text_color(if active {
-                theme.sapphire_ink
-            } else {
-                palette.ink
-            })
-            .text_size(px(Geometry::TEXT_CONTROL_COMPACT))
-            .font_weight(FontWeight::MEDIUM)
-            .flex()
-            .flex_row()
-            .items_center()
-            .justify_between()
-            .gap(px(8.0))
-            .cursor_pointer()
-            .focus_visible(move |s| s.bg(ring))
-            .child(crate::components::control_wash(10.0, false, theme))
-            .on_click(move |_, _, _| {
-                if let Some(h) = &cb {
-                    h(StageEvent::SelectAgentModel {
-                        app: app.clone(),
-                        model: model.clone(),
-                    });
-                }
-            });
-        item = picked_option(item, active, palette);
-        let active_note_ink = option_ink(palette).1.opacity(0.75);
-        let video_note = watches_video.then(|| {
-            div()
-                .flex_shrink_0()
-                .text_size(px(11.0))
-                .text_color(if active {
-                    active_note_ink
-                } else {
-                    palette.ink_muted
-                })
-                .child("Video")
-        });
-        column = column.child(
-            item.child(
-                div()
-                    .flex_1()
-                    .min_w_0()
-                    .overflow_hidden()
-                    .child(option_words(active, 0.0, palette, move |_| {
-                        vec![
-                            div()
-                                .min_w_0()
-                                .truncate()
-                                .child(name.clone())
-                                .into_any_element(),
-                        ]
-                    })),
-            )
-            .children(video_note),
-        );
-    }
-    column
-}
-
 /// The prompt box: the words on top, then footage, tools, shape, agent and START.
 /// Its height eases when the file row comes or goes.
 #[allow(clippy::too_many_arguments)]
@@ -1601,7 +1148,8 @@ fn render_prompt_card(
         theme,
         on_event,
     ));
-    let agent = agent_words(state);
+    let agent_key = normalize_provider_key(&state.settings.selected_agent_app);
+    let agent = agent_picker::agent_label(state, agent_key);
     let right = div()
         .flex()
         .flex_shrink_0()
@@ -1767,7 +1315,6 @@ fn render_floating_popover_layer(
     popover_t: f32,
     palette: DockPalette,
     theme: &CecilTheme,
-    fonts: &BundledFonts,
     on_event: Option<&StageEventHandler>,
 ) -> Option<Stateful<Div>> {
     if state.new_video_popover == NewVideoPopover::None {
@@ -1776,7 +1323,7 @@ fn render_floating_popover_layer(
 
     let t = popover_t.clamp(0.0, 1.0);
     let rise_px = (1.0 - t) * 8.0;
-    let sheet_el = render_active_popover(state, palette, theme, fonts, on_event)?
+    let sheet_el = render_active_popover(state, palette, theme, on_event)?
         // Where the open menu sits, for the steady-menu check in `tests/headless_render.rs`.
         .child(crate::motion::remember_place(format!(
             "steady:{:?}",
@@ -1836,7 +1383,11 @@ fn plain_option(item: Stateful<Div>, active: bool, palette: DockPalette) -> Stat
 }
 
 /// Gives a menu option its fill, eased over `STATE_TONE` when it is picked or unpicked.
-fn picked_option(item: Stateful<Div>, active: bool, palette: DockPalette) -> Stateful<Div> {
+pub(crate) fn picked_option(
+    item: Stateful<Div>,
+    active: bool,
+    palette: DockPalette,
+) -> Stateful<Div> {
     let fill = tween_on("picked-fill", active, move |t| {
         picked_fill(t, 10.0, palette)
     });
@@ -1844,12 +1395,12 @@ fn picked_option(item: Stateful<Div>, active: bool, palette: DockPalette) -> Sta
 }
 
 /// Quiet and picked ink of a menu option's words.
-fn option_ink(palette: DockPalette) -> (Hsla, Hsla) {
+pub(crate) fn option_ink(palette: DockPalette) -> (Hsla, Hsla) {
     (palette.ink_mid, palette.ink)
 }
 
 /// A menu option's words and marks, eased with its picked state.
-fn option_words(
+pub(crate) fn option_words(
     active: bool,
     gap: f32,
     palette: DockPalette,
@@ -1871,7 +1422,6 @@ fn render_active_popover(
     state: &AppState,
     palette: DockPalette,
     theme: &CecilTheme,
-    fonts: &BundledFonts,
     on_event: Option<&StageEventHandler>,
 ) -> Option<Div> {
     match state.new_video_popover {
@@ -2016,228 +1566,21 @@ fn render_active_popover(
             )
         }
         NewVideoPopover::Agent => {
-            let apps = ["Auto", "Claude Code", "Codex", "Antigravity"];
-            let ring = theme.sapphire_ink.opacity(0.14);
-            let mut list = div().flex().flex_col().gap(px(4.0)).w(px(244.0));
-            for app in apps {
-                let active = state.settings.selected_agent_app.eq_ignore_ascii_case(app);
-                let cb = on_event.cloned();
-                let val = app.to_string();
-                let fg = if active {
-                    theme.sapphire_ink
-                } else {
-                    palette.ink
-                };
-
-                let mut row = div()
-                    .id(ElementId::Name(SharedString::from(format!("nv-ag-{app}"))))
-                    .control(gpui::Role::RadioButton, app, theme)
-                    .aria_selected(active)
-                    .relative()
-                    .h(px(34.0))
-                    .px(px(11.0))
-                    .rounded(px(10.0))
-                    .text_color(fg)
-                    .text_size(px(Geometry::TEXT_CONTROL_COMPACT))
-                    .font_weight(FontWeight::MEDIUM)
-                    .flex()
-                    .flex_row()
-                    .items_center()
-                    .justify_between()
-                    .cursor_pointer()
-                    .child(crate::components::control_wash(10.0, false, theme))
-                    .on_click(move |_, _, _| {
-                        if let Some(h) = &cb {
-                            h(StageEvent::SelectNewVideoAgent(val.clone()));
-                        }
-                    });
-                // Resting the pointer on an app, or Right on it from the keyboard, shows its
-                // models (Auto shows Claude Code's: it starts Claude Code).
-                let (cb_hover, cb_key) = (on_event.cloned(), on_event.cloned());
-                let (hover_for, key_for) = (app.to_string(), app.to_string());
-                row = row
-                    .focus_visible(move |s| s.bg(ring))
-                    .on_hover(move |hovered, _, _| {
-                        if let (true, Some(h)) = (*hovered, &cb_hover) {
-                            h(StageEvent::PointAgentModels(hover_for.clone()));
-                        }
-                    })
-                    // Right is bound to the workspace's StepForward, and bindings run
-                    // before key listeners, so the focused row takes that action.
-                    .on_action(move |_: &crate::state::StepForward, _, cx| match &cb_key {
-                        Some(h) => h(StageEvent::ShowAgentModels(key_for.clone())),
-                        None => cx.propagate(),
-                    });
-
-                row = picked_option(row, active, palette);
-                let (quiet_icon, lit_icon) = (palette.ink_mid, theme.sapphire_ink);
-                let (quiet_note, lit_note) = (palette.ink_muted, theme.sapphire_ink.opacity(0.85));
-
-                list = list.child(
-                    row.child(option_words(active, 8.0, palette, move |t| {
-                        vec![
-                            agent_app_mark(app, mix(quiet_icon, lit_icon, t)).into_any_element(),
-                            app.into_any_element(),
-                        ]
-                    }))
-                    // "Active" fades with the pick instead of popping in or out.
-                    .child(tween_on("picked-note", active, move |t| {
-                        let t = settle(t);
-                        div()
-                            .text_size(px(11.0))
-                            .text_color(if t >= 1.0 {
-                                lit_note
-                            } else {
-                                mix(quiet_note, lit_note, t).opacity(t)
-                            })
-                            .child(if t > 0.0 { "Active" } else { "" })
-                    })),
-                );
-            }
-
-            let cb_mcp = on_event.cloned();
-            list = list.child(
-                div()
-                    .id("nv-ag-mcp")
-                    .control(gpui::Role::Button, "Set up another agent", theme)
-                    .mt(px(4.0))
-                    .h(px(32.0))
-                    .px(px(11.0))
-                    .rounded(px(10.0))
-                    .text_color(palette.ink_mid)
-                    .text_size(px(12.0))
-                    .font_weight(FontWeight::MEDIUM)
-                    .flex()
-                    .items_center()
-                    .cursor_pointer()
-                    .child(palette.wash(10.0))
-                    .on_click(move |_, _, _| {
-                        if let Some(h) = &cb_mcp {
-                            h(StageEvent::OpenMcpSettings);
-                        }
-                    })
-                    .child("Set up another agent..."),
-            );
-
-            // The pointed-at app's models sit on the left, so the app list never moves under
-            // the pointer (the menu is held to the card's right edge). The menu keeps one size
-            // for every app: the model column and the effort row always hold their room, and
-            // their contents cross-fade from one app's to the next.
-            let selected = state.settings.selected_agent_app.clone();
-            let shown = state.new_video_model_app.clone().unwrap_or(selected);
-            let shown_kind = agent_kind_key(&shown);
-            let mut model_layers = Vec::new();
-            let mut effort_layers = Vec::new();
-            for (kind, name) in AGENT_KINDS {
-                let app = if kind == shown_kind {
-                    shown.as_str()
-                } else {
-                    name
-                };
-                model_layers.push((
-                    kind,
-                    agent_model_column(state, app, palette, theme, on_event).into_any_element(),
-                ));
-                effort_layers.push((
-                    kind,
-                    agent_effort_row(state, app, palette, theme, on_event)
-                        .map(IntoElement::into_any_element),
-                ));
-            }
-            let models = div()
-                .relative()
-                .flex_1()
-                .min_w_0()
-                .mr(px(6.0))
-                .border_r_1()
-                .border_color(palette.pill_border)
-                .child(cross_fade_layers(
-                    "nv-ag-models-fade",
-                    shown_kind,
-                    model_layers
-                        .into_iter()
-                        .map(|(k, l)| (k, Some(l)))
-                        .collect(),
-                ));
-            let efforts =
-                div()
-                    .relative()
-                    .h(px(AGENT_EFFORT_H))
-                    .mt(px(8.0))
-                    .child(cross_fade_layers(
-                        "nv-ag-effort-fade",
-                        shown_kind,
-                        effort_layers,
-                    ));
-            // The note keeps its row for every model, so picking one never resizes the menu.
-            let watches = chosen_model(state, &shown).is_some_and(|m| m.watches_video);
-            let watch_note = div()
-                .h(px(AGENT_NOTE_H))
-                .px(px(6.0))
-                .child(crate::motion::presence(
-                    "nv-ag-watch-note",
-                    watches,
-                    move |t| {
-                        div()
-                            .pt(px(6.0))
-                            .opacity(t)
-                            .text_size(px(11.0))
-                            .text_color(palette.ink_muted)
-                            .child("Can view video and audio")
-                    },
-                ));
-            let cb_mode = on_event.cloned();
-            let mode_tabs = crate::swarm_sheet::render_mode_tabs(
-                "nv-mode",
-                state.swarm_mode,
-                palette.dark_surface,
+            let cb = on_event.cloned();
+            let current = normalize_provider_key(&state.settings.selected_agent_app);
+            let width = agent_picker::PICKER_W;
+            Some(agent_picker::render_agent_picker(
+                state,
+                current,
+                width,
+                palette,
                 theme,
-                fonts,
-                move |ev, _, _| {
-                    if let Some(h) = &cb_mode {
-                        h(StageEvent::Swarm(ev));
+                move |event, _, _| {
+                    if let Some(h) = &cb {
+                        h(StageEvent::Agent(event));
                     }
                 },
-            );
-            let shell = menu_shell(theme, palette, 18.0)
-                .w(px(AGENT_MENU_W))
-                .h(px(AGENT_MENU_H))
-                .p(px(10.0))
-                .flex()
-                .flex_col()
-                .gap(px(8.0))
-                .child(mode_tabs);
-            if state.swarm_mode {
-                let cb_swarm = on_event.cloned();
-                Some(shell.child(div().flex_1().min_h(px(0.0)).w_full().child(
-                    crate::swarm_sheet::render_swarm_team_editor(
-                        "nv-swarm",
-                        state,
-                        palette.dark_surface,
-                        theme,
-                        fonts,
-                        260.0,
-                        move |ev, _, _| {
-                            if let Some(h) = &cb_swarm {
-                                h(StageEvent::Swarm(ev));
-                            }
-                        },
-                    ),
-                )))
-            } else {
-                Some(
-                    shell.child(
-                        div()
-                            .flex_1()
-                            .min_h(px(0.0))
-                            .flex()
-                            .flex_col()
-                            .child(div().flex().flex_row().child(models).child(list))
-                            .child(efforts)
-                            .child(watch_note),
-                    ),
-                )
-            }
+            ))
         }
     }
 }
@@ -2274,22 +1617,6 @@ mod tests {
         let room = 2.5 * PROMPT_LINE_H;
         assert_eq!(prompt_extra_height(&long, 895.0, room), 2.0 * PROMPT_LINE_H);
         assert_eq!(prompt_wrapped_lines("one\ntwo\n", 895.0), 3);
-    }
-
-    #[test]
-    fn effort_slider_keeps_default_quiet_and_heats_up_with_each_level() {
-        let quiet = hex(0x888888);
-        assert_eq!(effort_tone_at(0.0, 5.0, quiet, true), quiet);
-        // Low, Medium, High, XHigh, Max: each hotter (further round the hue wheel).
-        let hues: Vec<f32> = (1..=5)
-            .map(|p| effort_tone_at(p as f32, 5.0, quiet, true).h)
-            .collect();
-        assert!(hues.windows(2).all(|w| w[1] > w[0]), "{hues:?}");
-        // One level only: picked, it leaves the quiet ink for the first effort color.
-        assert_eq!(
-            effort_tone_at(1.0, 1.0, quiet, true),
-            effort_tone(0.0, true)
-        );
     }
 
     #[test]

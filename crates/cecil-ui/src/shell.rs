@@ -37,11 +37,13 @@ use crate::input::{ActiveTextField, TextKeyOutcome, apply_key_down};
 use crate::live_bridge::{
     FilesFor, LiveDesktopBridge, LiveEvent, UiCommand, note_with_files, with_frame_tag,
 };
+use crate::model_switch::active_provider_key;
 use crate::motion::{AnimatedFloat, MotionSpec, SoftValue, SurfaceReveal, sample_overlay_motion};
 use crate::new_video::{PromptFocusHandler, locate_stage_theme_loop_path};
 use crate::overlays::{OverlayEvent, filter_palette_commands, render_overlay_moving};
 use crate::projects::ProjectsEvent;
 use crate::settings::{SettingsEvent, render_settings_with};
+use crate::slash_menu::typed_swarm;
 use crate::stage::{StageEvent, StageEventHandler};
 use crate::stage_frames::{FrameAsk, StageFrame, StagePainter, ask_size};
 use crate::stage_sound::{SoundClock, StageSound};
@@ -59,6 +61,7 @@ use crate::state::{
     UndoTurn, format_moment,
 };
 use crate::statusbar::{render_crash_notice, render_status_toast_in, toast_hold_secs};
+use crate::swarm_sheet::team_for;
 use crate::theme::{Breakpoint, BundledFonts, CecilTheme, Geometry, ThemeMode, ThemePreference};
 use crate::timeline::{
     ClipDragKind, TimelineClipDrag, TimelineContextMenu, TimelineEvent, TimelineMarqueeDrag,
@@ -495,9 +498,6 @@ pub struct CecilWorkspaceView {
     overlay_at_press: Option<OverlayState>,
     /// The same, for the Home screen's small menus (frame size, frame rate, agent).
     new_video_popover_at_press: Option<NewVideoPopover>,
-    /// Waits out the pointer's rest on an agent menu row before its models show; replaced (and so
-    /// cancelled) when the pointer moves to another row.
-    agent_hover_task: Option<Task<()>>,
     closing_overlay: Option<(OverlayState, Instant)>,
     /// The tool browser was open when the mouse button went down (see `overlay_at_press`).
     tools_open_at_press: Option<bool>,
@@ -718,7 +718,6 @@ impl CecilWorkspaceView {
             meter_live: false,
             overlay_at_press: None,
             new_video_popover_at_press: None,
-            agent_hover_task: None,
             closing_overlay: None,
             tools_open_at_press: None,
             slash_cursor: Default::default(),
@@ -2480,9 +2479,15 @@ impl CecilWorkspaceView {
             return;
         }
 
-        if self.active_field == ActiveTextField::NewVideoPrompt
-            && self.home_box_key(event, window, cx)
+        // A key pressed on one of the box's buttons is for that button.
+        let for_list = self.active_field == self.note_field()
+            && self.focus_handle.is_focused(window)
+            && !event.keystroke.modifiers.modified();
+        if (for_list && self.slash_key(event.keystroke.key.as_str(), cx))
+            || (self.active_field == ActiveTextField::NewVideoPrompt
+                && self.home_box_key(event, window, cx))
         {
+            cx.stop_propagation();
             cx.notify();
             return;
         }
@@ -2505,13 +2510,6 @@ impl CecilWorkspaceView {
                 clipboard.as_deref(),
             ),
             ActiveTextField::ChatComposer => {
-                if !event.keystroke.modifiers.modified()
-                    && self.slash_key(event.keystroke.key.as_str(), cx)
-                {
-                    cx.stop_propagation();
-                    cx.notify();
-                    return;
-                }
                 let res = apply_key_down(field, &mut self.chat_draft, event, clipboard.as_deref());
                 if matches!(res, TextKeyOutcome::Changed) {
                     self.note_words_changed();
@@ -2621,6 +2619,7 @@ impl CecilWorkspaceView {
             TextKeyOutcome::Changed => {
                 cx.stop_propagation();
                 if field == ActiveTextField::NewVideoPrompt {
+                    self.note_words_changed();
                     self.unlock_typed_phrase(cx);
                 }
                 cx.notify();
@@ -2769,7 +2768,14 @@ impl CecilWorkspaceView {
     }
 
     fn submit_new_video(&mut self, cx: &mut Context<Self>) {
-        let mut prompt = self.state.new_video_prompt.trim().to_string();
+        // The Start button runs the lit command of an open list, as Enter does.
+        if self.run_slash_draft(cx) {
+            return;
+        }
+        let goal = typed_swarm(&self.state.new_video_prompt);
+        let team = (goal.is_some())
+            .then(|| team_for(&self.state, &self.state.settings.selected_agent_app));
+        let mut prompt = goal.unwrap_or_else(|| self.state.new_video_prompt.trim().to_string());
         if prompt.is_empty() && self.state.new_video_attachments.is_empty() {
             self.active_field = ActiveTextField::NewVideoPrompt;
             self.pending_focus_window = true;
@@ -2811,15 +2817,9 @@ impl CecilWorkspaceView {
             empty: true,
         }];
         self.timeline_shown_anim.snap(0.0);
-        let swarm_slots = if self.state.swarm_mode {
-            crate::swarm_sheet::ensure_default_slots(&mut self.state);
-            Some(self.state.swarm_slots.clone())
-        } else {
-            None
-        };
         let agent_label = self.state.settings.selected_agent_app.trim();
-        let start_phase = if let Some(slots) = &swarm_slots {
-            format!("Starting {} swarm agents", slots.len())
+        let start_phase = if let Some(team) = &team {
+            format!("Starting {} agents", team.len())
         } else if agent_label.is_empty() {
             "Starting agent".to_string()
         } else {
@@ -2837,7 +2837,7 @@ impl CecilWorkspaceView {
             fps,
             starter: None,
             attachments,
-            swarm_slots,
+            team,
         });
     }
 
@@ -2853,12 +2853,15 @@ impl CecilWorkspaceView {
         if self.run_whole_slash_draft(cx) {
             return;
         }
-        let text = message_with_tools(&self.state.chat_tools, self.chat_draft.trim());
+        let goal = typed_swarm(&self.chat_draft);
+        let as_team = goal.is_some();
+        let words = goal.unwrap_or_else(|| self.chat_draft.trim().to_string());
+        let text = message_with_tools(&self.state.chat_tools, &words);
         if text.is_empty() && self.state.note_files.is_empty() {
             return;
         }
         // The note stays in the field: it would reach nobody without the engine.
-        if self.engine_off() {
+        if self.engine_off() || (as_team && !self.swarm_can_start()) {
             return;
         }
         let text = note_with_files(&text, &std::mem::take(&mut self.state.note_files));
@@ -2899,24 +2902,19 @@ impl CecilWorkspaceView {
         let spot_px =
             spot.map(|(x, y)| ((x * w as f32).round() as i64, (y * h as f32).round() as i64));
 
-        // With Swarm mode on and no team at work, the words launch a fresh one. While cecil films,
-        // they are about the filming.
-        if self.state.swarm_mode
-            && self.state.filming.is_none()
-            && crate::swarm_sheet::active_swarm_count(&self.state) == 0
-        {
-            crate::swarm_sheet::ensure_default_slots(&mut self.state);
-            let slots = self.state.swarm_slots.clone();
+        // "/swarm" starts a team on these words. The next ones go to the agent again.
+        if as_team {
+            let team = team_for(&self.state, active_provider_key(&self.state));
             self.show_as_said(text, frame_time);
             self.state.model_switch_open = false;
-            self.state.swarm_picker = None;
             self.state.swarm_strip_dismissed_id = None;
             self.state.swarm_steer_target = None;
-            let phase = format!("Launching {} swarm agents", slots.len());
-            self.state.voice.start(phase);
+            self.state
+                .voice
+                .start(format!("Starting {} agents", team.len()));
             self.send_bridge_cmd(UiCommand::LaunchSwarm {
                 goal: agent_text,
-                slots,
+                team,
             });
             return;
         }
@@ -3350,10 +3348,7 @@ impl CecilWorkspaceView {
                 }
             }
             DrawerEvent::CloseTools => self.close_tools(false),
-            DrawerEvent::RunSlashCommand(command) => self.run_slash_command(&command, cx),
-            DrawerEvent::CloseSlashMenu => {
-                self.close_slash_menu();
-            }
+            DrawerEvent::Slash(event) => self.handle_slash_event(event, cx),
             DrawerEvent::SwitchApprovalMode(mode) => self.run_palette_command(
                 match mode {
                     ApprovalMode::Ask => "ask",
@@ -3567,8 +3562,7 @@ impl CecilWorkspaceView {
                 self.state.model_switch_open = next;
                 if next {
                     self.state.recorder_popover_open = false;
-                    self.state.model_switch_provider =
-                        Some(crate::model_switch::active_provider_key(&self.state).to_string());
+                    self.state.model_switch_provider = None;
                     self.state.model_switch_pending = None;
                     self.send_bridge_cmd(UiCommand::RefreshAgentModels);
                 } else {
@@ -3584,6 +3578,7 @@ impl CecilWorkspaceView {
                 self.state.model_switch_pending = None;
             }
             ModelSwitchEvent::OpenAgentSettings => {
+                self.set_new_video_popover(NewVideoPopover::None);
                 self.state.model_switch_open = false;
                 self.state.model_switch_pending = None;
                 self.state.screen = AppScreen::Settings(SettingsSection::Agents);
@@ -3594,6 +3589,13 @@ impl CecilWorkspaceView {
                 model,
                 effort,
             } => {
+                self.state.model_switch_provider = None;
+                // On Home there is no chat yet that a switch could cost anything.
+                if self.on_home() {
+                    self.save_model_choice(&provider, model.as_deref(), effort.as_deref());
+                    self.send_settings_sync();
+                    return;
+                }
                 let pending = crate::state::PendingModelSwitch {
                     provider: provider.clone(),
                     model: model.clone(),
@@ -3606,8 +3608,8 @@ impl CecilWorkspaceView {
                     return;
                 }
                 if !advisory.requires_confirm {
+                    // The picker stays open: the model and its effort are the next clicks.
                     self.state.model_switch_pending = None;
-                    self.state.model_switch_open = false;
                     self.apply_local_model_choice(&provider, model.as_deref(), effort.as_deref());
                     self.send_bridge_cmd(UiCommand::SwitchChatModel {
                         provider,
@@ -3643,22 +3645,25 @@ impl CecilWorkspaceView {
             ModelSwitchEvent::CancelPending => {
                 self.state.model_switch_pending = None;
             }
-            ModelSwitchEvent::Swarm(ev) => {
-                self.handle_swarm_event(ev, cx);
-            }
         }
     }
 
+    /// The choice, for the chat that is open too.
     fn apply_local_model_choice(
         &mut self,
         provider_key: &str,
         model: Option<&str>,
         effort: Option<&str>,
     ) {
+        let key = crate::model_switch::normalize_provider_key(provider_key);
+        self.state.active_chat_provider = Some(key.to_string());
+        self.save_model_choice(key, model, effort);
+    }
+
+    fn save_model_choice(&mut self, provider_key: &str, model: Option<&str>, effort: Option<&str>) {
         let key = crate::model_switch::normalize_provider_key(provider_key).to_string();
         self.state.settings.selected_agent_app =
             crate::model_switch::provider_label(&key).to_string();
-        self.state.active_chat_provider = Some(key.clone());
         match model.map(str::trim).filter(|m| !m.is_empty()) {
             Some(m) => {
                 self.state
@@ -3687,55 +3692,6 @@ impl CecilWorkspaceView {
     ) {
         use crate::swarm_sheet::SwarmEvent;
         match event {
-            SwarmEvent::SetSwarmMode(enabled) => {
-                self.state.swarm_mode = enabled;
-                self.state.swarm_picker = None;
-                if enabled {
-                    self.state.model_switch_pending = None;
-                    crate::swarm_sheet::ensure_default_slots(&mut self.state);
-                    self.send_bridge_cmd(UiCommand::RefreshAgentModels);
-                }
-            }
-            SwarmEvent::ApplyPreset(preset) => {
-                crate::swarm_sheet::apply_swarm_preset(&mut self.state, preset);
-            }
-            SwarmEvent::TogglePicker { slot_id, field } => {
-                let closing = self
-                    .state
-                    .swarm_picker
-                    .as_ref()
-                    .is_some_and(|p| p.slot_id == slot_id && p.field == field);
-                self.state.swarm_picker = if closing {
-                    None
-                } else {
-                    Some(crate::state::SwarmSlotPicker { slot_id, field })
-                };
-            }
-            SwarmEvent::SelectRole { slot_id, role } => {
-                if let Some(slot) = self.state.swarm_slots.iter_mut().find(|s| s.id == slot_id) {
-                    crate::swarm_sheet::select_slot_role(slot, &role);
-                }
-                self.state.swarm_picker = None;
-            }
-            SwarmEvent::SelectProvider { slot_id, provider } => {
-                if let Some(slot) = self.state.swarm_slots.iter_mut().find(|s| s.id == slot_id) {
-                    crate::swarm_sheet::select_slot_provider(slot, &provider);
-                }
-                self.state.swarm_picker = None;
-            }
-            SwarmEvent::SelectModel { slot_id, model } => {
-                if let Some(slot) = self.state.swarm_slots.iter_mut().find(|s| s.id == slot_id) {
-                    crate::swarm_sheet::select_slot_model(slot, model);
-                }
-                self.state.swarm_picker = None;
-            }
-            SwarmEvent::AddAgent => {
-                crate::swarm_sheet::add_swarm_slot(&mut self.state);
-                self.state.swarm_picker = None;
-            }
-            SwarmEvent::RemoveAgent(slot_id) => {
-                crate::swarm_sheet::remove_swarm_slot(&mut self.state, &slot_id);
-            }
             SwarmEvent::ToggleExpandWorker(worker_id) => {
                 let same = self.state.swarm_expanded_worker.as_deref() == Some(worker_id.as_str());
                 self.state.swarm_expanded_worker = if same { None } else { Some(worker_id) };
@@ -4645,68 +4601,12 @@ impl CecilWorkspaceView {
                     pop
                 };
                 if next == NewVideoPopover::Agent {
-                    // Show the selected app's models; ask the apps for fresh lists if stale.
-                    self.state.new_video_model_app =
-                        Some(self.state.settings.selected_agent_app.clone());
+                    // Show the picked agent; ask the apps for fresh lists if stale.
+                    self.state.model_switch_provider = None;
+                    self.state.model_switch_pending = None;
                     self.send_bridge_cmd(UiCommand::RefreshAgentModels);
                 }
                 self.set_new_video_popover(next);
-            }
-            StageEvent::ShowAgentModels(app) => {
-                self.agent_hover_task = None;
-                self.state.new_video_model_app = Some(app);
-            }
-            StageEvent::PointAgentModels(app) => {
-                if self.state.new_video_model_app.as_deref() == Some(app.as_str()) {
-                    self.agent_hover_task = None;
-                    return;
-                }
-                self.agent_hover_task = Some(cx.spawn(async move |this, cx| {
-                    cx.background_executor()
-                        .timer(crate::new_video::AGENT_HOVER_REST)
-                        .await;
-                    let _ = this.update(cx, |view, cx| {
-                        view.agent_hover_task = None;
-                        if view.state.new_video_popover == NewVideoPopover::Agent {
-                            view.state.new_video_model_app = Some(app);
-                            cx.notify();
-                        }
-                    });
-                }));
-            }
-            StageEvent::SelectAgentModel { app, model } => {
-                let kind = crate::new_video::agent_kind_key(&app);
-                match model {
-                    Some(model) => self
-                        .state
-                        .settings
-                        .agent_models
-                        .insert(kind.to_string(), model),
-                    None => self.state.settings.agent_models.remove(kind),
-                };
-                // A model with effort levels keeps the menu open, so its level is one click on.
-                let has_levels = crate::new_video::effort_levels(&self.state, &app).is_some();
-                self.state.settings.selected_agent_app = app;
-                if !has_levels {
-                    self.set_new_video_popover(NewVideoPopover::None);
-                }
-                self.send_settings_sync();
-            }
-            StageEvent::SelectAgentEffort { app, effort } => {
-                let kind = crate::new_video::agent_kind_key(&app);
-                match effort {
-                    Some(effort) => self
-                        .state
-                        .settings
-                        .agent_efforts
-                        .insert(kind.to_string(), effort),
-                    None => self.state.settings.agent_efforts.remove(kind),
-                };
-                // The menu stays open so the effort slider's knob is seen gliding, and a drag
-                // across the stops keeps going.
-                self.state.settings.selected_agent_app = app;
-                self.send_settings_sync();
-                cx.notify();
             }
             StageEvent::SelectAspect(aspect) => {
                 self.state.new_video_aspect = aspect;
@@ -4727,23 +4627,8 @@ impl CecilWorkspaceView {
                 self.state.new_video_fps = fps;
                 self.set_new_video_popover(NewVideoPopover::None);
             }
-            StageEvent::SelectNewVideoAgent(agent) => {
-                // The menu stays open on the picked app's models, so its model and effort are
-                // the next click.
-                self.state.new_video_model_app = Some(agent.clone());
-                self.state.settings.selected_agent_app = agent;
-                self.send_settings_sync();
-                cx.notify();
-            }
-            StageEvent::OpenMcpSettings => {
-                self.set_new_video_popover(NewVideoPopover::None);
-                self.state.screen = AppScreen::Settings(SettingsSection::Agents);
-                self.sync_ambient_player(cx);
-            }
-            StageEvent::Swarm(ev) => {
-                self.handle_swarm_event(ev, cx);
-                cx.notify();
-            }
+            StageEvent::Agent(event) => self.handle_model_switch_event(event, cx),
+            StageEvent::Slash(event) => self.handle_slash_event(event, cx),
             StageEvent::DismissUnlockBanner => {
                 self.state.stage_unlock_banner = None;
             }
@@ -5774,6 +5659,8 @@ impl CecilWorkspaceView {
                 self.state.screen = AppScreen::Settings(SettingsSection::General);
                 self.sync_ambient_player(cx);
             }
+            "swarm" => self.type_swarm(None, cx),
+            "model" => self.open_agent_picker(cx),
             "tools" => {
                 self.open_tools();
                 self.sync_ambient_player(cx);
@@ -5832,6 +5719,8 @@ impl CecilWorkspaceView {
                     // "hold keep the logo": hold agent writes with the person's note for them.
                     self.state.held = true;
                     self.send_bridge_cmd(UiCommand::HoldWithNote { note });
+                } else if let goal @ Some(_) = crate::overlays::swarm_goal(typed) {
+                    self.type_swarm(goal, cx);
                 } else {
                     self.state.status_flash = Some(format!("Ran command {cmd_id}."));
                 }
@@ -6220,7 +6109,9 @@ impl CecilWorkspaceView {
                 self.tool_cursor = (!self.state.tool_query.trim().is_empty()).then_some(0);
                 self.tool_scroll.scroll_to_item(0);
             }
-            ActiveTextField::ChatComposer => self.note_words_changed(),
+            ActiveTextField::ChatComposer | ActiveTextField::NewVideoPrompt => {
+                self.note_words_changed();
+            }
             _ => {}
         }
     }
@@ -8010,18 +7901,187 @@ mod tests {
         });
     }
 
+    /// Two agents with models, both on this Mac.
+    fn with_agents(state: &mut AppState) {
+        let list = |ids: &[&str]| crate::state::AgentModelList {
+            models: (ids.iter())
+                .map(|id| crate::state::AgentModelChoice {
+                    id: id.to_string(),
+                    name: id.to_string(),
+                    efforts: vec!["low".to_string(), "high".to_string()],
+                    watches_video: false,
+                })
+                .collect(),
+            default_efforts: vec!["high".to_string()],
+        };
+        state.connections = None;
+        state.agent_model_lists.clear();
+        (state.agent_model_lists).insert("claude-code".into(), list(&["opus", "haiku"]));
+        (state.agent_model_lists).insert("codex".into(), list(&["codex-one"]));
+        state.settings.selected_agent_app = "Claude Code".into();
+        state.settings.agent_models = [("codex".to_string(), "codex-one".to_string())].into();
+        state.settings.agent_efforts = [("codex".to_string(), "high".to_string())].into();
+        state.settings.reduce_motion = true;
+        state.active_chat_provider = None;
+        state.active_chat_has_session = false;
+        state.active_chat_message_count = 0;
+        state.chat_messages.clear();
+        state.crew.clear();
+        state.voice.working = false;
+        state.decision = None;
+        state.swarm_session = None;
+    }
+
     #[gpui::test]
-    fn picking_an_agent_keeps_its_menu_open_on_its_models(cx: &mut gpui::TestAppContext) {
+    fn the_agent_picker_shows_the_agent_that_is_picked(cx: &mut gpui::TestAppContext) {
+        for on_home in [true, false] {
+            let mut state = AppState::demo_populated();
+            with_agents(&mut state);
+            state.screen = AppScreen::YourVideo;
+            if on_home {
+                state.stage_mode = StageMode::NewVideo;
+                state.drawer_open = false;
+                state.new_video_popover = NewVideoPopover::Agent;
+            } else {
+                state.stage_mode = StageMode::Live;
+                state.drawer_open = true;
+                state.model_switch_open = true;
+            }
+            let (view, cx) = cx.add_window_view(|_, cx| {
+                CecilWorkspaceView::with_exact_state(state, BundledFonts::default(), None, cx)
+            });
+            let settle = |cx: &mut gpui::VisualTestContext| {
+                cx.run_until_parked();
+                cx.executor()
+                    .advance_clock(std::time::Duration::from_secs(1));
+                cx.update(|window, cx| window.draw(cx).clear(cx));
+                cx.update(|window, cx| window.draw(cx).clear(cx));
+            };
+            settle(cx);
+            let codex = cx.debug_bounds("agent-codex").expect("Codex").center();
+
+            // The pointer may rest on another agent: the models stay the picked one's.
+            cx.simulate_mouse_move(codex, None, gpui::Modifiers::default());
+            settle(cx);
+            assert!(cx.debug_bounds("claude-code-model-1").is_some());
+            assert!(cx.debug_bounds("codex-model-1").is_none());
+
+            // A click picks it as it was last used, and the picker stays open on its models.
+            cx.simulate_click(codex, gpui::Modifiers::default());
+            settle(cx);
+            view.read_with(cx, |v, _| {
+                let settings = &v.state.settings;
+                assert_eq!(settings.selected_agent_app, "Codex");
+                assert_eq!(settings.agent_models["codex"], "codex-one");
+                assert_eq!(settings.agent_efforts["codex"], "high");
+            });
+            assert!(cx.debug_bounds("codex-model-1").is_some());
+
+            // Default clears the model, and keeps the level its default model takes too.
+            let first = cx.debug_bounds("codex-model-0").expect("Default").center();
+            cx.simulate_click(first, gpui::Modifiers::default());
+            settle(cx);
+            view.read_with(cx, |v, _| {
+                assert!(!v.state.settings.agent_models.contains_key("codex"));
+                assert_eq!(v.state.settings.agent_efforts["codex"], "high");
+                let open = v.state.model_switch_open
+                    || v.state.new_video_popover == NewVideoPopover::Agent;
+                assert!(open, "on_home {on_home}");
+            });
+        }
+    }
+
+    #[gpui::test]
+    fn swarm_starts_a_team_for_one_message_on_home_and_in_the_chat(cx: &mut gpui::TestAppContext) {
+        cx.update(register_workspace_keybindings);
+        let (_engine, bridge, mut cmd_rx) = TestEngine::start("cecil-shell-swarm");
         let mut state = AppState::demo_populated();
-        state.new_video_popover = NewVideoPopover::Agent;
+        with_agents(&mut state);
+        state.settings.selected_agent_app = "Codex".into();
+        state.screen = AppScreen::YourVideo;
+        state.stage_mode = StageMode::NewVideo;
+        state.new_video_prompt.clear();
+        state.new_video_attachments.clear();
+        state.drawer_open = false;
         let (view, cx) = cx.add_window_view(|_, cx| {
-            CecilWorkspaceView::with_exact_state(state, BundledFonts::default(), None, cx)
+            let mut v =
+                CecilWorkspaceView::with_exact_state(state, BundledFonts::default(), None, cx);
+            v.live_bridge = Some(bridge);
+            v
         });
-        view.update(cx, |v, cx| {
-            v.handle_stage_event(StageEvent::SelectNewVideoAgent("Codex".into()), cx);
-            assert_eq!(v.state.settings.selected_agent_app, "Codex");
-            assert_eq!(v.state.new_video_popover, NewVideoPopover::Agent);
-            assert_eq!(v.state.new_video_model_app.as_deref(), Some("Codex"));
+        view.update_in(cx, |v, window, cx| {
+            v.focus_text_field(ActiveTextField::NewVideoPrompt, window, cx);
+        });
+        let mut sent = || std::iter::from_fn(|| cmd_rx.try_recv().ok()).collect::<Vec<_>>();
+        let check = |team: &[cecil_agent::swarm::SwarmWorkerSpec]| {
+            let roles: Vec<_> = team.iter().map(|w| w.role.as_str()).collect();
+            assert_eq!(roles, ["director", "motion", "sound"]);
+            for worker in team {
+                assert_eq!(worker.provider, cecil_agent::providers::ProviderKind::Codex);
+                assert_eq!(worker.model.as_deref(), Some("codex-one"));
+                assert_eq!(worker.effort.as_deref(), Some("high"));
+            }
+        };
+
+        // On its own it starts nothing: it stays in the box and asks for the words.
+        cx.simulate_keystrokes("/ s w enter");
+        view.read_with(cx, |v, _| {
+            assert_eq!(v.state.new_video_prompt, "/swarm ");
+            assert_eq!(v.active_field, ActiveTextField::NewVideoPrompt);
+            assert!(v.on_home());
+        });
+        cx.simulate_keystrokes("a space f i l m");
+        // Tab leaves words that are written out alone.
+        cx.simulate_keystrokes("tab");
+        view.read_with(cx, |v, _| {
+            assert_eq!(v.state.new_video_prompt, "/swarm a film")
+        });
+        assert!(sent().is_empty());
+        cx.simulate_keystrokes("enter");
+        match &sent()[..] {
+            [UiCommand::CreateProject { prompt, team, .. }] => {
+                assert_eq!(prompt, "a film");
+                check(team.as_deref().expect("a team"));
+            }
+            other => panic!("{other:?}"),
+        }
+
+        // In the chat of the video, then once more for one agent.
+        let say = |cx: &mut gpui::VisualTestContext, words: &str| {
+            view.update_in(cx, |v, window, cx| {
+                v.state.voice.working = false;
+                v.chat_draft = words.to_string();
+                v.handle_drawer_event(DrawerEvent::SendChat, window, cx);
+            });
+        };
+        say(cx, "/swarm faster cuts");
+        match &sent()[..] {
+            [UiCommand::LaunchSwarm { goal, team }] => {
+                assert_eq!(goal, "faster cuts");
+                check(team);
+            }
+            other => panic!("{other:?}"),
+        }
+        say(cx, "now louder");
+        let commands = sent();
+        assert!(
+            matches!(&commands[..], [UiCommand::SendChat { .. }]),
+            "{commands:?}"
+        );
+
+        // A second team waits for the first, and the words stay.
+        view.update(cx, |v, _| {
+            v.state.swarm_session = crate::fixtures::fixture("team")
+                .expect("fixture")
+                .video
+                .swarm_session;
+            assert!(crate::swarm_sheet::active_swarm_count(&v.state) > 0);
+        });
+        say(cx, "/swarm another");
+        assert!(sent().is_empty());
+        view.read_with(cx, |v, _| {
+            assert_eq!(v.chat_draft, "/swarm another");
+            assert!(v.state.status_flash.is_some());
         });
     }
 
@@ -9215,7 +9275,7 @@ mod tests {
         cx.simulate_keystrokes("up");
         view.read_with(cx, |v, _| assert_eq!(lit(v), "boxes"));
         cx.simulate_keystrokes("down down");
-        view.read_with(cx, |v, _| assert_eq!(lit(v), "draft"));
+        view.read_with(cx, |v, _| assert_eq!(lit(v), "swarm"));
         // More letters start at the best match.
         cx.simulate_keystrokes("r e n");
         view.read_with(cx, |v, _| assert_eq!(lit(v), "render"));

@@ -1,18 +1,16 @@
 //! Several agents at once on one video.
 
+use cecil_agent::swarm::SwarmWorkerSpec;
+
 use super::*;
 
 /// Starts a swarm on the open video.
-pub(super) async fn launch(
-    ctx: &mut CommandCtx<'_>,
-    goal: String,
-    slots: Vec<crate::state::SwarmSlotDraft>,
-) {
+pub(super) async fn launch(ctx: &mut CommandCtx<'_>, goal: String, team: Vec<SwarmWorkerSpec>) {
     let Some(pid) = ctx.service.current_project().read() else {
         ctx.fail("Open a project before launching a swarm.".to_string());
         return;
     };
-    match launch_swarm_on_project(ctx.service, ctx.rt, &pid, &goal, slots).await {
+    match launch_swarm_on_project(ctx.service, ctx.rt, &pid, &goal, team).await {
         Ok(count) => {
             ctx.sync().await;
             ctx.say(format!("Launched swarm with {count} agents."));
@@ -99,36 +97,15 @@ pub(super) async fn launch_swarm_on_project(
     rt: &tokio::runtime::Handle,
     pid: &str,
     goal: &str,
-    slots: Vec<crate::state::SwarmSlotDraft>,
+    team: Vec<SwarmWorkerSpec>,
 ) -> Result<usize, String> {
     let clean_goal = goal.trim().to_string();
     if clean_goal.is_empty() {
         return Err("Enter a goal for the swarm first.".to_string());
     }
-    let specs: Vec<cecil_agent::swarm::SwarmWorkerSpec> = slots
-        .into_iter()
-        .map(|slot| {
-            let provider = ProviderKind::parse(&slot.provider).unwrap_or(ProviderKind::ClaudeCode);
-            let focus = if slot.focus.trim().is_empty() {
-                cecil_agent::swarm::SwarmRolePreset::parse(&slot.role)
-                    .map(|p| p.ownership_hint().to_string())
-                    .unwrap_or_default()
-            } else {
-                slot.focus
-            };
-            cecil_agent::swarm::SwarmWorkerSpec {
-                id: slot.id,
-                role: slot.role,
-                provider,
-                model: slot.model.filter(|m| !m.trim().is_empty()),
-                effort: slot.effort.filter(|e| !e.trim().is_empty()),
-                focus,
-            }
-        })
-        .collect();
     let (session, receivers) = service
         .swarm()
-        .create_session(pid, &clean_goal, specs)
+        .create_session(pid, &clean_goal, team)
         .map_err(|err| format!("Could not start swarm: {err}"))?;
     let all_specs: Vec<_> = session.workers.iter().map(|w| w.spec.clone()).collect();
     let agent_env = service.ready_probe().effective_env().await;

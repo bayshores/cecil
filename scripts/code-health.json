@@ -295,10 +295,10 @@
   "crates/cecil-ui/src/live_bridge.rs": 5500,
   "crates/cecil-ui/src/markdown.rs": 1400,
   "crates/cecil-ui/src/motion.rs": 3500,
-  "crates/cecil-ui/src/new_video.rs": 2300,
+  "crates/cecil-ui/src/new_video.rs": 1600,
   "crates/cecil-ui/src/overlays.rs": 1800,
   "crates/cecil-ui/src/settings_panels.rs": 1800,
-  "crates/cecil-ui/src/shell.rs": 7900,
+  "crates/cecil-ui/src/shell.rs": 7800,
   "crates/cecil-ui/src/stage.rs": 1400,
   "crates/cecil-ui/src/state.rs": 2700,
   "crates/cecil-ui/src/timeline.rs": 2400
@@ -518,8 +518,6 @@
   "crates/cecil-ui/src/live_bridge.rs::desk_entries": 300,
   "crates/cecil-ui/src/live_bridge.rs::handle_ui_command": 300,
   "crates/cecil-ui/src/markdown.rs::render_block_list": 300,
-  "crates/cecil-ui/src/model_switch.rs::render_model_popover": 700,
-  "crates/cecil-ui/src/new_video.rs::render_active_popover": 400,
   "crates/cecil-ui/src/new_video.rs::render_home_page": 300,
   "crates/cecil-ui/src/overlays.rs::render_project_switcher": 300,
   "crates/cecil-ui/src/overlays.rs::render_share_popover": 300,
@@ -536,7 +534,6 @@
   "crates/cecil-ui/src/shell_layout.rs::render_wide_stage": 300,
   "crates/cecil-ui/src/shell_pages.rs::page_move_layer": 300,
   "crates/cecil-ui/src/state.rs::demo_populated": 400,
-  "crates/cecil-ui/src/swarm_sheet.rs::render_swarm_team_editor": 600,
   "crates/cecil-ui/src/timeline.rs::render_open_timeline": 400
  },
  "unused": {
@@ -597,9 +594,6 @@
   ],
   "crates/cecil-agent/src/stops.rs": [
    "ask_stop"
-  ],
-  "crates/cecil-agent/src/swarm.rs": [
-   "default_roster_for_providers"
   ],
   "crates/cecil-anim/src/behavior.rs": [
    "LOOP_MODES"
@@ -1044,9 +1038,6 @@
   ],
   "crates/cecil-ui/src/statusbar.rs": [
    "render_status_toast"
-  ],
-  "crates/cecil-ui/src/swarm_sheet.rs": [
-   "default_provider_kind"
   ],
   "crates/cecil-ui/src/theme.rs": [
    "gutter_for_width",

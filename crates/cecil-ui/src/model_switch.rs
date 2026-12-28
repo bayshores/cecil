@@ -1,13 +1,13 @@
 //! Active-project model indicator pill and safe mid-chat model/provider switcher.
 //!
-//! Displays the active project's current provider, model, and effort quietly at the composer's
-//! left edge. Clicking toggles an anchored switcher popover above the composer with a pure-Rust
-//! token and prompt-cache reset advisory (`analyze_model_switch`) covering all 5 edge cases.
+//! The button at the composer's left edge names the agent and opens the agent picker
+//! (`agent_picker`) over the composer. What a switch costs in a running chat is worked out by
+//! `analyze_model_switch`, which covers all 5 edge cases, and asked by `switch_question`.
 
-use gpui::{App, FontWeight, SharedString, Window, deferred, div, prelude::*, px};
+use gpui::{App, FontWeight, Window, deferred, div, prelude::*, px};
 
+use crate::agent_picker::effort_label;
 use crate::components::{agent_app_mark, control_wash};
-use crate::new_video::{chosen_effort, chosen_model, effort_label};
 use crate::reach::Reach;
 use crate::state::{AppState, PendingModelSwitch};
 use crate::theme::{BundledFonts, CecilTheme, Geometry, ThemeMode, hex, hexa};
@@ -15,14 +15,12 @@ use crate::theme::{BundledFonts, CecilTheme, Geometry, ThemeMode, hex, hexa};
 /// Known provider keys in display order.
 pub const PROVIDER_KEYS: [&str; 3] = ["claude-code", "codex", "agy"];
 
-/// Height of every selectable model row inside the switcher list.
-pub const MODEL_ROW_H: f32 = 34.0;
-
-/// Events emitted by the composer model pill and its anchored switcher popover.
+/// Events of the agent picker, and of the button that opens it in the chat.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum ModelSwitchEvent {
     TogglePopover,
     ClosePopover,
+    /// Look at an agent that is not on this Mac: it says how to set it up, and is not picked.
     BrowseProvider(String),
     OpenAgentSettings,
     PickTarget {
@@ -35,8 +33,6 @@ pub enum ModelSwitchEvent {
         stop_active: bool,
     },
     CancelPending,
-    /// Unified Swarm team editor events hosted inside the composer popover.
-    Swarm(crate::swarm_sheet::SwarmEvent),
 }
 
 /// Snapshot of the current model/provider state fed into `analyze_model_switch`.
@@ -308,39 +304,6 @@ pub fn switch_context_for(state: &AppState, target: &PendingModelSwitch) -> Mode
     }
 }
 
-/// The agent that gets the note, in full (`Claude Code, Opus 4.6, High`).
-pub fn active_model_pill_label(state: &AppState) -> String {
-    let key = active_provider_key(state);
-    let provider = provider_label(key);
-    let model = chosen_model(state, provider).map(|m| m.name);
-    let effort = chosen_effort(state, provider).map(|e| effort_label(&e));
-    match (model, effort) {
-        (Some(name), Some(level)) => format!("{provider}, {name}, {level}"),
-        (Some(name), None) => format!("{provider}, {name}"),
-        (None, Some(level)) => format!("{provider}, {level}"),
-        (None, None) => provider.to_string(),
-    }
-}
-
-fn effort_options_for_model(
-    state: &AppState,
-    provider_key: &str,
-    model_id: Option<&str>,
-) -> Vec<String> {
-    let Some(list) = state.agent_model_lists.get(provider_key) else {
-        return Vec::new();
-    };
-    match clean_opt(model_id) {
-        Some(id) => list
-            .models
-            .iter()
-            .find(|m| m.id == id)
-            .map(|m| m.efforts.clone())
-            .unwrap_or_default(),
-        None => list.default_efforts.clone(),
-    }
-}
-
 /// The agent that gets the note, on the composer. A click opens the agents and their models.
 /// `narrow` shows only its app's mark, when the row has two ways to send.
 pub fn render_agent_button<F>(
@@ -356,13 +319,13 @@ where
         crate::ui_rules::ControlRole::ModelSwitcher,
         "chat-model-pill",
     );
-    let in_swarm = state.swarm_mode || crate::swarm_sheet::active_swarm_count(state) > 0;
-    let provider = provider_label(active_provider_key(state));
-    let (words, spoken) = if in_swarm {
+    let key = active_provider_key(state);
+    let provider = provider_label(key);
+    let (words, spoken) = if crate::swarm_sheet::active_swarm_count(state) > 0 {
         let summary = crate::swarm_sheet::swarm_pill_summary(state);
         (summary.clone(), summary)
     } else {
-        let full = format!("Agent: {}", active_model_pill_label(state));
+        let full = format!("Agent: {}", crate::agent_picker::agent_label(state, key));
         (provider.to_string(), full)
     };
     crate::cinema::button("chat-model-pill", words, theme)
@@ -374,7 +337,7 @@ where
         .on_click(move |_, window, cx| on_event(ModelSwitchEvent::TogglePopover, window, cx))
 }
 
-/// Anchored Model & Provider Switcher popover painted cleanly above the composer.
+/// The chat's agent picker, over the note box. A press beside it closes it.
 pub fn render_model_popover<F>(
     state: &AppState,
     theme: &CecilTheme,
@@ -388,403 +351,143 @@ where
     if !state.model_switch_open {
         return None;
     }
-    let dark = theme.mode == ThemeMode::Dark;
-    let cur_key = active_provider_key(state);
-    let browse_key = state
-        .model_switch_provider
-        .as_deref()
-        .map(normalize_provider_key)
-        .unwrap_or(cur_key);
-    let installed = provider_installed(state, browse_key);
+    let inset = crate::drawer::COMPOSER_INSET;
+    let picker_w = (width - 2.0 * inset).min(crate::agent_picker::PICKER_W);
+    let palette = crate::new_video::DockPalette::for_stage(false, theme);
+    let on_close = on_event.clone();
+    let picker = crate::agent_picker::render_agent_picker(
+        state,
+        active_provider_key(state),
+        picker_w,
+        palette,
+        theme,
+        on_event,
+    );
+    let sheet = div()
+        .id("ms-popover")
+        .absolute()
+        .left(px(inset))
+        // Over the composer, however many lines the note has.
+        .bottom(gpui::relative(1.0))
+        .font_family(fonts.ui_sans.clone())
+        .occlude()
+        .on_mouse_down_out(move |press, window, cx| {
+            // The note box has the button that opened it: its own click closes it again.
+            let on_box = crate::motion::place_on_screen(crate::slash_menu::NOTE_BOX_PLACE)
+                .is_some_and(|place| place.contains(&press.position));
+            if !on_box {
+                on_close(ModelSwitchEvent::ClosePopover, window, cx);
+            }
+        })
+        .child(picker);
+    Some(deferred(sheet).with_priority(3).into_any_element())
+}
 
-    let pop_w = (width - 24.0).clamp(280.0, 420.0);
-    let surface_bg = if dark { hex(0x0c1117) } else { hex(0xfafbfc) };
-    let border_col = if dark {
-        hexa(0xffffff1c)
-    } else {
-        hexa(0x12161f18)
-    };
-    let well_bg = if dark {
-        hexa(0xffffff08)
-    } else {
-        hexa(0x12161f08)
-    };
-    let selected_bg = if dark {
-        hexa(0xd6e4f22e)
-    } else {
-        hexa(0x22334522)
-    };
+/// What the question of a switch needs beside its reasons: its buttons, on two rows in a narrow
+/// panel, and the space around them and around the picker.
+const ANSWERS_H: f32 = 130.0;
 
-    // Provider segmented selector row.
-    let mut provider_row = div()
-        .w_full()
-        .p(px(3.0))
-        .rounded(px(10.0))
-        .bg(well_bg)
+/// What the switch costs, a line each. In a low window they scroll, so the buttons under them
+/// stay in it.
+fn question_reasons(warnings: &[String], ink: gpui::Hsla) -> gpui::Stateful<gpui::Div> {
+    let room = crate::motion::place_on_screen(crate::slash_menu::NOTE_BOX_PLACE)
+        .map(|place| f32::from(place.origin.y) - crate::agent_picker::PICKER_H - ANSWERS_H);
+    let mut reasons = div()
+        .id("ms-reasons")
         .flex()
-        .flex_row()
-        .gap(px(2.0));
-
-    for key in PROVIDER_KEYS {
-        let label = provider_label(key);
-        let is_selected = browse_key == key;
-        let is_installed = provider_installed(state, key);
-        let on_pick = on_event.clone();
-        let fg = if is_selected {
-            theme.fg0
-        } else if is_installed {
-            theme.fg_mid
-        } else {
-            theme.fg2.opacity(0.6)
-        };
-        provider_row = provider_row.child(
+        .flex_col()
+        .gap(px(6.0))
+        .when_some(room, |el, room| el.max_h(px(room.max(40.0))))
+        .overflow_y_scroll();
+    for line in warnings {
+        reasons = reasons.child(
             div()
-                .id(SharedString::from(format!("ms-provider-{key}")))
-                .control(gpui::Role::Tab, label, theme)
-                .aria_selected(is_selected)
-                .flex_1()
-                .min_w(px(0.0))
-                .h(px(Geometry::BTN_COMPACT_H))
-                .px(px(6.0))
-                .rounded(px(8.0))
-                .bg(if is_selected {
-                    theme.fg0.opacity(if dark { 0.14 } else { 0.10 })
-                } else {
-                    gpui::hsla(0.0, 0.0, 0.0, 0.0)
-                })
-                .flex()
-                .flex_row()
-                .items_center()
-                .justify_center()
-                .gap(px(5.0))
-                .cursor_pointer()
                 .text_size(px(12.0))
-                .font_weight(FontWeight::MEDIUM)
-                .text_color(fg)
-                .whitespace_nowrap()
-                .on_click(move |_, window, cx| {
-                    on_pick(
-                        ModelSwitchEvent::BrowseProvider(key.to_string()),
-                        window,
-                        cx,
-                    );
-                })
-                .child(agent_app_mark(label, fg))
-                .child(
-                    div()
-                        .min_w(px(0.0))
-                        .overflow_hidden()
-                        .text_ellipsis()
-                        .child(label),
-                ),
+                .text_color(ink)
+                .line_height(px(16.0))
+                .flex_shrink_0()
+                .child(line.clone()),
         );
     }
+    reasons
+}
 
-    // Current selection being highlighted inside the browsed provider.
-    let pending = state.model_switch_pending.as_ref();
-    let active_model_id: Option<String> = if let Some(p) = pending
-        && normalize_provider_key(&p.provider) == browse_key
-    {
-        p.model.clone()
-    } else {
-        state.settings.agent_models.get(browse_key).cloned()
-    };
-    let active_effort_id: Option<String> = if let Some(p) = pending
-        && normalize_provider_key(&p.provider) == browse_key
-    {
-        p.effort.clone()
-    } else {
-        state.settings.agent_efforts.get(browse_key).cloned()
-    };
-
-    let mut body = div().w_full().flex().flex_col().gap(px(10.0));
-
-    if !installed {
-        let on_setup = on_event.clone();
-        body = body.child(
-            div()
-                .w_full()
-                .py(px(12.0))
-                .px(px(10.0))
-                .rounded(px(10.0))
-                .bg(well_bg)
-                .flex()
-                .flex_row()
-                .items_center()
-                .justify_between()
-                .gap(px(10.0))
-                .child(
-                    div()
-                        .flex_1()
-                        .text_size(px(12.5))
-                        .text_color(theme.fg_mid)
-                        .child(format!(
-                            "{} is not installed on this Mac.",
-                            provider_label(browse_key)
-                        )),
-                )
-                .child(
-                    div()
-                        .id("ms-setup-provider")
-                        .control(
-                            gpui::Role::Button,
-                            format!("Set up {}", provider_label(browse_key)),
-                            theme,
-                        )
-                        .h(px(Geometry::BTN_COMPACT_H))
-                        .px(px(12.0))
-                        .rounded(px(8.0))
-                        .bg(theme.fg0.opacity(0.10))
-                        .flex()
-                        .items_center()
-                        .text_size(px(12.0))
-                        .font_weight(FontWeight::MEDIUM)
-                        .text_color(theme.fg0)
-                        .cursor_pointer()
-                        .on_click(move |_, window, cx| {
-                            on_setup(ModelSwitchEvent::OpenAgentSettings, window, cx);
-                        })
-                        .child("Set up"),
-                ),
-        );
-    } else {
-        // Scrollable model list (34px uniform rows, zero dots, zero hairlines).
-        let mut model_rows: Vec<(Option<String>, String, bool)> =
-            vec![(None, "Default".to_string(), false)];
-        if let Some(list) = state.agent_model_lists.get(browse_key) {
-            for choice in &list.models {
-                model_rows.push((
-                    Some(choice.id.clone()),
-                    choice.name.clone(),
-                    choice.watches_video,
-                ));
-            }
-        }
-        let mut list_div = div()
-            .id("ms-model-scroll")
+/// What a switch in a running chat costs, and the ways to do it. It opens under the picker's
+/// rows and leaves with its answer.
+pub(crate) fn switch_question<F>(
+    state: &AppState,
+    theme: &CecilTheme,
+    on_event: F,
+) -> impl IntoElement + use<F>
+where
+    F: Fn(ModelSwitchEvent, &mut Window, &mut App) + Clone + 'static,
+{
+    let asked = (state.model_switch_pending.as_ref())
+        .map(|target| analyze_model_switch(&switch_context_for(state, target)))
+        .filter(|advisory| advisory.requires_confirm);
+    let theme = *theme;
+    crate::motion::presence_keep_h("agent-switch-question", asked, move |advisory, t| {
+        let theme = &theme;
+        let dark = theme.mode == ThemeMode::Dark;
+        let warn_bg = if dark {
+            hexa(0xff6b6126)
+        } else {
+            hexa(0xb3261e16)
+        };
+        let warn_fg = if dark { hex(0xffd9d5) } else { hex(0x7a1610) };
+        let mut warn_box = div()
             .w_full()
-            .max_h(px(180.0))
-            .overflow_y_scroll()
+            .p(px(10.0))
+            .rounded(px(10.0))
+            .bg(warn_bg)
             .flex()
             .flex_col()
-            .gap(px(2.0));
+            .gap(px(6.0));
+        warn_box = warn_box.child(question_reasons(&advisory.warnings, warn_fg));
 
-        for (model_id, name, watches_video) in model_rows {
-            let is_picked = active_model_id.as_deref() == model_id.as_deref();
-            let pick_id = model_id.clone();
-            let next_effort = {
-                let levels = effort_options_for_model(state, browse_key, model_id.as_deref());
-                active_effort_id
-                    .as_deref()
-                    .filter(|e| levels.iter().any(|l| l == e))
-                    .map(str::to_string)
-            };
-            let on_pick = on_event.clone();
-            let row_key = model_id.as_deref().unwrap_or("default");
-            list_div = list_div.child(
-                div()
-                    .id(SharedString::from(format!(
-                        "ms-model-{browse_key}-{row_key}"
-                    )))
-                    .control(gpui::Role::RadioButton, name.clone(), theme)
-                    .aria_selected(is_picked)
-                    .w_full()
-                    .h(px(MODEL_ROW_H))
-                    .px(px(10.0))
-                    .rounded(px(8.0))
-                    .bg(if is_picked {
-                        selected_bg
-                    } else {
-                        gpui::hsla(0.0, 0.0, 0.0, 0.0)
-                    })
-                    .flex()
-                    .flex_row()
-                    .items_center()
-                    .justify_between()
-                    .gap(px(8.0))
-                    .cursor_pointer()
-                    .child(control_wash(8.0, false, theme))
-                    .on_click(move |_, window, cx| {
-                        on_pick(
-                            ModelSwitchEvent::PickTarget {
-                                provider: browse_key.to_string(),
-                                model: pick_id.clone(),
-                                effort: next_effort.clone(),
-                            },
-                            window,
-                            cx,
-                        );
-                    })
-                    .child(
-                        div()
-                            .min_w(px(0.0))
-                            .flex_1()
-                            .overflow_hidden()
-                            .text_ellipsis()
-                            .whitespace_nowrap()
-                            .text_size(px(12.5))
-                            .font_weight(FontWeight::MEDIUM)
-                            .text_color(if is_picked { theme.fg0 } else { theme.fg_mid })
-                            .child(name),
-                    )
-                    .when(watches_video, |d| {
-                        d.child(
-                            div()
-                                .text_size(px(11.0))
-                                .font_weight(FontWeight::MEDIUM)
-                                .text_color(theme.ok)
-                                .whitespace_nowrap()
-                                .child("Video"),
-                        )
-                    }),
-            );
-        }
-        body = body.child(list_div);
+        let mut actions = div()
+            .w_full()
+            .flex()
+            .flex_row()
+            .flex_wrap()
+            .items_center()
+            .gap(px(6.0))
+            .pt(px(2.0));
 
-        // Effort selector row when the selected model offers effort levels.
-        let levels = effort_options_for_model(state, browse_key, active_model_id.as_deref());
-        if !levels.is_empty() {
-            let mut effort_row = div()
-                .w_full()
-                .p(px(3.0))
-                .rounded(px(9.0))
-                .bg(well_bg)
+        let on_primary = on_event.clone();
+        let on_secondary = on_event.clone();
+        let on_cancel = on_event.clone();
+
+        let action_btn = |id: &'static str, label: &'static str, bg: gpui::Hsla, fg: gpui::Hsla| {
+            div()
+                .id(id)
+                .control(gpui::Role::Button, label, theme)
+                .h(px(Geometry::BTN_COMPACT_H))
+                .px(px(11.0))
+                .rounded(px(8.0))
+                .bg(bg)
                 .flex()
-                .flex_row()
-                .flex_wrap()
-                .gap(px(2.0));
-            let choices: Vec<Option<String>> = std::iter::once(None)
-                .chain(levels.into_iter().map(Some))
-                .collect();
-            for level in choices {
-                let is_picked = active_effort_id.as_deref() == level.as_deref();
-                let label = level
-                    .as_deref()
-                    .map(effort_label)
-                    .unwrap_or_else(|| "Default".to_string());
-                let level_key = level.as_deref().unwrap_or("default").to_string();
-                let pick_model = active_model_id.clone();
-                let pick_effort = level.clone();
-                let on_pick = on_event.clone();
-                effort_row = effort_row.child(
-                    div()
-                        .id(SharedString::from(format!("ms-effort-{level_key}")))
-                        .control(gpui::Role::RadioButton, format!("Effort: {label}"), theme)
-                        .aria_selected(is_picked)
-                        .flex_1()
-                        .min_w(px(46.0))
-                        .h(px(28.0))
-                        .px(px(6.0))
-                        .rounded(px(7.0))
-                        .bg(if is_picked {
-                            theme.fg0.opacity(if dark { 0.16 } else { 0.12 })
-                        } else {
-                            gpui::hsla(0.0, 0.0, 0.0, 0.0)
-                        })
-                        .flex()
-                        .items_center()
-                        .justify_center()
-                        .cursor_pointer()
-                        .text_size(px(11.5))
-                        .font_weight(FontWeight::MEDIUM)
-                        .text_color(if is_picked { theme.fg0 } else { theme.fg_mid })
-                        .whitespace_nowrap()
-                        .on_click(move |_, window, cx| {
-                            on_pick(
-                                ModelSwitchEvent::PickTarget {
-                                    provider: browse_key.to_string(),
-                                    model: pick_model.clone(),
-                                    effort: pick_effort.clone(),
-                                },
-                                window,
-                                cx,
-                            );
-                        })
-                        .child(label),
-                );
-            }
-            body = body.child(effort_row);
-        }
-    }
-
-    // Token / cache-reset confirmation block when switching on an active chat.
-    if let Some(target) = pending {
-        let ctx = switch_context_for(state, target);
-        let advisory = analyze_model_switch(&ctx);
-        if advisory.requires_confirm {
-            let warn_bg = if dark {
-                hexa(0xff6b6126)
-            } else {
-                hexa(0xb3261e16)
-            };
-            let warn_fg = if dark { hex(0xffd9d5) } else { hex(0x7a1610) };
-            let mut warn_box = div()
-                .w_full()
-                .p(px(10.0))
-                .rounded(px(10.0))
-                .bg(warn_bg)
-                .flex()
-                .flex_col()
-                .gap(px(6.0));
-            for line in &advisory.warnings {
-                warn_box = warn_box.child(
-                    div()
-                        .text_size(px(12.0))
-                        .text_color(warn_fg)
-                        .line_height(px(16.0))
-                        .child(line.clone()),
-                );
-            }
-
-            let mut actions = div()
-                .w_full()
-                .flex()
-                .flex_row()
-                .flex_wrap()
                 .items_center()
-                .gap(px(6.0))
-                .pt(px(2.0));
+                .justify_center()
+                .cursor_pointer()
+                .text_size(px(12.0))
+                .font_weight(FontWeight::SEMIBOLD)
+                .text_color(fg)
+                .whitespace_nowrap()
+                .child(control_wash(8.0, true, theme))
+                .child(label)
+        };
+        let main_bg = theme.accent;
+        let stop_bg = theme.err;
+        let neutral_bg = theme.fg0.opacity(if dark { 0.12 } else { 0.08 });
+        let main_ink = theme.on_accent;
+        let stop_ink = if dark { theme.on_accent } else { hex(0xffffff) };
 
-            let on_primary = on_event.clone();
-            let on_secondary = on_event.clone();
-            let on_cancel = on_event.clone();
-
-            let action_btn =
-                |id: &'static str, label: &'static str, bg: gpui::Hsla, fg: gpui::Hsla| {
-                    div()
-                        .id(id)
-                        .control(gpui::Role::Button, label, theme)
-                        .h(px(Geometry::BTN_COMPACT_H))
-                        .px(px(11.0))
-                        .rounded(px(8.0))
-                        .bg(bg)
-                        .flex()
-                        .items_center()
-                        .justify_center()
-                        .cursor_pointer()
-                        .text_size(px(12.0))
-                        .font_weight(FontWeight::SEMIBOLD)
-                        .text_color(fg)
-                        .whitespace_nowrap()
-                        .child(control_wash(8.0, true, theme))
-                        .child(label)
-                };
-            let main_bg = theme.accent;
-            let stop_bg = theme.err;
-            let neutral_bg = theme.fg0.opacity(if dark { 0.12 } else { 0.08 });
-            let main_ink = theme.on_accent;
-            let stop_ink = if dark { theme.on_accent } else { hex(0xffffff) };
-
-            match advisory.mode {
-                SwitchConfirmMode::RunningTurn => {
-                    actions = actions
-                        .child(
-                            action_btn(
-                                "ms-confirm-next-turn",
-                                "Apply next turn",
-                                main_bg,
-                                main_ink,
-                            )
+        match advisory.mode {
+            SwitchConfirmMode::RunningTurn => {
+                actions = actions
+                    .child(
+                        action_btn("ms-confirm-next-turn", "Apply next turn", main_bg, main_ink)
                             .on_click(move |_, window, cx| {
                                 on_primary(
                                     ModelSwitchEvent::ConfirmSwitch {
@@ -795,75 +498,55 @@ where
                                     cx,
                                 );
                             }),
+                    )
+                    .child(
+                        action_btn(
+                            "ms-confirm-stop-now",
+                            "Stop & switch now",
+                            stop_bg,
+                            stop_ink,
                         )
-                        .child(
-                            action_btn(
-                                "ms-confirm-stop-now",
-                                "Stop & switch now",
-                                stop_bg,
-                                stop_ink,
-                            )
+                        .on_click(move |_, window, cx| {
+                            on_secondary(
+                                ModelSwitchEvent::ConfirmSwitch {
+                                    reset_session: advisory.provider_changed,
+                                    stop_active: true,
+                                },
+                                window,
+                                cx,
+                            );
+                        }),
+                    );
+            }
+            SwitchConfirmMode::SameProvider => {
+                let (keep_bg, keep_fg, fresh_bg, fresh_fg) = if advisory.strong_fresh_hint {
+                    (neutral_bg, theme.fg0, main_bg, main_ink)
+                } else {
+                    (main_bg, main_ink, neutral_bg, theme.fg0)
+                };
+                actions = actions
+                    .child(
+                        action_btn("ms-confirm-keep", "Switch & keep chat", keep_bg, keep_fg)
                             .on_click(move |_, window, cx| {
-                                on_secondary(
+                                on_primary(
                                     ModelSwitchEvent::ConfirmSwitch {
-                                        reset_session: advisory.provider_changed,
-                                        stop_active: true,
-                                    },
-                                    window,
-                                    cx,
-                                );
-                            }),
-                        );
-                }
-                SwitchConfirmMode::SameProvider => {
-                    let (keep_bg, keep_fg, fresh_bg, fresh_fg) = if advisory.strong_fresh_hint {
-                        (neutral_bg, theme.fg0, main_bg, main_ink)
-                    } else {
-                        (main_bg, main_ink, neutral_bg, theme.fg0)
-                    };
-                    actions = actions
-                        .child(
-                            action_btn("ms-confirm-keep", "Switch & keep chat", keep_bg, keep_fg)
-                                .on_click(move |_, window, cx| {
-                                    on_primary(
-                                        ModelSwitchEvent::ConfirmSwitch {
-                                            reset_session: false,
-                                            stop_active: false,
-                                        },
-                                        window,
-                                        cx,
-                                    );
-                                }),
-                        )
-                        .child(
-                            action_btn(
-                                "ms-confirm-fresh",
-                                "Fresh session (saves tokens)",
-                                fresh_bg,
-                                fresh_fg,
-                            )
-                            .on_click(move |_, window, cx| {
-                                on_secondary(
-                                    ModelSwitchEvent::ConfirmSwitch {
-                                        reset_session: true,
+                                        reset_session: false,
                                         stop_active: false,
                                     },
                                     window,
                                     cx,
                                 );
                             }),
-                        );
-                }
-                SwitchConfirmMode::CrossProvider => {
-                    actions = actions.child(
+                    )
+                    .child(
                         action_btn(
-                            "ms-confirm-cross",
-                            "Switch provider (fresh session)",
-                            main_bg,
-                            main_ink,
+                            "ms-confirm-fresh",
+                            "Fresh session (saves tokens)",
+                            fresh_bg,
+                            fresh_fg,
                         )
                         .on_click(move |_, window, cx| {
-                            on_primary(
+                            on_secondary(
                                 ModelSwitchEvent::ConfirmSwitch {
                                     reset_session: true,
                                     stop_active: false,
@@ -873,126 +556,52 @@ where
                             );
                         }),
                     );
-                }
-                SwitchConfirmMode::Immediate => {}
             }
-
-            actions = actions.child(
-                div()
-                    .id("ms-confirm-cancel")
-                    .control(gpui::Role::Button, "Cancel", theme)
-                    .h(px(Geometry::BTN_COMPACT_H))
-                    .px(px(10.0))
-                    .rounded(px(8.0))
-                    .flex()
-                    .items_center()
-                    .cursor_pointer()
-                    .text_size(px(12.0))
-                    .font_weight(FontWeight::MEDIUM)
-                    .text_color(theme.fg_mid)
-                    .child(control_wash(8.0, false, theme))
+            SwitchConfirmMode::CrossProvider => {
+                actions = actions.child(
+                    action_btn(
+                        "ms-confirm-cross",
+                        "Switch provider (fresh session)",
+                        main_bg,
+                        main_ink,
+                    )
                     .on_click(move |_, window, cx| {
-                        on_cancel(ModelSwitchEvent::CancelPending, window, cx);
-                    })
-                    .child("Cancel"),
-            );
-
-            warn_box = warn_box.child(actions);
-            body = body.child(warn_box);
+                        on_primary(
+                            ModelSwitchEvent::ConfirmSwitch {
+                                reset_session: true,
+                                stop_active: false,
+                            },
+                            window,
+                            cx,
+                        );
+                    }),
+                );
+            }
+            SwitchConfirmMode::Immediate => {}
         }
-    }
 
-    let on_mode = on_event.clone();
-    let mode_tabs = crate::swarm_sheet::render_mode_tabs(
-        "ms-mode",
-        state.swarm_mode,
-        dark,
-        theme,
-        fonts,
-        move |ev, window, cx| {
-            on_mode(ModelSwitchEvent::Swarm(ev), window, cx);
-        },
-    );
-    let on_swarm = on_event.clone();
-    let on_close = on_event;
-    let sheet = div()
-        .id("ms-popover")
-        .absolute()
-        .left(px(12.0))
-        // Over the composer, however many lines the note has.
-        .bottom(gpui::relative(1.0))
-        .w(px(pop_w))
-        .p(px(12.0))
-        .rounded(px(16.0))
-        .bg(surface_bg)
-        .border_1()
-        .border_color(border_col)
-        .shadow(vec![gpui::BoxShadow {
-            color: hexa(if dark { 0x00000080 } else { 0x10182828 }),
-            offset: gpui::point(px(0.0), px(12.0)),
-            blur_radius: px(28.0),
-            spread_radius: px(-4.0),
-            inset: false,
-        }])
-        .flex()
-        .flex_col()
-        .gap(px(10.0))
-        .font_family(fonts.ui_sans.clone())
-        .on_mouse_down(gpui::MouseButton::Left, |_, _, cx| cx.stop_propagation())
-        .child(
+        actions = actions.child(
             div()
-                .w_full()
+                .id("ms-confirm-cancel")
+                .control(gpui::Role::Button, "Cancel", theme)
+                .h(px(Geometry::BTN_COMPACT_H))
+                .px(px(10.0))
+                .rounded(px(8.0))
                 .flex()
-                .flex_row()
                 .items_center()
-                .justify_between()
-                .child(
-                    div()
-                        .font_family(fonts.display.clone())
-                        .text_size(px(13.0))
-                        .font_weight(FontWeight::SEMIBOLD)
-                        .text_color(theme.fg0)
-                        .child(if state.swarm_mode { "Swarm" } else { "Model" }),
-                )
-                .child(
-                    div()
-                        .id("ms-close")
-                        .control(gpui::Role::Button, "Close", theme)
-                        .relative()
-                        .h(px(26.0))
-                        .px(px(8.0))
-                        .rounded(px(7.0))
-                        .flex()
-                        .items_center()
-                        .cursor_pointer()
-                        .text_size(px(12.0))
-                        .text_color(theme.fg_mid)
-                        .child(control_wash(7.0, false, theme))
-                        .on_click(move |_, window, cx| {
-                            on_close(ModelSwitchEvent::ClosePopover, window, cx);
-                        })
-                        .child("Close"),
-                ),
-        )
-        .child(mode_tabs);
+                .cursor_pointer()
+                .text_size(px(12.0))
+                .font_weight(FontWeight::MEDIUM)
+                .text_color(theme.fg_mid)
+                .child(control_wash(8.0, false, theme))
+                .on_click(move |_, window, cx| {
+                    on_cancel(ModelSwitchEvent::CancelPending, window, cx);
+                })
+                .child("Cancel"),
+        );
 
-    let sheet = if state.swarm_mode {
-        sheet.child(crate::swarm_sheet::render_swarm_team_editor(
-            "ms-swarm",
-            state,
-            dark,
-            theme,
-            fonts,
-            248.0,
-            move |ev, window, cx| {
-                on_swarm(ModelSwitchEvent::Swarm(ev), window, cx);
-            },
-        ))
-    } else {
-        sheet.child(provider_row).child(body)
-    };
-
-    Some(deferred(sheet).with_priority(3).into_any_element())
+        div().pt(px(8.0)).opacity(t).child(warn_box.child(actions))
+    })
 }
 
 #[cfg(test)]

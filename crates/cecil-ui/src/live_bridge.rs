@@ -142,8 +142,8 @@ pub enum UiCommand {
         fps: u32,
         starter: Option<String>,
         attachments: Vec<String>,
-        /// When set, launches a multi-provider swarm immediately after creating the project.
-        swarm_slots: Option<Vec<crate::state::SwarmSlotDraft>>,
+        /// When set, this team starts on the new video in place of one agent.
+        team: Option<Vec<cecil_agent::swarm::SwarmWorkerSpec>>,
     },
     OpenProject {
         project_id: String,
@@ -325,10 +325,10 @@ pub enum UiCommand {
         reset_session: bool,
         stop_active: bool,
     },
-    /// Launches a concurrent multi-provider Swarm session on the open project.
+    /// Starts this team on the open project.
     LaunchSwarm {
         goal: String,
-        slots: Vec<crate::state::SwarmSlotDraft>,
+        team: Vec<cecil_agent::swarm::SwarmWorkerSpec>,
     },
     /// Sends a steer coordination note to active swarm workers.
     SteerSwarm {
@@ -2569,7 +2569,7 @@ async fn handle_ui_command(
             fps,
             starter,
             attachments,
-            swarm_slots,
+            team,
         } => {
             projects::create(
                 &mut ctx,
@@ -2578,7 +2578,7 @@ async fn handle_ui_command(
                 fps,
                 starter,
                 attachments,
-                swarm_slots,
+                team,
             )
             .await
         }
@@ -2751,7 +2751,7 @@ async fn handle_ui_command(
         UiCommand::MarkRecording { label } => recorder::mark(&mut ctx, label).await,
         UiCommand::DismissLastRecording => recorder::dismiss_last(&mut ctx).await,
 
-        UiCommand::LaunchSwarm { goal, slots } => swarm::launch(&mut ctx, goal, slots).await,
+        UiCommand::LaunchSwarm { goal, team } => swarm::launch(&mut ctx, goal, team).await,
         UiCommand::SteerSwarm {
             worker_id,
             note,
@@ -6228,7 +6228,7 @@ mod tests {
                     fps: 30,
                     starter: None,
                     attachments: Vec::new(),
-                    swarm_slots: None,
+                    team: None,
                 });
                 let (patch, doc) = wait_for_sync_until(&bridge, &mut wake, |p, d| {
                     d.is_some() && !p.chat_messages.is_empty()

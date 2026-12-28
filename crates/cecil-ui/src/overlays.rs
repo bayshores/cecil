@@ -30,6 +30,20 @@ pub struct PaletteCommand {
     pub keys: Option<&'static str>,
 }
 
+const SWARM: PaletteCommand = PaletteCommand {
+    id: "swarm",
+    words: "swarm",
+    hint: "Have three AI agents work on the video together",
+    keys: None,
+};
+
+const MODEL: PaletteCommand = PaletteCommand {
+    id: "model",
+    words: "model",
+    hint: "Pick the AI for your video and how hard it thinks",
+    keys: None,
+};
+
 /// Returns all cecil catalog commands reflecting live `held` and `follow_agent` state.
 pub fn palette_commands(state: &AppState) -> Vec<PaletteCommand> {
     let comparing = (state.decision.as_ref()).is_some_and(|open| open.kind.compares_options());
@@ -82,6 +96,8 @@ pub fn palette_commands(state: &AppState) -> Vec<PaletteCommand> {
             hint: "This video's saved references",
             keys: None,
         },
+        SWARM,
+        MODEL,
         PaletteCommand {
             id: "tools",
             words: "tools",
@@ -241,10 +257,20 @@ pub fn filter_palette_commands(state: &AppState, query: &str) -> Vec<PaletteComm
 
 /// The note in a typed "hold <note>" command ("hold keep the logo"), if the words are one.
 pub fn hold_note(typed: &str) -> Option<String> {
+    words_after("hold", typed)
+}
+
+/// What the team is to make in a typed "swarm <words>" command, if the words are one.
+pub fn swarm_goal(typed: &str) -> Option<String> {
+    words_after("swarm", typed)
+}
+
+/// The words after a command that takes some, over as many lines as they have.
+fn words_after(command: &str, typed: &str) -> Option<String> {
     let typed = typed.trim().trim_start_matches(':').trim_start();
     let (word, rest) = typed.split_once(char::is_whitespace)?;
-    let note = rest.trim();
-    (word.eq_ignore_ascii_case("hold") && !note.is_empty()).then(|| note.to_string())
+    let words = rest.trim();
+    (word.eq_ignore_ascii_case(command) && !words.is_empty()).then(|| words.to_string())
 }
 
 /// Interactive events emitted by active utility overlays.

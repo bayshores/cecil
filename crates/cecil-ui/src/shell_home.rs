@@ -212,6 +212,7 @@ impl CecilWorkspaceView {
             line,
             tools,
             cards,
+            slash: self.slash_view(),
             flying: self.chip_flight.as_ref().map(|flight| flight.id.clone()),
         };
         let closing =
