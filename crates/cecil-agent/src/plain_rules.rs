@@ -15,7 +15,7 @@ pub fn plain(rule: &str) -> Plain {
         "contrast" => (
             "Text is hard to see",
             "Its color is too close to what is behind it.",
-            "Put a plate behind the text, or move it off the busy part of the picture.",
+            "Put the text where the picture is less busy, or make the video darker behind it.",
         ),
         "overlap" | "text_collision" | "type_covered" => (
             "Things cover each other",

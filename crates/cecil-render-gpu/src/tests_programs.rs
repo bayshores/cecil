@@ -296,7 +296,7 @@ fn an_input_drawn_finer_is_sharp_close_up_and_the_same_from_afar() {
 }
 
 /// Cuts its picture to the size it is asked for, as the project's own files are.
-struct CoveredPicture(ExternalRgbaFrame);
+pub(crate) struct CoveredPicture(pub ExternalRgbaFrame);
 
 impl ExternalLayerSource for CoveredPicture {
     fn image_frame(

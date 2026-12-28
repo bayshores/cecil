@@ -444,12 +444,9 @@ pub enum FixSpec {
         #[serde(default)]
         auto: bool,
     },
-    Plate {
-        item_id: String,
-        box_rect: Rect,
-        fill: String,
-        opacity: f64,
-        radius: f64,
+    /// Darkens footage while words are up on it.
+    Darken {
+        shots: Vec<DarkenedShot>,
         #[serde(default)]
         auto: bool,
     },
@@ -531,7 +528,7 @@ impl FixSpec {
             | Self::Font { auto, .. }
             | Self::Reorder { auto, .. }
             | Self::DeleteItem { auto, .. }
-            | Self::Plate { auto, .. }
+            | Self::Darken { auto, .. }
             | Self::Motion { auto, .. }
             | Self::Smear { auto, .. }
             | Self::Retime { auto, .. }
@@ -556,7 +553,7 @@ impl FixSpec {
             | Self::Font { auto, .. }
             | Self::Reorder { auto, .. }
             | Self::DeleteItem { auto, .. }
-            | Self::Plate { auto, .. }
+            | Self::Darken { auto, .. }
             | Self::Motion { auto, .. }
             | Self::Smear { auto, .. }
             | Self::Retime { auto, .. }
@@ -572,6 +569,21 @@ impl FixSpec {
             call: None,
         }
     }
+}
+
+/// One stretch of a video or image layer that `FixSpec::Darken` makes darker, in scene seconds.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct DarkenedShot {
+    pub item_id: String,
+    /// The `color-grade` stops it plays at, below 0.
+    pub stops: f64,
+    /// It is all dark between these two.
+    pub from: f64,
+    pub to: f64,
+    /// Seconds it takes to get dark before that and light again after it, 0 at the shot's own edge.
+    pub ease_in: f64,
+    pub ease_out: f64,
 }
 
 /// One animation timing update inside `FixSpec::Tweens`.

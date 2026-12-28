@@ -3895,6 +3895,10 @@ pub(crate) fn auto_fix_groups(
                     keys.push(format!("{op_name} {target} {prop_key}"));
                 }
             }
+            // Two findings can ask for the same new animation: one of them adds it.
+            if let Some(id) = op.pointer("/animation/id").and_then(Value::as_str) {
+                keys.push(format!("{op_name} {id}"));
+            }
             if op_moves_position(op) {
                 moving = true;
             }

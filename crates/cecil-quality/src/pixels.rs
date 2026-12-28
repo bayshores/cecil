@@ -395,7 +395,10 @@ pub fn required_contrast_ratio(size: f64, weight: f64, scale: f64) -> f64 {
     }
 }
 
-fn halo_of(item: &ViewItem, size: f64) -> Option<([f64; 3], f64)> {
+/// The color of a soft shadow around the letters, and how much of the picture it covers.
+pub(crate) type Halo = ([f64; 3], f64);
+
+fn halo_of(item: &ViewItem, size: f64) -> Option<Halo> {
     let sh = item.shadow.as_ref()?;
     let hex = sh.color.as_deref()?;
     let rgba = hex_rgba(hex)?;
@@ -412,7 +415,19 @@ fn halo_of(item: &ViewItem, size: f64) -> Option<([f64; 3], f64)> {
     ))
 }
 
-fn pixels_behind(frame: &RgbaFrame, box_rect: Rect, model_width: f64) -> Vec<[u8; 3]> {
+/// Lays the letters' own shadow over the pixels behind them.
+pub(crate) fn with_halo(behind: &mut [[u8; 3]], halo: Option<Halo>) {
+    let Some((rgb, cover)) = halo else {
+        return;
+    };
+    for pixel in behind {
+        for (value, shadow) in pixel.iter_mut().zip(rgb) {
+            *value = (shadow * cover + f64::from(*value) * (1.0 - cover)).round() as u8;
+        }
+    }
+}
+
+pub(crate) fn pixels_behind(frame: &RgbaFrame, box_rect: Rect, model_width: f64) -> Vec<[u8; 3]> {
     let k = frame.width as f64 / model_width.max(1.0);
     let x0 = (box_rect.x0 * k).floor().max(0.0) as u32;
     let y0 = (box_rect.y0 * k).floor().max(0.0) as u32;
@@ -479,29 +494,12 @@ fn palette_of(view: &CheckView) -> Vec<String> {
         }
     };
     add_paint(view.background.as_ref());
-    for item in &view.items {
+    // The fill of a video or picture layer is never seen.
+    let media = |item: &&ViewItem| matches!(item.kind, LayerType::Video | LayerType::Image);
+    for item in view.items.iter().filter(|item| !media(item)) {
         add_paint(item.fill.as_ref());
     }
     colors
-}
-
-fn scrim_color_for(text_color: &str) -> &'static str {
-    let l = hex_rgba(text_color)
-        .map(|rgba| luminance([rgba[0], rgba[1], rgba[2]]))
-        .unwrap_or(1.0);
-    if l < 0.35 { "#f5f5f7" } else { "#0b0b0c" }
-}
-
-fn padded_plate_rect(b: Rect, view: &CheckView, font_size: f64) -> Rect {
-    let px = (font_size * 0.24).clamp(10.0, 36.0);
-    let py = (font_size * 0.16).clamp(8.0, 28.0);
-    let frame = view.frame_rect();
-    Rect::new(
-        (b.x0 - px).max(frame.x0).round(),
-        (b.y0 - py).max(frame.y0).round(),
-        (b.x1 + px).min(frame.x1).round(),
-        (b.y1 + py).min(frame.y1).round(),
-    )
 }
 
 fn collides_other_text(view: &CheckView, item: &ViewItem, cand: Rect, idx: usize) -> bool {
@@ -563,45 +561,14 @@ fn safe_move_candidates(view: &CheckView, item: &ViewItem, b: Rect, idx: usize) 
     cands
 }
 
-fn minimal_scrim_opacity(
-    text_color: &str,
-    scrim: &str,
-    samples: &[(usize, f64, String, Vec<[u8; 3]>)],
-    item: &ViewItem,
-    required: f64,
-) -> f64 {
-    let Some(srgba) = hex_rgba(scrim) else {
-        return 0.78;
-    };
-    let steps = [0.50, 0.58, 0.66, 0.72, 0.78, 0.85, 0.92];
-    for &a in &steps {
-        let passes_all = samples.iter().all(|(idx, _, _, behind)| {
-            let composited: Vec<[u8; 3]> = behind
-                .iter()
-                .map(|&px| {
-                    [
-                        (srgba[0] as f64 * a + px[0] as f64 * (1.0 - a)).round() as u8,
-                        (srgba[1] as f64 * a + px[1] as f64 * (1.0 - a)).round() as u8,
-                        (srgba[2] as f64 * a + px[2] as f64 * (1.0 - a)).round() as u8,
-                    ]
-                })
-                .collect();
-            contrast_over(text_color, item.samples.opacity[*idx] as f64, &composited)
-                .is_some_and(|r| r >= required)
-        });
-        if passes_all {
-            return a;
-        }
-    }
-    0.85
-}
-
 struct ContrastCascadeInput<'a> {
+    provider: &'a CachedFrameProvider<'a>,
+    hide: &'a [String],
     palette: &'a [String],
     measured_list: &'a [(usize, f64, String, Vec<[u8; 3]>)],
     frame_map: &'a HashMap<usize, RgbaFrame>,
     worst: &'a (usize, f64, String, Vec<[u8; 3]>),
-    halo: Option<([f64; 3], f64)>,
+    halo: Option<Halo>,
     required: f64,
 }
 
@@ -611,6 +578,8 @@ fn contrast_fix_cascade(
     input: &ContrastCascadeInput<'_>,
 ) -> FixSpec {
     let ContrastCascadeInput {
+        provider,
+        hide,
         palette,
         measured_list,
         frame_map,
@@ -656,13 +625,7 @@ fn contrast_fix_cascade(
         if behind.is_empty() {
             return None;
         }
-        if let Some((rgb, a)) = halo {
-            for px in &mut behind {
-                px[0] = (rgb[0] * a + px[0] as f64 * (1.0 - a)).round() as u8;
-                px[1] = (rgb[1] * a + px[1] as f64 * (1.0 - a)).round() as u8;
-                px[2] = (rgb[2] * a + px[2] as f64 * (1.0 - a)).round() as u8;
-            }
-        }
+        with_halo(&mut behind, halo);
         Some(behind)
     };
     for &(dx, dy) in &candidates {
@@ -733,22 +696,20 @@ fn contrast_fix_cascade(
         }
     }
 
-    // Step 3 (last resort): subtle timed scrim/plate inheriting the text's visibility and animations.
-    let scrim_fill = scrim_color_for(&worst.2);
-    let scrim_alpha = minimal_scrim_opacity(&worst.2, scrim_fill, measured_list, item, required);
-    let font_size = view.drawn_size(item);
-    let radius = (font_size * 0.16).clamp(6.0, 14.0).round();
-    FixSpec::Plate {
-        item_id: item.id.clone(),
-        box_rect: padded_plate_rect(worst_box, view, font_size),
-        fill: scrim_fill.to_string(),
-        opacity: scrim_alpha,
-        radius,
-        auto: true,
-    }
+    // Step 3: darken the footage behind the text while it is up.
+    let words = crate::darken::Words {
+        item,
+        moments: measured_list.iter().map(|measured| measured.0).collect(),
+        frames: frame_map,
+        hide,
+        palette,
+        halo,
+        required,
+    };
+    crate::darken::fix(view, provider, &words)
 }
 
-fn color_distance(a: &str, b: &str) -> f64 {
+pub(crate) fn color_distance(a: &str, b: &str) -> f64 {
     let (Some(x), Some(y)) = (hex_rgba(a), hex_rgba(b)) else {
         return f64::INFINITY;
     };
@@ -894,13 +855,7 @@ pub fn check_contrast(
             };
             let b = box_at(item, idx);
             let mut behind = pixels_behind(frame, b, view.width);
-            if let Some((rgb, a)) = halo {
-                for px in &mut behind {
-                    px[0] = (rgb[0] * a + px[0] as f64 * (1.0 - a)).round() as u8;
-                    px[1] = (rgb[1] * a + px[1] as f64 * (1.0 - a)).round() as u8;
-                    px[2] = (rgb[2] * a + px[2] as f64 * (1.0 - a)).round() as u8;
-                }
-            }
+            with_halo(&mut behind, halo);
             let mut worst: Option<(f64, String)> = None;
             for col in fill_colors_at(item, idx) {
                 if let Some(m) = contrast_over(&col, item.samples.opacity[idx] as f64, &behind)
@@ -961,6 +916,8 @@ pub fn check_contrast(
             item,
             view,
             &ContrastCascadeInput {
+                provider,
+                hide: &req.hide,
                 palette: &palette,
                 measured_list: &measured_list,
                 frame_map: &frame_map,
@@ -989,6 +946,7 @@ pub fn check_contrast(
             .with_fix(fix),
         );
     }
+    crate::darken::share(&mut findings, view.duration);
     findings
 }
 
@@ -1764,8 +1722,8 @@ fn flashing_layers(
 // ============================================================================
 
 const MOTION_WIDTH: u32 = 64;
-const STEP_LEVELS: f64 = 12.0;
-const STEP_SPAN: f64 = 0.2;
+pub(crate) const STEP_LEVELS: f64 = 12.0;
+pub(crate) const STEP_SPAN: f64 = 0.2;
 const DIP_LEVELS: f64 = 8.0;
 /// A picture at most this bright (0-255) is black, with a small light left on at most.
 const BLACK_LEVELS: f64 = 12.0;
@@ -3179,20 +3137,9 @@ pub fn check_text_on_busy(
                 }
             })
             .unwrap_or_else(|| {
-                let text_fill = fill_colors_at(item, idx)
-                    .into_iter()
-                    .next()
-                    .unwrap_or_else(|| "#ffffff".to_string());
-                let font_size = view.drawn_size(item);
-                let radius = (font_size * 0.16).clamp(6.0, 14.0).round();
-                FixSpec::Plate {
-                    item_id: item.id.clone(),
-                    box_rect: padded_plate_rect(b, view, font_size),
-                    fill: scrim_color_for(&text_fill).to_string(),
-                    opacity: 0.72,
-                    radius,
-                    auto: true,
-                }
+                FixSpec::hint(
+                    "No place in the frame is calm enough: pick a calmer moment of the clip (mediaOffset), make the words larger, or darken or blur the shot while they are up.",
+                )
             });
         let mut f = Finding::new(
             "text_on_busy",
