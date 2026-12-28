@@ -3608,7 +3608,18 @@ fn known_tool_words(name: &str) -> Option<&'static str> {
         "library" => "Searching library",
         "inspect" => "Inspecting layers",
         "history" => "Checking history",
-        "notes" => "Writing the plan",
+        // `notes` does many jobs: `cecil_agent` names each call by its action.
+        "notes" => "Checking the notes",
+        "notes-plan" => "Writing the plan",
+        "notes-brief" => "Writing down your video request",
+        "notes-wait" => "Waiting for you",
+        "notes-ask" => "Asking you something",
+        "notes-show" => "Showing you its work",
+        "notes-ideas" => "Showing you ideas",
+        "notes-answer" => "Writing down your answer",
+        "notes-reply" => "Replying to your comments",
+        "notes-review" => "Watching its own video",
+        "notes-needs" => "Listing what it needs from you",
         "Bash" | "shell" | "run_shell" | "run_command" => "Running a command",
         "Read" | "read_file" | "view_file" | "read_resource" => "Reading a file",
         "Write" | "Edit" | "write_file" | "edit_file" | "file change" => "Writing a file",
@@ -5622,6 +5633,11 @@ mod tests {
         assert!(bridge.agent_missing.is_empty());
         assert_eq!(tool_words("mcp__cecil__look"), "Looking at frames");
         assert_eq!(tool_words("record"), "Filming");
+        // Only a call that writes the plan says so; a call the app cannot tell apart does not.
+        assert_eq!(tool_words("notes-plan"), "Writing the plan");
+        assert_eq!(tool_words("notes-wait"), "Waiting for you");
+        assert_eq!(tool_words("notes-show"), "Showing you its work");
+        assert_eq!(tool_words("mcp__cecil__notes"), "Checking the notes");
         // Agent apps that name every cecil call alike say nothing; cecil.<verb> names still read.
         assert_eq!(known_tool_words("call_mcp_tool"), None);
         assert_eq!(tool_words("cecil.edit"), "Editing");

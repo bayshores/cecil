@@ -104,6 +104,29 @@ pub(crate) async fn emit_project_event(
     event
 }
 
+/// The name the app shows for a `notes` call, by its action (`known_tool_words` in the app has the
+/// words for each).
+pub(crate) fn shown_name(action: Option<&str>) -> &'static str {
+    match action
+        .unwrap_or("list")
+        .trim()
+        .to_ascii_lowercase()
+        .as_str()
+    {
+        "set_plan" | "set-plan" | "plan" | "plan_done" => "notes-plan",
+        "brief" => "notes-brief",
+        "wait" => "notes-wait",
+        "ask" => "notes-ask",
+        "stop" | "checkpoint" => "notes-show",
+        "try" | "tries" => "notes-ideas",
+        "answer" => "notes-answer",
+        "add" | "reply" | "resolve" | "keep" => "notes-reply",
+        "viewer" | "critique" | "verdict" | "judge" | "intents" => "notes-review",
+        "needs" => "notes-needs",
+        _ => "notes",
+    }
+}
+
 /// Dispatch all 27 `notes` actions persisted via `cecil_store` agent/dashboard state.
 pub async fn handle_notes(
     svc: &AgentService,
