@@ -13,6 +13,7 @@ impl AppState {
                       should be 40-50 seconds long. use Scorned - Rawthing as the song.";
         let mut s = Self::demo_empty_1s();
         s.stage_mode = StageMode::Live;
+        s.shows_next = Some(cecil_agent::ideas_stop::ShowsNext::Ideas);
         s.drawer_open = true;
         s.scenes.clear();
         s.layers.clear();

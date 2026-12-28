@@ -26,6 +26,12 @@ pub struct OpenVideo {
     /// What the agent does next, while there is nothing to show; `None` when it was not told.
     #[serde(default)]
     pub agent_next: Option<crate::state::AgentNext>,
+    /// What the person is shown next of a new video.
+    #[serde(default)]
+    pub shows_next: Option<cecil_agent::ideas_stop::ShowsNext>,
+    /// "Show me first" still changes something for this video.
+    #[serde(default)]
+    pub stops_left: bool,
     pub brief_summary: String,
     pub plan_steps: Vec<String>,
     /// The steps the agent has taken this turn, oldest first; the running one last.
@@ -146,6 +152,8 @@ impl OpenVideo {
             opened_on_picture: false,
             agent_missing: None,
             agent_next: None,
+            shows_next: None,
+            stops_left: false,
             brief_summary: String::new(),
             plan_steps: Vec::new(),
             live_steps: Vec::new(),

@@ -23,6 +23,8 @@ pub enum AgentNext {
     Decides,
     TriesElse,
     MakesVideo,
+    /// The person said yes to the rough cut.
+    Finishes,
 }
 
 impl AgentNext {
@@ -33,6 +35,7 @@ impl AgentNext {
             Self::Decides => "The agent will decide.",
             Self::TriesElse => "The agent is trying something else.",
             Self::MakesVideo => "The agent is making your video now.",
+            Self::Finishes => "The agent is finishing your video now.",
         }
     }
 }
@@ -104,6 +107,7 @@ impl AppState {
                 DecisionKind::TryQuestion
                     | DecisionKind::Stop
                     | DecisionKind::Storyboard
+                    | DecisionKind::RoughCut
                     | DecisionKind::NewLook
                     | DecisionKind::Approval
             )
@@ -128,6 +132,23 @@ impl AppState {
         let between = self.just_worked.then_some(AgentNext::MakesVideo);
         let next = (self.agent_next.or(between)).filter(|_| self.agent_missing.is_none());
         next.map(AgentNext::words)
+    }
+
+    /// While the agent works on a new video: what the person gets to see next.
+    pub fn next_to_see(&self) -> Option<&'static str> {
+        use cecil_agent::ideas_stop::ShowsNext;
+        let next = self.shows_next.filter(|_| !self.question_waits());
+        next.map(|next| match next {
+            ShowsNext::Ideas => "Next, I'll show you video ideas to pick from.",
+            ShowsNext::Storyboard => "Next, I'll show a rough plan you can change.",
+            ShowsNext::RoughCut => "Next, I'll show you a rough version of the video to check.",
+        })
+    }
+
+    /// True while the switch "Show me first" belongs over the note box: the video is new and has a
+    /// stop left. A question has that place for its answers. Settings always has the switch.
+    pub fn offers_show_first(&self) -> bool {
+        !self.question_waits() && (self.stops_left || self.stage_awaiting_visuals())
     }
 
     /// What a chat without a message says.
@@ -162,7 +183,9 @@ impl AppState {
     pub fn asks_over_note_box(&self) -> bool {
         matches!(
             self.stage_mode,
-            StageMode::Decision(DecisionKind::Storyboard | DecisionKind::NewLook)
+            StageMode::Decision(
+                DecisionKind::Storyboard | DecisionKind::RoughCut | DecisionKind::NewLook
+            )
         )
     }
 

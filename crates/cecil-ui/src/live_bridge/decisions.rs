@@ -104,8 +104,13 @@ impl AnswerWork {
         }
         let note = self.note.as_deref().map_or("", str::trim);
         match (self.choice_index, self.approved) {
-            (Some(index), _) if self.kind == DecisionKind::Storyboard => {
-                let answers = super::board_screen::BOARD_WORDS.2;
+            (Some(index), _)
+                if matches!(self.kind, DecisionKind::Storyboard | DecisionKind::RoughCut) =>
+            {
+                let answers = match self.kind {
+                    DecisionKind::RoughCut => super::board_screen::ROUGH_WORDS.2,
+                    _ => super::board_screen::BOARD_WORDS.2,
+                };
                 answers.get(index).map(|words| (*words).to_string())
             }
             (Some(index), _) => {
@@ -154,7 +159,10 @@ impl AnswerWork {
             Ok(done) => {
                 if matches!(
                     self.kind,
-                    DecisionKind::Stop | DecisionKind::Storyboard | DecisionKind::NewLook
+                    DecisionKind::Stop
+                        | DecisionKind::Storyboard
+                        | DecisionKind::RoughCut
+                        | DecisionKind::NewLook
                 ) {
                     release_beside(service, rt, self.target.project_id, queue, notify);
                 }
@@ -256,7 +264,7 @@ pub(super) async fn answer_decision_live(
             Ok(done.to_string())
         }
 
-        DecisionKind::Storyboard | DecisionKind::NewLook => {
+        DecisionKind::Storyboard | DecisionKind::RoughCut | DecisionKind::NewLook => {
             answer_board(service, target, kind, choice_index, &note_str).await
         }
 

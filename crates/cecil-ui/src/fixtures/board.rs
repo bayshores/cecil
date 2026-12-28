@@ -3,7 +3,7 @@
 
 use super::{ask, editor, say};
 use crate::lanes::LaneBlock;
-use crate::live_bridge::board_screen::{BOARD_WORDS, look_words};
+use crate::live_bridge::board_screen::{BOARD_WORDS, ROUGH_WORDS, look_words};
 use crate::state::{
     AppState, BoardMoment, BoardVersion, BoardView, DecisionKind, OpenVersions, ProjectMeta,
 };
@@ -63,6 +63,7 @@ pub(super) fn moment(name: &str) -> Option<AppState> {
             s
         }
         "storyboard-new-look" => new_look(),
+        "rough-question" => rough_cut(),
         _ => return None,
     })
 }
@@ -120,6 +121,21 @@ fn storyboard() -> AppState {
     ask(
         &mut s,
         DecisionKind::Storyboard,
+        asked,
+        &answers.map(|answer| (answer, "")),
+    );
+    say_about(&mut s, about);
+    s
+}
+
+fn rough_cut() -> AppState {
+    let mut s = harbor(24.0, BoardMoment::NewLook);
+    s.board = None;
+    say(&mut s, true, "make me a trailer for the market");
+    let (about, asked, answers) = ROUGH_WORDS;
+    ask(
+        &mut s,
+        DecisionKind::RoughCut,
         asked,
         &answers.map(|answer| (answer, "")),
     );

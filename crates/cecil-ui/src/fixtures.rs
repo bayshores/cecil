@@ -70,6 +70,7 @@ pub const DESIGN_FIXTURES: &[&str] = &[
     "storyboard",
     "storyboard-versions",
     "storyboard-new-look",
+    "rough-question",
 ];
 
 /// The older general states.
@@ -107,14 +108,13 @@ pub fn fixture(name: &str) -> Result<AppState, String> {
             whats_new_card: true,
             ..home()
         },
-        "home-files" => {
-            let mut s = home();
-            s.new_video_attachments = vec![
+        "home-files" => AppState {
+            new_video_attachments: vec![
                 "/tmp/cecil-pasted/Pasted picture 1.png".into(),
                 "/tmp/Morning ride.mov".into(),
-            ];
-            s
-        }
+            ],
+            ..home()
+        },
         "note-files" => {
             let mut s = cutting();
             s.note_files = ["Pasted picture 1.png", "Morning ride.mov"]

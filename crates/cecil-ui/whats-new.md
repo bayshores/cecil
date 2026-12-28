@@ -28,6 +28,7 @@ Click one in Settings and it shows you a real example.
 
 - Do not like my ideas? Say so, or type your own.
 - Reply to a question anytime and I pick right back up.
+- You get a rough video and one question with 3 buttons.
 - Dismiss waiting review cards from the side panel.
 - The agent answers you first before it gets to work.
 - The agent's work now sits under the right message.

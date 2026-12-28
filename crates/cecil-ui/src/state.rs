@@ -395,6 +395,8 @@ pub enum DecisionKind {
     Stop,
     /// Whether to build the storyboard whose film is on the screen.
     Storyboard,
+    /// Whether to finish the video like its rough version.
+    RoughCut,
     /// Whether to keep a look the approved storyboard did not have.
     NewLook,
     Approval,
@@ -410,7 +412,7 @@ impl DecisionKind {
     pub fn compares_options(self) -> bool {
         !matches!(
             self,
-            Self::Stop | Self::Storyboard | Self::NewLook | Self::Approval
+            Self::Stop | Self::Storyboard | Self::RoughCut | Self::NewLook | Self::Approval
         )
     }
 }

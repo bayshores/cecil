@@ -132,6 +132,46 @@ pub(crate) fn next_stop(
     kinds.find(|kind| *kind != crate::new_look::KIND)
 }
 
+/// What the person is shown next of a new video, while their three stops are on.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub enum ShowsNext {
+    Ideas,
+    Storyboard,
+    RoughCut,
+}
+
+/// The next of the three stops this video still has. `None` before the brief is saved, while one
+/// waits, and when none is left.
+pub fn shows_next(
+    state: &AgentState,
+    settings: &DashboardSettings,
+    doc: &Document,
+) -> Option<ShowsNext> {
+    let asked = |kind: &str| state.stops.iter().rev().find(|round| round["kind"] == kind);
+    if !crate::order::brief_saved(state)
+        || state.stops.iter().any(crate::stops::is_waiting)
+        || rounds(state).iter().any(waits)
+    {
+        return None;
+    }
+    if stand(state, settings, doc) == Stand::Open {
+        return Some(ShowsNext::Ideas);
+    }
+    let left = |kind: &str| {
+        let (skip_under, ..) = crate::stops::stop_rule(state, settings, kind);
+        let passed = asked(kind).and_then(crate::stops::StopStatus::of);
+        seconds(state, doc) >= skip_under.unwrap_or(0) as f64
+            && !passed.is_some_and(crate::stops::StopStatus::is_passing)
+            && !crate::stops::goes_on_alone(state, settings, kind)
+    };
+    // After the rough cut nothing before it is shown again.
+    let rough = left("rough") && !crate::order::stop_asking_on(state);
+    match asked("rough") {
+        None if left("board") => Some(ShowsNext::Storyboard),
+        _ => rough.then_some(ShowsNext::RoughCut),
+    }
+}
+
 /// What the agent does while its ideas wait: sketch some, show them, or wait for the pick.
 pub(crate) fn step(state: &AgentState) -> Step {
     if let Some(round) = latest(state).filter(|round| waits(round)) {

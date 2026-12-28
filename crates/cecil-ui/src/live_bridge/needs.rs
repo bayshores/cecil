@@ -157,12 +157,14 @@ pub(super) fn waiting_questions(project_id: &str, agent_state: &AgentState) -> V
     let mut out = Vec::new();
     if let Some(stop) = waiting_stop(agent_state) {
         let detail = format!("Checkpoint: {}", stop.kind.as_str());
-        let kind = if stop.kind.as_str() == "board" {
-            "board"
-        } else {
-            "stop"
-        };
-        out.push(item(stop.id, stop.question, detail, kind));
+        match stop.kind.as_str() {
+            "rough" => {
+                let asked = super::board_screen::ROUGH_WORDS.1.to_string();
+                out.push(item(stop.id, asked, detail, "rough"));
+            }
+            "board" => out.push(item(stop.id, stop.question, detail, "board")),
+            _ => out.push(item(stop.id, stop.question, detail, "stop")),
+        }
     } else if let Some(stop) = open_notes_stop(agent_state) {
         out.push(item(
             value_id(stop).to_string(),

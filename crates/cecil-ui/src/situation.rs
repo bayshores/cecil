@@ -215,6 +215,7 @@ pub fn mood_of(state: &AppState) -> Mood {
         Situation::Asks(
             DecisionKind::Stop
             | DecisionKind::Storyboard
+            | DecisionKind::RoughCut
             | DecisionKind::NewLook
             | DecisionKind::Approval
             | DecisionKind::TryQuestion,
