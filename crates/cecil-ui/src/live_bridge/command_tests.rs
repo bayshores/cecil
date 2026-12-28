@@ -436,3 +436,110 @@ async fn a_background_pack_is_asked_for_by_id_and_as_the_owner() {
     let why = told.expect_err("the server refused");
     assert!(why.contains("The pack is too large."), "{why}");
 }
+
+/// The app quits while an agent works, as with setup's restart, and is back at once. The agent is
+/// a stand-in, so the test runs itself again with the stand-in as the agent app.
+#[test]
+fn an_agent_goes_on_in_its_chat_after_a_restart() {
+    const NAME: &str = "live_bridge::command_tests::an_agent_goes_on_in_its_chat_after_a_restart";
+    let Some(stub) = std::env::var_os("CECIL_CLAUDE").map(PathBuf::from) else {
+        let temp = TempDir::new("stand-in");
+        let stub = temp.path.join("agent");
+        let script = "#!/bin/sh\nread -r asked\nprintf '%s ' \"$$\" \"$@\" \"$asked\" | tr '\\n' ' ' >> \"$0.log\"\n\
+                      echo >> \"$0.log\"\n\
+                      echo '{\"type\":\"system\",\"subtype\":\"init\",\"session_id\":\"kept\"}'\nexec sleep 30\n";
+        cecil_platform::shell::write_script(&stub, script).expect("a stand-in");
+        let again = std::process::Command::new(std::env::current_exe().expect("this test"))
+            .args(["--exact", NAME, "--nocapture"])
+            .env("HOME", &temp.path)
+            .env("CECIL_CLAUDE", &stub)
+            .env_remove("CECIL_NO_OUTSIDE")
+            .output()
+            .expect("run it again");
+        let said = String::from_utf8_lossy(&again.stderr);
+        assert!(again.status.success(), "{said}");
+        return;
+    };
+    let log = PathBuf::from(format!("{}.log", stub.display()));
+    let starts = |count: usize| {
+        for _ in 0..100 {
+            let text = fs::read_to_string(&log).unwrap_or_default();
+            if text.lines().count() >= count {
+                return text.lines().map(str::to_string).collect::<Vec<_>>();
+            }
+            std::thread::sleep(Duration::from_millis(50));
+        }
+        panic!("the agent did not start {count} times");
+    };
+
+    let first = tokio::runtime::Runtime::new().expect("runtime");
+    let desk = first.block_on(async {
+        let mut desk = Desk::open("restart", false).await;
+        desk.service.chat().own_runs();
+        let ask = UiCommand::SendChat {
+            text: "Make it blue".to_string(),
+            frame_time: None,
+        };
+        let told = desk.run(ask).await;
+        assert_eq!(error_of(&told), None);
+        desk
+    });
+    let pid = starts(1)[0].split(' ').next().unwrap_or("").to_string();
+    let chats = desk.service.chat();
+    let has_session = || {
+        let thread = first.block_on(chats.thread_for_project(&desk.service, &desk.project));
+        thread.is_ok_and(|found| found.is_some_and(|thread| thread.session.is_some()))
+    };
+    for _ in 0..100 {
+        if has_session() {
+            break;
+        }
+        std::thread::sleep(Duration::from_millis(50));
+    }
+    assert!(has_session(), "the chat keeps the agent's session");
+    chats.note_quit(now_epoch_ms() as i64);
+    drop(first);
+    // Killed, it stays listed as a zombie (Z) while this test, its parent, runs.
+    let state = || {
+        let ps = std::process::Command::new("ps")
+            .args(["-o", "stat=", "-p", &pid])
+            .output();
+        String::from_utf8_lossy(&ps.expect("ps").stdout)
+            .trim()
+            .to_string()
+    };
+    let alive = || !matches!(state().chars().next(), None | Some('Z'));
+    for _ in 0..40 {
+        if !alive() {
+            break;
+        }
+        std::thread::sleep(Duration::from_millis(50));
+    }
+    assert!(!alive(), "the old agent still works: {}", state());
+
+    let next = tokio::runtime::Runtime::new().expect("runtime");
+    next.block_on(async {
+        let service = AgentService::open(ServiceConfig::new(&desk.temp.path)).expect("open again");
+        service.chat().own_runs();
+        let (queue, notify) = (Arc::default(), broadcast::channel(16).0);
+        chat::carry_on_after_restart(&mut CommandCtx {
+            service: &service,
+            rt: &tokio::runtime::Handle::current(),
+            state: &mut BridgeRuntimeState::new(),
+            queue: &queue,
+            notify: &notify,
+        })
+        .await;
+        let told: Vec<LiveEvent> = queue.lock().expect("queue").drain(..).collect();
+        assert_eq!(error_of(&told), None);
+        let opened =
+            |event: &LiveEvent| matches!(event, LiveEvent::OpenVideo(id) if *id == desk.project);
+        assert!(told.iter().any(opened), "{told:?}");
+    });
+    let second = &starts(2)[1];
+    assert!(
+        second.contains("cecil restarted in the middle of your job"),
+        "{second}"
+    );
+    assert!(second.contains("--resume kept"), "{second}");
+}

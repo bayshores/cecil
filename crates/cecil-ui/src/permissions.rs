@@ -23,8 +23,34 @@ fn permission_icon(kind: PermissionKind) -> Icon {
         PermissionKind::Accessibility => Icon::Cursor,
         PermissionKind::Microphone => Icon::Mic,
         PermissionKind::Notifications => Icon::Bell,
+        PermissionKind::FullDiskAccess => Icon::Folder,
     }
 }
+
+/// The switches macOS keeps in System Settings, in the order setup asks for them. The three that
+/// need a restart stand together at the end.
+pub(crate) const SETTINGS_STEPS: [(PermissionKind, &str); 4] = [
+    (
+        PermissionKind::Accessibility,
+        "Flip cecil on in Accessibility",
+    ),
+    (
+        PermissionKind::InputMonitoring,
+        "Flip cecil on, click Later if asked",
+    ),
+    (
+        PermissionKind::FullDiskAccess,
+        "Flip cecil on, or press Next step to skip",
+    ),
+    (
+        PermissionKind::ScreenRecording,
+        "Flip cecil on, then Relaunch cecil",
+    ),
+];
+
+/// What Full Disk Access brings and what it costs.
+const FULL_DISK_NOTE: &str = "Your Mac stops asking per folder, drive or app, but the agent can \
+                              open any file, even mail.";
 
 /// Where one permission stands.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -39,6 +65,50 @@ enum TileTone {
     Unavailable,
     /// Not enabled yet; clicking prompts or opens System Settings.
     Off,
+}
+
+/// The one lit button of the dialog.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum NextAction {
+    NextStep,
+    AllowAll,
+    Relaunch,
+    Done,
+}
+
+/// Not allowed, and not waiting for the restart either.
+fn is_missing(state: &AppState, kind: PermissionKind) -> bool {
+    state.permissions.status(kind).is_actionable()
+        && !state.permissions_pending_restart.contains(&kind)
+}
+
+fn waits_for_restart(state: &AppState) -> bool {
+    (state.permissions_pending_restart.iter())
+        .any(|&kind| state.permissions.status(kind) != PermissionStatus::Allowed)
+}
+
+/// Whether something cecil's own features need is still off. Full Disk Access is not one of them,
+/// and with it the folders need no question of their own.
+fn needed_left(state: &AppState) -> bool {
+    let folder_left = is_missing(state, PermissionKind::FullDiskAccess)
+        && (FolderKind::ALL.into_iter())
+            .any(|f| state.permissions.folder_status(f) == FolderStatus::NotChecked);
+    folder_left || PermissionKind::core().any(|kind| is_missing(state, kind))
+}
+
+fn next_action(state: &AppState) -> NextAction {
+    let restart = waits_for_restart(state) && state.permissions_can_relaunch;
+    if state.permissions_autopilot {
+        NextAction::NextStep
+    } else if needed_left(state) {
+        NextAction::AllowAll
+    } else if restart {
+        NextAction::Relaunch
+    } else if is_missing(state, PermissionKind::FullDiskAccess) {
+        NextAction::AllowAll
+    } else {
+        NextAction::Done
+    }
 }
 
 /// Renders the permissions dialog in the middle of the window.
@@ -57,20 +127,14 @@ where
 {
     let panel_w = (window_w - 32.0).clamp(380.0, 680.0);
     let perms = &state.permissions;
-    let all_core_ready = perms.all_core_ready();
-    let any_folder_unchecked = FolderKind::ALL
-        .into_iter()
-        .any(|f| perms.folder_status(f) == FolderStatus::NotChecked);
-    let anything_left = !all_core_ready || any_folder_unchecked;
-
-    let any_pending_restart = PermissionKind::ALL.into_iter().any(|k| {
-        state.permissions_pending_restart.contains(&k)
-            && perms.status(k) != PermissionStatus::Allowed
-    });
+    let next = next_action(state);
+    let anything_left = is_missing(state, PermissionKind::FullDiskAccess) || needed_left(state);
+    let any_pending_restart = waits_for_restart(state);
     let any_system_settings_off = [
         PermissionKind::ScreenRecording,
         PermissionKind::InputMonitoring,
         PermissionKind::Accessibility,
+        PermissionKind::FullDiskAccess,
     ]
     .into_iter()
     .any(|k| perms.status(k).is_actionable());
@@ -175,9 +239,19 @@ where
             on_event.clone(),
         ));
 
+    // Row 4: the one that covers the rest of the Mac, with what it means.
+    let full_disk_row = div().w_full().flex().child(render_perm_tile(
+        PermissionKind::FullDiskAccess,
+        tone_of(PermissionKind::FullDiskAccess),
+        active_perm == Some(PermissionKind::FullDiskAccess),
+        106.0,
+        theme,
+        on_event.clone(),
+    ));
+
     // Primary footer CTA: one obvious next action at every point in the flow.
     let mut footer_left = div().flex().flex_row().items_center().gap(px(8.0));
-    if state.permissions_autopilot {
+    if next == NextAction::NextStep {
         let on_next = on_event.clone();
         footer_left = footer_left.child(
             cinema::button("perm-next", "Next step", theme)
@@ -187,7 +261,7 @@ where
                     on_next(OverlayEvent::AdvancePermissionsAutopilot, window, cx);
                 }),
         );
-    } else if anything_left {
+    } else if next == NextAction::AllowAll {
         let on_all = on_event.clone();
         footer_left = footer_left.child(
             cinema::button("perm-allow-all", "Allow all", theme)
@@ -197,7 +271,7 @@ where
                     on_all(OverlayEvent::StartPermissionsAutopilot, window, cx);
                 }),
         );
-    } else if any_pending_restart && state.permissions_can_relaunch {
+    } else if next == NextAction::Relaunch {
         let on_relaunch = on_event.clone();
         footer_left = footer_left.child(
             cinema::button("perm-relaunch", "Relaunch cecil", theme)
@@ -219,10 +293,7 @@ where
         );
     }
 
-    if any_pending_restart
-        && state.permissions_can_relaunch
-        && (anything_left || state.permissions_autopilot)
-    {
+    if any_pending_restart && state.permissions_can_relaunch && next != NextAction::Relaunch {
         let on_relaunch = on_event.clone();
         footer_left = footer_left.child(
             cinema::button("perm-relaunch-alt", "Relaunch cecil", theme)
@@ -305,6 +376,7 @@ where
             .child(system_row)
             .child(instant_row)
             .child(folder_row)
+            .child(full_disk_row)
             .child(
                 div()
                     .w_full()
@@ -328,6 +400,8 @@ struct AccessTile {
     title: &'static str,
     mark: Icon,
     word: &'static str,
+    /// What it means, after the word, where a person should know before they allow it.
+    note: Option<&'static str>,
     on: bool,
     active_step: bool,
     event: Option<OverlayEvent>,
@@ -358,7 +432,15 @@ where
                 .text_ellipsis()
                 .child(tile.title),
         )
-        .child(div().text_size(px(14.0)).child(tile.word));
+        .child(
+            div()
+                .text_size(px(14.0))
+                .when(tile.note.is_some(), |el| el.whitespace_normal())
+                .child(match tile.note {
+                    Some(note) => format!("{}. {note}", tile.word),
+                    None => tile.word.to_string(),
+                }),
+        );
     let inner = div()
         .size_full()
         .p(px(14.0))
@@ -434,6 +516,7 @@ where
         title: kind.title(),
         mark: permission_icon(kind),
         word,
+        note: (kind == PermissionKind::FullDiskAccess).then_some(FULL_DISK_NOTE),
         on: tone == TileTone::On,
         active_step,
         event,
@@ -471,9 +554,48 @@ where
         title: folder.label(),
         mark: Icon::Folder,
         word,
+        note: None,
         on,
         active_step,
         event,
     };
     access_tile(tile, theme, on_event)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn one_restart_is_offered_last_and_full_disk_access_can_be_skipped() {
+        let mut state = AppState::default();
+        for kind in PermissionKind::ALL {
+            state
+                .permissions
+                .set_status(kind, PermissionStatus::Allowed);
+        }
+        state.permissions_can_relaunch = true;
+        assert_eq!(next_action(&state), NextAction::Done);
+
+        let off = |state: &mut AppState, kind| {
+            state
+                .permissions
+                .set_status(kind, PermissionStatus::NotAsked)
+        };
+        off(&mut state, PermissionKind::FullDiskAccess);
+        assert!(!needed_left(&state));
+        assert_eq!(next_action(&state), NextAction::AllowAll);
+
+        off(&mut state, PermissionKind::ScreenRecording);
+        off(&mut state, PermissionKind::Microphone);
+        state.permissions_pending_restart = vec![PermissionKind::ScreenRecording];
+        assert_eq!(next_action(&state), NextAction::AllowAll);
+
+        // Only the restart is left, with or without Full Disk Access.
+        let microphone = PermissionKind::Microphone;
+        state
+            .permissions
+            .set_status(microphone, PermissionStatus::Allowed);
+        assert_eq!(next_action(&state), NextAction::Relaunch);
+    }
 }

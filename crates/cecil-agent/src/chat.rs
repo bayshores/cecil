@@ -4,7 +4,7 @@
 
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, RwLock};
 
 use cecil_store::{ensure_private_dir, write_atomic};
@@ -21,6 +21,7 @@ use crate::providers::{ChatStreamEvent, NoteReceiver, ProviderKind};
 use crate::types::AgentError;
 
 mod queue;
+mod restart;
 
 use queue::Sending;
 pub use queue::{MAX_QUEUED_MESSAGES, QueuedClaim, QueuedMessage};
@@ -526,6 +527,8 @@ pub struct ChatManager {
     sending: Sending,
     active_cancels: Arc<RwLock<HashMap<String, (u64, RunCancelHandle)>>>,
     next_run_id: Arc<AtomicU64>,
+    /// The app: the runs of this data folder are its own (`own_runs`).
+    owns_runs: Arc<AtomicBool>,
 }
 
 impl ChatManager {
@@ -538,6 +541,7 @@ impl ChatManager {
             sending: Arc::default(),
             active_cancels: Arc::new(RwLock::new(HashMap::new())),
             next_run_id: Arc::new(AtomicU64::new(1)),
+            owns_runs: Arc::default(),
         }
     }
 
@@ -620,6 +624,7 @@ impl ChatManager {
         let mut parsed: ChatThread = serde_json::from_slice(&bytes)
             .map_err(|e| AgentError::Internal(format!("corrupt chat thread {chat_id}: {e}")))?;
         parsed.enforce_bounds();
+        self.end_lost_run(&mut parsed);
         let mut guard = self.threads.write().expect("chat threads lock poisoned");
         // A change made while the file was read is newer than the file's words.
         let thread = guard.entry(chat_id.to_string()).or_insert(parsed).clone();

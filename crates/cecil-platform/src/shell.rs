@@ -28,6 +28,8 @@ pub const MICROPHONE_PRIVACY_URL: &str =
     "x-apple.systempreferences:com.apple.preference.security?Privacy_Microphone";
 pub const FILES_AND_FOLDERS_PRIVACY_URL: &str =
     "x-apple.systempreferences:com.apple.preference.security?Privacy_FilesAndFolders";
+pub const FULL_DISK_ACCESS_PRIVACY_URL: &str =
+    "x-apple.systempreferences:com.apple.preference.security?Privacy_AllFiles";
 pub const NOTIFICATIONS_SETTINGS_URL: &str =
     "x-apple.systempreferences:com.apple.Notifications-Settings.extension";
 
@@ -37,6 +39,7 @@ const ALLOWED_SYSTEM_SETTINGS_URLS: &[&str] = &[
     ACCESSIBILITY_PRIVACY_URL,
     MICROPHONE_PRIVACY_URL,
     FILES_AND_FOLDERS_PRIVACY_URL,
+    FULL_DISK_ACCESS_PRIVACY_URL,
     NOTIFICATIONS_SETTINGS_URL,
 ];
 
@@ -1191,6 +1194,7 @@ mod tests {
         assert!(is_allowed_external_url(MICROPHONE_PRIVACY_URL));
         assert!(is_allowed_external_url(FILES_AND_FOLDERS_PRIVACY_URL));
         assert!(is_allowed_external_url(NOTIFICATIONS_SETTINGS_URL));
+        assert!(is_allowed_external_url(FULL_DISK_ACCESS_PRIVACY_URL));
 
         // Rejected URLs
         assert!(!is_allowed_external_url("http://youtube.com/watch?v=123"));
@@ -1207,7 +1211,7 @@ mod tests {
         assert!(!is_allowed_external_url("file:///etc/passwd"));
         assert!(!is_allowed_external_url("javascript:alert(1)"));
         assert!(!is_allowed_external_url(
-            "x-apple.systempreferences:com.apple.preference.security?Privacy_AllFiles"
+            "x-apple.systempreferences:com.apple.preference.security?Privacy_Contacts"
         ));
 
         // Kill switch semantics

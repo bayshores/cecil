@@ -1,6 +1,9 @@
 //! Native macOS privacy permission detection, guided prompting, System Settings deep links,
 //! and clean app relaunch after toggling permissions that macOS caches per process.
 //!
+//! Full Disk Access is the optional one: it also covers the guarded folders, other apps' files,
+//! external drives and App Management (changing other apps), so macOS asks for none of them later.
+//!
 //! Checking core permissions (`ScreenRecording`, `InputMonitoring`, `Accessibility`, `Microphone`,
 //! `Notifications`) never pops up an OS dialog. Folder access (`Desktop`, `Documents`, `Downloads`)
 //! is only probed when the user explicitly clicks Allow (or for folders already probed in a
@@ -13,9 +16,9 @@ use serde::{Deserialize, Serialize};
 use crate::PlatformError;
 use crate::notify::{NotifyPermission, notification_permission, refresh_notification_permission};
 use crate::shell::{
-    ACCESSIBILITY_PRIVACY_URL, FILES_AND_FOLDERS_PRIVACY_URL, INPUT_MONITORING_PRIVACY_URL,
-    MICROPHONE_PRIVACY_URL, NOTIFICATIONS_SETTINGS_URL, SCREEN_RECORDING_PRIVACY_URL,
-    is_outside_blocked, open_external_url,
+    ACCESSIBILITY_PRIVACY_URL, FILES_AND_FOLDERS_PRIVACY_URL, FULL_DISK_ACCESS_PRIVACY_URL,
+    INPUT_MONITORING_PRIVACY_URL, MICROPHONE_PRIVACY_URL, NOTIFICATIONS_SETTINGS_URL,
+    SCREEN_RECORDING_PRIVACY_URL, is_outside_blocked, open_external_url,
 };
 
 /// Core macOS privacy permissions cecil uses for recording, voice capture, and alerts.
@@ -27,16 +30,25 @@ pub enum PermissionKind {
     Accessibility,
     Microphone,
     Notifications,
+    FullDiskAccess,
 }
 
 impl PermissionKind {
-    pub const ALL: [Self; 5] = [
+    pub const ALL: [Self; 6] = [
         Self::ScreenRecording,
         Self::InputMonitoring,
         Self::Accessibility,
         Self::Microphone,
         Self::Notifications,
+        Self::FullDiskAccess,
     ];
+
+    /// The ones cecil's own features need. Setup opens by itself while one of them is missing.
+    pub fn core() -> impl Iterator<Item = Self> {
+        Self::ALL
+            .into_iter()
+            .filter(|kind| *kind != Self::FullDiskAccess)
+    }
 
     pub fn id(self) -> &'static str {
         match self {
@@ -45,6 +57,7 @@ impl PermissionKind {
             Self::Accessibility => "accessibility",
             Self::Microphone => "microphone",
             Self::Notifications => "notifications",
+            Self::FullDiskAccess => "full-disk-access",
         }
     }
 
@@ -55,6 +68,7 @@ impl PermissionKind {
             Self::Accessibility => "Accessibility",
             Self::Microphone => "Microphone",
             Self::Notifications => "Notifications",
+            Self::FullDiskAccess => "Full Disk Access",
         }
     }
 
@@ -65,12 +79,16 @@ impl PermissionKind {
             Self::Accessibility => "Track the text cursor while typing",
             Self::Microphone => "Record voice and mic audio",
             Self::Notifications => "Alert when an agent finishes or needs you",
+            Self::FullDiskAccess => "Open files anywhere on this Mac",
         }
     }
 
     /// True when macOS caches this permission per process and needs a relaunch after enabling.
     pub fn needs_restart_after_grant(self) -> bool {
-        matches!(self, Self::ScreenRecording | Self::InputMonitoring)
+        matches!(
+            self,
+            Self::ScreenRecording | Self::InputMonitoring | Self::FullDiskAccess
+        )
     }
 
     /// Deep link directly to this permission's pane in macOS System Settings.
@@ -81,6 +99,7 @@ impl PermissionKind {
             Self::Accessibility => ACCESSIBILITY_PRIVACY_URL,
             Self::Microphone => MICROPHONE_PRIVACY_URL,
             Self::Notifications => NOTIFICATIONS_SETTINGS_URL,
+            Self::FullDiskAccess => FULL_DISK_ACCESS_PRIVACY_URL,
         }
     }
 }
@@ -180,6 +199,7 @@ pub struct MacPermissionsSnapshot {
     pub accessibility: PermissionStatus,
     pub microphone: PermissionStatus,
     pub notifications: PermissionStatus,
+    pub full_disk_access: PermissionStatus,
     pub desktop: FolderStatus,
     pub documents: FolderStatus,
     pub downloads: FolderStatus,
@@ -200,6 +220,7 @@ impl MacPermissionsSnapshot {
             accessibility: PermissionStatus::NotRequired,
             microphone: PermissionStatus::NotRequired,
             notifications: PermissionStatus::NotRequired,
+            full_disk_access: PermissionStatus::NotRequired,
             desktop: FolderStatus::NotRequired,
             documents: FolderStatus::NotRequired,
             downloads: FolderStatus::NotRequired,
@@ -213,6 +234,7 @@ impl MacPermissionsSnapshot {
             PermissionKind::Accessibility => self.accessibility,
             PermissionKind::Microphone => self.microphone,
             PermissionKind::Notifications => self.notifications,
+            PermissionKind::FullDiskAccess => self.full_disk_access,
         }
     }
 
@@ -223,6 +245,7 @@ impl MacPermissionsSnapshot {
             PermissionKind::Accessibility => self.accessibility = status,
             PermissionKind::Microphone => self.microphone = status,
             PermissionKind::Notifications => self.notifications = status,
+            PermissionKind::FullDiskAccess => self.full_disk_access = status,
         }
     }
 
@@ -244,8 +267,7 @@ impl MacPermissionsSnapshot {
 
     /// Number of actionable core permissions (excludes `Unavailable` and `NotRequired`).
     pub fn core_total_count(&self) -> usize {
-        PermissionKind::ALL
-            .into_iter()
+        PermissionKind::core()
             .filter(|&k| {
                 !matches!(
                     self.status(k),
@@ -257,17 +279,14 @@ impl MacPermissionsSnapshot {
 
     /// Number of core permissions currently granted.
     pub fn core_allowed_count(&self) -> usize {
-        PermissionKind::ALL
-            .into_iter()
+        PermissionKind::core()
             .filter(|&k| self.status(k) == PermissionStatus::Allowed)
             .count()
     }
 
     /// True when at least one core permission is still missing (`NotAsked` or `Denied`).
     pub fn has_missing_core(&self) -> bool {
-        PermissionKind::ALL
-            .into_iter()
-            .any(|k| self.status(k).is_actionable())
+        PermissionKind::core().any(|k| self.status(k).is_actionable())
     }
 
     /// True when every actionable core permission is allowed.
@@ -355,6 +374,7 @@ pub struct FreshTccProbe {
     pub screen_recording: bool,
     pub input_monitoring: bool,
     pub accessibility: bool,
+    pub full_disk_access: bool,
 }
 
 /// Runs the bundled `cecil-recorder` helper once to read live TCC status without triggering any
@@ -388,6 +408,10 @@ pub fn probe_tcc_fresh() -> Option<FreshTccProbe> {
                 .unwrap_or(false),
             accessibility: parsed
                 .get("accessibility")
+                .and_then(serde_json::Value::as_bool)
+                .unwrap_or(false),
+            full_disk_access: parsed
+                .get("fullDisk")
                 .and_then(serde_json::Value::as_bool)
                 .unwrap_or(false),
         })
@@ -581,6 +605,12 @@ mod macos {
         }
     }
 
+    /// Whether this process may read everything. Opening the system's own permission list is what
+    /// tells, and what puts cecil in the Full Disk Access list. macOS shows no dialog for it.
+    fn reads_whole_disk() -> bool {
+        std::fs::File::open("/Library/Application Support/com.apple.TCC/TCC.db").is_ok()
+    }
+
     pub fn activate_app() {
         let Some(cls) = AnyClass::get(c"NSApplication") else {
             return;
@@ -626,6 +656,11 @@ mod macos {
             },
             microphone: microphone_status(),
             notifications: notify_status(),
+            full_disk_access: if reads_whole_disk() {
+                PermissionStatus::Allowed
+            } else {
+                PermissionStatus::NotAsked
+            },
             desktop: folder_for(FolderKind::Desktop),
             documents: folder_for(FolderKind::Documents),
             downloads: folder_for(FolderKind::Downloads),
@@ -657,6 +692,14 @@ mod macos {
                     return Ok(PermissionStatus::Allowed);
                 }
                 let _ = open_permission_settings(kind);
+                Ok(PermissionStatus::NotAsked)
+            }
+            // macOS has no dialog for this one: its switch is in System Settings.
+            PermissionKind::FullDiskAccess => {
+                if reads_whole_disk() {
+                    return Ok(PermissionStatus::Allowed);
+                }
+                open_permission_settings(kind)?;
                 Ok(PermissionStatus::NotAsked)
             }
             PermissionKind::Microphone => match microphone_status() {
@@ -713,6 +756,7 @@ mod tests {
             accessibility: PermissionStatus::Allowed,
             microphone: PermissionStatus::Denied,
             notifications: PermissionStatus::Unavailable,
+            full_disk_access: PermissionStatus::NotAsked,
             desktop: FolderStatus::NotChecked,
             documents: FolderStatus::Allowed,
             downloads: FolderStatus::NotChecked,
@@ -726,6 +770,7 @@ mod tests {
         snap.set_status(PermissionKind::Microphone, PermissionStatus::Allowed);
         assert_eq!(snap.core_allowed_count(), 4);
         assert!(!snap.has_missing_core());
+        // Full Disk Access is still off here: a person who skips it is not asked at every start.
         assert!(snap.all_core_ready());
     }
 

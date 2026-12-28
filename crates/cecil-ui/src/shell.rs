@@ -1181,6 +1181,10 @@ impl CecilWorkspaceView {
                 cecil_platform::PermissionKind::InputMonitoring,
                 probe.input_monitoring,
             ),
+            (
+                cecil_platform::PermissionKind::FullDiskAccess,
+                probe.full_disk_access,
+            ),
         ] {
             if fresh_on
                 && self.state.permissions.status(kind) != cecil_platform::PermissionStatus::Allowed
@@ -1216,6 +1220,7 @@ impl CecilWorkspaceView {
                             && [
                                 cecil_platform::PermissionKind::ScreenRecording,
                                 cecil_platform::PermissionKind::InputMonitoring,
+                                cecil_platform::PermissionKind::FullDiskAccess,
                             ]
                             .into_iter()
                             .any(|k| {
@@ -1248,8 +1253,8 @@ impl CecilWorkspaceView {
     }
 
     /// Walks through every missing permission in the smartest order: instant 1-click popups first
-    /// (Notifications, Microphone, Folders), then live Accessibility, then Input Monitoring, then
-    /// Screen Recording last so only one relaunch is needed.
+    /// (Notifications, Microphone, Folders), then live Accessibility, then the three that need a
+    /// restart (Input Monitoring, Full Disk Access, Screen Recording), so one relaunch is enough.
     fn start_permissions_autopilot(&mut self, cx: &mut Context<Self>) {
         if !cfg!(target_os = "macos") || cecil_platform::is_outside_blocked() {
             return;
@@ -1358,23 +1363,8 @@ impl CecilWorkspaceView {
                 }
             }
 
-            // Phase 3: System Settings toggles (Accessibility -> Input Monitoring -> Screen Recording).
-            let settings_steps = [
-                (
-                    PermissionKind::Accessibility,
-                    "Flip cecil on in Accessibility",
-                ),
-                (
-                    PermissionKind::InputMonitoring,
-                    "Flip cecil on, click Later if asked",
-                ),
-                (
-                    PermissionKind::ScreenRecording,
-                    "Flip cecil on, then Relaunch cecil",
-                ),
-            ];
-
-            for (kind, hint) in settings_steps {
+            // Phase 3: System Settings toggles (Accessibility first, Screen Recording last).
+            for (kind, hint) in crate::permissions::SETTINGS_STEPS {
                 let should_open = this
                     .update(cx, |view, cx| {
                         if view.state.overlay != OverlayState::Permissions {
@@ -1651,6 +1641,7 @@ impl CecilWorkspaceView {
                     }
                 }
                 LiveEvent::QuitForUpdate => cx.quit(),
+                LiveEvent::OpenVideo(id) => self.open_project_by_id(id, cx),
             }
         }
     }

@@ -35,3 +35,9 @@ pub fn restart_note(text: &str) -> String {
          project's current state, fold this in, then carry on until the job is finished."
     )
 }
+
+/// What an agent hears after cecil restarted in the middle of its job.
+pub const CARRY_ON: &str = "\
+cecil restarted in the middle of your job, so your last step may not have finished. Tell the person \
+in one short sentence that you carry on. Check the project's current state, do not repeat what is \
+done, then go on until the job is finished.";

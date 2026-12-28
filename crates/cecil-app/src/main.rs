@@ -568,6 +568,13 @@ fn run_desktop(opts: DesktopOptions) {
         });
         cx.on_app_quit(|cx| {
             if cx.has_global::<DesktopSessionGuard>() {
+                // Before the runtime goes, and the agents with it.
+                if let Some(runtime) = &cx.global::<DesktopSessionGuard>().runtime {
+                    let now = std::time::SystemTime::now()
+                        .duration_since(std::time::UNIX_EPOCH)
+                        .map_or(0, |since| since.as_millis() as i64);
+                    runtime.service.chat().note_quit(now);
+                }
                 let _ = cx.remove_global::<DesktopSessionGuard>();
             }
             async {}

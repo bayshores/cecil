@@ -269,6 +269,7 @@ fn base(name: &str) -> AppState {
                 accessibility: PermissionStatus::Allowed,
                 microphone: PermissionStatus::NotAsked,
                 notifications: PermissionStatus::Denied,
+                full_disk_access: PermissionStatus::NotAsked,
                 desktop: FolderStatus::Allowed,
                 documents: FolderStatus::NotChecked,
                 downloads: FolderStatus::Denied,

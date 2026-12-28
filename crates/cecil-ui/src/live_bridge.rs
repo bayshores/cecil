@@ -755,6 +755,8 @@ pub enum LiveEvent {
     /// Each installed agent app's own models and effort levels, by app (`claude-code`, `codex`,
     /// `agy`).
     AgentModels(BTreeMap<String, crate::state::AgentModelList>),
+    /// Opens this video: its agent goes on after a restart of the app.
+    OpenVideo(String),
     /// The downloaded update installs as soon as this app has quit: quit now.
     QuitForUpdate,
     /// The waveform peaks of a sound clip's file (`None`: outside the library, or no sound).
@@ -1657,6 +1659,14 @@ impl LiveDesktopBridge {
                 },
                 Instant::now(),
             );
+            chat::carry_on_after_restart(&mut CommandCtx {
+                service: &svc_bg,
+                rt: &rt_bg,
+                state: &mut bridge_state,
+                queue: &queue_bg,
+                notify: &notify_bg,
+            })
+            .await;
 
             loop {
                 let quiet_at = bridge_state.notices.quiet_at();

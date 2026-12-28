@@ -49,6 +49,10 @@ impl DesktopRuntime {
                 .map_err(|err| format!("open cecil workspace failed: {err}"))?,
         );
 
+        if serve {
+            service.chat().own_runs();
+        }
+
         let tokio_rt = tokio::runtime::Builder::new_multi_thread()
             .worker_threads(2)
             .thread_stack_size(cecil_agent::WORKER_STACK)

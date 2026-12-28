@@ -17,6 +17,8 @@ newest day's big changes once, one at a time; Settings > Updates has every day.
 - Dismiss waiting review cards from the side panel.
 - The agent answers you first before it gets to work.
 - The agent's work now sits under the right message.
+- Flip one switch in setup to skip permission popups.
+- If cecil restarts mid-job, the agent keeps going.
 
 ## 2026-12-27
 

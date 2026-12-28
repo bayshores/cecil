@@ -84,8 +84,15 @@ func round3(_ value: Double) -> Double { (value * 1000).rounded() / 1000 }
 
 // MARK: - Permissions
 
+/// The system's own permission list opens only with Full Disk Access; trying shows no dialog.
+func readsWholeDisk() -> Bool {
+  let file = open("/Library/Application Support/com.apple.TCC/TCC.db", O_RDONLY)
+  if file >= 0 { close(file) }
+  return file >= 0
+}
+
 func permissions() -> [String: Any] {
-  ["screen": CGPreflightScreenCaptureAccess(), "accessibility": AXIsProcessTrusted(), "inputMonitoring": CGPreflightListenEventAccess()]
+  ["fullDisk": readsWholeDisk(), "screen": CGPreflightScreenCaptureAccess(), "accessibility": AXIsProcessTrusted(), "inputMonitoring": CGPreflightListenEventAccess()]
 }
 
 func requestPermissions(_ params: [String: Any]) -> [String: Any] {

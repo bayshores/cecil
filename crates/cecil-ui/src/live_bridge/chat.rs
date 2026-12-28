@@ -276,6 +276,32 @@ pub(super) async fn retry_agent(ctx: &mut CommandCtx<'_>) {
     }
 }
 
+/// Lets the agents that a restart of the app cut off go on, and opens the video they work on.
+pub(super) async fn carry_on_after_restart(ctx: &mut CommandCtx<'_>) {
+    let now = now_epoch_ms() as i64;
+    for thread in ctx.service.chat().take_cut_off(now) {
+        let Some(pid) = thread.project_id.clone() else {
+            continue;
+        };
+        // Without a session the agent remembers nothing: it gets the last message again.
+        let last = thread.messages.iter().rfind(|m| m.role == ChatRole::User);
+        let words = match (&thread.session, last) {
+            (None, Some(asked)) => {
+                format!("{}\n\n{}", cecil_agent::turn_words::CARRY_ON, asked.text)
+            }
+            _ => cecil_agent::turn_words::CARRY_ON.to_string(),
+        };
+        let started = start_agent_run(ctx.service, ctx.rt, &thread, &words, ctx.queue, ctx.notify);
+        match Box::pin(started).await {
+            Ok(start) => {
+                ctx.state.note_agent_start(&pid, &start);
+                ctx.tell(LiveEvent::OpenVideo(pid));
+            }
+            Err(why) => ctx.fail(why),
+        }
+    }
+}
+
 /// A message of the person, and what it points at.
 #[derive(Default)]
 pub(super) struct Outgoing<'a> {
