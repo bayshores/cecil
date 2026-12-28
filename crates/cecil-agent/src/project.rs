@@ -36,7 +36,7 @@ const PROJECT_ACTIONS: [&str; 13] = [
 ];
 
 /// The answer to an agent that tries to change the approvals, the stops, Auto mode or a limit.
-const PERSON_ONLY_SETTINGS: &str = "Not saved: approvals, stops, the approval mode and limits are the person's to change, in cecil Settings. An agent cannot change them.";
+const PERSON_ONLY_SETTINGS: &str = "Not saved: approvals, stops, the approval mode, the three stops switch and limits are the person's to change, in cecil Settings. An agent cannot change them.";
 
 /// Dispatch all 13 `project` verb actions against `cecil_store`.
 pub async fn handle_project(
@@ -1113,6 +1113,17 @@ async fn action_settings(
         "stageThemeId": saved.appearance.pinned_stage_id,
     });
     svc.emit_event(event.clone());
+    // The person turned the three stops off: what waits in the open video goes on.
+    if by_person && saved.three_stops != current.three_stops {
+        let open = crate::call_target::need_project(svc, input, caller).ok();
+        let stops = saved.three_stops;
+        Box::pin(crate::approval_mode::set_three_stops(
+            svc,
+            stops,
+            open.as_deref(),
+        ))
+        .await?;
+    }
 
     Ok(ToolResponse::ok(
         json!({
@@ -1163,6 +1174,7 @@ mod tests {
         };
         for patch in [
             json!({ "approvalMode": "auto" }),
+            json!({ "threeStops": "off" }),
             json!({ "approvals": { "share-link": "allow" } }),
             json!({ "approvals": { "checkpoint-rough": "allow" }, "channels": true }),
             json!({ "approvals": null }),
@@ -1183,10 +1195,12 @@ mod tests {
         // The looks stay open to agents, also when the rules are sent back unchanged.
         let same = json!({ "approvalMode": "ask", "appearance": { "scrimOpacity": 30 } });
         assert!(send("mcp", same).await.ok);
-        assert!(send("desktop", json!({ "approvalMode": "auto" })).await.ok);
+        let both = json!({ "approvalMode": "auto", "threeStops": "off" });
+        assert!(send("desktop", both).await.ok);
         let now = svc.dashboard_state().settings();
         assert_eq!(now.appearance.scrim_opacity, 30);
         assert_eq!(now.approval_mode, cecil_schema::ApprovalMode::Auto);
+        assert_eq!(now.three_stops, cecil_schema::ThreeStops::Off);
         let _ = std::fs::remove_dir_all(&dir);
     }
 

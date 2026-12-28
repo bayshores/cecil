@@ -323,7 +323,7 @@ async fn stops_and_hold_block_writes_but_allow_reads() {
     assert!(ok_edit.ok);
 }
 
-/// Turning Auto on lets go on what waits in the open project and Auto mode covers: the
+/// Turning Auto on lets go on what waits in the open project and Auto mode covers: the color
 /// checkpoint and the long export. Deleting the project and another project's export keep waiting.
 #[tokio::test]
 async fn turning_auto_on_releases_what_waits_in_this_project_only() {
@@ -332,7 +332,7 @@ async fn turning_auto_on_releases_what_waits_in_this_project_only() {
     let auto = cecil_schema::ApprovalMode::Auto;
     let mut settings = svc.dashboard_state().settings();
     settings.limits.final_render_frames = 10;
-    settings.limits.skip_rough_under = 0;
+    settings.limits.skip_color_under = 0;
     svc.dashboard_state()
         .replace_settings(settings)
         .await
@@ -367,7 +367,7 @@ async fn turning_auto_on_releases_what_waits_in_this_project_only() {
     );
     let delete = json!({ "action": "delete", "project": pid });
     let delete = ask(ToolVerb::Project, delete).await;
-    let stop = json!({ "id": "C1", "kind": "rough", "status": "waiting", "rev": 2,
+    let stop = json!({ "id": "C1", "kind": "color", "status": "waiting", "rev": 2,
         "question": "", "askedAt": "" });
     svc.agent_state()
         .update(&pid, |state| state.stops.push(stop))

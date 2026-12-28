@@ -47,7 +47,7 @@ pub(crate) struct Step {
 }
 
 impl Step {
-    fn new(step: impl Into<String>, tool: &'static str, input: Value) -> Self {
+    pub(crate) fn new(step: impl Into<String>, tool: &'static str, input: Value) -> Self {
         Self {
             step: step.into(),
             tool,
@@ -56,6 +56,12 @@ impl Step {
             refs: Vec::new(),
             left: Vec::new(),
         }
+    }
+
+    /// The step as `brief_save::next_move` answers it.
+    pub(crate) fn into_move(self) -> (String, Option<Value>) {
+        let call = self.next_call();
+        (self.step, Some(call))
     }
 
     fn next_call(&self) -> Value {
@@ -95,7 +101,7 @@ fn ask_given(state: &AgentState) -> bool {
 }
 
 /// What the order reads from a video: its length (the longest scene's) and its layers.
-fn seconds_of(doc: &Document) -> f64 {
+pub(crate) fn seconds_of(doc: &Document) -> f64 {
     doc.scenes
         .iter()
         .map(|scene| scene.duration)
@@ -1007,8 +1013,7 @@ fn treatment_part(state: &AgentState, doc: &Document, picture: Picture) -> Optio
     let picked = &treatments["picked"];
     if picked.is_null() {
         let left = crate::treatments::pick_left_to_agent(brief);
-        let just_start = regex_lite::Regex::new(r"(?i)just start")
-            .is_ok_and(|re| re.is_match(brief["noPlayback"]["reason"].as_str().unwrap_or("")));
+        let just_start = crate::stops::just_start(brief);
         let step = crate::treatments::pick_step(
             state.extra.get("tries"),
             brief,
@@ -1277,7 +1282,7 @@ pub(crate) fn order_steps_with(
 }
 
 /// The designed layers (not video or audio) and every animation of a document, by id.
-fn built_ids(doc: &Document) -> BTreeSet<String> {
+pub(crate) fn built_ids(doc: &Document) -> BTreeSet<String> {
     fn walk(list: &[Animation], found: &mut BTreeSet<String>) {
         for animation in list {
             found.insert(animation.id().to_string());
@@ -1417,7 +1422,7 @@ pub(crate) fn round_passed(state: &AgentState, round: &Value) -> bool {
 
 /// Computes open checkpoint stops blocking a final render: each kind this
 /// video meets (as long as its skip length or longer) whose latest round did not pass, or that was
-/// never asked; a switchable kind never asked passes once the person gave REPLY_LIMIT replies.
+/// never asked; color and sound never asked pass once the person gave REPLY_LIMIT replies.
 /// A kind the settings or the brief's controls allow, or a switchable one "stop asking" switched
 /// off, does not wait. No brief, no stops. Each open stop with its latest round, in order.
 pub(crate) fn open_stops<'a>(
@@ -1442,7 +1447,7 @@ pub(crate) fn open_stops<'a>(
             let round = state.stops.iter().rev().find(|round| round["kind"] == kind);
             let passed = match round {
                 Some(round) => round_passed(state, round),
-                None => switchable && replies >= crate::brief::REPLY_LIMIT,
+                None => switchable && kind != "rough" && replies >= crate::brief::REPLY_LIMIT,
             };
             let released =
                 crate::stops::goes_on_alone(state, settings, kind) || (switchable && asking_off);
@@ -1537,6 +1542,13 @@ pub(crate) fn refuse_final_while_stops_open(
     Some(response)
 }
 
+/// True once a storyboard round passed, also when the board changed after that.
+pub(crate) fn board_passed_once(state: &AgentState) -> bool {
+    crate::stops::parse_stops(state)
+        .iter()
+        .any(|round| round.kind == crate::stops::StopKind::Board && round.status.is_passing())
+}
+
 /// Whether a briefed non-minimal video's plan has been cleared to execute (either the person
 /// approved the plan directly or a storyboard round passed).
 pub(crate) fn plan_approved(state: &AgentState) -> bool {
@@ -1548,9 +1560,7 @@ pub(crate) fn plan_approved(state: &AgentState) -> bool {
     {
         return true;
     }
-    crate::stops::parse_stops(state)
-        .iter()
-        .any(|round| round.kind == crate::stops::StopKind::Board && round.status.is_passing())
+    board_passed_once(state)
 }
 
 /// Gate preventing an agent from ticking off plan steps before the person approves the draft
@@ -1590,13 +1600,10 @@ pub(crate) fn board_gate(
     document: &Document,
     saved: bool,
 ) -> Option<Step> {
-    if by_person(caller) || !board_stop_applies(state, settings, document) {
-        return None;
-    }
-    let passed_once = crate::stops::parse_stops(state)
-        .iter()
-        .any(|round| round.kind == crate::stops::StopKind::Board && round.status.is_passing());
-    if passed_once {
+    if by_person(caller)
+        || !board_stop_applies(state, settings, document)
+        || board_passed_once(state)
+    {
         return None;
     }
     Some(if saved {
@@ -1614,7 +1621,7 @@ pub(crate) fn board_gate(
     })
 }
 
-fn refusal(code: &str, message: String, detail: String, call: &Step) -> ToolResponse {
+pub(crate) fn refusal(code: &str, message: String, detail: String, call: &Step) -> ToolResponse {
     let text = if detail.is_empty() {
         message
     } else {
@@ -1842,8 +1849,10 @@ pub(crate) fn refuse_before_board(
     before: &Document,
     after: &Document,
 ) -> Option<ToolResponse> {
-    if !(builds_something(before, after) == Some("first")
-        || (!cuts_video(before) && cuts_video(after)))
+    let builds = builds_something(before, after);
+    if !(builds == Some("first")
+        || (!cuts_video(before) && cuts_video(after))
+        || (builds.is_some() && crate::ideas_stop::only_the_idea(state, before)))
     {
         return None;
     }
@@ -1902,7 +1911,7 @@ pub(crate) fn refuse_before_board(
     ))
 }
 
-/// The order gate (on the first build) and the board gate, on the edit as built.
+/// The order gate (on the first build), the ideas and the board gate, on the edit as built.
 pub(crate) fn refuse_unbuilt(
     state: &AgentState,
     settings: &DashboardSettings,
@@ -1918,7 +1927,8 @@ pub(crate) fn refuse_unbuilt(
     {
         return Some(refused);
     }
-    refuse_before_board(state, settings, caller, before, after)
+    crate::ideas_stop::refuse_before_ideas(state, settings, caller, before, after)
+        .or_else(|| refuse_before_board(state, settings, caller, before, after))
 }
 
 /// What auto mode says, once, on the first build instead of refusing it: the step left out.
@@ -2497,18 +2507,27 @@ mod tests {
         );
         assert!(refuse_draft_before_board(&state, &allowed_settings, &caller, &doc).is_none());
 
-        // Auto mode releases a stop, but not one whose ask holds a treatment only the person picks,
-        // nor one whose brief says "wait".
+        // Auto mode covers color and sound. The storyboard and the rough cut wait in it too, until
+        // the person turns the three stops off. Neither passes a stop whose brief says "wait", and
+        // Auto passes none whose ask holds a treatment only the person picks.
         let auto = DashboardSettings {
             approval_mode: cecil_schema::ApprovalMode::Auto,
             ..settings.clone()
+        };
+        assert!(plan_gate(&state, &auto, &caller, &doc).is_some());
+        let open = open_stops(&state, &auto, &doc);
+        let kinds: Vec<&str> = open.iter().map(|(kind, _)| *kind).collect();
+        assert_eq!(kinds, ["board", "rough"]);
+        let auto = DashboardSettings {
+            three_stops: cecil_schema::ThreeStops::Off,
+            ..auto
         };
         assert!(plan_gate(&state, &auto, &caller, &doc).is_none());
         assert!(open_stops(&state, &auto, &doc).is_empty());
         let mut unpicked = state.clone();
         let brief = unpicked.brief.as_mut().unwrap();
         brief["treatments"] = json!({ "list": [{ "idea": "one" }] });
-        assert!(!crate::stops::goes_on_alone(&unpicked, &auto, "board"));
+        assert!(!crate::stops::goes_on_alone(&unpicked, &auto, "color"));
         unpicked.brief.as_mut().unwrap()["controls"] = json!({ "stops": { "board": "wait" } });
         assert!(board_stop_applies(&unpicked, &auto, &doc));
 

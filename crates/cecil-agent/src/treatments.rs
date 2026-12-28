@@ -743,10 +743,7 @@ pub(crate) fn pick_lines(brief: Option<&Value>, origin: Option<&Value>) -> Vec<S
     if !truthy(&treatments["list"]) || truthy(&treatments["picked"]) {
         return Vec::new();
     }
-    let just_start = brief["noPlayback"]["reason"]
-        .as_str()
-        .is_some_and(|reason| reason.to_lowercase().contains("just start"));
-    if just_start {
+    if crate::stops::just_start(brief) {
         return Vec::new();
     }
     let mut lines = vec!["Pick a direction (or say your own):".to_string()];

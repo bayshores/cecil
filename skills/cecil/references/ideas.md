@@ -32,6 +32,10 @@ Contents: Sketch several · Before you build · The story · What to look for ·
    draw again. Take the winner further alone (one idea, or `look {mode:"variants", layer, programs}`
    on it), then plan the video around it.
 
+5. **The person picks**: `notes {action:"tries", ideas:["V1","V3"]}` shows 2 to 4 rows worth
+   building as clips, then `notes {action:"wait", id:"T1"}`. No storyboard before their pick (stops
+   reference). "None of these" means a new list.
+
 ## Before you build
 
 1. Save the person's material as sources: their message, the README, the script, a
@@ -40,7 +44,7 @@ Contents: Sketch several · Before you build · The story · What to look for ·
    words are in none of them.
 2. Read the material for the one thing only this product has: its own screen, its own log, a
    real number, a real moment, a quirk in its name.
-3. Pick **one** idea from your sheet and save it on the brief:
+3. Save the **one** idea they picked on the brief:
    `notes {action:"brief", fields:{idea:{text:"the lock screen tells it", by:"guessed"}}}`.
    Saving only the idea keeps a confirmed brief confirmed; every stop shows it as `Idea:`, so
    the person can say no to it early.

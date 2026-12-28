@@ -319,13 +319,13 @@ pub(crate) fn redone_since(state: &AgentState, doc: &Document) -> Option<Redone>
 }
 
 /// After an approval lapsed: why, the changed shots and the stop that approved the board; else
-/// None. Also None when Auto mode let that board go on: the person never saw it, so the ask shows
+/// None. Also None when that board went on unseen (`stops::unseen_by`), so the ask shows
 /// them every shot.
 pub(crate) fn lapsed_changes(state: &AgentState, doc: &Document) -> Option<Value> {
     let index = crate::board::active_approval(state)?;
     let frozen: crate::board::FrozenBoard =
         serde_json::from_value(state.boards[index].clone()).ok()?;
-    if frozen.lapsed.is_none() || frozen.by == crate::stops::BY_AUTO {
+    if frozen.lapsed.is_none() || crate::stops::unseen_by(&frozen.by) {
         return None;
     }
     let changes = crate::board::lapse_now(&frozen, doc);
@@ -2014,7 +2014,7 @@ fn board_checkpoint(
     let id = format!("C{}", state.next_stop.max(1));
     let at = now_iso();
     let client = given.client.map_or(Value::Null, |client| json!(client));
-    if allowed && !crate::stops::for_the_person(state, "board") {
+    if crate::stops::passes_as_asked(state, "board", allowed, by) {
         state.next_stop = state.next_stop.max(1) + 1;
         state.stops.push(json!({
             "id": id, "kind": "board", "status": "allowed", "question": "", "askedAt": at,
@@ -2023,16 +2023,11 @@ fn board_checkpoint(
         }));
         let frozen_by = crate::stops::frozen_by(by);
         crate::board::freeze_board(state, doc, &id, frozen_by);
-        let (who, passed_by) = if by == crate::stops::BY_AUTO {
-            ("Auto mode", "Auto mode")
-        } else {
-            ("the person's settings", "their settings")
-        };
-        let next =
-            format!("say in one line that the storyboard passed by {passed_by}, then build.");
+        let who = crate::stops::who_allowed(by);
+        let next = "say in one line that they did not look at the storyboard, and why, then build.";
         return Ok(Stepped {
             text: format!(
-                "{id} board allowed ({who}): cecil keeps this board as the approved one.\nstep: {next}"
+                "{id} board allowed ({who}): cecil keeps this board as the one to build.\nstep: {next}"
             ),
             data: json!({ "status": "allowed", "id": id, "kind": "board", "rev": rev, "by": frozen_by, "next": next }),
             next: String::new(),

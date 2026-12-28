@@ -93,6 +93,7 @@ mod heard_speech;
 mod heroes;
 pub mod history;
 mod idea_sheet;
+mod ideas_stop;
 mod import_jobs;
 pub mod inspect;
 mod inspect_lists;
@@ -239,6 +240,8 @@ mod taste_file;
 #[cfg(test)]
 mod test_support;
 mod text_wrap;
+#[cfg(test)]
+mod three_stops_tests;
 pub mod timeline_edit;
 mod timeline_ops;
 mod times;
@@ -250,6 +253,7 @@ pub mod translate;
 mod treatments;
 pub mod tries;
 pub mod try_clips;
+mod try_rounds;
 pub mod turn_words;
 pub mod types;
 mod versus_pairs;

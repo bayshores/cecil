@@ -81,7 +81,7 @@ pub use settings::{
     ALWAYS_ASK_KINDS, AUTO_KINDS, AgentTools, AgentsSettings, AppIcon, AppearanceSettings,
     ApprovalMode, ApprovalPolicy, ComputeSettings, DashboardSettings, ExportFormat, ExportSettings,
     FramesAtOnce, FramesAtOnceAuto, LimitsSettings, MAX_STAGE_LIST, NotifySettings, NumericBound,
-    SettingsBounds, SoundsSettings, VideoEncoder, VideoQuality, is_absolute_path,
+    SettingsBounds, SoundsSettings, ThreeStops, VideoEncoder, VideoQuality, is_absolute_path,
     is_valid_stage_id, load_settings,
 };
 pub use stage_themes::{

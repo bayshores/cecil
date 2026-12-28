@@ -175,10 +175,11 @@ pub(crate) fn checkpoint_step(
     }
     let switchable = crate::order::SWITCHABLE.contains(&kind);
     let asking_off = switchable && crate::order::stop_asking_on(state);
-    let passes = asking_off || (allowed && !crate::stops::for_the_person(state, kind));
+    let passes = asking_off || crate::stops::passes_as_asked(state, kind, allowed, by);
+    let by = if asking_off { "chat" } else { by };
     if passes {
         round["status"] = json!("allowed");
-        round["allowedBy"] = json!(if asking_off { "chat" } else { by });
+        round["allowedBy"] = json!(by);
         round["allowedAt"] = round["askedAt"].clone();
     } else {
         // "stop asking" is offered on the first of rough, color and sound.
@@ -225,13 +226,7 @@ pub(crate) fn checkpoint_step(
         state.stops.drain(0..excess);
     }
     if passes {
-        let who = if asking_off {
-            "they said \"stop asking\""
-        } else if by == crate::stops::BY_AUTO {
-            "Auto mode"
-        } else {
-            "the person's settings"
-        };
+        let who = crate::stops::who_allowed(by);
         let next = "say in one line what you checked, then go on.";
         return Ok(Stepped {
             text: format!("{id} {kind} allowed ({who}).\nstep: {next}"),

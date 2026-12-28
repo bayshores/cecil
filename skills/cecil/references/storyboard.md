@@ -1,6 +1,6 @@
 # Storyboard
 
-Read before building from footage (the `board` stop) or planning shots.
+Read before building from footage (the `board` stop) or planning shots. The person picked an idea first (stops reference); this plans that one.
 
 ## Build it
 

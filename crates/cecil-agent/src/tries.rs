@@ -12,7 +12,7 @@ use chrono::Utc;
 use serde_json::{Value, json};
 
 use crate::AgentService;
-use crate::types::AgentError;
+use crate::types::{AgentError, ToolResponse};
 
 /// Option letters assigned to try / sketch / question variants.
 pub const TRY_LETTERS: [&str; 4] = ["A", "B", "C", "D"];
@@ -451,12 +451,14 @@ pub fn create_try_round(state: &mut AgentState, input: &Value) -> Result<Value, 
 }
 
 /// Pick a winner (`A`..`D`, `none`, `skip`, `other`, `yours`) on an existing try round
-/// and record the durable preference in `svc.taste_log()`.
+/// and record the durable preference in `svc.taste_log()`. `own`: the agent sent it. Its pick in a
+/// round nobody answered, or one left to it, stays its own: never the person's pick or taste.
 pub async fn pick_try_option(
     svc: &AgentService,
     project_id: &str,
     state: &mut AgentState,
     input: &Value,
+    own: bool,
 ) -> Result<Value, AgentError> {
     let mut rounds = list_tries(state);
     if rounds.is_empty() {
@@ -554,6 +556,19 @@ pub async fn pick_try_option(
         (letter, "picked".to_string(), Some(opt))
     };
 
+    let left_to_agent = matches!(
+        rounds[idx]["status"].as_str(),
+        Some("allowed" | "yours" | crate::stops::NO_PERSON_STATUS)
+    );
+    if own && left_to_agent && chosen_option.is_some() {
+        rounds[idx]["agentPick"] = json!(pick_norm);
+        keep(state, &rounds[idx]);
+        return Ok(json!({
+            "round": rounds[idx], "pick": pick_norm, "chosen": chosen_option,
+            "tasteRecorded": false,
+        }));
+    }
+
     let now_iso = Utc::now().to_rfc3339();
     if let Some(map) = rounds[idx].as_object_mut() {
         map.insert("status".to_string(), json!(status));
@@ -586,8 +601,13 @@ pub async fn pick_try_option(
         taste_recorded = true;
     }
 
+    // None of these ideas: the sheet they came from is used up, so the next step draws new ones.
+    if updated_round["kind"] == "sketch" && pick_norm == "none" {
+        state.extra.remove("ideas");
+    }
+
     // Queue an inbox notification so agents pick up the winning ops cleanly.
-    let inbox_msg = json!({
+    let mut inbox_msg = json!({
         "id": format!("inbox-{}", Utc::now().timestamp_millis()),
         "kind": "try_pick",
         "roundId": updated_round.get("id").cloned().unwrap_or(Value::Null),
@@ -597,6 +617,9 @@ pub async fn pick_try_option(
         "words": words,
         "at": now_iso,
     });
+    if !own {
+        inbox_msg["text"] = json!(outcome_words(&updated_round));
+    }
     state.inbox.push(inbox_msg);
 
     Ok(json!({
@@ -692,6 +715,90 @@ pub async fn record_judge_pair(
         "judgment": entry,
         "tasteRecorded": taste_recorded,
     }))
+}
+
+/// Puts a changed round back in its place.
+pub(crate) fn keep(state: &mut AgentState, round: &Value) {
+    let rounds = state.extra.get_mut("tries").and_then(Value::as_array_mut);
+    let mut rounds = rounds.into_iter().flatten();
+    if let Some(kept) = rounds.find(|kept| kept["id"] == round["id"]) {
+        *kept = round.clone();
+    }
+}
+
+/// The picked option's own layers are in the video now.
+pub(crate) fn mark_applied(state: &mut AgentState, id: &Value) {
+    let rounds = state.extra.get_mut("tries").and_then(Value::as_array_mut);
+    let mut rounds = rounds.into_iter().flatten();
+    if let Some(round) = rounds.find(|round| round["id"] == *id) {
+        round["applied"] = json!(true);
+    }
+}
+
+/// "T3", as a round is named.
+pub(crate) fn is_round_id(id: &str) -> bool {
+    id.strip_prefix(['T', 't'])
+        .is_some_and(|n| !n.is_empty() && n.chars().all(|c| c.is_ascii_digit()))
+}
+
+/// How a round that no longer waits ended, for the agent.
+pub(crate) fn outcome_words(round: &Value) -> String {
+    let id = round["id"].as_str().unwrap_or("?");
+    let words = round["words"].as_str().filter(|_| round["pick"] != "other");
+    let said = words.map_or_else(String::new, |words| format!(", \"{words}\""));
+    let own = "Build the one you would tell a friend about: notes {action:\"tries\", id, pick}.";
+    match round["status"].as_str().unwrap_or("") {
+        "none" => format!("{id}: none of these{said}. Show other ideas."),
+        "yours" => format!("{id}: your call{said}. {own}"),
+        "allowed" => {
+            let how = crate::stops::allowed_words(round["allowedBy"].as_str());
+            format!("{id}: {how}; no person looked. {own}")
+        }
+        crate::stops::NO_PERSON_STATUS => {
+            format!("{id}: {}, never approved. {own}", crate::stops::UNSEEN)
+        }
+        "failed" => format!(
+            "{id} could not be shown: {}.",
+            round["error"].as_str().unwrap_or("no clip was made")
+        ),
+        "withdrawn" => format!("{id} was withdrawn."),
+        _ => format!("{id}: the answer is {}{said}.", question_answer(round)),
+    }
+}
+
+/// The answer for a round of ideas that went on as it was made, or None when it waits.
+pub(crate) fn went_on(project_id: &str, round: &Value, event: &Value) -> Option<ToolResponse> {
+    let status = round["status"].as_str()?;
+    if !matches!(status, "allowed" | crate::stops::NO_PERSON_STATUS) {
+        return None;
+    }
+    let next = json!({ "action": "tries", "id": round["id"], "pick": "<A, B or C>" });
+    let data = json!({ "projectId": project_id, "round": round });
+    Some(
+        ToolResponse::ok(data, outcome_words(round))
+            .with_next(format!("notes {next}"))
+            .with_events(vec![event.clone()]),
+    )
+}
+
+/// `notes {action:"answer", id:"T1"}` (`ideas_stop::answer`).
+pub(crate) async fn answer(
+    svc: &AgentService,
+    project_id: &str,
+    input: &Value,
+) -> Result<ToolResponse, AgentError> {
+    let answered = svc
+        .agent_state()
+        .update(project_id, |state| crate::ideas_stop::answer(state, input))
+        .await?;
+    let round = match answered {
+        Ok(round) => round,
+        Err(refused) => return Ok(crate::notes::refusal_response(refused)),
+    };
+    let event = json!({ "type": "try_picked", "projectId": project_id, "round": round });
+    let event = crate::notes::emit_project_event(svc, project_id, event).await;
+    went_on(project_id, &round, &event)
+        .ok_or_else(|| AgentError::Internal("the round was not recorded".to_string()))
 }
 
 /// How a question was answered (the original's questionAnswer).

@@ -883,10 +883,10 @@ fn settle_entry(state: &AgentState, frozen: &mut FrozenBoard, doc: &Document, re
         changes.gaps.clear();
     }
     let earlier = frozen.lapsed.is_some();
-    let by_auto = frozen.by == crate::stops::BY_AUTO;
+    let unseen = crate::stops::unseen_by(&frozen.by);
     if let Some(lapse) = frozen.lapsed.as_mut().filter(|lapse| !lapse.gap) {
         lapse.why = if changes.lapse.is_empty() {
-            vec![(if by_auto { BACK_UNSEEN } else { BACK }).to_string()]
+            vec![(if unseen { BACK_UNSEEN } else { BACK }).to_string()]
         } else {
             changes.lapse
         };
@@ -961,9 +961,10 @@ pub fn settle_board(
         } else {
             "this change lapses that approval"
         };
-        let next = if frozen.by == crate::stops::BY_AUTO {
+        let next = if crate::stops::unseen_by(&frozen.by) {
+            let how = crate::stops::allowed_words(Some(&frozen.by));
             format!(
-                "{approval} (allowed by Auto mode) no longer covers the board: ask again (notes checkpoint {{id:\"board\"}})."
+                "{approval} ({how}) no longer covers the board: ask again (notes checkpoint {{id:\"board\"}})."
             )
         } else {
             format!(

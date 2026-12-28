@@ -93,7 +93,7 @@ impl SettingsBounds {
 
 pub use crate::approval_rules::{
     ALWAYS_ASK_KINDS, APPROVAL_KINDS, AUTO_KINDS, ApprovalMode, ApprovalPolicy,
-    STOP_APPROVAL_KINDS, STOP_KINDS,
+    STOP_APPROVAL_KINDS, STOP_KINDS, THREE_STOP_KINDS, ThreeStops,
 };
 
 pub const MAX_STAGE_LIST: usize = 100;
@@ -413,6 +413,8 @@ pub struct DashboardSettings {
     pub approvals: BTreeMap<String, ApprovalPolicy>,
     #[serde(default)]
     pub approval_mode: ApprovalMode,
+    #[serde(default)]
+    pub three_stops: ThreeStops,
     pub limits: LimitsSettings,
     pub exports: ExportSettings,
     pub compute: ComputeSettings,
@@ -438,6 +440,7 @@ impl Default for DashboardSettings {
         Self {
             approvals,
             approval_mode: ApprovalMode::Ask,
+            three_stops: ThreeStops::On,
             limits: LimitsSettings::default(),
             exports: ExportSettings::default(),
             compute: ComputeSettings::default(),
@@ -458,9 +461,9 @@ impl DashboardSettings {
     }
 
     /// The rule for one kind of approval or stop: a saved Allow or Deny wins, and Ask becomes
-    /// Allow when Auto mode covers the kind.
+    /// Allow when Auto mode covers the kind or the three stops are off.
     pub fn policy_for(&self, kind: &str) -> ApprovalPolicy {
-        if self.allowed_by_auto(kind) {
+        if self.allowed_by_auto(kind) || self.allowed_by_switch(kind) {
             ApprovalPolicy::Allow
         } else {
             self.saved_policy(kind)
@@ -474,6 +477,14 @@ impl DashboardSettings {
             && self.saved_policy(kind) == ApprovalPolicy::Ask
     }
 
+    /// True when only the person's switch lets this kind go on: the three stops are off, and they
+    /// saved no rule of its own for it.
+    pub fn allowed_by_switch(&self, kind: &str) -> bool {
+        self.three_stops == ThreeStops::Off
+            && THREE_STOP_KINDS.contains(&kind)
+            && self.saved_policy(kind) == ApprovalPolicy::Ask
+    }
+
     fn saved_policy(&self, kind: &str) -> ApprovalPolicy {
         match self.approvals.get(kind).copied().unwrap_or_default() {
             ApprovalPolicy::Allow if ALWAYS_ASK_KINDS.contains(&kind) => ApprovalPolicy::Ask,
@@ -482,9 +493,10 @@ impl DashboardSettings {
     }
 
     /// True when `other` has the same rules on what an agent may do alone: the approvals and
-    /// stops, the mode, and the limits that decide when cecil asks. Only the person changes these.
+    /// stops, the two switches, and the limits that decide when cecil asks. Only the person changes these.
     pub fn same_rules(&self, other: &Self) -> bool {
         self.approval_mode == other.approval_mode
+            && self.three_stops == other.three_stops
             && self.limits == other.limits
             && (APPROVAL_KINDS.iter().chain(&STOP_APPROVAL_KINDS))
                 .all(|kind| self.saved_policy(kind) == other.saved_policy(kind))
@@ -494,6 +506,7 @@ impl DashboardSettings {
     pub fn take_rules_of(&mut self, other: &Self) {
         self.approvals = other.approvals.clone();
         self.approval_mode = other.approval_mode;
+        self.three_stops = other.three_stops;
         self.limits = other.limits.clone();
     }
 }
@@ -560,6 +573,11 @@ pub fn load_settings(stored: &Value) -> (DashboardSettings, Vec<String>) {
                 Some("ask") => settings.approval_mode = ApprovalMode::Ask,
                 Some("auto") => settings.approval_mode = ApprovalMode::Auto,
                 _ => dropped.push("approvalMode: approvalMode is ask or auto".to_string()),
+            },
+            "threeStops" => match val.as_str() {
+                Some("on") => settings.three_stops = ThreeStops::On,
+                Some("off") => settings.three_stops = ThreeStops::Off,
+                _ => dropped.push("threeStops: threeStops is on or off".to_string()),
             },
             "approvals" => {
                 let Some(map) = val.as_object() else {

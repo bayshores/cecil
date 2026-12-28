@@ -136,18 +136,18 @@ pub(crate) const UNSEEN: &str = "not seen by a person";
 /// The stops of this video that went on without a person: the latest round of each kind, as
 /// "board (C1)".
 pub(crate) fn unseen_stops(state: &AgentState) -> Vec<String> {
-    crate::order::STOP_KINDS
-        .iter()
-        .filter_map(|kind| {
-            let round = state
-                .stops
-                .iter()
-                .rev()
-                .find(|round| round["kind"] == *kind)?;
-            (StopStatus::of(round) == Some(StopStatus::NoPerson))
-                .then(|| format!("{kind} ({})", round["id"].as_str().unwrap_or("")))
-        })
-        .collect()
+    let unseen = |round: &Value| StopStatus::of(round) == Some(StopStatus::NoPerson);
+    let ideas = crate::ideas_stop::latest(state).filter(|round| unseen(round));
+    let ideas = ideas.map(|round| format!("ideas ({})", round["id"].as_str().unwrap_or("")));
+    let checkpoints = crate::order::STOP_KINDS.iter().filter_map(|kind| {
+        let round = state
+            .stops
+            .iter()
+            .rev()
+            .find(|round| round["kind"] == *kind)?;
+        unseen(round).then(|| format!("{kind} ({})", round["id"].as_str().unwrap_or("")))
+    });
+    ideas.into_iter().chain(checkpoints).collect()
 }
 
 /// Decision passed when answering a waiting stop.
@@ -310,6 +310,34 @@ pub(crate) fn clear_stops(state: &mut AgentState, id: Option<&str>) -> Result<us
 /// Who said a stop may go on without the person (a round's `allowedBy`): Auto mode, never the
 /// person's own rule for that stop.
 pub(crate) const BY_AUTO: &str = "auto";
+/// The same for the person's switch that turns the three stops of a new video off.
+pub(crate) const BY_SWITCH: &str = "switch";
+
+/// True when nobody looked at what `by` let go on: a storyboard passed this way was never approved.
+pub(crate) fn unseen_by(by: &str) -> bool {
+    matches!(by, BY_AUTO | BY_SWITCH)
+}
+
+/// How a round that went on without an answer reads: never as approved.
+pub(crate) fn allowed_words(by: Option<&str>) -> &'static str {
+    match by {
+        Some("chat") => "allowed in chat",
+        Some("controls") => "allowed by the person's controls",
+        Some(BY_AUTO) => "allowed by Auto mode",
+        Some(BY_SWITCH) => "allowed, the three stops are off",
+        _ => "allowed",
+    }
+}
+
+/// Who let a stop go on when it was asked, for the answer of that ask.
+pub(crate) fn who_allowed(by: &str) -> &'static str {
+    match by {
+        "chat" => "they said \"stop asking\"",
+        BY_AUTO => "Auto mode",
+        BY_SWITCH => "the three stops are off",
+        _ => "the person's settings",
+    }
+}
 
 /// Resolves the effective rule for one stop kind from brief controls or user settings:
 /// skip-under length in seconds (`None`: never
@@ -320,8 +348,13 @@ pub(crate) fn stop_rule(
     kind: &str,
 ) -> (Option<u64>, bool, &'static str) {
     let controls = state.brief.as_ref().map(|brief| &brief["controls"]);
+    // The ideas are the brief's last question, and need a video as long as the storyboard does.
+    let (control, length) = match kind {
+        crate::ideas_stop::KIND => ("questions", "board"),
+        kind => (kind, kind),
+    };
     let limits = &settings.limits;
-    let set_under = match kind {
+    let set_under = match length {
         "board" => Some(limits.skip_board_under),
         "rough" => Some(limits.skip_rough_under),
         "color" => Some(limits.skip_color_under),
@@ -329,15 +362,17 @@ pub(crate) fn stop_rule(
         _ => None,
     };
     let skip_under = controls
-        .and_then(|c| c["skipUnder"][kind].as_u64())
+        .and_then(|c| c["skipUnder"][length].as_u64())
         .or(set_under);
-    match controls.and_then(|c| c["stops"][kind].as_str()) {
+    match controls.and_then(|c| c["stops"][control].as_str()) {
         Some(value) if !value.is_empty() => (skip_under, value == "go", "controls"),
         _ => {
             let key = format!("checkpoint-{kind}");
             let allowed = settings.policy_for(&key) == cecil_schema::ApprovalPolicy::Allow;
             let by = if settings.allowed_by_auto(&key) {
                 BY_AUTO
+            } else if settings.allowed_by_switch(&key) {
+                BY_SWITCH
             } else {
                 "settings"
             };
@@ -346,8 +381,22 @@ pub(crate) fn stop_rule(
     }
 }
 
-/// True when this stop never waits for the person: the brief's controls or a saved rule allow
-/// it, or Auto mode does and nothing in its ask is theirs alone to answer.
+/// True when an allowed stop goes on as it is asked: nothing in its ask is the person's alone to
+/// answer, or they turned the three stops off, which leaves that to the agent too.
+pub(crate) fn passes_as_asked(state: &AgentState, kind: &str, allowed: bool, by: &str) -> bool {
+    allowed && (by == BY_SWITCH || !for_the_person(state, kind))
+}
+
+/// True when the person said to start at once: they said what to make, so nothing is theirs to
+/// pick first.
+pub(crate) fn just_start(brief: &Value) -> bool {
+    brief["noPlayback"]["reason"]
+        .as_str()
+        .is_some_and(|reason| reason.to_lowercase().contains("just start"))
+}
+
+/// True when this stop never waits for the person: the brief's controls, a saved rule or their
+/// switch allow it, or Auto mode does and nothing in its ask is theirs alone to answer.
 pub(crate) fn goes_on_alone(
     state: &AgentState,
     settings: &cecil_schema::DashboardSettings,
@@ -364,12 +413,9 @@ pub(crate) fn for_the_person(state: &AgentState, kind: &str) -> bool {
         return false;
     };
     let truthy = |value: &Value| !matches!(value, Value::Null | Value::Bool(false));
-    let just_start = brief["noPlayback"]["reason"]
-        .as_str()
-        .is_some_and(|reason| reason.to_lowercase().contains("just start"));
     let pick_open = truthy(&brief["treatments"]["list"])
         && !truthy(&brief["treatments"]["picked"])
-        && !just_start;
+        && !just_start(brief);
     if pick_open {
         return true;
     }
@@ -434,7 +480,7 @@ pub(crate) fn settle_waiting(
         }
     } else {
         // Allowed only with the project read (a board freezes it) and nothing theirs to answer.
-        let doc = doc.filter(|_| allowed && !for_the_person(state, &kind))?;
+        let doc = doc.filter(|_| passes_as_asked(state, &kind, allowed, by))?;
         let stored = &mut state.stops[index];
         stored["status"] = json!("allowed");
         stored["allowedBy"] = json!(by);
@@ -453,13 +499,18 @@ pub(crate) fn settle_waiting(
                 "at": at,
             }));
         }
-        if by == BY_AUTO {
+        if unseen_by(by) {
+            let why = if by == BY_AUTO {
+                "Auto mode is on, the person"
+            } else {
+                "the person turned the three stops off and"
+            };
             // An agent that waits for this stop (notes wait) reads this line and goes on.
             state.inbox.push(json!({
                 "id": format!("inbox-{}", Utc::now().timestamp_millis()),
                 "kind": "stop",
                 "stopId": id,
-                "text": format!("{id} {kind} goes on: Auto mode is on, the person did not look at it. Go on."),
+                "text": format!("{id} {kind} goes on: {why} did not look at it. Go on."),
                 "at": at,
             }));
         }
@@ -472,7 +523,11 @@ pub(crate) fn settle_waiting(
 
 /// Who a frozen board says passed it, for a stop the person did not answer.
 pub(crate) fn frozen_by(by: &str) -> &'static str {
-    if by == BY_AUTO { BY_AUTO } else { "settings" }
+    match by {
+        BY_AUTO => BY_AUTO,
+        BY_SWITCH => BY_SWITCH,
+        _ => "settings",
+    }
 }
 
 /// A stop as the dashboard names it: "rough cut", "color pass".
@@ -498,7 +553,7 @@ fn answered_for(round: &Value) -> String {
             Some("same-work") => {
                 format!("answered with {}", round["covers"].as_str().unwrap_or(""))
             }
-            Some(BY_AUTO) => "allowed by Auto mode".to_string(),
+            by @ Some(BY_AUTO | BY_SWITCH) => allowed_words(by).to_string(),
             _ => "allowed by your settings".to_string(),
         };
     }
@@ -537,6 +592,9 @@ fn no_longer_waits(round: &Value, rev: u64) -> Option<String> {
         "allowed" if round["allowedBy"] == BY_AUTO => {
             format!("{id} no longer waits: Auto mode let the {label} go on.")
         }
+        "allowed" if round["allowedBy"] == BY_SWITCH => {
+            format!("{id} no longer waits: the three stops are off, so the {label} went on.")
+        }
         "lapsed" if round["lapsedBy"].is_string() => format!(
             "{id} no longer waits: you reopened {}. The agent asks again.",
             round["lapsedBy"].as_str().unwrap_or("")
@@ -557,9 +615,9 @@ fn no_longer_waits(round: &Value, rev: u64) -> Option<String> {
     })
 }
 
-/// `settle_waiting` before the person's own answer is recorded: in Auto mode too their answer
-/// decides, so Auto does not pass the stop first. A stop that lapsed, or that a saved rule or the
-/// brief's controls allow, still closes.
+/// `settle_waiting` before the person's own answer is recorded: their answer decides, so neither
+/// Auto mode nor the switch of the three stops passes the stop first. A stop that lapsed, or that
+/// a saved rule or the brief's controls allow, still closes.
 pub(crate) fn settle_before_answer(
     state: &mut AgentState,
     settings: &cecil_schema::DashboardSettings,
@@ -569,6 +627,7 @@ pub(crate) fn settle_before_answer(
 ) {
     let settings = cecil_schema::DashboardSettings {
         approval_mode: cecil_schema::ApprovalMode::Ask,
+        three_stops: cecil_schema::ThreeStops::On,
         ..settings.clone()
     };
     settle_waiting(state, &settings, doc, rev, work);

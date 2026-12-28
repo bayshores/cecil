@@ -34,16 +34,20 @@ pub const STOP_APPROVAL_KINDS: [&str; 4] = [
     "checkpoint-sound",
 ];
 
+/// The three stops of every new video, where the person sees the work: its ideas, its storyboard,
+/// its rough cut. [`ThreeStops`] turns them off and on together, and Auto mode never passes them.
+pub const THREE_STOP_KINDS: [&str; 3] =
+    ["checkpoint-ideas", "checkpoint-board", "checkpoint-rough"];
+
 /// What Auto mode allows without asking: work inside the project that can be undone or made again.
-/// Never a share link, deleting a project, writing over an export or filming this Mac's screen.
-pub const AUTO_KINDS: [&str; 9] = [
+/// Never a share link, deleting a project, writing over an export or filming this Mac's screen,
+/// and never one of the [`THREE_STOP_KINDS`].
+pub const AUTO_KINDS: [&str; 7] = [
     "final-render",
     "large-import",
     "delete-scene",
     "crew-budget",
     "film-site",
-    "checkpoint-board",
-    "checkpoint-rough",
     "checkpoint-color",
     "checkpoint-sound",
 ];
@@ -66,4 +70,15 @@ pub enum ApprovalMode {
     #[default]
     Ask,
     Auto,
+}
+
+/// Whether the agent waits for the person at the three stops of a new video
+/// ([`THREE_STOP_KINDS`]). Off, each goes on by itself, recorded as let through by this switch and
+/// never as approved. A rule the person saved for one stop always wins.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum ThreeStops {
+    #[default]
+    On,
+    Off,
 }
