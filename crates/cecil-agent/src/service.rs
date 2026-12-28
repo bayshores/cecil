@@ -321,12 +321,13 @@ async fn settle_before_gate(svc: &AgentService, pid: &str) -> Option<cecil_store
         .ok()
 }
 
-/// The name the app shows for a call: filming is no work on the project's setup.
+/// The name the app shows for a call: filming is no work on the project's setup, and `notes` does
+/// many jobs of which only one writes the plan.
 fn shown_name(verb: ToolVerb, input: &Value) -> &'static str {
+    let action = input.get("action").and_then(Value::as_str);
     match verb {
-        ToolVerb::Project if input.get("action").and_then(Value::as_str) == Some("record") => {
-            "record"
-        }
+        ToolVerb::Project if action == Some("record") => "record",
+        ToolVerb::Notes => crate::notes::shown_name(action),
         _ => verb.as_str(),
     }
 }
@@ -644,6 +645,20 @@ mod tests {
         assert_eq!(estimate_text_tokens(&json_text), 100);
         let prose_text = "word ".repeat(50); // 250 chars / 2.5 = 100
         assert_eq!(estimate_text_tokens(&prose_text), 100);
+    }
+
+    #[test]
+    fn a_notes_call_is_named_by_what_it_does() {
+        let named = |action: &str| shown_name(ToolVerb::Notes, &json!({ "action": action }));
+        assert_eq!(named("set_plan"), "notes-plan");
+        assert_eq!(named("brief"), "notes-brief");
+        assert_eq!(named("checkpoint"), "notes-show");
+        assert_eq!(named("wait"), "notes-wait");
+        assert_eq!(shown_name(ToolVerb::Notes, &json!({})), "notes");
+        assert_eq!(
+            shown_name(ToolVerb::Project, &json!({ "action": "record" })),
+            "record"
+        );
     }
 
     #[test]
