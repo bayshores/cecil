@@ -24,6 +24,7 @@ use crate::refs::{RefKind, RefResolver, assign_codes, closest};
 
 mod effects;
 mod moves;
+mod one_shot;
 mod scene_times;
 
 pub(crate) use effects::{Unshown, move_effects, own_effect};
@@ -78,7 +79,7 @@ const ENTRANCE_NEAR: f64 = 0.1;
 const NO_BOARD: &str = "There is no storyboard to build: save one first, edit {ops:[{op:\"board\", music, shots}]} (library guide storyboard).";
 
 pub fn help() -> &'static str {
-    "board {music, shots:[{cue, dur, pacing, media, in, crop, subject, follow, text, sound, move, why, name?, ops?, speed?, lift?, drop?, alts?, id?}], calls?, open?}: the storyboard (undo and rev as any edit); each call replaces it. Shots in time order, no gaps: over the music layer, or the whole video when music is \"none\"; music may be an imported sound's src or id (cecil adds its audio layer with a clean tail fade). Every layer given, \"none\" when empty: media (an imported video or picture, or a video layer), in (file seconds; auto-slid off detected source cuts to avoid flash cuts), speed (default 1: a shot uses dur x speed seconds of the file), lift (true, false, or a mean luma 1 to 255; auto-applied when clip luma is very dark), drop:true (the song's drop lands on this shot's cut), crop [x, y, w, h] (% of the source, the video's shape) or \"whole\", subject {what, box, eyes?} (% of the source), follow steady|track|sweep, text {text, family?, weight?, size?, y?, fill?, until?, more?} (size (px, or % of height when <= 15); y: center, % from the top; omitted fields derive from the locked direction / font catalog, subject placement, and background contrast inside safe margins; more:[{text, size, y, family?, weight?, fill?}]: up to 2 more texts), sound {media, what} and/or {keep:\"all\" | [from, to]}. move: {kind type|transition|camera|ui, name (a move, transition, recipe or preset; planned:true for a craft-plan move not built yet), ref \"<reference key>@<seconds>\"} (slow-push, push-in and zoom-in are read as push), {kind drawn|type|transition|camera|ui, own:\"<what happens, made of what>\"}: a move of your own (3 words to 200 characters), built as a GPU program (drawn: something that happens in the picture), or {none:\"<reason>\"}. name: what the person reads (up to 24 characters, \"Window desks\"). ops: the edit ops that make the shot's own effect, on layers board-<id> and board-<id>-text, times in seconds of the video; needed for a move cecil cannot place by itself, tried when the board is saved, run by compose. alts (up to 2: versions B and C): {name?, media?, in?, crop?, subject?, text?, ops?, why}, a field left out stays as in the shot, ops:[] is no effect. pacing beat_cut|phrase_flow|free (may also be set once at top level as default for shots omitting it); why: one line; calls (up to 6), open: questions for the person (up to 3). A shot sent without id keeps the id of the shot it continues. look {mode:\"board\"} shows it. board {shot:\"S2\", ops:[...], name?} gives one saved shot its effect or name. board {end: seconds} moves only the last shot's end; board {snap:\"beats\"} moves the cuts after the song's drop onto its measured beats (fit_music and detect_beats measure them); board {snap:\"rhythm\"} moves the cuts onto the rhythm-N marker cues. compose {from:\"board\"} builds it: one layer per shot named board-<id>, a camera push as a frame move, other moves as move ops."
+    "board {music, shots:[{cue, dur, pacing, media, in, crop, subject, follow, text, sound, move, why, name?, ops?, speed?, lift?, drop?, alts?, id?}], calls?, open?}: the storyboard (undo and rev as any edit); each call replaces it. Shots in time order, no gaps: over the music layer, or the whole video when music is \"none\"; music may be an imported sound's src or id (cecil adds its audio layer with a clean tail fade). Every layer given, \"none\" when empty: media (an imported video or picture, or a video layer), in (file seconds; auto-slid off detected source cuts to avoid flash cuts), speed (default 1: a shot uses dur x speed seconds of the file), lift (true, false, or a mean luma 1 to 255; auto-applied when clip luma is very dark), drop:true (the song's drop lands on this shot's cut), crop [x, y, w, h] (% of the source, the video's shape) or \"whole\", subject {what, box, eyes?} (% of the source), follow steady|track|sweep, text {text, family?, weight?, size?, y?, fill?, until?, more?} (size (px, or % of height when <= 15); y: center, % from the top; omitted fields derive from the locked direction / font catalog, subject placement, and background contrast inside safe margins; more:[{text, size, y, family?, weight?, fill?}]: up to 2 more texts), sound {media, what} and/or {keep:\"all\" | [from, to]}. move: {kind type|transition|camera|ui, name (a move, transition, recipe or preset; planned:true for a craft-plan move not built yet), ref \"<reference key>@<seconds>\"} (slow-push, push-in and zoom-in are read as push), {kind drawn|type|transition|camera|ui, own:\"<what happens, made of what>\"}: a move of your own (3 words to 200 characters), built as a GPU program (drawn: something that happens in the picture), or {none:\"<reason>\"}. name: what the person reads (up to 24 characters, \"Window desks\"). ops: the edit ops that make the shot's own effect, on layers board-<id> and board-<id>-text, times in seconds of the video; needed for a move cecil cannot place by itself, tried when the board is saved, run by compose. alts (up to 2: versions B and C): {name?, media?, in?, crop?, subject?, text?, ops?, why}, a field left out stays as in the shot, ops:[] is no effect. pacing beat_cut|phrase_flow|free (may also be set once at top level as default for shots omitting it); why: one line; calls (up to 6), open: questions for the person (up to 3). A shot sent without id keeps the id of the shot it continues. look {mode:\"board\"} shows it. board {shot:\"S2\", version?:\"B\", ops?:[...], addOps?:[...], text?:{line?, fill?, y?, size?}, name?} changes one saved shot, or one of its versions: its effect (ops, or addOps after the ones it has), the color and place of its words, its name. board {end: seconds} moves only the last shot's end; board {snap:\"beats\"} moves the cuts after the song's drop onto its measured beats (fit_music and detect_beats measure them); board {snap:\"rhythm\"} moves the cuts onto the rhythm-N marker cues. compose {from:\"board\"} builds it: one layer per shot named board-<id>, a camera push as a frame move, other moves as move ops."
 }
 
 fn r3(value: f64) -> f64 {
@@ -282,6 +283,25 @@ fn scene_bg_hex(doc: &Document, scene_index: usize) -> Option<&str> {
     }
 }
 
+/// The two colors words get when nobody chose one.
+pub(crate) const LIGHT_WORDS: &str = "#F5F3EE";
+pub(crate) const DARK_WORDS: &str = "#141418";
+
+/// The text color the direction or the brand chose.
+fn chosen_fill(doc: &Document, brief: Option<&Value>) -> Option<String> {
+    let said = |path: &str| {
+        let color = brief.and_then(|brief| brief.pointer(path))?;
+        color.as_str().and_then(long_hex)
+    };
+    let brand = || {
+        let colors = doc.brands.as_deref()?.first()?.colors.as_ref()?;
+        colors.text.as_deref().and_then(long_hex)
+    };
+    (said("/style/fonts/display/fill"))
+        .or_else(|| said("/style/colors/text"))
+        .or_else(brand)
+}
+
 #[derive(Clone, Debug)]
 struct TextDefaults {
     family: String,
@@ -476,42 +496,15 @@ fn derive_text_defaults(
         });
 
     // 5. Fill: direction -> brand -> auto-contrast against scene background or clip brightness.
-    let fill = style_display
-        .and_then(|d| d.get("fill"))
-        .and_then(Value::as_str)
-        .and_then(long_hex)
-        .or_else(|| {
-            brief
-                .and_then(|b| b.pointer("/style/colors/text"))
-                .and_then(Value::as_str)
-                .and_then(long_hex)
-        })
-        .or_else(|| {
-            doc.brands
-                .as_deref()
-                .and_then(|b| b.first())
-                .and_then(|b| b.colors.as_ref())
-                .and_then(|c| c.text.as_deref())
-                .and_then(long_hex)
-        })
-        .unwrap_or_else(|| {
-            if has_media {
-                if clip_luma.is_some_and(|l| l > 184.0) {
-                    "#141418".to_string()
-                } else {
-                    "#F5F3EE".to_string()
-                }
-            } else {
-                let bg_light = scene_bg_hex(doc, scene_index)
-                    .and_then(hex_luminance)
-                    .is_some_and(|lum| lum > 0.42);
-                if bg_light {
-                    "#141418".to_string()
-                } else {
-                    "#F5F3EE".to_string()
-                }
-            }
-        });
+    let fill = chosen_fill(doc, brief).unwrap_or_else(|| {
+        let bright = if has_media {
+            clip_luma.is_some_and(|luma| luma > 184.0)
+        } else {
+            let background = scene_bg_hex(doc, scene_index).and_then(hex_luminance);
+            background.is_some_and(|luminance| luminance > 0.42)
+        };
+        (if bright { DARK_WORDS } else { LIGHT_WORDS }).to_string()
+    });
 
     TextDefaults {
         family,
@@ -936,7 +929,7 @@ pub async fn apply(
     let mut next = doc.clone();
     let mut notes = Vec::new();
     if op.get("shot").is_some() {
-        effects::set_shot(&mut next, op, &mut notes)?;
+        one_shot::set(&mut next, op, &mut notes)?;
         effects::check(svc, &next, &records, &state, fonts).await?;
         return Ok(Reached {
             document: next,
@@ -978,6 +971,9 @@ pub async fn apply(
     }
     if next.board != doc.board {
         effects::check(svc, &next, &records, &state, fonts).await?;
+        if op.get("shots").is_some() && chosen_fill(doc, state.brief.as_ref()).is_none() {
+            one_shot::color_words(svc, doc, &mut next, op, &state, &mut notes).await;
+        }
     }
     Ok(Reached {
         document: next,

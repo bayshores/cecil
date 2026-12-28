@@ -16,7 +16,7 @@ done: `notes {action:"checkpoint", id:"rough"}` (`kind` or `stop` mean the same 
 - `waiting_for_you` with `id` (C1) and `ask`: the person decides (even if their settings
   allow it, while the ask holds a treatment pick or guessed bans).
 - refused: `brief_first`, or `bad_input` for a name that is no stop (nothing is made); for the
-  storyboard `board_first`, `board_gap`, `effect_needed` or `open_items` (storyboard reference).
+  storyboard `board_first`, `board_gap`, `effect_needed`, `words_unreadable` or `open_items` (storyboard reference).
 
 Before you ask (not the storyboard): a full `check` (no `scene`, no rule list) of this
 revision with 0 errors, and your own `look`. "It looks right" is not a check.

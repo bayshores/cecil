@@ -1357,6 +1357,8 @@ pub(crate) struct Given<'a> {
     pub style_frame: Option<&'a Value>,
     /// The shots whose move has nothing to show yet.
     pub unshown: &'a [crate::board_op::Unshown],
+    /// The words that cannot be read on the picture behind them.
+    pub unreadable: &'a [crate::board_film::Unreadable],
 }
 
 /// The board stop's shape question for this state and board:
@@ -1780,6 +1782,7 @@ pub(crate) fn write_again(state: &mut AgentState, doc: &Document, footage: &[(f6
         footage,
         style_frame: None,
         unshown: &[],
+        unreadable: &[],
     };
     board_waiting(state, index, board, &Facts::of(doc), &given);
 }
@@ -1980,7 +1983,7 @@ fn board_checkpoint(
                 .with("shots", json!(shots)),
         );
     }
-    if let Some(refused) = crate::board_film::effect_needed(given.unshown) {
+    if let Some(refused) = crate::board_film::not_ready(given.unshown, given.unreadable) {
         return Err(refused);
     }
     let open = &board.open;
@@ -2261,6 +2264,12 @@ pub(crate) async fn notes_checkpoint(
     let footage = footage_sizes(svc, doc);
     // What the person will watch is made now, so a move with nothing to show is known.
     let unshown = Box::pin(crate::board_film::unshown(svc, project_id)).await?;
+    // Its words are read only when nothing else keeps it from being asked about.
+    let unreadable = if unshown.is_empty() && crate::board::active_approval(&before).is_none() {
+        Box::pin(crate::board_film::unreadable(svc, project_id)).await?
+    } else {
+        Default::default()
+    };
     // Drawn before the ask, so a still that does not draw only leaves the frame out.
     let style = style_frame_for(svc, project_id, entry.revision, doc, &before).await;
     let given = Given {
@@ -2275,6 +2284,7 @@ pub(crate) async fn notes_checkpoint(
         names: &names,
         footage: &footage,
         unshown: &unshown,
+        unreadable: &unreadable,
     };
     let (stepped, created, gone_on) = svc
         .agent_state()

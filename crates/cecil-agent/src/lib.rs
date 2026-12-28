@@ -368,6 +368,8 @@ pub struct AgentService {
     /// The storyboards played as rough videos, by project, revision and the version shown, at most
     /// [`board_film::MAX_FILMS`], oldest dropped first.
     board_films: Arc<StdMutex<VecDeque<board_film::KeptFilm>>>,
+    /// Which words of a storyboard cannot be read, by project and revision.
+    read_boards: Arc<board_film::ReadBoards>,
     /// The fonts every edit starts from (cecil's bundled faces, the kept catalog faces and the
     /// media library's fonts), one entry, kept by [`BaseFontsKey`].
     base_fonts: Arc<StdMutex<Option<(BaseFontsKey, cecil_text::FontRegistry)>>>,
@@ -449,6 +451,7 @@ impl AgentService {
             check_cache: Arc::new(StdMutex::new(BoundedCheckCache::default())),
             bare_lines: Arc::new(StdMutex::new(VecDeque::new())),
             board_films: Arc::default(),
+            read_boards: Arc::default(),
             base_fonts: Arc::new(StdMutex::new(None)),
             recorder: Arc::new(recorder::Recorder::default()),
             shoots: Arc::new(shoot::Shoots::default()),

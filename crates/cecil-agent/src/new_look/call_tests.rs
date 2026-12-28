@@ -13,7 +13,7 @@ const RING: &str = "fn paint(uv: vec2f) -> vec4f { let far = distance(uv, vec2f(
 const SUN: &str = "fn paint(uv: vec2f) -> vec4f { return vec4f(1.0, 0.9, 0.6, 1.0) * step(uv.y, progress * 0.4); }";
 
 fn title(text: &str) -> Value {
-    json!({ "text": text, "family": "Inter", "weight": 700, "size": 90, "y": 50, "fill": "#ffffff" })
+    json!({ "text": text, "family": "Inter", "weight": 700, "size": 90, "y": 50, "fill": "#141418" })
 }
 
 /// A 54 s film whose storyboard, two shots with words and one with its own effect, a person

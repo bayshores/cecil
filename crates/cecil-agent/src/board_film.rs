@@ -16,9 +16,11 @@ use crate::{AgentError, AgentService};
 
 mod person;
 mod refused;
+mod words;
 pub(crate) use person::question_follows;
 pub use person::{remove_shot, use_version};
 use refused::Refused;
+pub(crate) use words::{ReadBoards, Unreadable, color, unreadable};
 
 /// How many rough videos are kept at once.
 pub(crate) const MAX_FILMS: usize = 6;
@@ -112,9 +114,18 @@ pub(crate) async fn unshown(
     Ok(kept.map(|kept| kept.unshown).unwrap_or_default())
 }
 
+/// The refusal of a storyboard the person cannot watch yet: a move shows nothing, or words cannot
+/// be read.
+pub(crate) fn not_ready(
+    unshown: &[Unshown],
+    unreadable: &[Unreadable],
+) -> Option<crate::refusal::Refusal> {
+    effect_needed(unshown).or_else(|| words::words_needed(unreadable))
+}
+
 /// The refusal of a storyboard whose moves cannot all be watched yet, with the call that gives a
 /// shot its effect.
-pub(crate) fn effect_needed(unshown: &[Unshown]) -> Option<crate::refusal::Refusal> {
+fn effect_needed(unshown: &[Unshown]) -> Option<crate::refusal::Refusal> {
     let first = unshown.first()?;
     let named = |shot: &Unshown| format!("{} \"{}\" ({})", shot.n, shot.name, shot.id);
     let names: Vec<String> = unshown.iter().map(named).collect();
@@ -222,7 +233,9 @@ fn effect_of(shot: &BoardShot) -> String {
             let first = letters.next().map(|first| first.to_uppercase().to_string());
             first.unwrap_or_default() + letters.as_str()
         }
-        _ if shot.ops.is_some() => "Own effect".to_string(),
+        _ if (shot.ops.iter().flatten()).any(|op| !words::only_darkens(op)) => {
+            "Own effect".to_string()
+        }
         _ => String::new(),
     }
 }
@@ -314,7 +327,7 @@ pub(crate) fn has_effect(ops: &Option<Vec<serde_json::Value>>) -> bool {
 }
 
 /// What a shot shows now, as a version that leaves nothing out.
-fn as_version(shot: &BoardShot) -> BoardAlt {
+pub(crate) fn as_version(shot: &BoardShot) -> BoardAlt {
     BoardAlt {
         name: shot.name.clone(),
         media: Some(shot.media.clone()),
@@ -330,7 +343,7 @@ fn as_version(shot: &BoardShot) -> BoardAlt {
 }
 
 /// A shot's other version with nothing left out: a field it does not say is as the shot has it.
-fn shown_by(shot: &BoardShot, alt: &BoardAlt) -> BoardAlt {
+pub(crate) fn shown_by(shot: &BoardShot, alt: &BoardAlt) -> BoardAlt {
     let mut all = as_version(shot);
     if let Some(media) = &alt.media {
         // Another file: how the old one was framed says nothing about it.

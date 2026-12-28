@@ -1498,6 +1498,9 @@ pub struct CheckContext<'a> {
     /// Reads optical flow between rendered frames for reference_drift's motion rows (the
     /// measure helper). Given only when a saved reference has motion measures.
     pub flow_reader: Option<&'a dyn crate::flow::FlowReader>,
+    /// The text layers of a storyboard whose words are read, when only those are asked about
+    /// (`contrast`). A storyboard keeps its words centered, so they only move up and down.
+    pub storyboard_words: Option<&'a std::collections::HashSet<String>>,
 }
 
 impl<'a> CheckContext<'a> {

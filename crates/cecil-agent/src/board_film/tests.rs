@@ -448,3 +448,170 @@ fn an_effect_moves_with_its_shot_and_only_its_seconds_of_the_video_do() {
         assert_eq!(refused.unwrap_err(), song);
     }
 }
+
+/// A dark picture with `bright` drawn on it, in the video's library: its src.
+async fn picture(video: &Video, name: &str, bright: &str) -> String {
+    let file = video._ws.dir.join(format!("{name}.svg"));
+    let drawn = format!(
+        r##"<svg xmlns="http://www.w3.org/2000/svg" width="1280" height="720"><rect width="1280" height="720" fill="#101820"/>{bright}</svg>"##
+    );
+    std::fs::write(&file, drawn).expect("svg");
+    let owner = Some(video.id.clone());
+    let made = crate::media_import::import_for_project(&video.svc, &file, None, owner).await;
+    made.expect("import").record.src.expect("a src")
+}
+
+/// Bright and dark stripes from `top` down: neither light nor dark words read on them.
+fn stripes(top: usize) -> String {
+    let stripe =
+        |x: usize| format!(r##"<rect x="{x}" y="{top}" width="20" height="720" fill="#fff"/>"##);
+    (0..1280).step_by(40).map(stripe).collect()
+}
+
+const REFLECTION: &str = r##"<rect y="480" width="1280" height="160" fill="#f4f6f8"/>"##;
+
+/// Three shots of 3 s on `media`; `second` changes the one in the middle.
+fn on_pictures(media: &str, second: Value) -> Value {
+    let shot = |id: &str, cue: usize| {
+        json!({ "id": id, "cue": cue, "dur": 3, "media": media, "name": format!("Sea {id}"),
+            "text": { "text": "Stay a little longer", "fill": "#F5F3EE", "size": 60, "y": 78 },
+            "why": "one quiet look", "move": { "none": "one long quiet hold" } })
+    };
+    let mut shots = json!([shot("S1", 0), shot("S2", 3), shot("S3", 6)]);
+    for (key, value) in second.as_object().expect("fields") {
+        shots[1][key] = value.clone();
+    }
+    json!([{ "op": "board", "music": "none", "shots": shots }])
+}
+
+#[tokio::test]
+async fn words_that_cannot_be_read_are_repaired_before_the_question() {
+    // What the repair changes, in the shot and in a version alone: a color first, then another
+    // place, then a darker shot. Never a box.
+    for (bright, version, changes) in [
+        (REFLECTION.to_string(), None, "fill"),
+        (stripes(400), None, "y"),
+        (stripes(0), None, "addOps"),
+        (REFLECTION.to_string(), Some("C"), "fill"),
+        (stripes(0), Some("C"), "addOps"),
+    ] {
+        let video = Video::new("film-words").await;
+        let calm = picture(&video, "calm", "").await;
+        let sea = picture(&video, "sea", &bright).await;
+        let second = match version {
+            None => json!({ "media": sea }),
+            Some(_) => json!({ "alts": [{ "name": "Same sea", "why": "as it is" },
+                { "name": "Bright sea", "media": sea, "why": "brighter" }] }),
+        };
+        let saved = video.edit(on_pictures(&calm, second)).await;
+        assert!(saved.ok, "{}", saved.text);
+        let refused = video.ask().await;
+        let said = &refused.text;
+        assert_eq!(
+            refused.error_code.as_deref(),
+            Some("words_unreadable"),
+            "{said}"
+        );
+        assert!(
+            said.contains("2 \"Sea S2\" (S2)") && said.contains("it needs 3:1"),
+            "{said}"
+        );
+        assert!(!said.contains("(S1)") && !said.contains("(S3)"), "{said}");
+        let fix = refused.data["fix"].clone();
+        assert_eq!(fix.as_array().map(Vec::len), Some(1), "{said}");
+        assert_eq!(fix[0]["version"].as_str(), version, "{said}");
+        assert!(
+            !fix[0][changes].is_null() || !fix[0]["text"][changes].is_null(),
+            "{said}"
+        );
+        assert!(!fix.to_string().contains("add_layer"), "{said}");
+
+        let fixed = video.edit(fix).await;
+        assert!(fixed.ok, "{}", fixed.text);
+        let asked = video.ask().await;
+        assert_eq!(asked.data["status"], "waiting_for_you", "{}", asked.text);
+        // A darker picture is not something the person would call an effect.
+        assert_eq!(video.film().await.shots[1].effect, "");
+    }
+}
+
+#[tokio::test]
+async fn words_without_a_color_get_the_one_that_reads_behind_them() {
+    let video = Video::new("film-color").await;
+    let calm = picture(&video, "calm", "").await;
+    let reflection = picture(&video, "reflection", REFLECTION).await;
+    let words = json!({ "text": "Stay a little longer", "y": 78 });
+    let open = json!({ "text": words, "media": reflection,
+        "alts": [{ "name": "Calm sea", "media": calm, "why": "darker" }] });
+    let board = on_pictures(&calm, open);
+    assert!(video.edit(board.clone()).await.ok);
+    let (_, saved) = video.saved().await;
+    let shot = &saved.board.as_ref().expect("board").shots[1];
+    let fill = |text: &BoardText| match text {
+        BoardText::Spec(text) => text.fill.clone(),
+        BoardText::None(_) => String::new(),
+    };
+    // The picture is dark as a whole and bright behind the words; its other version is not.
+    assert_eq!(fill(&shot.text), "#141418");
+    assert_eq!(
+        shot.alts[0].text.as_ref().map(fill).as_deref(),
+        Some("#F5F3EE")
+    );
+    let again = video.edit(board).await;
+    assert!(again.text.contains("no change"), "{}", again.text);
+    let asked = video.ask().await;
+    assert_eq!(asked.data["status"], "waiting_for_you", "{}", asked.text);
+}
+
+#[tokio::test]
+async fn one_shot_or_version_takes_new_words_place_and_color() {
+    let video = Video::new("film-one-shot").await;
+    let calm = picture(&video, "calm", "").await;
+    let text = json!({ "text": "Stay", "fill": "#ffffff", "y": 78,
+        "more": [{ "text": "a little longer", "size": 60, "y": 88 }] });
+    let second = json!({ "text": text, "alts": [{ "name": "Other", "in": "none", "why": "b" }] });
+    assert!(video.edit(on_pictures(&calm, second)).await.ok);
+    let change = |fields: Value| {
+        let mut op = json!({ "op": "board", "shot": "S2" });
+        for (key, value) in fields.as_object().expect("fields") {
+            op[key] = value.clone();
+        }
+        json!([op])
+    };
+    let low = change(json!({ "text": { "line": 2, "y": 60, "fill": "#ff0" } }));
+    assert!(video.edit(low).await.ok);
+    let place = |text: &BoardText| match text {
+        BoardText::Spec(text) => {
+            let more = &text.more.as_ref().expect("a second text")[0];
+            (text.y, text.fill.clone(), more.y, more.fill.clone())
+        }
+        BoardText::None(_) => panic!("no words"),
+    };
+    let white = "#ffffff".to_string();
+    let shot = video.saved().await.1.board.as_ref().expect("board").shots[1].clone();
+    assert_eq!(
+        place(&shot.text),
+        (78.0, white.clone(), 60.0, "#ffff00".to_string())
+    );
+    // The version was measured with the words it had, so it keeps them.
+    let kept = shot.alts[0].text.as_ref().map(place);
+    assert_eq!(kept, Some((78.0, white.clone(), 88.0, white)));
+    for (wrong, says) in [
+        (
+            json!({ "version": "C", "text": { "y": 20 } }),
+            "has version A, B",
+        ),
+        (
+            json!({ "text": { "text": "Go" } }),
+            "need the whole storyboard",
+        ),
+        (json!({ "text": { "line": 3, "y": 20 } }), "no text 3"),
+    ] {
+        let refused = video.edit(change(wrong)).await;
+        assert!(
+            !refused.ok && refused.text.contains(says),
+            "{}",
+            refused.text
+        );
+    }
+}
