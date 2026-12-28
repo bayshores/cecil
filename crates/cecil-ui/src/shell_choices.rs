@@ -296,6 +296,30 @@ mod tests {
         assert!(left);
     }
 
+    /// Words typed while the ideas wait are the answer to them, also while the agent works: it
+    /// waits for that answer, so a note for after its turn would never be read.
+    #[gpui::test]
+    fn typed_words_answer_the_ideas(cx: &mut gpui::TestAppContext) {
+        let (_engine, bridge, mut commands) = TestEngine::start("cecil-ideas-own");
+        let (view, cx) = cx.add_window_view(|_, cx| {
+            let mut state = crate::fixtures::fixture("pick").expect("fixture");
+            state.settings.reduce_motion = true;
+            state.voice.start("Waiting for you".to_string());
+            CecilWorkspaceView::with_exact_state(state, BundledFonts::default(), None, cx)
+        });
+        view.update(cx, |view, cx| {
+            view.live_bridge = Some(bridge);
+            view.chat_draft = "Open on the rope".to_string();
+            view.submit_chat(super::super::ChatSendIntent::Queue, cx);
+            assert!(view.state.decision.is_none() && view.state.queued_messages.is_empty());
+        });
+        let note = std::iter::from_fn(|| commands.try_recv().ok()).find_map(|cmd| match cmd {
+            crate::UiCommand::AnswerDecision { note, .. } => note,
+            _ => None,
+        });
+        assert_eq!(note.as_deref(), Some("Open on the rope"));
+    }
+
     /// The big picture shows an idea from the start, in a window at the back too, and another one
     /// only when it is pressed.
     #[gpui::test]

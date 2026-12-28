@@ -3606,12 +3606,13 @@ fn project_open_decision(
             context_detail: None,
             options,
             watched_index: 0,
-            span_start_secs: round.get("from").and_then(Value::as_f64),
-            span_end_secs: round.get("to").and_then(Value::as_f64),
+            // From the start on, the two times are only how long the sketch is.
+            span_start_secs: (round["from"].as_f64()).filter(|from| *from > 0.0),
+            span_end_secs: round["to"].as_f64(),
             note_text: String::new(),
             primary_label,
             secondary_label: None,
-            reject_label: Some("Try another".to_string()),
+            reject_label: Some(crate::decision::NONE_OF_THESE.to_string()),
             film: None,
         });
     }

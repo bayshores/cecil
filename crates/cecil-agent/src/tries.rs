@@ -27,7 +27,7 @@ pub const QUESTIONS_WAITING_MOST: usize = 5;
 
 const MAX_QUESTION_LEN: usize = 160;
 const MAX_NAME_LEN: usize = 60;
-const MAX_DETAIL_LEN: usize = 160;
+const MAX_DETAIL_LEN: usize = 240;
 const MAX_NOTE_LEN: usize = 500;
 
 fn clean_words(raw: &str, max_len: usize) -> String {
@@ -423,6 +423,9 @@ pub fn create_try_round(state: &mut AgentState, input: &Value) -> Result<Value, 
         }
     }
 
+    if crate::ideas_stop::shows_ideas(&round) {
+        put_away_ideas(&mut rounds);
+    }
     rounds.push(round.clone());
     if rounds.len() > ROUNDS_KEPT {
         let drop_n = rounds.len() - ROUNDS_KEPT;
@@ -579,6 +582,9 @@ pub async fn pick_try_option(
         }
     }
     let updated_round = rounds[idx].clone();
+    if crate::ideas_stop::shows_ideas(&updated_round) {
+        put_away_ideas(&mut rounds[..idx]);
+    }
     state
         .extra
         .insert("tries".to_string(), Value::Array(rounds));
@@ -628,6 +634,15 @@ pub async fn pick_try_option(
         "chosen": chosen_option,
         "tasteRecorded": taste_recorded,
     }))
+}
+
+/// Ideas that still wait give way to newer ones: the person answers one set, once.
+fn put_away_ideas(rounds: &mut [Value]) {
+    for old in rounds {
+        if crate::ideas_stop::shows_ideas(old) && crate::ideas_stop::waits(old) {
+            old["status"] = json!("withdrawn");
+        }
+    }
 }
 
 /// Record a pairwise A/B judgment (comparing variants or videos) and append to `taste_log`.
@@ -762,6 +777,10 @@ pub(crate) fn outcome_words(round: &Value) -> String {
             round["error"].as_str().unwrap_or("no clip was made")
         ),
         "withdrawn" => format!("{id} was withdrawn."),
+        _ if round["pick"] == "other" && round["kind"] == "sketch" => format!(
+            "{id}: they took none of these as it is and wrote {}. Answer them in the chat. If it says what to make, make that. If it asks for other ideas, show new ones; if it only asks something, show the same ones again after your answer.",
+            question_answer(round)
+        ),
         _ => format!("{id}: the answer is {}{said}.", question_answer(round)),
     }
 }

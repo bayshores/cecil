@@ -95,8 +95,11 @@ fn read(
 ) {
     let config = FfmpegPipeConfig::default();
     let with_small = if small { clips } else { &[] };
+    let mut taken: Vec<Pixels> = Vec::new();
     for (index, clip) in with_small.iter().enumerate() {
-        if let Some(small) = middle(&config, clip, SMALL_W)
+        let small = telling(|share| picture(&config, clip, SMALL_W, share), &taken);
+        taken.extend(small.clone());
+        if let Some(small) = small
             && let Some(image) = rgba_to_render_image(small.0, small.1, &small.2)
             && tx.send(ChoiceFrame::Small(index, image)).is_err()
         {
@@ -241,6 +244,37 @@ fn is_blank(rgba: &[u8]) -> bool {
     pixels.all(|pixel| (0..3).all(|part| pixel[part].abs_diff(first[part]) <= 3))
 }
 
+/// The small picture of a clip: its middle, or another moment when a choice before it has that
+/// same picture (two ideas may use one clip).
+fn telling(at: impl Fn(f64) -> Option<Pixels>, taken: &[Pixels]) -> Option<Pixels> {
+    let new = |one: &Pixels| !is_blank(&one.2) && !taken.iter().any(|other| alike(one, other));
+    let moments = [0.5, 0.2, 0.8, 0.35, 0.65];
+    (moments.iter().find_map(|share| at(*share).filter(new))).or_else(|| at(0.5))
+}
+
+/// Two pictures a person takes for the same one. Reads one pixel in 31.
+fn alike(one: &Pixels, other: &Pixels) -> bool {
+    if (one.0, one.1) != (other.0, other.1) {
+        return false;
+    }
+    let sampled = |rgba: &[u8]| -> Vec<[u8; 4]> {
+        (rgba.as_chunks::<4>().0.iter().step_by(31).copied()).collect()
+    };
+    let (one, other) = (sampled(&one.2), sampled(&other.2));
+    let apart: u64 = (one.iter().zip(&other))
+        .map(|(a, b)| {
+            (0..3)
+                .map(|part| u64::from(a[part].abs_diff(b[part])))
+                .sum::<u64>()
+        })
+        .sum();
+    apart < one.len() as u64 * 3 * ALIKE
+}
+
+/// The mean difference of a color (0 to 255) under which two pictures are one: the same clip a
+/// moment later, or in another light, stays under it.
+const ALIKE: u64 = 14;
+
 /// The frame in the middle of a clip, where most openings have arrived.
 fn middle(config: &FfmpegPipeConfig, clip: &Path, width: u32) -> Option<Pixels> {
     picture(config, clip, width, 0.5)
@@ -268,6 +302,22 @@ mod tests {
     use super::*;
 
     /// The big picture never stops on a clip's last frame, and never shows a clip's empty end.
+    /// Two ideas may use one clip: the second shows another moment of it, if it has one.
+    #[test]
+    fn choices_that_share_a_clip_show_different_pictures() {
+        let flat = |red: u8| {
+            let row = [[red, 40, 40, 255], [40, red, 90, 255]].concat();
+            (64, 64, row.repeat(64 * 32))
+        };
+        let clip = |share: f64| Some(flat(if share < 0.3 { 200 } else { 100 }));
+        let first = telling(clip, &[]).expect("a picture");
+        assert_eq!(first, flat(100));
+        let second = telling(clip, std::slice::from_ref(&first)).expect("a picture");
+        assert_eq!(second, flat(200));
+        let same = telling(|_| Some(flat(100)), &[first]).expect("still a picture");
+        assert_eq!(same, flat(100));
+    }
+
     #[test]
     fn a_choice_plays_over_and_over_without_its_empty_end() {
         let drawn = |shade: u8| (0..=255).flat_map(|at| [at, shade, at, 255]).collect();

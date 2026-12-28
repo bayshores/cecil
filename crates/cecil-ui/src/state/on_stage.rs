@@ -165,6 +165,27 @@ impl AppState {
             StageMode::Decision(DecisionKind::Storyboard | DecisionKind::NewLook)
         )
     }
+
+    /// What the empty note box offers while something waits for the person's answer.
+    pub fn other_answer_words(&self) -> Option<&'static str> {
+        if self.asks_over_note_box() {
+            Some("Or tell me what to change")
+        } else if self.picks_on_film() {
+            Some("Or type your own idea")
+        } else if self.decision.is_some() || self.open_render_failed().is_some() {
+            Some("Or tell me something else")
+        } else {
+            None
+        }
+    }
+
+    /// True while what the person types is their answer to the open question. The agent waits for
+    /// that answer, so words kept for "after this turn" would never reach it.
+    pub fn words_answer_question(&self) -> bool {
+        self.asks_over_note_box()
+            || self.has_pick()
+            || self.stage_mode == StageMode::Decision(DecisionKind::TryQuestion)
+    }
 }
 
 impl NeedsItem {

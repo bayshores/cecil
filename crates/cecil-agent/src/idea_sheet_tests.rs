@@ -181,12 +181,33 @@ async fn ideas_are_compared_before_the_plan_then_shown_and_built() {
     let few = service.call(ToolVerb::Look, list(3), CallerContext::for_channel("test"));
     assert!(!few.await.is_ok_and(|answer| answer.ok));
 
-    let show = json!({ "project": id, "action": "tries", "kind": "sketch", "ideas": ["V1", "V2"] });
-    let shown = call(ToolVerb::Notes, show).await;
+    // A title and a sketch do not say what the video is: each idea comes with that in words.
+    let bare = json!({ "project": id, "action": "tries", "kind": "sketch", "ideas": ["V1", "V2"] });
+    let bare = service.call(ToolVerb::Notes, bare, CallerContext::for_channel("test"));
+    let why = bare.await.expect_err("no words").to_string();
+    assert!(why.contains("say what happens"), "{why}");
+    let show = json!({ "project": id, "action": "tries", "kind": "sketch", "ideas": [
+        { "idea": "V1", "detail": "The bell drops, and the street goes quiet." },
+        { "idea": "V2", "name": "The ring", "detail": "One ring wakes the whole town." } ] });
+    let shown = call(ToolVerb::Notes, show.clone()).await;
     assert!(shown.ok, "{}", shown.text);
     let options = &shown.data["round"]["options"];
     assert_eq!(options[0]["name"], listed[0]["label"], "{}", shown.text);
+    assert_eq!(options[1]["name"], "The ring");
+    assert_eq!(options[1]["detail"], "One ring wakes the whole town.");
     assert_eq!(options.as_array().map(Vec::len), Some(2));
+
+    // New ideas take the place of the ones that wait, and words of their own answer them.
+    assert!(call(ToolVerb::Notes, show).await.ok);
+    let tries = || async { service.agent_state().read(&id).await.unwrap().extra["tries"].clone() };
+    assert_eq!(tries().await[0]["status"], "withdrawn");
+    let own = json!({ "project": id, "action": "pick", "id": "T2", "pick": "other",
+        "note": "Start on the rope" });
+    let desktop = CallerContext::for_channel("desktop");
+    let own = service.call(ToolVerb::Notes, own, desktop).await;
+    assert!(own.expect("their own words").ok);
+    let told = crate::tries::outcome_words(&tries().await[1]);
+    assert!(told.contains("wrote \"Start on the rope\""), "{told}");
 
     let pick = json!({ "project": id, "ops": [{ "op": "pick_variant", "variant": "V1" }] });
     let built = call(ToolVerb::Edit, pick).await;

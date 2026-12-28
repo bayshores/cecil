@@ -4,7 +4,8 @@
 //! with others while changing it still costs nothing.
 //!
 //! The sheet is kept with the program sheets, so `edit {op:"pick_variant", variant:"V2"}` builds
-//! an idea and `notes {action:"tries", ideas:["V1","V3"]}` shows some to the person as clips.
+//! an idea and `notes {action:"tries", ideas:[{idea:"V1", name, detail}]}` shows some to the person
+//! as clips.
 //! `next:` leads here after the brief, with angles dealt for this project: each idea starts from
 //! another cause, view, time and part for the words, so no two start from the same habit.
 //!
@@ -388,11 +389,18 @@ pub(crate) fn sketch_step(
     ))
 }
 
+/// What the person reads beside a sketch: a few seconds alone do not tell what the video would be.
+const SAY_NAME: &str = "<the idea in 2 to 5 everyday words>";
+const SAY_WHAT: &str = "<what happens in the video from start to end, one or two plain sentences, as you would tell a friend>";
+
 /// The call that shows the newest sheet's ideas to the person as clips.
 pub(crate) fn show_call(state: &cecil_store::AgentState) -> Option<Value> {
     let kept = state.extra.get("ideas")?["variants"].as_array()?;
     let shown: Vec<&Value> = kept.iter().take(3).collect();
     Some(if shown.len() > 1 {
+        let shown: Vec<Value> = (shown.iter())
+            .map(|code| json!({ "idea": code, "name": SAY_NAME, "detail": SAY_WHAT }))
+            .collect();
         json!({ "tool": "notes", "input": { "action": "tries", "kind": "sketch", "ideas": shown } })
     } else {
         json!({ "tool": "edit", "input": { "ops": [{ "op": "pick_variant", "variant": shown.first()? }] } })
@@ -851,8 +859,8 @@ pub(crate) fn with_picked_ops(data_dir: &Path, project_id: &str, mut input: Valu
     input
 }
 
-/// `notes {action:"tries", ideas:["V1","V3"]}` as the sketch round it asks for: each idea's ops
-/// as one option, over the time they all play.
+/// `notes {action:"tries", ideas:[{idea:"V1", name, detail}, ...]}` as the sketch round it asks
+/// for: each idea's ops as one option, over the time they all play.
 pub(crate) fn as_sketches(
     data_dir: &Path,
     project_id: &str,
@@ -862,12 +870,23 @@ pub(crate) fn as_sketches(
     let sheet = input["sheet"].as_u64();
     let codes = input["ideas"].as_array().cloned().unwrap_or_default();
     let mut options = Vec::new();
-    for code in codes.iter().filter_map(Value::as_str) {
-        let (name, ops) = kept_idea(data_dir, project_id, code, sheet).ok_or_else(|| {
+    for sent in &codes {
+        let code = (sent["idea"].as_str().or_else(|| sent.as_str())).unwrap_or("");
+        let detail = sent["detail"].as_str().map_or("", str::trim);
+        if detail.is_empty() || detail.starts_with('<') {
+            let one = json!({ "idea": code, "name": SAY_NAME, "detail": SAY_WHAT });
+            return Err(bad(format!(
+                "The person cannot pick from a title and a short sketch: say what happens in each video. ideas:[{one}, ...]"
+            )));
+        }
+        let (label, ops) = kept_idea(data_dir, project_id, code, sheet).ok_or_else(|| {
             bad(format!(
                 "No idea {code} is kept: look {{mode:\"variants\", ideas:[...]}} makes a sheet of them."
             ))
         })?;
+        let own = (sent["name"].as_str().map(str::trim))
+            .filter(|name| !name.is_empty() && !name.starts_with('<'));
+        let name = own.map_or(label, str::to_string);
         let letters = name.chars().count();
         let name: String = name.chars().take(60).collect();
         let name = if letters > 60 {
@@ -877,7 +896,7 @@ pub(crate) fn as_sketches(
         } else {
             name
         };
-        options.push(json!({ "name": name, "ops": ops }));
+        options.push(json!({ "name": name, "detail": detail, "ops": ops }));
     }
     let mut round = input.clone();
     let map = round
@@ -888,10 +907,7 @@ pub(crate) fn as_sketches(
     map.insert("kind".to_string(), json!("sketch"));
     map.insert("options".to_string(), Value::Array(options));
     for (key, value) in [
-        (
-            "question",
-            json!("Which idea should the video be built on?"),
-        ),
+        ("question", json!("Which idea should I make?")),
         ("from", json!(0.0)),
         ("to", json!(seconds.min(CLIP_SECONDS))),
     ] {

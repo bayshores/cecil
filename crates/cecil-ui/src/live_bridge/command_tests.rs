@@ -437,6 +437,92 @@ async fn a_background_pack_is_asked_for_by_id_and_as_the_owner() {
     assert!(why.contains("The pack is too large."), "{why}");
 }
 
+/// The agent asks which idea to take and ends its turn. The person's answer starts it again, with
+/// the answer in its words and in the chat. The agent is a stand-in, as in the restart test.
+#[test]
+fn an_answer_starts_the_agent_that_had_stopped() {
+    const NAME: &str = "live_bridge::command_tests::an_answer_starts_the_agent_that_had_stopped";
+    let Some(stub) = std::env::var_os("CECIL_CLAUDE").map(PathBuf::from) else {
+        let temp = TempDir::new("stand-in-answer");
+        let stub = temp.path.join("agent");
+        let script = "#!/bin/sh\nread -r asked\nprintf '%s ' \"$asked\" | tr '\\n' ' ' >> \"$0.log\"\necho >> \"$0.log\"\n\
+                      echo '{\"type\":\"result\",\"subtype\":\"success\",\"is_error\":false,\"result\":\"Pick one.\",\"session_id\":\"kept\"}'\n";
+        cecil_platform::shell::write_script(&stub, script).expect("a stand-in");
+        let again = std::process::Command::new(std::env::current_exe().expect("this test"))
+            .args(["--exact", NAME, "--nocapture"])
+            .env("HOME", &temp.path)
+            .env("CECIL_CLAUDE", &stub)
+            .env_remove("CECIL_NO_OUTSIDE")
+            .output()
+            .expect("run it again");
+        let said = String::from_utf8_lossy(&again.stderr);
+        assert!(again.status.success(), "{said}");
+        return;
+    };
+    let log = PathBuf::from(format!("{}.log", stub.display()));
+    let rt = tokio::runtime::Runtime::new().expect("runtime");
+    rt.block_on(async {
+        let mut desk = Desk::open("answer-wakes", false).await;
+        let project = desk.project.clone();
+        let starts = async |count: usize, desk: &Desk| {
+            for _ in 0..200 {
+                let text = fs::read_to_string(&log).unwrap_or_default();
+                let thread = desk
+                    .service
+                    .chat()
+                    .thread_for_project(&desk.service, &project);
+                let thread = thread.await.expect("chat");
+                let ended = thread.is_some_and(|thread| {
+                    !thread.state.is_alive() && !desk.service.chat().is_running(&thread.id)
+                });
+                if ended && text.lines().count() >= count {
+                    return text.lines().last().unwrap_or("").to_string();
+                }
+                tokio::time::sleep(Duration::from_millis(50)).await;
+            }
+            panic!("the agent did not start and end {count} times");
+        };
+        let ask = UiCommand::SendChat {
+            text: "Make a bell film".to_string(),
+            frame_time: None,
+        };
+        assert_eq!(error_of(&desk.run(ask).await), None);
+        starts(1, &desk).await;
+        let round = json!({ "id": "T1", "kind": "sketch", "status": "waiting",
+            "question": "Which idea?", "options": [
+                { "letter": "A", "name": "The rope" }, { "letter": "B", "name": "The street" }] });
+        let asked = move |state: &mut AgentState| {
+            state.extra.insert("tries".to_string(), json!([round]));
+        };
+        desk.service
+            .agent_state()
+            .update(&project, asked)
+            .await
+            .expect("ask");
+        let pick = UiCommand::AnswerDecision {
+            target: DecisionTarget::new(project.clone(), "T1"),
+            kind: DecisionKind::TrySketch,
+            choice_index: Some(1),
+            approved: Some(true),
+            always: false,
+            note: None,
+        };
+        assert_eq!(error_of(&desk.run(pick).await), None);
+        let heard = starts(2, &desk).await;
+        assert!(heard.contains("B: The street"), "{heard}");
+        let chat = desk
+            .service
+            .chat()
+            .thread_for_project(&desk.service, &project);
+        let chat = chat.await.expect("chat").expect("a thread");
+        assert!(
+            chat.messages
+                .iter()
+                .any(|said| said.text == "B: The street")
+        );
+    });
+}
+
 /// The app quits while an agent works, as with setup's restart, and is back at once. The agent is
 /// a stand-in, so the test runs itself again with the stand-in as the agent app.
 #[test]

@@ -9,7 +9,11 @@ names of your tool calls, so silence looks like nothing happens.
 what you do first.
 - While you work, write one short sentence when you found, finished or changed something that \
 matters to them, when something went wrong, and before a long wait. Not one for every tool call.
-- End with what you made, what is left, and any question they have to answer.
+- Everyday words, two or three sentences at a time. No codes (T2, L4), file paths, tool names or \
+lists of what they already see in cecil: say \"the first idea\", not \"T2 option A\".
+- Ask in cecil, never at the end of a long message: notes ask, one thing at a time, then notes wait \
+until they answer. Ask only what you cannot decide or find out yourself.
+- End with what you made and what comes next.
 - For work in a browser, use one of your own with its own profile, never their installed Google \
 Chrome: it changes its own files, and macOS then asks them to let cecil change other apps.";
 
@@ -33,6 +37,14 @@ pub fn restart_note(text: &str) -> String {
         "You were stopped in the middle of your job so you could read this from the person:\n\n\
          {text}\n\nAnswer them first, in one or two sentences. Keep what is already done: check the \
          project's current state, fold this in, then carry on until the job is finished."
+    )
+}
+
+/// What an agent hears when the person answers its question after its turn had ended.
+pub fn answered_note(said: &str) -> String {
+    format!(
+        "The person answered your question in cecil:\n\n{said}\n\nThe first answer cecil gives you \
+         now holds the details. Go on from there until the next question or the end of the job."
     )
 }
 
