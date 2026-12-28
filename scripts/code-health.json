@@ -472,7 +472,6 @@
   "crates/cecil-quality/src/auto_fix.rs::translate_fix": 900,
   "crates/cecil-quality/src/check_view.rs::create_check_view": 1400,
   "crates/cecil-quality/src/check_view.rs::eval_local_state": 300,
-  "crates/cecil-quality/src/pixels.rs::check_contrast": 300,
   "crates/cecil-quality/src/pixels.rs::check_luma_jump": 300,
   "crates/cecil-quality/src/rules/audio.rs::check_music_follow": 300,
   "crates/cecil-quality/src/rules/style.rs::check_restraint": 300,

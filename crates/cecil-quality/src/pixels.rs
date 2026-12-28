@@ -398,7 +398,7 @@ pub fn required_contrast_ratio(size: f64, weight: f64, scale: f64) -> f64 {
 /// The color of a soft shadow around the letters, and how much of the picture it covers.
 pub(crate) type Halo = ([f64; 3], f64);
 
-fn halo_of(item: &ViewItem, size: f64) -> Option<Halo> {
+pub(crate) fn halo_of(item: &ViewItem, size: f64) -> Option<Halo> {
     let sh = item.shadow.as_ref()?;
     let hex = sh.color.as_deref()?;
     let rgba = hex_rgba(hex)?;
@@ -517,7 +517,12 @@ fn collides_other_text(view: &CheckView, item: &ViewItem, cand: Rect, idx: usize
     })
 }
 
-fn safe_move_candidates(view: &CheckView, item: &ViewItem, b: Rect, idx: usize) -> Vec<(f64, f64)> {
+fn safe_move_candidates(
+    view: &CheckView,
+    item: &ViewItem,
+    (b, idx): (Rect, usize),
+    sideways: bool,
+) -> Vec<(f64, f64)> {
     let margin_x = view.width * 0.08;
     let margin_y = view.height * 0.08;
     let min_x = margin_x;
@@ -540,7 +545,7 @@ fn safe_move_candidates(view: &CheckView, item: &ViewItem, b: Rect, idx: usize) 
     let mut cands: Vec<(f64, f64)> = Vec::new();
     for &tx in &anchors_x {
         for &ty in &anchors_y {
-            let dx = (tx - b.x0).round();
+            let dx = if sideways { (tx - b.x0).round() } else { 0.0 };
             let dy = (ty - b.y0).round();
             if dx.abs() < 4.0 && dy.abs() < 4.0 {
                 continue;
@@ -570,6 +575,8 @@ struct ContrastCascadeInput<'a> {
     worst: &'a (usize, f64, String, Vec<[u8; 3]>),
     halo: Option<Halo>,
     required: f64,
+    /// The words may also move left and right.
+    sideways: bool,
 }
 
 fn contrast_fix_cascade(
@@ -586,6 +593,7 @@ fn contrast_fix_cascade(
         worst,
         halo,
         required,
+        sideways,
     } = *input;
     // Step 1: High-contrast text fill from scene palette / light-dark polarity.
     let mut passing_all: Vec<&String> = palette
@@ -614,7 +622,7 @@ fn contrast_fix_cascade(
     // Step 2: Move text to a cleaner safe-area region (preserving fill first, then pairing
     // with a high-contrast palette fill if needed).
     let worst_box = box_at(item, worst.0);
-    let candidates = safe_move_candidates(view, item, worst_box, worst.0);
+    let candidates = safe_move_candidates(view, item, (worst_box, worst.0), sideways);
     let behind_at_shift = |idx: usize, dx: f64, dy: f64| -> Option<Vec<[u8; 3]>> {
         let frame = frame_map.get(&idx)?;
         let shifted = {
@@ -721,25 +729,39 @@ pub(crate) fn color_distance(a: &str, b: &str) -> f64 {
         .sqrt()
 }
 
-pub fn check_contrast(
-    view: &CheckView,
+/// The texts whose contrast is asked about, the few moments each is read at, and the picture
+/// without any text at each of those.
+pub(crate) struct Moments<'v> {
+    pub asked: Vec<&'v ViewItem>,
+    runs_of: HashMap<&'v str, Vec<crate::types::SampleRun>>,
+    pub wanted: BTreeMap<&'v str, Vec<usize>>,
+    /// The layers left out of the pictures.
+    hide: Vec<String>,
+    pub frames: HashMap<usize, RgbaFrame>,
+}
+
+pub(crate) fn moments_of<'v>(
+    view: &'v CheckView,
     ctx: &CheckContext<'_>,
     provider: &CachedFrameProvider<'_>,
-) -> Vec<Finding> {
+) -> Option<Moments<'v>> {
     let texts: Vec<&ViewItem> = view
         .reading_texts()
         .into_iter()
         .filter(|it| (0..view.times.len()).any(|i| !fill_colors_at(it, i).is_empty()))
         .collect();
-    if texts.is_empty() {
-        return Vec::new();
+    let asked: Vec<&ViewItem> = (texts.iter().copied())
+        .filter(|item| (ctx.storyboard_words).is_none_or(|asked| asked.contains(&item.id)))
+        .collect();
+    if asked.is_empty() {
+        return None;
     }
 
     let mut runs_of: HashMap<&str, Vec<crate::types::SampleRun>> = HashMap::new();
     // In a set order, so the same scene is always read at the same moments.
     let mut wanted: BTreeMap<&str, Vec<usize>> = BTreeMap::new();
     let last_shown = view.last_shown(ctx.output_fps);
-    for &item in &texts {
+    for &item in &asked {
         let readable: Vec<bool> = (0..view.times.len())
             .map(|i| i <= last_shown && view.readable_at(item, i))
             .collect();
@@ -781,12 +803,15 @@ pub fn check_contrast(
         wanted.insert(item.id.as_str(), picks);
     }
 
+    // Every text of a storyboard is read at least once.
+    let least = ctx.storyboard_words.map_or(0, |_| wanted.len());
+    let most = CONTRAST_FRAMES.max(least);
     let mut chosen = Vec::new();
     let max_rounds = wanted.values().map(Vec::len).max().unwrap_or(0);
     for r in 0..max_rounds {
         for picks in wanted.values() {
             if let Some(&idx) = picks.get(r)
-                && (chosen.len() < CONTRAST_FRAMES || chosen.contains(&idx))
+                && (chosen.len() < most || chosen.contains(&idx))
                 && !chosen.contains(&idx)
             {
                 chosen.push(idx);
@@ -794,7 +819,7 @@ pub fn check_contrast(
         }
     }
     if chosen.is_empty() {
-        return Vec::new();
+        return None;
     }
     chosen.sort_unstable();
 
@@ -816,21 +841,47 @@ pub fn check_contrast(
         ..RenderFrameRequest::default()
     };
 
-    let mut frame_map: HashMap<usize, RgbaFrame> = HashMap::new();
+    let mut frames: HashMap<usize, RgbaFrame> = HashMap::new();
     for &idx in &chosen {
         if let Ok(f) = provider.render_with_options(&view.scene_id, view.times[idx], &req) {
-            frame_map.insert(idx, f);
+            frames.insert(idx, f);
         }
     }
 
+    Some(Moments {
+        asked,
+        runs_of,
+        wanted,
+        hide: req.hide,
+        frames,
+    })
+}
+
+pub(crate) fn required_of(view: &CheckView, item: &ViewItem) -> f64 {
+    let weight = item.font_weight.unwrap_or(400.0);
+    required_contrast_ratio(view.drawn_size(item), weight, view.scale_of())
+}
+
+pub fn check_contrast(
+    view: &CheckView,
+    ctx: &CheckContext<'_>,
+    provider: &CachedFrameProvider<'_>,
+) -> Vec<Finding> {
+    let Some(moments) = moments_of(view, ctx, provider) else {
+        return Vec::new();
+    };
+    let Moments {
+        asked,
+        runs_of,
+        wanted,
+        hide,
+        frames: frame_map,
+    } = moments;
+
     let palette = palette_of(view);
     let mut findings = Vec::new();
-    for &item in &texts {
-        let required = required_contrast_ratio(
-            view.drawn_size(item),
-            item.font_weight.unwrap_or(400.0),
-            view.scale_of(),
-        );
+    for &item in &asked {
+        let required = required_of(view, item);
         let picks = &wanted[item.id.as_str()];
         // Under a program the declared color says nothing: the drawn letters are measured.
         let programmed = |idx: usize| view.programs.is_some() && touching(view, item, idx);
@@ -842,7 +893,7 @@ pub fn check_contrast(
             .filter(|&idx| {
                 programmed(idx)
                     || !crate::seen::buried(view, item, idx)
-                    || drawn_contrast(view, provider, item, &req.hide, idx)
+                    || drawn_contrast(view, provider, item, &hide, idx)
                         .is_some_and(|seen| seen.is_some())
             })
             .partition(|&idx| programmed(idx));
@@ -882,7 +933,7 @@ pub fn check_contrast(
                 provider,
                 &ProgramText {
                     item,
-                    hide: &req.hide,
+                    hide: &hide,
                     runs: shown,
                     required,
                     reads_at: &|idx| (!programmed(idx)).then_some(plain),
@@ -917,13 +968,14 @@ pub fn check_contrast(
             view,
             &ContrastCascadeInput {
                 provider,
-                hide: &req.hide,
+                hide: &hide,
                 palette: &palette,
                 measured_list: &measured_list,
                 frame_map: &frame_map,
                 worst,
                 halo,
                 required,
+                sideways: ctx.storyboard_words.is_none(),
             },
         );
 
@@ -3111,7 +3163,7 @@ pub fn check_text_on_busy(
         if share < limit {
             continue;
         }
-        let busy_fix = safe_move_candidates(view, item, b, idx)
+        let busy_fix = safe_move_candidates(view, item, (b, idx), true)
             .into_iter()
             .find_map(|(dx, dy)| {
                 let cand_around = Rect::new(

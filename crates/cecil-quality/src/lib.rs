@@ -25,6 +25,7 @@ mod tidy;
 pub mod types;
 pub mod variety;
 pub mod waivers;
+mod words_in_colors;
 
 #[cfg(test)]
 mod tests;
@@ -40,6 +41,7 @@ pub use check_view::{
     shown_text_at,
 };
 pub use clip_flicker::{ClipFlicker, FlickerScan, Unread};
+pub use darken::{DARKER, darker_effects};
 pub use flashing::luminance_transitions;
 pub use kept_pictures::PictureShelf;
 pub use level::{ALWAYS_RULES, LOOK_RULES, Level, STYLE_ERRORS, level_of};
@@ -89,3 +91,4 @@ pub use waivers::{
     DRAWN_HOLD_SECONDS, EITHER_LAYER_WAIVERS, WaiverScope, apply_waivers, is_drawn_hold_waiver,
     range_row_of, range_rows_of, stale_waivers, waiver_for, waiver_targets, waivers_for,
 };
+pub use words_in_colors::{WordsInColors, words_in_colors};

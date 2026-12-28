@@ -464,6 +464,15 @@ fn name_of(layer_id: &str) -> String {
     format!("{layer_id}.darken-")
 }
 
+/// What the effects that darken a shot are called.
+pub const DARKER: &str = "Darker behind the words";
+
+/// The effects that darken one shot, for a layer that is not made yet.
+pub fn darker_effects(shot: &DarkenedShot) -> Vec<Value> {
+    let named = effects(&shot.item_id, shot);
+    named.into_iter().map(|(_, effect)| effect).collect()
+}
+
 /// The effects that darken one shot: `(name in the id, effect)`, eased in, held and eased out.
 pub(crate) fn effects(layer_id: &str, shot: &DarkenedShot) -> Vec<(String, Value)> {
     // An effect already draws a thousandth of a second before its start. This much later, it never
@@ -498,7 +507,7 @@ pub(crate) fn effects(layer_id: &str, shot: &DarkenedShot) -> Vec<(String, Value
         let effect = json!({
             "kind": "effect",
             "effect": "color-grade",
-            "name": "Darker behind the words",
+            "name": DARKER,
             "start": milli(milli(from) + late),
             "duration": milli(milli(from + seconds) - milli(from) - late),
             "easing": [0.33, 0.0, 0.67, 1.0],

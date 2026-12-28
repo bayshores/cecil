@@ -275,6 +275,7 @@ async fn brief_and_board_diff_roundtrip() {
     let nothing = Value::Null;
     let given = board_ask::Given {
         unshown: &[],
+        unreadable: &[],
         all: false,
         fresh: None,
         words: &nothing,

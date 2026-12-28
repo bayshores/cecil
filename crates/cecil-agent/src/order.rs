@@ -2344,6 +2344,7 @@ mod tests {
         let mut asked = state.clone();
         let given = crate::board_ask::Given {
             unshown: &[],
+            unreadable: &[],
             all: false,
             fresh: None,
             words: &Value::Null,
