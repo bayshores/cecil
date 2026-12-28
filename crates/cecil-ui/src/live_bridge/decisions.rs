@@ -280,7 +280,7 @@ pub(super) async fn answer_decision_live(
                 }
                 (None, None) => (
                     "yours".to_string(),
-                    "Left this choice to the agent.".to_string(),
+                    crate::state::AgentNext::Decides.words().to_string(),
                 ),
                 (None, Some(true)) => return Err(unclear()),
             };
@@ -367,10 +367,20 @@ async fn answer_board(
             // What cecil could not take out is still there: the person hears it.
             let state = (service.agent_state().read(&target.project_id).await).ok();
             let left = state.and_then(|state| left_in(&state, &target.item_id));
-            return Ok(left.map_or(done.to_string(), |left| format!("{done} {left}")));
+            return Ok(told_after(answer, done, left));
         }
     }
     Ok(done.to_string())
+}
+
+/// The answer to the person: `done`, and what is `left` in the video. What is still there is not
+/// called out of it.
+fn told_after(answer: LookAnswer, done: &str, left: Option<String>) -> String {
+    match left {
+        None => done.to_string(),
+        Some(left) if answer == LookAnswer::LeaveOut => left,
+        Some(left) => format!("{done} {left}"),
+    }
 }
 
 /// What the answered question `id` could not take out of the video, as a sentence.
@@ -588,6 +598,19 @@ mod tests {
             Some("A light at 0:24 is still in the video.")
         );
         assert_eq!(told[1], None);
+        // "It is out again" would not be true then.
+        let [left, _] = told;
+        let out = told_after(LookAnswer::LeaveOut, "It is out again.", left.clone());
+        assert_eq!(out, "A light at 0:24 is still in the video.");
+        let another = told_after(LookAnswer::TryAnother, "I try again.", left);
+        assert_eq!(
+            another,
+            "I try again. A light at 0:24 is still in the video."
+        );
+        assert_eq!(
+            told_after(LookAnswer::LeaveOut, "It is out again.", None),
+            "It is out again."
+        );
     }
 
     /// With "Show me first" off a rough cut that waited through a hold goes on after it, in Ask

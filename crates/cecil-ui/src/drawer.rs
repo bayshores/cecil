@@ -1112,8 +1112,8 @@ where
 
         let empty_copy = match state.chat_notes_only {
             true => Some("No frame notes on this cut yet."),
-            // The question says what to do now.
-            false if state.question_waits() => None,
+            // The question says what to do now, or the agent does what it was told.
+            false if state.question_waits() || state.agent_next.is_some() => None,
             false => Some("Ask for a cut, drop a file, or leave a note on any frame."),
         };
         if let Some(copy) = empty_copy.filter(|_| visible.is_empty() && !any_working) {

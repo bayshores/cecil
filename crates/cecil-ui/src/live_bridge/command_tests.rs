@@ -668,6 +668,9 @@ async fn a_waiting_storyboard_plays_in_place_of_the_project() {
     let (seen, _) = sync(desk.run(answer(1, "C1")).await);
     seen.apply_to(&mut window);
     assert!(window.board.is_none() && window.decision.is_none());
+    let left = window.storyboard.len() + window.layers.len() + window.lanes.captions.len();
+    assert_eq!(left, 0, "something of it is still in the timeline");
+    assert_eq!(window.agent_next, Some(crate::state::AgentNext::StartsOver));
     // A picked idea is in the video already: it is not the build.
     add(&desk, "idea").await;
     desk.service

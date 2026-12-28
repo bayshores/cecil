@@ -15,6 +15,26 @@ pub struct FilmedVideo {
     pub signs_in: bool,
 }
 
+/// What the agent does about the person's last answer, while the video has no picture to show.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub enum AgentNext {
+    StartsOver,
+    Decides,
+    TriesElse,
+    MakesVideo,
+}
+
+impl AgentNext {
+    pub fn words(self) -> &'static str {
+        match self {
+            Self::StartsOver => "The agent is starting over.",
+            Self::Decides => "The agent will decide.",
+            Self::TriesElse => "The agent is trying something else.",
+            Self::MakesVideo => "The agent is making your video now.",
+        }
+    }
+}
+
 impl DecisionKind {
     /// The question is which of a few made versions the person wants.
     pub fn is_round_of_versions(self) -> bool {

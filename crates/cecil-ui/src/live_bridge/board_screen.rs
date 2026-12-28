@@ -9,7 +9,7 @@ use cecil_schema::{Layer, LayerType, ThreeStops};
 
 use super::*;
 use crate::lanes::LaneBlock;
-use crate::state::{BoardMoment, BoardVersion};
+use crate::state::{AgentNext, BoardMoment, BoardVersion};
 
 /// What the person does with one shot of the storyboard.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -40,27 +40,21 @@ pub(super) fn answer_of(kind: DecisionKind, choice: usize) -> Option<(BoardAnswe
     use BoardAnswer::{Look, Storyboard};
     use StopDecision::{Approve, ApproveWithNotes, Reject};
     Some(match (kind, choice) {
-        (DecisionKind::Storyboard, 0) => (
-            Storyboard(Approve, ""),
-            "The agent is making your video now.",
-        ),
+        (DecisionKind::Storyboard, 0) => (Storyboard(Approve, ""), AgentNext::MakesVideo.words()),
         (DecisionKind::Storyboard, 1) => (
             Storyboard(Reject, "Start over"),
-            "The agent is starting over.",
+            AgentNext::StartsOver.words(),
         ),
         (DecisionKind::Storyboard, 2) => (
             Storyboard(ApproveWithNotes, "You decide"),
-            "The agent will decide.",
+            AgentNext::Decides.words(),
         ),
         (DecisionKind::NewLook, 0) => (Look(LookAnswer::Keep), "Okay, it stays in your video."),
         (DecisionKind::NewLook, 1) => (
             Look(LookAnswer::LeaveOut),
             "Okay, it is out of your video again.",
         ),
-        (DecisionKind::NewLook, 2) => (
-            Look(LookAnswer::TryAnother),
-            "The agent is trying something else.",
-        ),
+        (DecisionKind::NewLook, 2) => (Look(LookAnswer::TryAnother), AgentNext::TriesElse.words()),
         _ => return None,
     })
 }
@@ -328,6 +322,34 @@ pub(super) async fn said_yes(
     nothing_new.then(|| question.to_string())
 }
 
+/// What the agent does about the person's last answer: about the storyboard, or about the ideas
+/// when those were answered later.
+pub(super) fn agent_next(state: &AgentState) -> Option<AgentNext> {
+    let board = (state.stops.iter().rev()).find(|round| round["kind"] == "board");
+    let board_at = board.and_then(|round| round["answeredAt"].as_str());
+    let next = match board.and_then(StopStatus::of) {
+        Some(StopStatus::Waiting) => return None,
+        Some(status) if status.is_passing() => return Some(AgentNext::MakesVideo),
+        Some(StopStatus::Rejected) => Some(AgentNext::StartsOver),
+        _ => None,
+    };
+    let ideas = list_tries(state).pop();
+    let ideas = ideas.filter(|round| next.is_none() || round["pickedAt"].as_str() > board_at);
+    match ideas.as_ref().and_then(|round| round["status"].as_str()) {
+        Some("waiting") => None,
+        Some("yours" | "allowed") => Some(AgentNext::Decides),
+        Some("none") => Some(AgentNext::TriesElse),
+        _ => next,
+    }
+}
+
+/// The person did not want the storyboard: it is off the screen until the agent asks about the
+/// next one.
+pub(super) fn turned_down(state: &AgentState) -> bool {
+    let last = (state.stops.iter().rev()).find(|round| round["kind"] == "board");
+    last.is_some_and(|round| StopStatus::of(round) == Some(StopStatus::Rejected))
+}
+
 /// Everything in the video that can be seen.
 fn pictures_of(document: &Document) -> impl Iterator<Item = &Layer> {
     let layers = document.scenes.iter().flat_map(|scene| &scene.layers);
@@ -583,6 +605,47 @@ mod tests {
                 LookAnswer::TryAnother
             ]
             .map(|answer| Some(BoardAnswer::Look(answer)))
+        );
+    }
+
+    /// The last answer says what the agent does now, and a question that waits says nothing.
+    #[test]
+    fn the_agent_does_what_the_last_answer_said() {
+        let next = |board: Option<(&str, &str)>, ideas: Option<(&str, &str)>| {
+            let mut state = AgentState::default();
+            state.stops.extend(board.map(|(status, at)| {
+                json!({ "id": "C1", "kind": "board", "status": status, "answeredAt": at })
+            }));
+            let round = ideas.map(|(status, at)| {
+                json!([{ "id": "T1", "kind": "sketch", "status": status, "pickedAt": at }])
+            });
+            state
+                .extra
+                .extend(round.map(|tries| ("tries".to_string(), tries)));
+            agent_next(&state)
+        };
+        let (early, late) = ("2026-12-28T10:00:00Z", "2026-12-28T11:00:00Z");
+        assert_eq!(next(None, None), None);
+        assert_eq!(next(None, Some(("waiting", ""))), None);
+        assert_eq!(next(None, Some(("yours", early))), Some(AgentNext::Decides));
+        assert_eq!(
+            next(None, Some(("none", early))),
+            Some(AgentNext::TriesElse)
+        );
+        let yours = Some(("yours", early));
+        assert_eq!(next(Some(("waiting", "")), yours), None);
+        assert_eq!(
+            next(Some(("approved", late)), yours),
+            Some(AgentNext::MakesVideo)
+        );
+        assert_eq!(
+            next(Some(("rejected", late)), yours),
+            Some(AgentNext::StartsOver)
+        );
+        let again = Some(("yours", late));
+        assert_eq!(
+            next(Some(("rejected", early)), again),
+            Some(AgentNext::Decides)
         );
     }
 

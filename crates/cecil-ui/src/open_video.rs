@@ -23,6 +23,9 @@ pub struct OpenVideo {
     pub opened_on_picture: bool,
     /// The agent app (its name) the open video's last note did not find: nothing works on it.
     pub agent_missing: Option<String>,
+    /// What the agent does next, while there is nothing to show; `None` when it was not told.
+    #[serde(default)]
+    pub agent_next: Option<crate::state::AgentNext>,
     pub brief_summary: String,
     pub plan_steps: Vec<String>,
     /// The steps the agent has taken this turn, oldest first; the running one last.
@@ -142,6 +145,7 @@ impl OpenVideo {
             playhead_secs: 0.0,
             opened_on_picture: false,
             agent_missing: None,
+            agent_next: None,
             brief_summary: String::new(),
             plan_steps: Vec::new(),
             live_steps: Vec::new(),

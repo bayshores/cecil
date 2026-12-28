@@ -463,6 +463,7 @@ pub struct WorkspaceSyncPayload {
     /// The first scene's lanes (a window on another scene builds its own).
     pub lanes: TimelineLanes,
     pub scenes: Vec<SceneSummary>,
+    pub agent_next: Option<crate::state::AgentNext>,
     pub brief_summary: String,
     pub plan_steps: Vec<String>,
     pub live_steps: Vec<WorkStep>,
@@ -653,6 +654,7 @@ impl WorkspaceSyncPayload {
                 }
             }
             state.scenes = self.scenes.clone();
+            state.agent_next = self.agent_next;
             state.brief_summary = self.brief_summary.clone();
             state.plan_steps = self.plan_steps.clone();
             state.live_steps = self.live_steps.clone();
@@ -2906,6 +2908,7 @@ async fn build_workspace_snapshot_inner(
     let mut layers = Vec::new();
     let mut spoken: Vec<SpokenLine> = Vec::new();
     let mut scenes = Vec::new();
+    let mut agent_next = None;
     let mut brief_summary = String::new();
     let mut plan_steps = Vec::new();
     let mut chat_messages = Vec::new();
@@ -2940,7 +2943,7 @@ async fn build_workspace_snapshot_inner(
     if let Some(pid) = current_id
         && let Ok(Some(stored)) = service.store().get_project(&pid).await
     {
-        let doc = stored.document;
+        let mut doc = stored.document;
         let rev = stored.revision;
         let meta = project_meta_from_document(&doc, rev);
         if let Some(existing) = projects.iter_mut().find(|p| p.id == meta.id) {
@@ -2953,10 +2956,13 @@ async fn build_workspace_snapshot_inner(
         }
         layers = timeline_layers_from_document(&doc);
         scenes = scenes_from_document(&doc);
-        storyboard = storyboard_from_document(&doc);
         cuts = cecil_agent::look::film_cuts(&doc);
 
         let agent_state = service.agent_state().read(&pid).await.unwrap_or_default();
+        if board_screen::turned_down(&agent_state) {
+            doc.board = None;
+        }
+        storyboard = storyboard_from_document(&doc);
         // The voice lane's sentences: kept transcripts, read once per revision.
         spoken = match bridge_state.get_cached_spoken(&pid, rev) {
             Some(cached) => cached,
@@ -3086,6 +3092,7 @@ async fn build_workspace_snapshot_inner(
         // Media records used in this project.
         let media_records = service.media().read_all_records().unwrap_or_default();
         if stage_awaiting_visuals(&layers) {
+            agent_next = board_screen::agent_next(&agent_state);
             desk = desk_entries(
                 bridge_state,
                 &crew_snap,
@@ -3298,6 +3305,7 @@ async fn build_workspace_snapshot_inner(
         held_parts,
         lanes,
         scenes,
+        agent_next,
         brief_summary,
         plan_steps,
         live_steps,
@@ -5519,6 +5527,7 @@ impl WorkspaceSyncPayload {
             held_parts: Vec::new(),
             lanes: Default::default(),
             scenes: state.scenes.clone(),
+            agent_next: state.agent_next,
             brief_summary: state.brief_summary.clone(),
             plan_steps: state.plan_steps.clone(),
             live_steps: state.live_steps.clone(),

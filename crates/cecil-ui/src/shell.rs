@@ -4778,7 +4778,7 @@ impl CecilWorkspaceView {
                     None,
                     None,
                     Some("Your call".to_string()),
-                    "Left this choice to the agent.".to_string(),
+                    crate::state::AgentNext::Decides.words().to_string(),
                 );
             }
             StageEvent::FocusDecisionNote => {

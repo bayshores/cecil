@@ -15,7 +15,7 @@ pub use film_stage::{
     still_to_film,
 };
 use gpui::actions;
-pub use on_stage::FilmedVideo;
+pub use on_stage::{AgentNext, FilmedVideo};
 use serde::{Deserialize, Serialize};
 
 pub use crate::open_video::OpenVideo;
