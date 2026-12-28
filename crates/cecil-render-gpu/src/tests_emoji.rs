@@ -49,6 +49,7 @@ fn drawn(text: &str, zoom: f32) -> Pixmap {
         &[],
         w,
         w,
+        (0.0, 0.0),
         place,
     );
     picture

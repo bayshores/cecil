@@ -1558,6 +1558,7 @@ fn draw_color_glyph(
     }
 }
 
+/// `from`: where these letters start in the box of `w` by `h` that a gradient spans.
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn draw_glyph_slice(
     pixmap: &mut Pixmap,
@@ -1570,10 +1571,18 @@ pub(crate) fn draw_glyph_slice(
     strokes: &[cecil_schema::StrokeSpec],
     w: f32,
     h: f32,
+    from: (f32, f32),
     xf: Transform,
 ) {
-    let base_fill = paint_to_skia(fill, w, h, 1.0);
-    let stroke_paint = (stroke_width > 0.0).then(|| paint_to_skia(stroke, w, h, 1.0));
+    let over_box = |paint: &Paint| {
+        let mut paint = paint_to_skia(paint, w, h, 1.0);
+        paint
+            .shader
+            .transform(Transform::from_translate(-from.0, -from.1));
+        paint
+    };
+    let base_fill = over_box(fill);
+    let stroke_paint = (stroke_width > 0.0).then(|| over_box(stroke));
     let stroke_cfg = Stroke {
         width: stroke_width as f32,
         line_join: LineJoin::Round,
@@ -1756,6 +1765,7 @@ pub(crate) fn draw_text_units(
                 &unit.strokes,
                 uw,
                 uh,
+                (0.0, 0.0),
                 unit_xf,
             );
             continue;
@@ -1819,6 +1829,7 @@ pub(crate) fn draw_text_units(
             &unit.strokes,
             uw,
             uh,
+            (0.0, 0.0),
             sub_xf,
         );
         if unit.blur > 0.05 {
@@ -1917,7 +1928,8 @@ fn draw_text_layer(
     };
 
     for line in &shaped.lines {
-        let line_xf = Transform::from_translate(line.x as f32, line.y as f32).post_concat(xf);
+        let from = (line.x as f32, line.y as f32);
+        let line_xf = Transform::from_translate(from.0, from.1).post_concat(xf);
         draw_glyph_slice(
             pixmap,
             &line.glyphs,
@@ -1929,6 +1941,7 @@ fn draw_text_layer(
             &node.strokes,
             w,
             h,
+            from,
             line_xf,
         );
     }

@@ -596,6 +596,43 @@ fn what_one_frame_draws_stays_for_the_next_and_equal_layers_share_it() {
 }
 
 #[test]
+fn a_gradient_spans_the_box_of_centered_words() {
+    let mut words = create_layer_with_id(LayerType::Text, "words");
+    (words.x, words.y, words.width) = (0.0, 0.0, 400.0);
+    (words.height, words.font_size) = (40.0, 24.0);
+    (words.text, words.font_family) = ("HHHHHH".to_string(), "Inter".to_string());
+    words.text_align = cecil_schema::TextAlign::Center;
+    let (red, blue) = ("#ff0000", "#0000ff");
+    words.fill = linear_grad(0.0, &[(red, 0.0), (red, 0.5), (blue, 0.5), (blue, 1.0)]);
+    let mut scene = create_scene_with_id("words");
+    (scene.width, scene.height, scene.duration) = (400.0, 40.0, 1.0);
+    scene.background = Paint::solid("#000000");
+    scene.layers = vec![words];
+    let mut comp = GpuCompositor::new().expect("init GPU compositor");
+    *comp.fonts_mut() = cecil_text::FontRegistry::with_bundled();
+    let picture = comp
+        .render_frame_rgba(
+            &doc_with_scene(scene),
+            "words",
+            0.5,
+            &RenderFrameOptions::default(),
+            None,
+        )
+        .expect("draws");
+    // How many pixels of a color stand left and right of the middle.
+    let sides = |channel: usize| {
+        let mut sides = [0, 0];
+        for (i, pixel) in picture.chunks(4).enumerate() {
+            sides[usize::from(i % 400 >= 200)] += usize::from(pixel[channel] > 200);
+        }
+        sides
+    };
+    let (red, blue) = (sides(0), sides(2));
+    assert!(red[0] > 50 && red[1] == 0, "red {red:?}, blue {blue:?}");
+    assert!(blue[1] > 50 && blue[0] == 0, "red {red:?}, blue {blue:?}");
+}
+
+#[test]
 fn a_layer_off_the_canvas_is_drawn_only_while_its_shadow_reaches_in() {
     let mut comp = GpuCompositor::new().expect("init GPU compositor");
     let mut at = |x: f64| {
