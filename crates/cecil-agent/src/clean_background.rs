@@ -1281,7 +1281,10 @@ impl<'a> Backdrop<'a> {
 pub(crate) const PAINTER: LocalModel = LocalModel {
     key: "painter",
     title: "Background painter",
-    does: "Fills in what was behind someone who is cut out.",
+    does: "You can take a person out of a video and fill in what was behind.",
+    ask: "Take the girl out of this shot but keep the dog",
+    without: "Your agent can't guess what goes in a spot the camera never saw.",
+    needs: None,
     name: "the painting model",
     folder: "hf/Carve/LaMa-ONNX",
     setting: "CECIL_PAINT_DOWNLOAD",

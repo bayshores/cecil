@@ -30,7 +30,10 @@ type Size = (usize, usize);
 pub(crate) const FIGURES: LocalModel = LocalModel {
     key: "drawn",
     title: "Drawn characters",
-    does: "Cuts out cartoons and other drawn characters with cleaner edges.",
+    does: "You can cut a cartoon character out and put them somewhere else.",
+    ask: "Cut the man out and put him above the clouds at night",
+    without: "When you cut out a cartoon, a hand or some hair can go missing.",
+    needs: None,
     name: "the model for drawn figures",
     folder: "cecil/drawn-figures",
     setting: "CECIL_DRAWN_DOWNLOAD",

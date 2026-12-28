@@ -32,7 +32,10 @@ const MODEL: &str = "DepthAnythingV2SmallF16.mlpackage";
 pub(crate) const DEPTH: LocalModel = LocalModel {
     key: "depth",
     title: "Depth",
-    does: "Lights a shot from inside and puts words behind things.",
+    does: "You can put words behind people and trees in your video.",
+    ask: "Put the word WOODS behind the girl and the big tree",
+    without: "Words stay on top of the picture unless you cut a person out.",
+    needs: None,
     name: "the depth model",
     folder: "depth",
     setting: "CECIL_DEPTH_DOWNLOAD",

@@ -169,13 +169,31 @@ thread_local! {
     static STILLS: RefCell<HashMap<&'static str, Arc<RenderImage>>> = RefCell::default();
 }
 
+/// A picture that ships with the app, ready to be painted.
+pub(crate) fn decoded(file: &[u8]) -> Option<Arc<RenderImage>> {
+    let pixels = image::load_from_memory(file).ok()?.into_rgba8();
+    crate::shell::rgba_to_render_image(pixels.width(), pixels.height(), pixels.as_raw())
+}
+
+/// Paints one frame of a picture so that it fills `bounds`, cut to it.
+pub(crate) fn paint_cover(
+    bounds: Bounds<Pixels>,
+    corners: Corners<Pixels>,
+    picture: Arc<RenderImage>,
+    frame: usize,
+    window: &mut Window,
+) {
+    let size = picture.size(frame);
+    let whole = crate::motion::cover_bounds(bounds, size.width.0 as f32, size.height.0 as f32);
+    // A picture that cannot be drawn leaves its box.
+    let _ = window.paint_image(bounds, whole, corners, picture, frame, false);
+}
+
 fn still_picture(tool: &'static StudioTool) -> Option<Arc<RenderImage>> {
     if let Some(found) = STILLS.with(|stills| stills.borrow().get(tool.id).cloned()) {
         return Some(found);
     }
-    let pixels = image::load_from_memory(tool.still).ok()?.into_rgba8();
-    let picture =
-        crate::shell::rgba_to_render_image(pixels.width(), pixels.height(), pixels.as_raw())?;
+    let picture = decoded(tool.still)?;
     STILLS.with(|stills| stills.borrow_mut().insert(tool.id, picture.clone()));
     Some(picture)
 }
@@ -295,14 +313,9 @@ pub(crate) fn tool_picture(
     canvas(
         |_, _, _| (),
         move |bounds, (), window, _| {
-            let Some((picture, frame)) = shown else {
-                return;
-            };
-            let size = picture.size(frame);
-            let whole =
-                crate::motion::cover_bounds(bounds, size.width.0 as f32, size.height.0 as f32);
-            let corners = Corners::all(px(radius));
-            let _ = window.paint_image(bounds, whole, corners, picture, frame, false);
+            if let Some((picture, frame)) = shown {
+                paint_cover(bounds, Corners::all(px(radius)), picture, frame, window);
+            }
         },
     )
     .absolute()

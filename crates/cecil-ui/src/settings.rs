@@ -14,6 +14,7 @@ use gpui::{
 
 use crate::cinema::{self, ButtonSize, SlabTone, ink};
 use crate::motion::lerp;
+use crate::settings_mods_panel::{PANEL_H as MODS_H, PANEL_W as MODS_W};
 use crate::state::{AppScreen, AppState, SettingsSection, ToggleShortcuts, ToggleTheme};
 use crate::theme::{BundledFonts, CecilTheme, Geometry, ThemePreference, hex};
 
@@ -594,7 +595,7 @@ where
 
 /// Widest a panel gets.
 const PANEL_MAX_W: f32 = 960.0;
-const PANEL_RADIUS: f32 = 28.0;
+pub(crate) const PANEL_RADIUS: f32 = 28.0;
 
 /// How much of a growing panel shows at `t`: its surface first, then its rows once the travelling
 /// name is past them.
@@ -666,9 +667,6 @@ where
     let theme = *theme;
     let fonts = fonts.clone();
     let reduce_motion = state.settings.reduce_motion;
-    let panel_w = (window_w - 48.0).clamp(280.0, PANEL_MAX_W);
-    let pad = if panel_w < 640.0 { 24.0 } else { 44.0 };
-    let max_h = (window_h - 2.0 * Geometry::TOPBAR_H).clamp(200.0, 760.0);
     // Keep building the last panel's rows only while it is still open or folding back.
     let body_section = match open {
         Some(section) => {
@@ -688,11 +686,23 @@ where
             }
         }
     };
+    // The Mods panel's pictures reach its edges; its title and Done stand over them.
+    let fills = body_section == Some(SettingsSection::Mods);
+    let widest = if fills { MODS_W } else { PANEL_MAX_W };
+    let panel_w = (window_w - 48.0).clamp(280.0, widest);
+    let max_h = (window_h - 2.0 * Geometry::TOPBAR_H).clamp(200.0, 760.0);
+    let (pad, body) = match fills {
+        true => (32.0, (panel_w, max_h.min(MODS_H))),
+        false => {
+            let pad = if panel_w < 640.0 { 24.0 } else { 44.0 };
+            (pad, (panel_w - 2.0 * pad, max_h))
+        }
+    };
     let rows = body_section.map(|section| {
         crate::settings_panels::panel_body(
             section,
             state,
-            panel_w - 2.0 * pad,
+            body,
             browse_packs_open,
             &theme,
             &fonts,
@@ -727,7 +737,7 @@ where
             .map(|name| (name, place("title").unwrap_or(name)))
             .filter(|_| growing);
         // The rows ride along under the travelling name, so they never cross it.
-        let ride = travel.map_or((0.0, 0.0), |(from, to)| {
+        let ride = travel.filter(|_| !fills).map_or((0.0, 0.0), |(from, to)| {
             let left = |a: gpui::Pixels, b: gpui::Pixels| f32::from(a - b) * (1.0 - t);
             (
                 left(from.origin.x, to.origin.x),
@@ -735,44 +745,53 @@ where
             )
         });
 
-        let header = div()
-            .w_full()
-            .flex_shrink_0()
-            .px(px(pad))
-            .pt(px(36.0))
-            .pb(px(22.0))
-            .flex()
-            .flex_row()
-            .items_center()
-            .justify_between()
-            .child(
-                name_words(tile, TITLE_SIZE, &fonts)
-                    .relative()
-                    .opacity(if growing { 0.0 } else { 1.0 })
-                    .child(crate::motion::remember_place(format!(
-                        "settings-title-{}",
-                        tile.key()
-                    ))),
-            )
-            .child(
-                div().opacity(rows_t).child(
-                    cinema::button("settings-panel-done", "Done", &theme)
-                        .size(ButtonSize::Large)
-                        .on_click(move |_, window, cx| {
-                            on_done(
-                                SettingsEvent::SelectSection(SettingsSection::General),
-                                window,
-                                cx,
-                            );
-                        }),
-                ),
-            );
-
         // Solid: nothing on this system can blur the tiles behind it.
         let base = gpui::Hsla {
             a: 1.0,
             ..crate::overlays::sheet_fill(&theme)
         };
+        let mut header = Some(
+            div()
+                .w_full()
+                .flex_shrink_0()
+                .px(px(pad))
+                .map(|el| match fills {
+                    true => el.absolute().top_0().left_0().pt(px(22.0)).pr(px(20.0)),
+                    false => el.pt(px(36.0)).pb(px(22.0)),
+                })
+                .flex()
+                .flex_row()
+                .items_center()
+                .justify_between()
+                .child(
+                    name_words(tile, TITLE_SIZE, &fonts)
+                        .relative()
+                        .opacity(if growing { 0.0 } else { 1.0 })
+                        .child(crate::motion::remember_place(format!(
+                            "settings-title-{}",
+                            tile.key()
+                        ))),
+                )
+                .child(
+                    // Over a picture the button needs a ground of its own.
+                    div()
+                        .opacity(rows_t)
+                        .rounded_full()
+                        .when(fills, |el| el.bg(base))
+                        .child(
+                            cinema::button("settings-panel-done", "Done", &theme)
+                                .size(ButtonSize::Large)
+                                .on_click(move |_, window, cx| {
+                                    on_done(
+                                        SettingsEvent::SelectSection(SettingsSection::General),
+                                        window,
+                                        cx,
+                                    );
+                                }),
+                        ),
+                ),
+        );
+
         let glow = if theme.mode.is_dark() {
             hex(cinema::STEEL).opacity(0.05)
         } else {
@@ -821,7 +840,7 @@ where
                         .bg(light(surface_t)),
                 )
             })
-            .child(header)
+            .when(!fills, |el| el.children(header.take()))
             .child(
                 div()
                     .id("settings-panel-body")
@@ -829,8 +848,7 @@ where
                     .min_h(px(0.0))
                     .overflow_y_scroll()
                     .track_scroll(&scroll)
-                    .px(px(pad))
-                    .pb(px(40.0))
+                    .when(!fills, |el| el.px(px(pad)).pb(px(40.0)))
                     .opacity(rows_t)
                     .child(
                         div()
@@ -840,7 +858,8 @@ where
                             .child(body),
                     ),
             )
-            .child(foot);
+            .child(foot)
+            .children(header);
 
         let shown: AnyElement = match from {
             Some(from) => crate::motion::grow_clip(from, t, panel)

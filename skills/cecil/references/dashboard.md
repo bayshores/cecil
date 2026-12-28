@@ -25,7 +25,8 @@ The person can ask you for another app icon: `project {action:"settings",
 appearance:{appIcon:"splice"}}` (`countdown`, `splice`, `film-frame`, `jump-cut`, `keyframe`,
 `slate`). It shows in the Dock while cecil is open.
 
-Settings > Mods shows the person cecil's extras with one button each. You reach the same list with
+Settings > Mods shows the person cecil's extras: a real result of each, something to ask you for, and
+one button. You reach the same list with
 `project {action:"mods"}` ([workspace](workspace.md)).
 
 ## History and notes

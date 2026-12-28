@@ -29,7 +29,10 @@ use crate::local_models::{LocalModel, NotYet, here, ready};
 pub(crate) const SONG_PARTS: LocalModel = LocalModel {
     key: "song-parts",
     title: "Song parts",
-    does: "Turns a song's drums, bass or voice up, down or off.",
+    does: "You can turn the drums, bass, or singing up, down, or off.",
+    ask: "Turn the voice off in this song while I talk",
+    without: "Drums, bass and voice bleed into each other a bit.",
+    needs: None,
     name: "the song splitting model",
     folder: "cecil/song-parts",
     setting: "CECIL_STEMS_DOWNLOAD",

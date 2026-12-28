@@ -28,6 +28,12 @@ pub struct Mod {
     pub title: &'static str,
     /// What cecil can do with it, in one short sentence.
     pub does: &'static str,
+    /// Something to ask an agent for once it is here.
+    pub ask: &'static str,
+    /// What happens while it is not here.
+    pub without: &'static str,
+    /// What the computer must have, when that is more than cecil itself needs.
+    pub needs: Option<&'static str>,
     /// Its size: what is still to fetch comes to this.
     pub mb: u64,
     pub state: ModState,
@@ -62,6 +68,9 @@ impl Mod {
             key: model.key,
             title: model.title,
             does: model.does,
+            ask: model.ask,
+            without: model.without,
+            needs: model.needs,
             mb: bytes.div_ceil(1_000_000),
             state,
         }
@@ -141,8 +150,9 @@ fn line(one: &Mod) -> String {
         ModState::Installed => "installed".to_string(),
         ModState::Failed(why) => format!("not installed. {why}"),
     };
+    let needs = (one.needs).map_or(String::new(), |needs| format!(" Needs {needs}."));
     format!(
-        "- {} ({}, {} MB): {state}. {}",
+        "- {} ({}, {} MB): {state}. {}{needs}",
         one.key, one.title, one.mb, one.does
     )
 }
