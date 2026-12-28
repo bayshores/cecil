@@ -22,7 +22,7 @@ use cecil_agent::look::ShotPicturePainter;
 use cecil_agent::media_import::import_for_project;
 use cecil_agent::provider_models::{BinaryKey, ModelCache, ask_models, now_secs};
 use cecil_agent::providers::{
-    ChatStreamEvent, McpServerSpec, ProviderConfig, ProviderKind, ProviderToolsMode, restart_note,
+    ChatStreamEvent, McpServerSpec, ProviderConfig, ProviderKind, ProviderToolsMode,
     run_provider_turn,
 };
 use cecil_agent::ready::resolve_login_path;
@@ -65,6 +65,7 @@ use crate::state::{
 use crate::theme::{ThemeMode, ThemePreference};
 
 mod chat;
+mod chat_feed;
 mod connections;
 mod decisions;
 mod engine_call;
@@ -85,6 +86,7 @@ mod updates;
 
 pub(crate) use chat::with_frame_tag;
 use chat::{AgentStart, Outgoing};
+use chat_feed::{call_steps, project_chat_messages};
 use connections::{ConnectionJob, ConnectionWork};
 use decisions::{AnswerWork, answer_decision_live, release_beside};
 use engine_call::ask_engine;
@@ -3892,7 +3894,7 @@ fn desk_entries(
         });
     let mut moments: Vec<(i64, DeskEntry)> = Vec::new();
     if let Some(t) = thread.filter(|t| t.state.is_alive()) {
-        for tc in &t.live_tools {
+        for tc in t.turn_calls() {
             let Some(step) = provider_step(tc) else {
                 continue;
             };
@@ -4098,24 +4100,6 @@ fn desk_entries(
     crate::desk::arrange(brief, moments)
 }
 
-/// The project's finished calls after `after_ms` and up to `until_ms`, oldest first.
-fn call_steps(
-    calls: &[cecil_agent::crew::CrewCall],
-    project_id: &str,
-    after_ms: Option<i64>,
-    until_ms: Option<i64>,
-) -> Vec<WorkStep> {
-    calls
-        .iter()
-        .filter(|c| c.project_id.as_deref() == Some(project_id))
-        .map(call_step)
-        .filter(|s| {
-            let at = s.at_ms.unwrap_or(0);
-            after_ms.is_none_or(|a| at >= a) && until_ms.is_none_or(|u| at <= u)
-        })
-        .collect()
-}
-
 /// When the person last wrote in the chat, so the live list starts with this turn.
 fn last_user_at_ms(thread: Option<&cecil_agent::chat::ChatThread>) -> Option<i64> {
     thread?
@@ -4140,7 +4124,7 @@ fn live_work_steps(
     if let Some(t) = thread
         && t.state.is_alive()
     {
-        for tc in &t.live_tools {
+        for tc in t.turn_calls() {
             let Some(step) = provider_step(tc) else {
                 continue;
             };
@@ -4196,111 +4180,6 @@ fn running_call_line(snap: &cecil_agent::crew::CrewSnapshot, project_id: &str) -
             None => format!("{words}..."),
         },
     )
-}
-
-fn project_chat_messages(
-    thread: Option<&cecil_agent::chat::ChatThread>,
-    agent_state: &AgentState,
-    calls: &[cecil_agent::crew::CrewCall],
-    project_id: &str,
-) -> Vec<ChatMessage> {
-    let mut out = Vec::new();
-    if let Some(t) = thread {
-        // A reply's steps are the cecil calls made between the message before it and the reply.
-        let mut prev_at_ms: Option<i64> = None;
-        for m in &t.messages {
-            let at_ms = iso_ms(&m.at);
-            let after_ms = prev_at_ms;
-            prev_at_ms = at_ms.or(prev_at_ms);
-            let is_user = m.role == ChatRole::User;
-            let sender = if is_user {
-                "You".to_string()
-            } else {
-                m.agent_name
-                    .clone()
-                    .filter(|s| !s.trim().is_empty())
-                    .unwrap_or_else(|| "Agent".to_string())
-            };
-            let mut work_steps = if is_user || at_ms.is_none() {
-                Vec::new()
-            } else {
-                call_steps(calls, project_id, after_ms, at_ms)
-            };
-            // The agent app's calls kept with the reply (those that reached guarded places).
-            if !is_user {
-                work_steps.extend(m.tool_calls.iter().filter_map(provider_step));
-                work_steps.sort_by_key(|s| s.at_ms.unwrap_or(0));
-            }
-            out.push(ChatMessage {
-                id: m.id.clone(),
-                sender,
-                is_user,
-                text: m.text.clone(),
-                timestamp_label: format_iso_hhmm(&m.at),
-                frame_time_secs: None,
-                is_frame_note: false,
-                work_steps,
-                project_rev: m.project_rev,
-            });
-        }
-        if t.state.is_alive() && !t.streaming_words.trim().is_empty() {
-            out.push(ChatMessage {
-                id: "streaming".to_string(),
-                sender: "Agent".to_string(),
-                is_user: false,
-                text: t.streaming_words.clone(),
-                timestamp_label: "Now".to_string(),
-                frame_time_secs: None,
-                is_frame_note: false,
-                // The live step list under the feed shows the running call.
-                work_steps: Vec::new(),
-                project_rev: None,
-            });
-        }
-    }
-
-    // Merge frame-pinned notes that are not already represented in the chat thread.
-    for note in &agent_state.notes {
-        let Some(frame_time) = note.get("time").and_then(Value::as_f64) else {
-            continue;
-        };
-        let id = note
-            .get("id")
-            .and_then(Value::as_str)
-            .unwrap_or("note")
-            .to_string();
-        let text = note
-            .get("text")
-            .and_then(Value::as_str)
-            .unwrap_or("")
-            .to_string();
-        let author = note
-            .get("author")
-            .and_then(Value::as_str)
-            .unwrap_or("You")
-            .to_string();
-        let created = note.get("createdAt").and_then(Value::as_str).unwrap_or("");
-        let tagged = format!("[{}] {}", format_moment(frame_time), text);
-        if let Some(existing) = out.iter_mut().find(|m| m.text == tagged) {
-            existing.frame_time_secs = Some(frame_time);
-            existing.is_frame_note = true;
-            existing.text = text;
-            continue;
-        }
-        out.push(ChatMessage {
-            id: format!("note-{id}"),
-            sender: author.clone(),
-            is_user: author.eq_ignore_ascii_case("you"),
-            text,
-            timestamp_label: format_iso_hhmm(created),
-            frame_time_secs: Some(frame_time),
-            is_frame_note: true,
-            work_steps: Vec::new(),
-            project_rev: None,
-        });
-    }
-
-    out
 }
 
 /// The `notes {action:"reactions"}` call for one good or bad mark. A mark made while playing
@@ -6947,6 +6826,68 @@ mod tests {
 
         thread.state = ChatRunState::Ended;
         assert!(live_work_steps(&snap, Some(&thread), "p1", None).is_empty());
+
+        // The chat shows each step after the message it followed, and no step twice.
+        let said = |id: &str, role, text: &str, at: &str| cecil_agent::chat::ChatMessage {
+            id: id.into(),
+            role,
+            text: text.into(),
+            at: at.into(),
+            agent_id: None,
+            agent_name: None,
+            mentions: Vec::new(),
+            tool_calls: Vec::new(),
+            earlier_calls: 0,
+            project_rev: None,
+        };
+        let cecil_call = |verb: &str, at: &str| cecil_agent::crew::CrewCall {
+            agent_id: "a1".into(),
+            verb: verb.into(),
+            why: None,
+            ok: true,
+            project_id: Some("p1".into()),
+            at: at.into(),
+            result: None,
+        };
+        let calls = [
+            cecil_call("status", "2026-12-18T10:01:04Z"),
+            cecil_call("edit", "2026-12-18T10:03:00Z"),
+            cecil_call("look", "2026-12-18T10:09:00Z"),
+        ];
+        let mut asked = said("m1", ChatRole::User, "Go", "2026-12-18T10:00:30Z");
+        asked.tool_calls = std::mem::take(&mut thread.live_tools);
+        asked.tool_calls[2].finished_at = Some("2026-12-18T10:01:06Z".into());
+        asked.tool_calls[0].name = "mcp__cecil__check".into();
+        thread.messages = vec![
+            asked,
+            said(
+                "m2",
+                ChatRole::Agent,
+                "\n\nFound it.",
+                "2026-12-18T10:02:00Z",
+            ),
+        ];
+        thread.updated_at = "2026-12-18T10:04:00Z".into();
+        let feed = |thread: &cecil_agent::chat::ChatThread| -> Vec<(String, Vec<String>)> {
+            project_chat_messages(Some(thread), &AgentState::default(), &calls, "p1")
+                .into_iter()
+                .map(|m| {
+                    (
+                        m.text,
+                        m.work_steps.into_iter().map(|s| s.summary).collect(),
+                    )
+                })
+                .collect()
+        };
+        let went = |words: &[&str]| words.iter().map(|w| tool_words(w)).collect::<Vec<_>>();
+        let first = ("Go".to_string(), went(&["check", "status", "run_command"]));
+        assert_eq!(
+            feed(&thread),
+            [first.clone(), ("Found it.".into(), went(&["edit"]))]
+        );
+        // While the turn runs, what came after the newest message stands in the live list.
+        thread.state = ChatRunState::Running;
+        assert_eq!(feed(&thread), [first, ("Found it.".into(), Vec::new())]);
     }
 
     #[test]

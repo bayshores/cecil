@@ -296,7 +296,7 @@
   "crates/cecil-ui/src/desk_view.rs": 1500,
   "crates/cecil-ui/src/drawer.rs": 4300,
   "crates/cecil-ui/src/input.rs": 1800,
-  "crates/cecil-ui/src/live_bridge.rs": 5600,
+  "crates/cecil-ui/src/live_bridge.rs": 5500,
   "crates/cecil-ui/src/markdown.rs": 1400,
   "crates/cecil-ui/src/motion.rs": 3500,
   "crates/cecil-ui/src/new_video.rs": 2300,
@@ -304,7 +304,7 @@
   "crates/cecil-ui/src/settings_panels.rs": 1800,
   "crates/cecil-ui/src/shell.rs": 7900,
   "crates/cecil-ui/src/stage.rs": 1400,
-  "crates/cecil-ui/src/state.rs": 2800,
+  "crates/cecil-ui/src/state.rs": 2700,
   "crates/cecil-ui/src/timeline.rs": 2400
  },
  "functions": {
@@ -513,7 +513,6 @@
   "crates/cecil-text/src/layout.rs::shape_face_run": 400,
   "crates/cecil-ui/src/decision.rs::render_blind_compare": 300,
   "crates/cecil-ui/src/drawer.rs::render_chat_composer": 400,
-  "crates/cecil-ui/src/drawer.rs::render_chat_message": 300,
   "crates/cecil-ui/src/drawer.rs::render_chat_view": 500,
   "crates/cecil-ui/src/drawer.rs::render_plan_card": 300,
   "crates/cecil-ui/src/drawer.rs::render_single_step_row": 300,

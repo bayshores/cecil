@@ -465,7 +465,7 @@ pub(super) async fn send_chat_message_live(
 
     // 4. Start the agent app's turn on this note, when it can run here.
     let prompt = if stopped {
-        restart_note(&display_text)
+        cecil_agent::turn_words::restart_note(&display_text)
     } else {
         display_text
     };

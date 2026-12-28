@@ -1192,7 +1192,8 @@ where
                 ));
             }
 
-            let shown_live_steps = visible_live_steps(&state.live_steps, any_working);
+            let shown_live_steps =
+                visible_live_steps(&state.live_steps, &state.chat_messages, any_working);
             if !shown_live_steps.is_empty() {
                 let animate_running = any_working && !state.held && !state.settings.reduce_motion;
                 let work_block = div()
@@ -1847,12 +1848,21 @@ fn step_row_copy(step: &WorkStep) -> (String, Option<String>) {
 
 /// Steps shown in the live work feed: every step while working, plus any failed steps kept
 /// visible after the turn settles so real errors (such as a failed download) never disappear.
-fn visible_live_steps(steps: &[WorkStep], any_working: bool) -> Vec<WorkStep> {
-    if any_working {
-        steps.to_vec()
-    } else {
-        steps.iter().filter(|s| s.failed).cloned().collect()
-    }
+/// A step that already stands with a message of the chat is left out.
+fn visible_live_steps(
+    steps: &[WorkStep],
+    messages: &[ChatMessage],
+    any_working: bool,
+) -> Vec<WorkStep> {
+    // Both lists are in the order of time, so what comes after the newest told step is new.
+    let told = (messages.iter().rev())
+        .find_map(|m| m.work_steps.iter().filter_map(|step| step.at_ms).max());
+    steps
+        .iter()
+        .filter(|step| any_working || step.failed)
+        .filter(|step| !step.done || step.at_ms.is_none_or(|at| told.is_none_or(|t| at > t)))
+        .cloned()
+        .collect()
 }
 
 /// Computes content-anchored keys for each step in `steps` using `(summary, detail, target)`
@@ -2649,77 +2659,6 @@ where
         ),
     );
 
-    if !msg.work_steps.is_empty() {
-        // A finished reply folds its steps into one chip ("14 steps, 3 min"); a click opens them.
-        let open = open_steps.contains(&msg.id);
-        let total = msg.work_steps.len();
-        let mut words = format!("{total} {}", if total == 1 { "step" } else { "steps" });
-        let times: Vec<i64> = msg.work_steps.iter().filter_map(|s| s.at_ms).collect();
-        if let (Some(first), Some(last)) = (times.iter().min(), times.iter().max()) {
-            let mins = (last - first) / 60_000;
-            if mins >= 1 {
-                words.push_str(&format!(", {mins} min"));
-            }
-        }
-        let failed = msg.work_steps.iter().filter(|s| s.failed).count();
-        if failed > 0 {
-            words.push_str(&format!(", {failed} failed"));
-        }
-        let msg_id = msg.id.clone();
-        let on_toggle = on_event.clone();
-        let chip = note_chip(if open { 1 } else { 0 }, theme, fonts)
-            .id(SharedString::from(format!("steps-chip-{}", msg.id)))
-            .control(gpui::Role::Button, words.clone(), theme)
-            .aria_expanded(open)
-            .cursor_pointer()
-            .child(crate::components::control_wash(6.0, false, theme))
-            .on_click(move |_, window, cx| {
-                on_toggle(DrawerEvent::ToggleWorkSteps(msg_id.clone()), window, cx);
-            })
-            .child(words);
-        let expanded_steps = open.then(|| msg.work_steps.clone());
-        let list_id = msg.id.clone();
-        let open_clone = open_steps.clone();
-        let saved_clone = saved_refs.to_vec();
-        let theme_clone = *theme;
-        let fonts_clone = fonts.clone();
-        let ev_clone = on_event.clone();
-        let mut steps_box = div()
-            .w_full()
-            .mt(px(4.0))
-            .flex()
-            .flex_col()
-            .child(div().flex().child(chip))
-            .child(presence_keep_h(
-                SharedString::from(format!("msg-steps-body-{}", msg.id)),
-                expanded_steps,
-                move |steps, t| {
-                    div()
-                        .w_full()
-                        .pt(px(6.0 * t))
-                        .opacity(t)
-                        .child(render_step_rows(
-                            &steps,
-                            &list_id,
-                            true,
-                            &open_clone,
-                            &saved_clone,
-                            false,
-                            &theme_clone,
-                            &fonts_clone,
-                            ev_clone.clone(),
-                        ))
-                },
-            ));
-        // What the agent reached outside the project stays in sight after the turn.
-        let places = reply_places(&msg.work_steps);
-        if !places.is_empty() && !msg.is_user {
-            steps_box =
-                steps_box.child(div().pt(px(6.0)).child(places_line(&places, false, theme)));
-        }
-        inner = inner.child(steps_box);
-    }
-
     inner = inner
         .children(left_meta.map(|time| div().flex().child(time)))
         .children(note_line);
@@ -2733,6 +2672,7 @@ where
         .flex()
         .flex_col()
         .gap(px(2.0));
+    let steps = render_message_steps(msg, open_steps, saved_refs, theme, fonts, on_event);
     if msg.is_user {
         // Yours stand in a bubble at the right; the agent's words stand plain on the light.
         // While rewinding, the note it rolls back to is brighter.
@@ -2741,6 +2681,7 @@ where
         column
             .child(div().w_full().flex().justify_end().child(bubble))
             .children(meta_row)
+            .children(steps.map(|steps| steps.pb(px(14.0))))
     } else {
         column
             .child(
@@ -2749,8 +2690,97 @@ where
                     .pl(px(4.0))
                     .pr(px(12.0)),
             )
+            .children(steps.map(|steps| steps.pt(px(4.0))))
             .children(meta_row.map(|row| row.pl(px(4.0))))
     }
+}
+
+/// The steps the agent took after `msg`, folded into one chip ("14 steps, 3 min"); a click opens
+/// them. They stand on the agent's side, also under the person's own message.
+fn render_message_steps<F>(
+    msg: &ChatMessage,
+    open_steps: &std::collections::HashSet<String>,
+    saved_refs: &[crate::state::SavedRefView],
+    theme: &CecilTheme,
+    fonts: &BundledFonts,
+    on_event: F,
+) -> Option<Div>
+where
+    F: Fn(DrawerEvent, &mut Window, &mut App) + Clone + 'static,
+{
+    if msg.work_steps.is_empty() {
+        return None;
+    }
+    let open = open_steps.contains(&msg.id);
+    let words = steps_words(&msg.work_steps, msg.earlier_steps);
+    let msg_id = msg.id.clone();
+    let on_toggle = on_event.clone();
+    let chip = note_chip(if open { 1 } else { 0 }, theme, fonts)
+        .id(SharedString::from(format!("steps-chip-{}", msg.id)))
+        .control(gpui::Role::Button, words.clone(), theme)
+        .aria_expanded(open)
+        .cursor_pointer()
+        .child(crate::components::control_wash(6.0, false, theme))
+        .on_click(move |_, window, cx| {
+            on_toggle(DrawerEvent::ToggleWorkSteps(msg_id.clone()), window, cx);
+        })
+        .child(words);
+    let expanded_steps = open.then(|| msg.work_steps.clone());
+    let list_id = msg.id.clone();
+    let open_clone = open_steps.clone();
+    let saved_clone = saved_refs.to_vec();
+    let theme_clone = *theme;
+    let fonts_clone = fonts.clone();
+    let steps_box = div()
+        .w_full()
+        .pl(px(4.0))
+        .flex()
+        .flex_col()
+        .child(div().flex().child(chip))
+        .child(presence_keep_h(
+            SharedString::from(format!("msg-steps-body-{}", msg.id)),
+            expanded_steps,
+            move |steps, t| {
+                div()
+                    .w_full()
+                    .pt(px(6.0 * t))
+                    .opacity(t)
+                    .child(render_step_rows(
+                        &steps,
+                        &list_id,
+                        true,
+                        &open_clone,
+                        &saved_clone,
+                        false,
+                        &theme_clone,
+                        &fonts_clone,
+                        on_event,
+                    ))
+            },
+        ));
+    // What the agent reached outside the project stays in sight after the turn.
+    let places = reply_places(&msg.work_steps);
+    let places =
+        (!places.is_empty()).then(|| div().pt(px(6.0)).child(places_line(&places, false, theme)));
+    Some(steps_box.children(places))
+}
+
+/// "14 steps, 3 min, 1 failed"; `earlier` steps are counted but no longer listed.
+fn steps_words(steps: &[WorkStep], earlier: usize) -> String {
+    let total = steps.len() + earlier;
+    let mut words = format!("{total} {}", if total == 1 { "step" } else { "steps" });
+    let times = || steps.iter().filter_map(|s| s.at_ms);
+    if let (Some(first), Some(last)) = (times().min(), times().max()) {
+        let mins = (last - first) / 60_000;
+        if mins >= 1 {
+            words.push_str(&format!(", {mins} min"));
+        }
+    }
+    let failed = steps.iter().filter(|s| s.failed).count();
+    if failed > 0 {
+        words.push_str(&format!(", {failed} failed"));
+    }
+    words
 }
 
 /// A frame note's state under its words: one word that cross-fades as it changes, the always
@@ -4621,9 +4651,26 @@ mod status_and_edits_tests {
             ..Default::default()
         };
         let all = vec![ok_step.clone(), err_step.clone()];
-        assert_eq!(visible_live_steps(&all, true).len(), 2);
-        assert_eq!(visible_live_steps(&all, false), vec![err_step]);
-        assert!(visible_live_steps(&[ok_step], false).is_empty());
+        assert_eq!(visible_live_steps(&all, &[], true).len(), 2);
+        assert_eq!(visible_live_steps(&all, &[], false), vec![err_step]);
+        assert!(visible_live_steps(std::slice::from_ref(&ok_step), &[], false).is_empty());
+
+        // A step the chat shows with a message is not in the live list as well.
+        let at = |at_ms| WorkStep {
+            at_ms: Some(at_ms),
+            ..ok_step.clone()
+        };
+        let mut told = crate::fixtures::fixture("populated")
+            .unwrap()
+            .chat_messages
+            .clone();
+        told[0].work_steps = vec![at(10), at(70_020)];
+        told.truncate(1);
+        assert_eq!(
+            visible_live_steps(&[at(10), at(70_020), at(80_000)], &told, true),
+            [at(80_000)]
+        );
+        assert_eq!(steps_words(&told[0].work_steps, 3), "5 steps, 1 min");
     }
 
     #[test]

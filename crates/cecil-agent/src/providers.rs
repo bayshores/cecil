@@ -9,6 +9,7 @@ use std::process::Stdio;
 use std::time::Duration;
 
 use crate::tool_target::{redact_secrets, said_and_target, short_target};
+use crate::turn_words::{CHAT_RULES, live_note, with_chat_rules};
 use cecil_store::{ensure_private_dir, write_atomic};
 use regex_lite::Regex;
 use serde::{Deserialize, Serialize};
@@ -418,6 +419,8 @@ pub fn build_claude_args(config: &ProviderConfig, prompt: &str) -> Vec<String> {
         allowed.extend(CLAUDE_READ_TOOLS.iter().map(|tool| (*tool).to_string()));
     }
     args.push(allowed.join(","));
+    args.push("--append-system-prompt".to_string());
+    args.push(CHAT_RULES.to_string());
     if let Some(model) = &config.model {
         args.push("--model".to_string());
         args.push(model.clone());
@@ -1690,23 +1693,6 @@ async fn next_note(notes: &mut Option<&mut NoteReceiver>) -> Option<String> {
     }
 }
 
-/// A note for an agent that is in the middle of its job.
-pub fn live_note(text: &str) -> String {
-    format!(
-        "The person added this while you work:\n\n{text}\n\nKeep what is already done and the job \
-         you are on. Fold this in now, then carry on until the job is finished."
-    )
-}
-
-/// A note for an agent that had to be stopped and started again to hear it.
-pub fn restart_note(text: &str) -> String {
-    format!(
-        "You were stopped in the middle of your job so you could read this from the person:\n\n\
-         {text}\n\nKeep what is already done: check the project's current state, fold this in, \
-         then carry on until the job is finished."
-    )
-}
-
 /// Whether an ACP capability is offered: agents send either `true` or an object (`{}`).
 fn acp_offers(capability: Option<&Value>) -> bool {
     capability.is_some_and(|v| v.is_object() || v.as_bool() == Some(true))
@@ -1763,6 +1749,9 @@ where
         config.watches_video,
     );
     let config = &effective_config;
+    // Claude Code takes the chat's rules as a system prompt (`build_claude_args`).
+    let ruled = (config.kind != ProviderKind::ClaudeCode).then(|| with_chat_rules(prompt));
+    let prompt = ruled.as_deref().unwrap_or(prompt);
 
     if config.kind == ProviderKind::Agy {
         let mut cmd = Command::new(&config.program);
@@ -2707,6 +2696,44 @@ cat > /dev/null
         );
 
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// Each app is a stand-in that writes down everything it was started with and sent.
+    #[tokio::test]
+    async fn every_agent_app_is_told_to_answer_the_person_first() {
+        for kind in [
+            ProviderKind::ClaudeCode,
+            ProviderKind::Codex,
+            ProviderKind::Agy,
+        ] {
+            let dir = std::env::temp_dir().join(format!("cecil-rules-{}", uuid::Uuid::new_v4()));
+            std::fs::create_dir_all(&dir).unwrap();
+            let heard = dir.join("heard.txt");
+            let answer = if kind == ProviderKind::Agy {
+                r#"while read -r l; do printf '%s\n' "$l" >> "$heard"
+n=$(printf '%s' "$l" | sed 's/.*"id":\([0-9]*\).*/\1/')
+echo "{\"id\":$n,\"result\":{\"sessionId\":\"s\",\"stopReason\":\"end_turn\"}}"; done"#
+            } else {
+                r#"[ "$1" = -p ] && { read -r l; printf '%s\n' "$l" >> "$heard"; }
+echo '{"type":"result","subtype":"success","is_error":false,"result":"Hi"}'"#
+            };
+            let script = format!(
+                "#!/bin/sh\nheard='{}'\nprintf '%s\\n' \"$@\" > \"$heard\"\n{answer}\n",
+                heard.display()
+            );
+            let mut cfg = test_config(kind, &dir);
+            cfg.program = dir.join("agent-stub");
+            cecil_platform::shell::write_script(&cfg.program, &script).unwrap();
+            let (_tx, rx) = watch::channel(false);
+            let mut none = mpsc::unbounded_channel().1;
+            let turn = run_provider_turn(&cfg, "Make it blue", |_| {}, rx, &mut none);
+            let _ = tokio::time::timeout(Duration::from_secs(5), turn).await;
+            let heard = std::fs::read_to_string(&heard).unwrap();
+            assert!(heard.contains("Make it blue"), "{kind:?}: {heard}");
+            let rule = "Before your first tool call, answer them";
+            assert_eq!(heard.matches(rule).count(), 1, "{kind:?}: {heard}");
+            let _ = std::fs::remove_dir_all(&dir);
+        }
     }
 
     #[test]

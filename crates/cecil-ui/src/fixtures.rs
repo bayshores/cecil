@@ -2,6 +2,8 @@
 //! script's `state <name>` step), so every screen can be photographed without a real session.
 //! Nothing here runs in a normal launch. Pictures come from the files given with `--picture`.
 
+mod working;
+
 use std::cell::RefCell;
 use std::collections::HashMap;
 use std::path::PathBuf;
@@ -505,6 +507,7 @@ fn say(s: &mut AppState, is_user: bool, text: &str) {
         frame_time_secs: None,
         is_frame_note: false,
         work_steps: Vec::new(),
+        earlier_steps: 0,
         project_rev: None,
     });
 }

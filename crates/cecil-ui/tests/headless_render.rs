@@ -1298,6 +1298,7 @@ fn main() {
                         frame_time_secs: None,
                         is_frame_note: false,
                         work_steps: Vec::new(),
+                        earlier_steps: 0,
                         project_rev: Some(4),
                     },
                     ChatMessage {
@@ -1326,6 +1327,7 @@ ffmpeg -i out.mp4 -af ebur128 -f null -
                         frame_time_secs: None,
                         is_frame_note: false,
                         work_steps: Vec::new(),
+                        earlier_steps: 0,
                         project_rev: None,
                     },
                 ];

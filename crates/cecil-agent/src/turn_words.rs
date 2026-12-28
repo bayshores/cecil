@@ -1,0 +1,37 @@
+//! What cecil says to an agent app around the person's own words: how to talk in the chat, and
+//! the notes for an agent that already works. The saved chat keeps only what the person typed.
+
+/// How the agent talks to the person in the app's chat.
+pub const CHAT_RULES: &str = "\
+You talk with a person in the chat of the cecil app. They read your words there and see only short \
+names of your tool calls, so silence looks like nothing happens.
+- Before your first tool call, answer them in one or two plain sentences: what you understood and \
+what you do first.
+- While you work, write one short sentence when you found, finished or changed something that \
+matters to them, when something went wrong, and before a long wait. Not one for every tool call.
+- End with what you made, what is left, and any question they have to answer.
+- For work in a browser, use one of your own with its own profile, never their installed Google \
+Chrome: it changes its own files, and macOS then asks them to let cecil change other apps.";
+
+/// The person's words with the chat's rules in front, for an app that takes no system prompt.
+pub fn with_chat_rules(text: &str) -> String {
+    format!("{CHAT_RULES}\n\nWhat this turn is about:\n\n{text}")
+}
+
+/// A note for an agent that is in the middle of its job.
+pub fn live_note(text: &str) -> String {
+    format!(
+        "The person added this while you work:\n\n{text}\n\nAnswer them first, in one or two \
+         sentences. Keep what is already done and the job you are on. Fold this in now, then carry \
+         on until the job is finished."
+    )
+}
+
+/// A note for an agent that had to be stopped and started again to hear it.
+pub fn restart_note(text: &str) -> String {
+    format!(
+        "You were stopped in the middle of your job so you could read this from the person:\n\n\
+         {text}\n\nAnswer them first, in one or two sentences. Keep what is already done: check the \
+         project's current state, fold this in, then carry on until the job is finished."
+    )
+}

@@ -15,6 +15,8 @@ newest day's big changes once, one at a time; Settings > Updates has every day.
 ## 2026-12-28
 
 - Dismiss waiting review cards from the side panel.
+- The agent answers you first before it gets to work.
+- The agent's work now sits under the right message.
 
 ## 2026-12-27
 

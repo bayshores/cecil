@@ -43,6 +43,12 @@ const MAX_IDLE_CHATS_IN_MEMORY: usize = 20;
 /// Maximum messages included in a dashboard snapshot.
 const SNAPSHOT_MESSAGES_SHOWN: usize = 50;
 
+/// Most steps kept with one message, the newest.
+pub const MAX_STEPS_PER_MESSAGE: usize = 60;
+
+/// Most steps kept in one chat, the newest.
+const MAX_STEPS_PER_CHAT: usize = 600;
+
 /// Author role of a persisted chat message.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -67,38 +73,6 @@ pub struct ToolCallSummary {
     pub started_at: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub finished_at: Option<String>,
-}
-
-/// The turn's calls that reached a macOS-guarded place (Downloads, Music, Google Drive...).
-fn calls_reaching_protected_places(calls: &[ToolCallSummary]) -> Vec<ToolCallSummary> {
-    calls
-        .iter()
-        .filter(|call| {
-            call.target
-                .as_deref()
-                .is_some_and(|target| !crate::tool_target::protected_places(target).is_empty())
-        })
-        .cloned()
-        .collect()
-}
-
-/// Keeps a finished turn's guarded-place calls on its last agent message, so the chat can still
-/// say which places the agent opened after the live step list is gone.
-fn keep_reached_calls(messages: &mut [ChatMessage], reached: Vec<ToolCallSummary>) {
-    if reached.is_empty() {
-        return;
-    }
-    let turn = messages
-        .iter()
-        .rposition(|m| m.role == ChatRole::User)
-        .map_or(0, |i| i + 1);
-    if let Some(last) = messages[turn..]
-        .iter_mut()
-        .rev()
-        .find(|m| m.role == ChatRole::Agent && m.tool_calls.is_empty())
-    {
-        last.tool_calls = reached;
-    }
 }
 
 /// Resolution status of a chat permission request.
@@ -177,8 +151,12 @@ pub struct ChatMessage {
     pub agent_name: Option<String>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub mentions: Vec<String>,
+    /// The agent app's finished calls after this message, up to the next one, oldest first.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub tool_calls: Vec<ToolCallSummary>,
+    /// Calls before those in `tool_calls` that were let go of.
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pub earlier_calls: u32,
     /// Project revision saved when the user sent this message, for rewind checkpoints.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub project_rev: Option<u64>,
@@ -251,6 +229,10 @@ fn default_one() -> u64 {
     1
 }
 
+fn is_zero(n: &u32) -> bool {
+    *n == 0
+}
+
 /// Compact snapshot emitted on SSE/WS events and returned by dashboard state endpoints.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -272,7 +254,38 @@ pub struct ChatSnapshot {
     pub updated_at: String,
 }
 
+impl ChatMessage {
+    /// Lets go of the oldest steps until `most` are left, and counts them.
+    fn keep_newest_steps(&mut self, most: usize) {
+        let excess = self.tool_calls.len().saturating_sub(most);
+        self.tool_calls.drain(..excess);
+        self.earlier_calls += excess as u32;
+    }
+}
+
 impl ChatThread {
+    /// The agent app's calls since the person last wrote, oldest first.
+    pub fn turn_calls(&self) -> impl Iterator<Item = &ToolCallSummary> {
+        let from = (self.messages.iter()).rposition(|m| m.role == ChatRole::User);
+        self.messages[from.unwrap_or(0)..]
+            .iter()
+            .flat_map(|m| &m.tool_calls)
+            .chain(&self.live_tools)
+    }
+
+    /// Moves the finished live calls to the message they followed. Call it before a new message.
+    fn settle_steps(&mut self) {
+        let Some(last) = self.messages.last_mut() else {
+            return;
+        };
+        let (done, running) = std::mem::take(&mut self.live_tools)
+            .into_iter()
+            .partition(|call| call.finished_at.is_some());
+        self.live_tools = running;
+        last.tool_calls.extend::<Vec<_>>(done);
+        last.keep_newest_steps(MAX_STEPS_PER_MESSAGE);
+    }
+
     /// Build a compact dashboard-ready snapshot of this thread.
     pub fn snapshot(&self) -> ChatSnapshot {
         let start = self.messages.len().saturating_sub(SNAPSHOT_MESSAGES_SHOWN);
@@ -302,7 +315,13 @@ impl ChatThread {
             waiting: self.waiting,
             routing: self.routing.clone(),
             pending_permissions,
-            messages: self.messages[start..].to_vec(),
+            // The steps stay out: this goes with every chat event.
+            messages: (self.messages[start..].iter())
+                .map(|m| ChatMessage {
+                    tool_calls: Vec::new(),
+                    ..m.clone()
+                })
+                .collect(),
             queued: self.queued.clone(),
             updated_at: self.updated_at.clone(),
         }
@@ -310,6 +329,7 @@ impl ChatThread {
 
     /// Adds a message with the next free id, and gives a copy of it.
     fn add_message(&mut self, role: ChatRole, text: &str) -> ChatMessage {
+        self.settle_steps();
         let msg = ChatMessage {
             id: format!("m{}", self.next_message),
             role,
@@ -319,6 +339,7 @@ impl ChatThread {
             agent_name: (role == ChatRole::Agent).then(|| fallback_agent_name(0)),
             mentions: Vec::new(),
             tool_calls: Vec::new(),
+            earlier_calls: 0,
             project_rev: None,
         };
         self.next_message += 1;
@@ -365,6 +386,11 @@ impl ChatThread {
         while total_bytes > MAX_CHAT_TEXT_BYTES && self.messages.len() > 1 {
             let removed = self.messages.remove(0);
             total_bytes = total_bytes.saturating_sub(removed.text.len());
+        }
+        let mut room = MAX_STEPS_PER_CHAT;
+        for message in self.messages.iter_mut().rev() {
+            message.keep_newest_steps(room);
+            room -= message.tool_calls.len();
         }
     }
 }
@@ -851,9 +877,8 @@ impl ChatManager {
                 let (thread, ()) = self.change_thread(chat_id, |thread| {
                     thread.state = ChatRunState::Cancelled;
                     thread.active_tool = None;
-                    let reached = calls_reaching_protected_places(&thread.live_tools);
-                    keep_reached_calls(&mut thread.messages, reached);
-                    thread.live_tools.clear();
+                    thread.end_running_tools();
+                    thread.settle_steps();
                     thread.run_started_at_ms = None;
                     thread.streaming_words.clear();
                     Ok((Keep::Saved, ()))
@@ -913,15 +938,14 @@ impl ChatManager {
         chat_id: &str,
         summary: ToolCallSummary,
     ) -> Result<(), AgentError> {
-        const MAX_LIVE_TOOLS: usize = 32;
         let (thread, ()) = self.change_thread(chat_id, |thread| {
             thread.state = ChatRunState::Running;
             thread.active_tool = Some(summary.name.clone());
             thread.end_running_tools();
             thread.live_tools.push(summary.clone());
-            if thread.live_tools.len() > MAX_LIVE_TOOLS {
-                let excess = thread.live_tools.len() - MAX_LIVE_TOOLS;
-                thread.live_tools.drain(..excess);
+            // A long stretch without a word: its steps go to the message already.
+            if thread.live_tools.len() > MAX_STEPS_PER_MESSAGE {
+                thread.settle_steps();
             }
             Ok((Keep::InMemory, ()))
         })?;
@@ -1240,8 +1264,8 @@ impl ChatManager {
                 ChatRunState::Failed
             };
             thread.active_tool = None;
-            let reached = calls_reaching_protected_places(&thread.live_tools);
-            thread.live_tools.clear();
+            thread.end_running_tools();
+            thread.settle_steps();
             thread.run_started_at_ms = None;
             thread.streaming_words.clear();
             thread.error = error
@@ -1256,7 +1280,6 @@ impl ChatManager {
                 }
                 thread.last_reply = Some(text);
             }
-            keep_reached_calls(&mut thread.messages, reached);
             if !ok && error.is_some_and(|e| e.contains("could not find this chat")) {
                 thread.session = None;
             }
@@ -1526,6 +1549,57 @@ mod tests {
         assert_eq!(reloaded.permissions.len(), 1);
         assert_eq!(reloaded.permissions[0].status, PermissionStatus::Approved);
 
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[tokio::test]
+    async fn steps_stay_with_the_message_they_followed() {
+        let dir = std::env::temp_dir().join(format!("cecil-chat-steps-{}", Uuid::new_v4()));
+        let svc = AgentService::open(ServiceConfig::new(&dir)).expect("open service");
+        let mgr = ChatManager::new(&dir);
+        let chat = mgr
+            .create_thread(&svc, ProviderKind::Agy, Some("p1"))
+            .await
+            .expect("create thread")
+            .id;
+        let hear = |event: ChatStreamEvent| mgr.apply_provider_event(&svc, &chat, &event).unwrap();
+        let call = |name: String| ChatStreamEvent::Tool {
+            name,
+            said: None,
+            target: None,
+        };
+        let said = |text: &str| ChatStreamEvent::Said { text: text.into() };
+        mgr.append_user_message(&svc, &chat, "Make a trailer")
+            .unwrap();
+        mgr.start_run(&svc, &chat).unwrap();
+        hear(call("read_file".into()));
+        hear(ChatStreamEvent::ToolDone { ok: false });
+        hear(said("On it."));
+        for n in 0..MAX_STEPS_PER_MESSAGE + 5 {
+            hear(call(format!("tool{n}")));
+        }
+        mgr.finish_run(&svc, &chat, true, Some("Done."), None)
+            .unwrap();
+
+        let saved = ChatManager::new(&dir).load_thread(&chat).unwrap().unwrap();
+        let steps: Vec<(&str, usize, u32)> = saved
+            .messages
+            .iter()
+            .map(|m| (m.text.as_str(), m.tool_calls.len(), m.earlier_calls))
+            .collect();
+        assert_eq!(
+            steps,
+            [
+                ("Make a trailer", 1, 0),
+                ("On it.", MAX_STEPS_PER_MESSAGE, 5),
+                ("Done.", 0, 0)
+            ]
+        );
+        assert_eq!(saved.messages[0].tool_calls[0].status, "failed");
+        assert!(
+            (saved.messages[1].tool_calls.iter()).all(|c| c.finished_at.is_some()),
+            "a finished turn has no running step"
+        );
         let _ = std::fs::remove_dir_all(&dir);
     }
 

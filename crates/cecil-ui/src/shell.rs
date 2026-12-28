@@ -3038,6 +3038,7 @@ impl CecilWorkspaceView {
             frame_time_secs: frame_time,
             is_frame_note: frame_time.is_some(),
             work_steps: Vec::new(),
+            earlier_steps: 0,
             // A video still to be made has no version yet.
             project_rev: (rev > 0).then_some(rev),
         });

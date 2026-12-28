@@ -1122,7 +1122,11 @@ pub struct ChatMessage {
     pub timestamp_label: String,
     pub frame_time_secs: Option<f64>,
     pub is_frame_note: bool,
+    /// The steps taken after this message, up to the next one.
     pub work_steps: Vec<WorkStep>,
+    /// Steps before those in `work_steps` that the chat no longer lists.
+    #[serde(default)]
+    pub earlier_steps: usize,
     /// Project revision saved when the user sent this note, for rewind checkpoints.
     #[serde(default)]
     pub project_rev: Option<u64>,
@@ -2209,133 +2213,6 @@ impl AppState {
         }
     }
 
-    /// A brand-new video while the agent works on the first prompt and has no picture yet: the
-    /// stage desk holds the prompt, a file, a song and a search, and the chat's steps say what
-    /// each call touched. With `looking_in_folders` the newest call lists macOS-guarded folders
-    /// and is still running; without it the file is newest.
-    pub fn demo_agent_working(looking_in_folders: bool) -> Self {
-        use crate::desk::{DeskEntry, DeskItem};
-        let prompt = "make me a trailer for my app godspeed which is found in ~/Code/learnharness. \
-                      should be 40-50 seconds long. use Scorned - Rawthing as the song.";
-        let mut s = Self::demo_empty_1s();
-        s.stage_mode = StageMode::Live;
-        s.drawer_open = true;
-        s.scenes.clear();
-        s.layers.clear();
-        s.media.clear();
-        s.project.title = "godspeed trailer".into();
-        s.voice.working = true;
-        s.chat_messages = vec![ChatMessage {
-            id: "m-1".into(),
-            sender: "You".into(),
-            is_user: true,
-            text: prompt.into(),
-            timestamp_label: "10:15 PM".into(),
-            frame_time_secs: None,
-            is_frame_note: false,
-            work_steps: Vec::new(),
-            project_rev: None,
-        }];
-        let readme = "/Users/you/Code/learnharness/README.md";
-        let song_search = "mdfind -name \"Scorned\"; ls -la ~/Downloads ~/Music ~/Desktop | grep -iE \"scorn|raw\"";
-        s.live_steps = vec![
-            WorkStep {
-                summary: "Reading a file".into(),
-                done: true,
-                target: readme.into(),
-                ..Default::default()
-            },
-            WorkStep {
-                summary: "Running a command".into(),
-                done: true,
-                detail: "List the app's screens".into(),
-                target: "ls ~/Code/learnharness/app/screens".into(),
-                ..Default::default()
-            },
-        ];
-        if looking_in_folders {
-            s.live_steps.push(WorkStep {
-                summary: "Running a command".into(),
-                done: false,
-                detail: "Look for the song Scorned by Rawthing".into(),
-                target: song_search.into(),
-                places: ["your whole Mac", "Downloads", "Music", "Desktop"]
-                    .map(String::from)
-                    .to_vec(),
-                ..Default::default()
-            });
-        }
-        let wave: Vec<f32> = (0..crate::desk::WAVE_BARS)
-            .map(|i| {
-                let t = i as f32 / crate::desk::WAVE_BARS as f32;
-                let swell = if t > 0.38 { 0.95 } else { 0.35 + t };
-                (swell * (0.55 + 0.45 * (i as f32 * 0.9).sin().abs())).min(1.0)
-            })
-            .collect();
-        let entry = |key: &str, item: DeskItem| DeskEntry {
-            key: key.into(),
-            item,
-        };
-        let mut desk = vec![
-            entry(
-                "brief",
-                DeskItem::Brief {
-                    text: prompt.into(),
-                },
-            ),
-            entry(
-                "song",
-                DeskItem::Sound {
-                    name: "Scorned - Rawthing.m4a".into(),
-                    src: String::new(),
-                    peaks: wave,
-                },
-            ),
-            entry(
-                "screens",
-                DeskItem::Words {
-                    said: "List the app's screens".into(),
-                    target: "ls ~/Code/learnharness/app/screens".into(),
-                },
-            ),
-            entry(
-                "readme",
-                DeskItem::FileText {
-                    name: "README.md".into(),
-                    lines: [
-                        "# godspeed",
-                        "",
-                        "Learn anything at the speed you think.",
-                        "",
-                        "godspeed turns any article, lecture or PDF into a",
-                        "short daily run of questions that adapt to you.",
-                        "",
-                        "## Screens",
-                        "- Today: the run for the day, one question at a time",
-                        "- Library: everything you have added",
-                        "- Streak: the days you kept going",
-                    ]
-                    .map(String::from)
-                    .to_vec(),
-                },
-            ),
-        ];
-        if looking_in_folders {
-            desk.push(entry(
-                "song-search",
-                DeskItem::Access {
-                    places: ["your whole Mac", "Downloads", "Music", "Desktop"]
-                        .map(String::from)
-                        .to_vec(),
-                    said: "Look for the song Scorned by Rawthing".into(),
-                    running: true,
-                },
-            ));
-        }
-        s.desk = desk;
-        s
-    }
-
     /// Populated live project fixture with timeline layers, chat, activity, checks, and renders.
     pub fn demo_populated() -> Self {
         let project = ProjectMeta {
@@ -2447,6 +2324,7 @@ impl AppState {
                 frame_time_secs: None,
                 is_frame_note: false,
                 work_steps: Vec::new(),
+                earlier_steps: 0,
                 project_rev: Some(1),
             },
             ChatMessage {
@@ -2470,6 +2348,7 @@ impl AppState {
                         ..Default::default()
                     },
                 ],
+                earlier_steps: 0,
                 project_rev: None,
             },
             ChatMessage {
@@ -2481,6 +2360,7 @@ impl AppState {
                 frame_time_secs: Some(4.2),
                 is_frame_note: true,
                 work_steps: Vec::new(),
+                earlier_steps: 0,
                 project_rev: Some(2),
             },
         ];

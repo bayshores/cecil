@@ -250,6 +250,7 @@ pub mod translate;
 mod treatments;
 pub mod tries;
 pub mod try_clips;
+pub mod turn_words;
 pub mod types;
 mod versus_pairs;
 mod viewer;
