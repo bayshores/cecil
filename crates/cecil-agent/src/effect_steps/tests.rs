@@ -2,7 +2,7 @@
 
 use serde_json::{Value, json};
 
-use super::{Kind, PROGRAMS, filled, parts_of, ready};
+use super::{Kind, PROGRAMS, filled, keep_boxes, parts_of, ready};
 use crate::test_support::{TempWorkspace, create_sample_project, edit_call};
 use crate::{AgentService, CallerContext, ToolResponse, ToolVerb};
 

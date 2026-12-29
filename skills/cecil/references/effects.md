@@ -21,8 +21,9 @@ Most people know nothing about effects: put one on, show it, and say in plain wo
 - `who` can be a list: a spot for each thing that belongs to the person (what they hold too), and
   `[x%,y%,w%,h%]` boxes for thin things such as a pole (kept where they stand out from what is behind):
   `"who":[[54,70],[68,53],[66,56,1,9]]`. Look at the cut-out close up (`look {mode:"zoom"}`).
-- Finish the word: a ball seen from the side flies an arc. `peak` (% from the top, above the word) sends it
-  over and down into the letter; without it the line goes straight up.
+- Finish the word: a ball seen from the side flies an arc. Put `place` well to the side the ball flies to,
+  with room above the word: the line then goes over and down into the letter. Near above the start it
+  goes straight up.
 - A moment is a second of the clip, or a share of it (`"35%"`). Put it on the peak of the motion.
 - An effect that follows something real (a ball, a jump) needs its real path: step through the frames
   around the moment (`look {mode:"frames", from, to, every:1}`), then set `from`, `place` and the moment by

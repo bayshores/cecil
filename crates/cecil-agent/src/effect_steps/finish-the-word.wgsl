@@ -5,7 +5,6 @@
 //! param to_y 0..100 = 14
 //! param from_x 0..100 = 50
 //! param from_y 0..100 = 72
-//! param peak 0..100 = 100
 //! param starts 0..36000 = 0
 //! param takes 0.1..5 = 0.5
 fn near(p: vec2f, a: vec2f, b: vec2f) -> vec2f {
@@ -38,8 +37,9 @@ fn paint(uv: vec2f) -> vec4f {
     if (letter(at / size).a > 0.5 && (n < 0.5 || abs(at.x - top.x / n) < 0.15 * em)) { top += at; n += 1.0; }
   } }
   top /= max(n, 1.0);
-  // Over the top like a ball and down into the letter, or straight up into its foot.
-  let high = peak / 100.0 * size.y; let arc = high < min(home.y + top.y, s.y);
+  // A letter well to the side: over the top like a ball and down into it. Else straight up into its foot.
+  let lift = s.y - home.y - top.y; let high = max(home.y + top.y - 0.4 * lift, 0.04 * size.y);
+  let arc = abs(s.x - home.x - middle) > 0.7 * lift && high < min(home.y + top.y, s.y);
   let e = home + select(foot, top, arc);
   let rise = sqrt(max(s.y - high, 0.0)); let fall = sqrt(max(e.y - high, 0.0));
   // Low away from the ground (never under it), then straight up into the letter.
