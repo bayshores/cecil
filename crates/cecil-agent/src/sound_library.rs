@@ -279,15 +279,20 @@ pub(crate) async fn import_item(
             }
             (_, Some(source)) => {
                 let base = url_base(&source.url);
-                let packed = source_file(
-                    &folder,
-                    &item.source,
-                    &source.url,
-                    &source.sha256,
-                    &base,
-                    offline,
-                )
-                .await?;
+                let packed = match &source.bundled {
+                    Some(zip) => bundled_file(svc.config().repo_root.as_deref(), zip)?,
+                    None => {
+                        source_file(
+                            &folder,
+                            &item.source,
+                            &source.url,
+                            &source.sha256,
+                            &base,
+                            offline,
+                        )
+                        .await?
+                    }
+                };
                 let (path, reverse) = (item.path.clone(), item.reverse);
                 let from = packed.clone();
                 let bytes = tokio::task::spawn_blocking(move || {
@@ -382,6 +387,16 @@ fn ending_of(name: &str) -> String {
 }
 
 /// The source file, downloaded once and checked against the catalog (`sourceFile`).
+/// A zip of sounds that ships with cecil.
+fn bundled_file(repo_root: Option<&Path>, name: &str) -> Result<PathBuf, LibraryError> {
+    cecil_platform::discover_asset(name, repo_root).ok_or_else(|| {
+        failed(
+            "failed",
+            format!("This copy of cecil has no {name}; install cecil again to get its sounds."),
+        )
+    })
+}
+
 async fn source_file(
     folder: &Path,
     key: &str,
@@ -865,6 +880,27 @@ mod tests {
             reversed_wav(b"not a wav file", 1.0).unwrap_err().message,
             "The sound to reverse is not a WAV file."
         );
+    }
+
+    #[test]
+    fn every_bundled_sound_is_in_its_zip() {
+        let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+        let text = fs::read(root.join("assets/sound-library.json")).unwrap();
+        let catalog: SoundLibraryCatalog = serde_json::from_slice(&text).unwrap();
+        let mut seen = 0;
+        for sound in &catalog.sounds {
+            let Some(zip) = (catalog.sources.get(&sound.source)).and_then(|s| s.bundled.as_ref())
+            else {
+                continue;
+            };
+            let zip = bundled_file(Some(&root), zip).expect("the zip");
+            let inside = sound.path.as_deref().expect("a path in the zip");
+            let bytes = zip_entry(&zip, inside).expect(inside);
+            assert!(bytes.starts_with(b"fLaC"), "{inside} is no FLAC file");
+            seen += 1;
+        }
+        assert_eq!(seen, 48);
+        assert!(bundled_file(Some(&root), "no-such.zip").is_err());
     }
 
     #[test]

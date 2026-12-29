@@ -46,6 +46,7 @@ Click one in Settings and it shows you a real example.
 - Drop /swarm in first and three AI agents jump on it.
 - The model menu looks the same wherever you open it.
 - If you switch to another AI, it gets the chat so far.
+- I can add real sounds now, like paper ripping.
 
 ## 2026-12-27
 
