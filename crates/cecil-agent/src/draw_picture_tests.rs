@@ -79,6 +79,34 @@ async fn a_drawing_joins_the_project_and_the_next_one_can_change_it() {
 }
 
 #[tokio::test]
+async fn the_steps_of_a_movement_are_one_work_that_plays() {
+    let space = TempWorkspace::new("draw-steps");
+    let svc = space.service();
+    let project = create_sample_project(&svc, "Night ride").await;
+    let env = codex(&space.dir.join("codex-home"), "draw; echo done");
+    let works = async || {
+        let state = svc.agent_state().read(&project).await.expect("state");
+        crate::making::works(svc.media(), &state, &project)
+    };
+    // The second step first, then the first one, drawn twice.
+    for (step, words) in [(2, "leans"), (1, "sits"), (1, "sits lower")] {
+        let options = json!({ "words": words, "step": step });
+        ask(&svc, &env, "lean", options).await.expect("drawn");
+    }
+    let lean = works().await.remove(0);
+    let names: Vec<_> = lean.tries.iter().map(|t| t.name.as_str()).collect();
+    assert_eq!(names, ["lean step 1 try 2", "lean step 2 try 1"]);
+    assert!(lean.plays.is_some());
+
+    let listed = crate::making::under_way(&svc, &project, "Rider", false);
+    let now = works().await;
+    let rider = now.iter().find(|w| w.name == "Rider").expect("under way");
+    assert_eq!((rider.under_way, rider.tries.len()), (1, 0));
+    drop(listed);
+    assert_eq!(works().await.len(), 1, "an ended drawing is off the list");
+}
+
+#[tokio::test]
 async fn codex_saying_no_is_an_error_with_its_words() {
     let space = TempWorkspace::new("draw-no");
     let svc = space.service();

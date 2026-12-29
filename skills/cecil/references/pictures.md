@@ -20,6 +20,20 @@ project's media; an image layer puts it in the video.
 - The person allows it once for each video, since words and pictures leave their Mac. Without Codex
   the answer says so: use what they have, and do not go around it.
 
+## A movement, and drawings you make yourself
+
+The person sees every try as it is done.
+
+```json
+{"tool":"project","action":"draw","name":"he leans","options":{"from":"rider try 2","step":3,"words":"He leans further to the left. The hall tilts with him."}}
+{"tool":"notes","action":"making","text":"the map","fields":{"folder":"/Users/me/film/map-drawings","plays":12}}
+```
+
+- `step` numbers the drawings of one movement (1 to 60). The newest try of each step is the one used.
+- `making` is for pictures you make with tools of your own: name their folder once, before the first
+  one. `plays` is drawings a second and makes them one movement, in the order of their file names.
+  Only picture files right in that folder are read. Without `fields` cecil stops looking there.
+
 ## Before you show one
 
 - Look at it large: hands, eyes, wheels, letters that are none, and whether it is like a known

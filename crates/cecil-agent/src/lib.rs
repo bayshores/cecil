@@ -124,6 +124,7 @@ mod look_frames;
 mod look_plan;
 pub mod loudness;
 mod lyrics_lookup;
+pub mod making;
 pub mod manage;
 pub mod manage_exports;
 pub mod manage_files;

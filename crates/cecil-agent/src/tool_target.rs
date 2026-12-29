@@ -149,6 +149,46 @@ static WALKS: LazyLock<Regex> = LazyLock::new(|| {
         .unwrap()
 });
 
+/// Whether a path looks like it holds keys, passwords or tokens, or sits in a folder that does.
+pub fn looks_secret(path: &std::path::Path) -> bool {
+    let name = path.file_name().unwrap_or(path.as_os_str());
+    let name = name.to_string_lossy().to_ascii_lowercase();
+    let secret_name = name.starts_with(".env")
+        || name.starts_with("id_")
+        || [
+            ".pem",
+            ".key",
+            ".p12",
+            ".pfx",
+            ".keychain",
+            ".keychain-db",
+            ".kdbx",
+        ]
+        .iter()
+        .any(|ext| name.ends_with(ext))
+        || [
+            "secret",
+            "token",
+            "credential",
+            "password",
+            "apikey",
+            "api_key",
+            ".netrc",
+            ".npmrc",
+            ".pypirc",
+        ]
+        .iter()
+        .any(|word| name.contains(word));
+    let secret_folder = path.components().any(|part| {
+        let part = part.as_os_str().to_string_lossy().to_ascii_lowercase();
+        matches!(
+            part.as_str(),
+            ".ssh" | ".aws" | ".gnupg" | ".docker" | ".kube" | "keychains" | ".config"
+        )
+    });
+    secret_name || secret_folder
+}
+
 /// Plain names of the macOS-guarded places a path or shell command reaches, in the order they
 /// appear: the folders macOS asks about (Desktop, Documents, Downloads, Music, Pictures,
 /// Movies), cloud folders (Google Drive, Dropbox, OneDrive, iCloud Drive), other apps' data,

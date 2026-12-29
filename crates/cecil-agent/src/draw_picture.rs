@@ -3,7 +3,8 @@
 //!
 //! Each call with the same name is the next try of the same thing ("rider try 1", "rider try 2"),
 //! kept in the media library with its words. `from` changes one earlier try and keeps the rest of
-//! it; `like` holds up to [`MOST_LIKE`] pictures to go by.
+//! it; `like` holds up to [`MOST_LIKE`] pictures to go by. `step` makes it one drawing of a movement,
+//! which plays for the person as soon as it has two (making.rs).
 //!
 //! The person is asked once per video, because the words and the pictures leave this Mac. Codex runs
 //! without a shell, without the person's Codex settings and plugins, in an empty folder of its own.
@@ -29,12 +30,14 @@ use crate::import_jobs::{LongJob, download_folder, once, tell};
 use crate::providers::{ProviderKind, failure_words, sanitized_agent_env};
 use crate::types::{AgentError, CallerContext, ToolResponse};
 
-/// The record field of a drawn picture: `{of, try, words, from?, like?, seconds}`.
+/// The record field of a drawn picture: `{of, try, step?, words, from?, like?, seconds}`.
 pub(crate) const DRAWN: &str = "drawn";
 
 const MOST_LIKE: usize = 4;
 const MOST_WORDS: usize = 6_000;
 const MOST_NAME: usize = 60;
+/// Steps of one movement.
+const MOST_STEPS: u64 = 60;
 /// Drawings made at once: each is a program of its own.
 static TURNS: Semaphore = Semaphore::const_new(4);
 /// Held while a picture gets its number and joins the library.
@@ -70,6 +73,8 @@ pub(crate) fn stop(project: &str) {
 struct Drawing {
     project: String,
     name: String,
+    /// Which drawing of a movement it is.
+    step: Option<u64>,
     words: String,
     width: f64,
     height: f64,
@@ -155,7 +160,7 @@ fn read_call(
         let text = of.get(key).and_then(Value::as_str).map(str::trim);
         text.filter(|t| !t.is_empty()).map(str::to_string)
     };
-    let help = "draw {name:\"<what it is>\", options:{words:\"<the picture in plain words>\", from?:\"<a try to change>\", like?:[\"<picture to go by>\"]}}";
+    let help = "draw {name:\"<what it is>\", options:{words:\"<the picture in plain words>\", from?:\"<a try to change>\", step?:<n of a movement>, like?:[\"<picture to go by>\"]}}";
     let name = text(input, "name").ok_or_else(|| bad(format!("draw needs a name. {help}")))?;
     let words =
         text(options, "words").ok_or_else(|| bad(format!("draw needs options.words. {help}")))?;
@@ -176,6 +181,14 @@ fn read_call(
     if like.len() > MOST_LIKE {
         return Err(bad(format!("like holds at most {MOST_LIKE} pictures.")));
     }
+    let step = match options.get("step") {
+        None | Some(Value::Null) => None,
+        Some(step) => Some(
+            (step.as_u64())
+                .filter(|step| (1..=MOST_STEPS).contains(step))
+                .ok_or_else(|| bad(format!("step is 1 to {MOST_STEPS}.")))?,
+        ),
+    };
     let from = text(options, "from");
     let records = match like.is_empty() && from.is_none() {
         true => Vec::new(),
@@ -186,6 +199,7 @@ fn read_call(
     Ok(Drawing {
         project: project.to_string(),
         name,
+        step,
         words,
         width: scene.width,
         height: scene.height,
@@ -289,6 +303,8 @@ async fn draw(
         _ = stops.changed() => return Err(stopped()),
     };
     tell("drawing", 0, 0);
+    let (project, name) = (&drawing.project, &drawing.name);
+    let _listed = crate::making::under_way(svc, project, name, drawing.step.is_some());
     let folder = download_folder("draw");
     std::fs::create_dir_all(&folder)?;
     let begun = Instant::now();
@@ -466,13 +482,20 @@ async fn keep(
         .filter(|drawn| {
             (drawn["of"].as_str()).is_some_and(|of| of.eq_ignore_ascii_case(&drawing.name))
         })
+        .filter(|drawn| drawn["step"].as_u64() == drawing.step)
         .filter_map(|drawn| drawn["try"].as_u64())
         .max();
     let number = last.unwrap_or(0) + 1;
-    let name = format!("{} try {number}", drawing.name);
+    let name = match drawing.step {
+        Some(step) => format!("{} step {step} try {number}", drawing.name),
+        None => format!("{} try {number}", drawing.name),
+    };
     let seconds = took.as_secs();
     let mut drawn = json!({ "of": drawing.name, "try": number, "words": drawing.words,
         "seconds": seconds });
+    if let Some(step) = drawing.step {
+        drawn["step"] = json!(step);
+    }
     if let Some(from) = &drawing.from {
         drawn["from"] = json!(from.id);
     }

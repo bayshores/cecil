@@ -267,6 +267,7 @@ const NOTES_ACTIONS_ALL: &[&str] = &[
     "verdict",
     "needs",
     "publish",
+    "making",
 ];
 
 fn note_action_usage(action: &str) -> Option<&'static str> {

@@ -228,45 +228,6 @@ fn picture_fits(path: &Path) -> bool {
         && std::fs::metadata(path).is_ok_and(|m| m.is_file() && m.len() <= PICTURE_MAX_BYTES)
 }
 
-/// Whether a path looks like it holds keys, passwords or tokens, or sits in a folder that does.
-pub fn looks_secret(path: &Path) -> bool {
-    let name = file_name(path).to_ascii_lowercase();
-    let secret_name = name.starts_with(".env")
-        || name.starts_with("id_")
-        || [
-            ".pem",
-            ".key",
-            ".p12",
-            ".pfx",
-            ".keychain",
-            ".keychain-db",
-            ".kdbx",
-        ]
-        .iter()
-        .any(|ext| name.ends_with(ext))
-        || [
-            "secret",
-            "token",
-            "credential",
-            "password",
-            "apikey",
-            "api_key",
-            ".netrc",
-            ".npmrc",
-            ".pypirc",
-        ]
-        .iter()
-        .any(|word| name.contains(word));
-    let secret_folder = path.components().any(|part| {
-        let part = part.as_os_str().to_string_lossy().to_ascii_lowercase();
-        matches!(
-            part.as_str(),
-            ".ssh" | ".aws" | ".gnupg" | ".docker" | ".kube" | "keychains" | ".config"
-        )
-    });
-    secret_name || secret_folder
-}
-
 /// File previews kept by path, size and modified time.
 #[derive(Default)]
 pub struct FileCache {
@@ -284,7 +245,7 @@ impl FileCache {
     /// The first lines of a text file, read once per size and modified time. `None` for a
     /// missing, binary, secret-looking or macOS-guarded file.
     pub fn lines(&mut self, path: &Path) -> Option<Vec<String>> {
-        if looks_secret(path)
+        if cecil_agent::tool_target::looks_secret(path)
             || !cecil_agent::tool_target::protected_places(&path.to_string_lossy()).is_empty()
         {
             return None;
