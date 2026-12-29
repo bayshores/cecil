@@ -247,6 +247,17 @@ pub fn find_executable(
         .find(|cand| is_executable_file(cand))
 }
 
+/// The agent app's program: its override variable first (`none` turns it off), then every folder
+/// in `env`'s PATH, which [`ReadyProbe::effective_env`] widens to the login shell's PATH and common
+/// tool homes. A Finder-opened app's own PATH is only `/usr/bin:/bin:...`.
+pub fn find_provider(
+    kind: crate::providers::ProviderKind,
+    env: &HashMap<String, String>,
+) -> Option<PathBuf> {
+    let named = env.get(kind.env_var()).map(String::as_str);
+    find_executable(kind.program(), named, &search_folders(env))
+}
+
 async fn run_probe_command(
     program: &Path,
     args: &[&str],

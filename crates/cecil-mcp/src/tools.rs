@@ -1083,7 +1083,7 @@ pub fn default_agent_tools() -> Vec<JsonNode> {
             (
                 "description",
                 JsonNode::s(
-                    "list; create {id, name, width, height, duration}; open/archive {id}; duplicate {id, name}; import {file, credit?: {title, maker, license, link}}; share {id, role}; record {options}; mods {install|remove: name}: cecil's extras; manage {options}.",
+                    "list; create {id, name, width, height, duration}; open/archive {id}; duplicate {id, name}; import {file, credit?: {title, maker, license, link}}; draw {name, options: {words, from?, like?}}: a picture; share {id, role}; record {options}; mods {install|remove: name}: cecil's extras; manage {options}.",
                 ),
             ),
             (
@@ -1103,6 +1103,7 @@ pub fn default_agent_tools() -> Vec<JsonNode> {
                                         "duplicate",
                                         "archive",
                                         "import",
+                                        "draw",
                                         "settings",
                                         "share",
                                         "record",
@@ -1479,15 +1480,15 @@ mod tests {
             INSTRUCTIONS_CHAR_LIMIT
         );
         // Catalog hash for the ten cecil tools.
-        assert_eq!(tools_hash(&tools), "7be6c818fbc05a9a");
+        assert_eq!(tools_hash(&tools), "6e8c5cda96291ae2");
         assert!(
             report.definition_tokens <= 5_400,
             "tool list is {} tokens ({} chars), over 5,400 target",
             report.definition_tokens,
             report.definition_chars
         );
-        assert_eq!(report.definition_chars, 10_615);
-        assert_eq!(report.definition_tokens, 5_055);
+        assert_eq!(report.definition_chars, 10_678);
+        assert_eq!(report.definition_tokens, 5_085);
 
         // No em dashes (U+2014) anywhere in instructions or tool definitions.
         assert!(!AGENT_INSTRUCTIONS.contains('\u{2014}'));

@@ -59,6 +59,7 @@ Ask the AI a question while it works.
 - The model menu looks the same wherever you open it.
 - If you switch to another AI, it gets the chat so far.
 - I can add real sounds now, like paper ripping.
+- Your agent can draw pictures now if you have Codex.
 
 ## 2026-12-27
 

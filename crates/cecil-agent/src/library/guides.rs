@@ -37,6 +37,7 @@ pub(super) const GUIDES: &[(&str, &str)] = guides![
     "moves",
     "needs",
     "particles",
+    "pictures",
     "render",
     "rive",
     "screens",

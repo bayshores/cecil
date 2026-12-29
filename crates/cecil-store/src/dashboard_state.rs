@@ -12,7 +12,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use uuid::Uuid;
 
-use crate::approval_match::{filmed_by, question_key, standing_yes};
+use crate::approval_match::{question_key, standing_yes, target_asked};
 use crate::atomic::{FILE_MODE, FileStamp, ensure_private_dir, file_stamp, write_atomic_fast};
 use crate::error::{StoreError, StoreResult};
 use crate::lock::KeyedSerialQueue;
@@ -41,6 +41,8 @@ pub const FILM_APP: &str = "film-app";
 pub const FILM_SITE: &str = "film-site";
 /// Pressing a button that sends, deletes, pays or publishes: one yes is one press.
 pub const FILM_RISKY: &str = "film-risky";
+/// Pictures drawn by the person's own Codex: words and pictures of the video are sent to it.
+pub const DRAW_PICTURE: &str = "draw-picture";
 
 /// Outcome recorded on an approval once executed or closed.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -616,7 +618,7 @@ impl DashboardStateStore {
     // ---- Approvals -------------------------------------------------------------------------
 
     pub async fn request_approval(&self, req: ApprovalRequest) -> StoreResult<ApprovalDecision> {
-        let filmed = filmed_by(&req);
+        let filmed = target_asked(&req);
         let match_key = question_key(&req);
         let resend = req.verb == "project"
             && req.input.get("action").and_then(Value::as_str) == Some("import");

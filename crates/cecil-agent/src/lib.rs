@@ -56,6 +56,7 @@ mod depth_file;
 mod depth_op;
 mod direction_lock;
 mod doc_ops;
+mod draw_picture;
 mod drawn_edges;
 mod drawn_film;
 mod drawn_finder;

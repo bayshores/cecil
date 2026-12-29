@@ -3699,6 +3699,7 @@ fn known_tool_words(name: &str) -> Option<&'static str> {
         "render" => "Rendering",
         "project" => "Setting up the project",
         "record" => "Filming",
+        "draw" => "Drawing",
         "library" => "Searching library",
         "inspect" => "Inspecting layers",
         "history" => "Checking history",
@@ -5285,21 +5286,6 @@ fn agent_process_env(
     std::iter::once(folder).chain(path).collect()
 }
 
-/// The agent app's program: its override variable first (`none` turns it off), then every folder
-/// in `env`'s PATH, which `ReadyProbe::effective_env` widens to the login shell's PATH and common
-/// tool homes. A Finder-opened app's own PATH is only `/usr/bin:/bin:...`.
-fn find_provider_binary(
-    kind: ProviderKind,
-    env: &std::collections::HashMap<String, String>,
-) -> Option<PathBuf> {
-    let folders = cecil_agent::ready::search_folders(env);
-    cecil_agent::ready::find_executable(
-        kind.program(),
-        env.get(kind.env_var()).map(String::as_str),
-        &folders,
-    )
-}
-
 /// The kept model lists with their effort levels by agent app, for the agent menu.
 fn model_lists(cache: &ModelCache) -> BTreeMap<String, crate::state::AgentModelList> {
     ProviderKind::ALL
@@ -5627,12 +5613,15 @@ mod tests {
             ),
         ]);
         assert_eq!(
-            find_provider_binary(ProviderKind::ClaudeCode, &env),
+            cecil_agent::ready::find_provider(ProviderKind::ClaudeCode, &env),
             Some(claude)
         );
         // Its override turns the app off, and the Notes panel then says No agent.
         env.insert("CECIL_CLAUDE".to_string(), "none".to_string());
-        assert_eq!(find_provider_binary(ProviderKind::ClaudeCode, &env), None);
+        assert_eq!(
+            cecil_agent::ready::find_provider(ProviderKind::ClaudeCode, &env),
+            None
+        );
         let mut bridge = BridgeRuntimeState::new();
         bridge.note_agent_start("p1", &AgentStart::Missing("Claude Code".into()));
         assert_eq!(

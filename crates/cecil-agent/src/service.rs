@@ -321,12 +321,13 @@ async fn settle_before_gate(svc: &AgentService, pid: &str) -> Option<cecil_store
         .ok()
 }
 
-/// The name the app shows for a call: filming is no work on the project's setup, and `notes` does
+/// The name the app shows for a call: filming or drawing is no work on the project's setup, and `notes` does
 /// many jobs of which only one writes the plan.
 fn shown_name(verb: ToolVerb, input: &Value) -> &'static str {
     let action = input.get("action").and_then(Value::as_str);
     match verb {
         ToolVerb::Project if action == Some("record") => "record",
+        ToolVerb::Project if action == Some("draw") => "draw",
         ToolVerb::Notes => crate::notes::shown_name(action),
         _ => verb.as_str(),
     }

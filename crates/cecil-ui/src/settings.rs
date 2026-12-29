@@ -989,7 +989,7 @@ mod tests {
 
     #[test]
     fn in_auto_mode_every_row_says_what_auto_does() {
-        use crate::settings_panels::{auto_note, policy_choices};
+        use crate::settings_rules::{auto_note, policy_choices};
         use cecil_schema::ApprovalMode::{Ask, Auto};
         let goes_on = Some("Auto goes on without asking.");
         assert_eq!(auto_note(Auto, "final-render", "ask"), goes_on);
