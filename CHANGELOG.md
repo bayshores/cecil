@@ -10,6 +10,7 @@ This becomes 0.2.3.
 
 ### Added
 - An agent draws pictures from words with the person's own Codex (`project draw`), changes one try and keeps the rest of it, and goes by the project's own pictures. The person allows it once for each video (#455).
+- An agent numbers the drawings of a movement (`step`) and names a folder it draws into itself (`notes making`), so the app can list every try (#455).
 - cecil films a web page or a Mac app: the agent opens it, clicks through it and records it, and the clips land in the video. It asks before it opens a Mac app. A red frame shows when the camera runs, and the person can pause it, stop it, send it to another address or have a clip filmed again (#243).
 - `fit_music {plan:"phrases"}` cuts a song by whole phrases for a drawn video: it starts where a phrase starts, has one join at most, and ends on the song's own last chord, which rings out. The song plays as recorded; the picture's length and speed change a little to follow it (#324).
 - Notes sent while a team of agents works reach every agent right away. Pause all and Stop all act on the whole team.

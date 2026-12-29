@@ -25,7 +25,7 @@ pub const RELOADED_LINE: &str =
 /// Notice appended when `x-cecil-tools` detects an update that could not be fetched.
 pub const RECONNECT_LINE: &str = "cecil was updated; reconnect the cecil MCP server (/mcp in Claude Code) to get the new tools. Until then the cecil command takes the same call (cecil look mode=critique).";
 
-/// The 23 `notes` actions an agent may send.
+/// The 24 `notes` actions an agent may send.
 pub const NOTES_ACTIONS: &[&str] = &[
     "list",
     "set_plan",
@@ -50,6 +50,7 @@ pub const NOTES_ACTIONS: &[&str] = &[
     "verdict",
     "needs",
     "publish",
+    "making",
 ];
 
 /// The 20 `library` topics.
@@ -964,7 +965,7 @@ pub fn default_agent_tools() -> Vec<JsonNode> {
             (
                 "description",
                 JsonNode::s(
-                    "brief {ask|fields?}; try {auto:true | kind:\"sound\"} (3 rendered sketches or sound auditions); set_plan {steps|done}; add/reply/resolve/keep; deck {reroll|swap}; checkpoint {id}; answer {id, rev, words, read_as}; ask {question, options}; release; judge; intents; viewer/critique; verdict; needs; publish.",
+                    "brief {ask|fields?}; try {auto:true | kind:\"sound\"} (3 rendered sketches or sound auditions); set_plan {steps|done}; add/reply/resolve/keep; deck {reroll|swap}; checkpoint {id}; answer {id, rev, words, read_as}; ask {question, options}; release; judge; intents; viewer/critique; verdict; needs; publish; making {text, fields:{folder}}.",
                 ),
             ),
             (
@@ -1083,7 +1084,7 @@ pub fn default_agent_tools() -> Vec<JsonNode> {
             (
                 "description",
                 JsonNode::s(
-                    "list; create {id, name, width, height, duration}; open/archive {id}; duplicate {id, name}; import {file, credit?: {title, maker, license, link}}; draw {name, options: {words, from?, like?}}: a picture; share {id, role}; record {options}; mods {install|remove: name}: cecil's extras; manage {options}.",
+                    "list; create {id, name, width, height, duration}; open/archive {id}; duplicate {id, name}; import {file, credit?: {title, maker, license, link}}; draw {name, options: {words, from?, like?, step?}}: a picture; share {id, role}; record {options}; mods {install|remove: name}: cecil's extras; manage {options}.",
                 ),
             ),
             (
@@ -1480,15 +1481,15 @@ mod tests {
             INSTRUCTIONS_CHAR_LIMIT
         );
         // Catalog hash for the ten cecil tools.
-        assert_eq!(tools_hash(&tools), "6e8c5cda96291ae2");
+        assert_eq!(tools_hash(&tools), "7c70ea10e87dd484");
         assert!(
             report.definition_tokens <= 5_400,
             "tool list is {} tokens ({} chars), over 5,400 target",
             report.definition_tokens,
             report.definition_chars
         );
-        assert_eq!(report.definition_chars, 10_678);
-        assert_eq!(report.definition_tokens, 5_085);
+        assert_eq!(report.definition_chars, 10_726);
+        assert_eq!(report.definition_tokens, 5_108);
 
         // No em dashes (U+2014) anywhere in instructions or tool definitions.
         assert!(!AGENT_INSTRUCTIONS.contains('\u{2014}'));

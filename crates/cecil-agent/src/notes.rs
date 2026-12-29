@@ -20,7 +20,7 @@ mod place;
 use place::{area_words, note_area, note_point, note_range, trim_secs};
 
 /// All 34 canonical `notes` actions.
-pub const NOTES_ACTIONS: [&str; 35] = [
+pub const NOTES_ACTIONS: [&str; 36] = [
     "list",
     "add",
     "reply",
@@ -55,6 +55,7 @@ pub const NOTES_ACTIONS: [&str; 35] = [
     "helper",
     "release",
     "publish",
+    "making",
     "deck",
 ];
 
@@ -124,11 +125,12 @@ pub(crate) fn shown_name(action: Option<&str>) -> &'static str {
         "add" | "reply" | "resolve" | "keep" => "notes-reply",
         "viewer" | "critique" | "verdict" | "judge" | "intents" => "notes-review",
         "needs" => "notes-needs",
+        "making" => "draw",
         _ => "notes",
     }
 }
 
-/// Dispatch all 27 `notes` actions persisted via `cecil_store` agent/dashboard state.
+/// Dispatch all 28 `notes` actions persisted via `cecil_store` agent/dashboard state.
 pub async fn handle_notes(
     svc: &AgentService,
     input: &Value,
@@ -180,6 +182,7 @@ pub async fn handle_notes(
         "withdraw" => action_withdraw(svc, &project_id, input).await,
         "helper" | "release" => action_crew(svc, &project_id, input, caller, &raw_action),
         "publish" => crate::publish::notes_publish(svc, &project_id, input).await,
+        "making" => crate::making::notes_making(svc, &project_id, input).await,
         "deck" => Box::pin(crate::deck_notes::notes_deck(svc, &project_id, input)).await,
         "add" => action_add(svc, &project_id, input, caller).await,
         "reply" => action_reply(svc, &project_id, input, caller).await,
