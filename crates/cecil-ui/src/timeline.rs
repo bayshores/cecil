@@ -1784,7 +1784,8 @@ where
     let theme = *theme;
     crate::motion::presence_keep(
         "timeline-new-chip",
-        (unread > 0).then_some(unread),
+        // On a storyboard the clips are not the video's yet.
+        (unread > 0 && !state.shows_storyboard_film()).then_some(unread),
         move |unread, t| {
             div().absolute().right(px(SIDE)).top_0().opacity(t).child(
                 cinema::button("timeline-mark-seen", format!("{unread} new"), &theme)

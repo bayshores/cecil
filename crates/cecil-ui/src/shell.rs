@@ -431,6 +431,8 @@ pub struct CecilWorkspaceView {
     active_resize: Option<ActiveResize>,
     /// Debounced save timer for `state.panel_sizes`.
     panel_save_task: Option<Task<()>>,
+    /// The video on screen as it was kept last (`UiCommand::KeepPlace`).
+    kept_place: Option<Option<String>>,
     /// Last rendered open-timeline width for exact label-column drag clamping.
     /// Where everything in the timeline is while it moves.
     timeline_glide: crate::timeline_glide::TimelineGlide,
@@ -670,6 +672,7 @@ impl CecilWorkspaceView {
             settings_save_task: None,
             active_resize: None,
             panel_save_task: None,
+            kept_place: None,
             timeline_glide: Default::default(),
             _signal_task: signal_task,
             signal_tx,
@@ -2896,7 +2899,9 @@ impl CecilWorkspaceView {
             spot: spot_px,
             go_on: None,
         };
-        if !self.write_to_question(&note) {
+        if self.write_to_question(&note) {
+            self.ask_again_later(cx);
+        } else {
             self.send_note(note, intent);
         }
     }
@@ -3084,6 +3089,14 @@ impl CecilWorkspaceView {
     ) {
         match event {
             TopbarEvent::GoYourVideo => self.go_your_video(cx),
+            TopbarEvent::ShowAgent => {
+                if let Some(project) = self.state.agent_works_on.clone() {
+                    if self.state.project.id == project {
+                        self.go_your_video(cx);
+                    }
+                    self.open_project_by_id(project, cx);
+                }
+            }
             TopbarEvent::ShowFilming => {
                 let filmed = self.state.filmed_video.clone();
                 let Some(FilmedVideo { project, .. }) = filmed else {
@@ -7002,6 +7015,7 @@ impl Render for CecilWorkspaceView {
             .animate_to(self.zoom_aim(), crate::motion::now(), reduce_motion);
         self.timeline_zoom_anim.sample(window, reduce_motion);
         self.aim_choices(window, reduce_motion, cx);
+        self.keep_place();
         self.aim_board();
         self.aim_shoot(window, reduce_motion, cx);
         self.aim_film(window, reduce_motion, cx);
@@ -8004,7 +8018,12 @@ mod tests {
         view.update_in(cx, |v, window, cx| {
             v.focus_text_field(ActiveTextField::NewVideoPrompt, window, cx);
         });
-        let mut sent = || std::iter::from_fn(|| cmd_rx.try_recv().ok()).collect::<Vec<_>>();
+        let mut sent = || {
+            std::iter::from_fn(|| cmd_rx.try_recv().ok())
+                // Which video is on screen is kept too.
+                .filter(|cmd| !matches!(cmd, UiCommand::KeepPlace(_)))
+                .collect::<Vec<_>>()
+        };
         let check = |team: &[cecil_agent::swarm::SwarmWorkerSpec]| {
             let roles: Vec<_> = team.iter().map(|w| w.role.as_str()).collect();
             assert_eq!(roles, ["director", "motion", "sound"]);
@@ -9418,6 +9437,8 @@ mod tests {
             cx.notify();
         });
         cx.refresh().ok();
+        // The first frame keeps which video is on screen.
+        while cmd_rx.try_recv().is_ok() {}
 
         // Enter while working queues the prompt without interrupting the active turn.
         cx.simulate_keystrokes("enter");

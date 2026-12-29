@@ -210,10 +210,11 @@ pub(super) async fn retry_agent(ctx: &mut CommandCtx<'_>) {
 /// waits in a call and gets the answer there.
 pub(super) async fn tell_answer(
     ctx: &mut CommandCtx<'_>,
-    project_id: &str,
+    question: &DecisionTarget,
     said: &str,
     heard: bool,
 ) -> Result<(), String> {
+    let project_id = question.project_id.as_str();
     let chat = ctx.service.chat();
     let found = chat.thread_for_project(ctx.service, project_id).await;
     let Some(thread) = found.map_err(|e| format!("Could not load chat thread: {e}"))? else {
@@ -222,7 +223,7 @@ pub(super) async fn tell_answer(
     };
     chat.append_user_message_at_rev(ctx.service, &thread.id, said, None)
         .map_err(|e| format!("Could not save chat message: {e}"))?;
-    if heard {
+    if heard || super::decisions::asked_from_outside(ctx.service, &thread, question).await {
         return Ok(());
     }
     let words = cecil_agent::turn_words::answered_note(said);
@@ -264,7 +265,10 @@ async fn give_words(
     }
     let state = service.agent_state().read(project).await;
     let words = cecil_agent::stop_wait::wrote_note(&state.map_err(|e| failed(e.into()))?, id, said);
-    let waits_in_call = super::decisions::agent_hears(service, project);
+    let mut waits_in_call = super::decisions::agent_hears(service, project);
+    if let Some(thread) = &thread {
+        waits_in_call |= super::decisions::asked_from_outside(service, thread, question).await;
+    }
     if let Some(thread) = thread.filter(|_| !waits_in_call) {
         let alive = thread.state.is_alive() || chat.is_running(&thread.id);
         if !alive {

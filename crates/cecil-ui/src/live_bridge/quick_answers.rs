@@ -39,8 +39,7 @@ pub(super) async fn send_and_tell(ctx: &mut CommandCtx<'_>, target: DecisionTarg
     let sent = send(ctx, &target, input).await;
     if sent.is_ok()
         && let Some((words, more)) = said(ctx.service, &target).await
-        && let Err(why) =
-            super::chat::tell_answer(ctx, &target.project_id, &words, heard || more).await
+        && let Err(why) = super::chat::tell_answer(ctx, &target, &words, heard || more).await
     {
         ctx.fail(why);
     }

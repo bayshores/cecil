@@ -573,6 +573,26 @@ fn an_answer_starts_the_agent_that_had_stopped() {
         let heard = starts(4, &desk).await;
         assert!(heard.contains("Make a bell film"), "{heard}");
         assert_eq!(heard.matches("Make it blue").count(), 1, "{heard}");
+
+        // An agent in a terminal asked: it gets the words, and the app's own does not start.
+        let round = json!({ "id": "C9", "kind": "board", "status": "waiting", "client": "codex",
+            "question": "The storyboard is ready", "rev": 1 });
+        let asked = move |state: &mut AgentState| state.stops.push(round);
+        let kept = desk.service.agent_state();
+        kept.update(&project, asked).await.expect("ask");
+        let note = UiCommand::WriteBack {
+            question: DecisionTarget::new(project.clone(), "C9"),
+            text: "the helmet looks like a ball".to_string(),
+        };
+        assert_eq!(error_of(&desk.run(note).await), None);
+        starts(4, &desk).await;
+        let log = fs::read_to_string(&log).expect("what the app's agent heard");
+        assert!(!log.contains("helmet"), "{log}");
+        let state = desk.service.agent_state().read(&project).await;
+        let told = |line: &Value| {
+            line["about"] == "C9" && line.to_string().contains("the helmet looks like a ball")
+        };
+        assert!(state.expect("state").inbox.iter().any(told));
     });
 }
 
@@ -716,6 +736,22 @@ async fn a_waiting_storyboard_plays_in_place_of_the_project() {
     let made = desk.service.call(ToolVerb::Edit, edit, caller).await;
     let made = made.expect("an answer");
     assert!(made.ok, "{}", made.text);
+    let sync = |events: Vec<LiveEvent>| {
+        let last = events.into_iter().rev().find_map(|event| match event {
+            LiveEvent::WorkspaceSynced {
+                state_patch,
+                active_document,
+            } => Some((state_patch, active_document.expect("a document"))),
+            _ => None,
+        });
+        last.expect("a sync")
+    };
+    // Before the agent asks, the person already watches what is drawn so far.
+    let (early, _) = sync(desk.run(UiCommand::KeepShareLinks).await);
+    let mut window = AppState::demo_empty_1s();
+    early.apply_to(&mut window);
+    assert!(window.shows_storyboard_film() && window.decision.is_none());
+
     let ask = |rev: u64| {
         move |state: &mut AgentState| {
             cecil_agent::stops::ask_stop(
@@ -733,16 +769,6 @@ async fn a_waiting_storyboard_plays_in_place_of_the_project() {
         .await
         .unwrap();
 
-    let sync = |events: Vec<LiveEvent>| {
-        let last = events.into_iter().rev().find_map(|event| match event {
-            LiveEvent::WorkspaceSynced {
-                state_patch,
-                active_document,
-            } => Some((state_patch, active_document.expect("a document"))),
-            _ => None,
-        });
-        last.expect("a sync")
-    };
     let (seen, film) = sync(desk.run(UiCommand::KeepShareLinks).await);
     let mut window = AppState::demo_empty_1s();
     seen.apply_to(&mut window);
@@ -825,7 +851,7 @@ async fn a_waiting_storyboard_plays_in_place_of_the_project() {
     assert!(window.shows_storyboard_film() && window.decision.is_some());
     assert_eq!(window.storyboard.len(), 1);
 
-    // "Start over" puts the film away at once. After "Make it" it stays, without a question and
+    // "Start over", written, puts the film away at once. After "Make it" it stays, without a question and
     // without an export, until the video has its first picture.
     let answer = |choice, id: &str| UiCommand::AnswerDecision {
         target: DecisionTarget::new(pid.clone(), id),
@@ -835,7 +861,17 @@ async fn a_waiting_storyboard_plays_in_place_of_the_project() {
         always: false,
         note: None,
     };
-    let (seen, _) = sync(desk.run(answer(1, "C2")).await);
+    let mut start_over = answer(0, "C2");
+    if let UiCommand::AnswerDecision {
+        choice_index,
+        approved,
+        note,
+        ..
+    } = &mut start_over
+    {
+        (*choice_index, *approved, *note) = (None, Some(false), Some("start over".into()));
+    }
+    let (seen, _) = sync(desk.run(start_over).await);
     seen.apply_to(&mut window);
     assert!(window.board.is_none() && window.decision.is_none());
     let left = window.storyboard.len() + window.layers.len() + window.lanes.captions.len();

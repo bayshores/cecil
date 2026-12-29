@@ -65,6 +65,7 @@ use crate::state::{
 };
 use crate::theme::{ThemeMode, ThemePreference};
 
+mod at_work;
 pub(crate) mod board_screen;
 mod chat;
 mod chat_feed;
@@ -110,8 +111,9 @@ pub use renders::RenderOutcome;
 use renders::{cancel_render, forward_render_event, start_render};
 use settings::build_synced_settings;
 pub use settings::{
-    read_dismissed_needs, read_panel_sizes, read_permissions_prefs, read_whats_new_seen,
-    save_dismissed_need, save_panel_sizes, save_permissions_prefs, save_whats_new_seen,
+    read_dismissed_needs, read_panel_sizes, read_permissions_prefs, read_place,
+    read_whats_new_seen, save_dismissed_need, save_panel_sizes, save_permissions_prefs, save_place,
+    save_whats_new_seen,
 };
 pub use side_chat::SideChatCommand;
 pub(crate) use stop_words::{stop_headline, stop_person_lines};
@@ -137,6 +139,8 @@ pub enum UiCommand {
     MarkWhatsNewSeen(String),
     /// Saves the user's dragged panel sizes in the app's UI preferences.
     SavePanelSizes(crate::state::PanelSizes),
+    /// The video on screen, `None` on Home: where cecil opens after a restart.
+    KeepPlace(Option<String>),
     /// Saves the macOS permissions onboarding dismissal and checked folder list.
     SavePermissionsPrefs(PermissionsPrefs),
     /// Hides a waiting review card from the side panel, dock badge, and notifications.
@@ -520,6 +524,7 @@ pub struct WorkspaceSyncPayload {
     pub checks: Option<Vec<QualityCheck>>,
     pub stops: Vec<StopCheckpoint>,
     pub needs_items: Vec<NeedsItem>,
+    pub agent_works_on: Option<String>,
     pub notes_view: NotesView,
     /// Open notes pinned on a spot of the frame.
     pub stage_notes: Vec<PinnedStageNote>,
@@ -657,6 +662,7 @@ impl WorkspaceSyncPayload {
         }
 
         state.crew = self.crew.clone();
+        state.agent_works_on.clone_from(&self.agent_works_on);
         // Stops waiting in other projects still need the person, unless dismissed.
         state.needs_items = self
             .needs_items
@@ -729,6 +735,7 @@ impl WorkspaceSyncPayload {
             let known_decision = matches!((&state.decision, &self.decision), (Some(old), Some(new))
                     if old.kind == new.kind && old.question == new.question);
             state.follow_decision(self.decision.clone());
+            state.follow_reading();
             state.follow_board(self.board.clone());
 
             let max_t = proj.duration_secs.max(0.0);
@@ -885,6 +892,9 @@ struct UiPrefsFile {
     /// User-adjusted editor panel sizes (in logical pixels).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     panel_sizes: Option<crate::state::PanelSizes>,
+    /// The video that was on screen last; absent on Home and after the person quit.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    video_on_screen: Option<String>,
     /// macOS permissions onboarding dismissal and previously probed folders.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     permissions: Option<PermissionsPrefs>,
@@ -972,6 +982,8 @@ struct BridgeRuntimeState {
     spoken_cache: VecDeque<((String, u64), Vec<SpokenLine>)>,
     /// The open video as it was when its approved storyboard was asked about.
     before_build: Option<board_screen::BeforeBuild>,
+    /// When an agent that rests leaves the list.
+    agent_leaves: Option<Instant>,
     /// The storyboard's film as it was last asked about.
     asked_film: Option<board_screen::AskedFilm>,
     project_meta_cache: HashMap<String, CachedProjectDimensions>,
@@ -1557,6 +1569,7 @@ impl BridgeRuntimeState {
             cmd_tx: None,
             spoken_cache: VecDeque::new(),
             before_build: None,
+            agent_leaves: None,
             asked_film: None,
             project_meta_cache: HashMap::new(),
             storage_cache: None,
@@ -1748,6 +1761,7 @@ impl LiveDesktopBridge {
 
             loop {
                 let quiet_at = bridge_state.notices.quiet_at();
+                let leaves = bridge_state.agent_leaves;
                 tokio::select! {
                     // Only while an agent has just stopped: an idle app sets no timer.
                     () = tokio::time::sleep_until(quiet_at.unwrap_or_else(Instant::now).into()),
@@ -1755,6 +1769,13 @@ impl LiveDesktopBridge {
                     {
                         let due = bridge_state.notices.due_quiet(Instant::now());
                         bridge_state.notice_outbox.post.extend(due);
+                    }
+                    // Once, when an agent that called lately has been silent for long.
+                    () = tokio::time::sleep_until(leaves.unwrap_or_else(Instant::now).into()),
+                        if leaves.is_some() =>
+                    {
+                        bridge_state.agent_leaves = None;
+                        emit_full_sync(&svc_bg, &mut bridge_state, &queue_bg, &notify_bg).await;
                     }
                     // Only while macOS asks whether cecil may tell what already waits here.
                     () = tokio::time::sleep(NOTICE_PERMISSION_POLL),
@@ -2877,6 +2898,11 @@ async fn handle_ui_command(
         UiCommand::SaveSettings { settings, rev } => settings::save(&mut ctx, settings, rev).await,
         UiCommand::MarkWhatsNewSeen(id) => settings::mark_whats_new_seen(&mut ctx, id),
         UiCommand::SavePanelSizes(sizes) => settings::keep_panel_sizes(&mut ctx, sizes),
+        UiCommand::KeepPlace(video) => {
+            if let Err(err) = save_place(&ctx.service.config().data_dir, video) {
+                ctx.fail(err);
+            }
+        }
         UiCommand::SavePermissionsPrefs(perms) => settings::keep_permissions_prefs(&mut ctx, perms),
         UiCommand::DismissNeedsItem(target) => settings::dismiss_need(&mut ctx, target).await,
         UiCommand::RefreshAgentModels => settings::refresh_agent_models(&mut ctx).await,
@@ -3017,6 +3043,7 @@ async fn build_workspace_snapshot_inner(
     let mut active_chat_has_session_sync = false;
     let mut active_chat_message_count_sync = 0usize;
     let mut swarm_session_sync: Option<cecil_agent::swarm::SwarmSession> = None;
+    let mut own_done = None;
     let mut active_project: Option<ProjectMeta> = None;
     let mut layers = Vec::new();
     let mut spoken: Vec<SpokenLine> = Vec::new();
@@ -3116,6 +3143,7 @@ async fn build_workspace_snapshot_inner(
             active_chat_message_count_sync = t.messages.len();
         }
         swarm_session_sync = service.swarm().list_recent_summaries(&pid);
+        own_done = at_work::own_done(thread.as_ref(), swarm_session_sync.as_ref());
         if let Some(ref t) = thread
             && t.state.is_alive()
         {
@@ -3275,43 +3303,12 @@ async fn build_workspace_snapshot_inner(
         needs_items.retain(|need| !dismissed.contains(&need.target()));
     }
 
+    let now_ms = i64::try_from(now_epoch_ms()).unwrap_or(i64::MAX);
+    let agent_works_on = at_work::agent_works_on(&crew_snap.live, &projects, now_ms);
+    bridge_state.agent_leaves = at_work::next_leaves(&crew_snap.live, now_ms);
     // Active crew presence across the workspace.
     let active_pid_ref = active_project.as_ref().map(|p| p.id.as_str());
-    let mut crew: Vec<CrewMember> = Vec::new();
-    let live_list: Vec<_> = crew_snap
-        .live
-        .iter()
-        .filter(|p| {
-            // One command in a terminal is over when it answered: no agent rests there.
-            let one_command = p.kind == "cli" && p.running == 0;
-            p.name != "Desktop"
-                && !one_command
-                && active_pid_ref.is_none_or(|pid| p.project_id.as_deref() == Some(pid))
-        })
-        .collect();
-    for (idx, presence) in live_list.iter().enumerate() {
-        let busy = presence.running > 0 || presence.phase == "working";
-        crew.push(CrewMember {
-            id: presence.agent_id.clone(),
-            index: idx,
-            status: presence
-                .active_tool
-                .as_deref()
-                .map(tool_words)
-                .unwrap_or_else(|| "Idle".to_string()),
-            working: busy,
-            watched: idx == 0,
-            task_summary: presence
-                .why
-                .clone()
-                .or_else(|| presence.focused_layer.clone())
-                .unwrap_or_default(),
-            app: agent_app_label(&presence.kind).to_string(),
-            model: presence.model.clone().unwrap_or_default(),
-            role: presence.role.clone().unwrap_or_default(),
-            recent: recent_call_chips(&crew_snap.calls, &presence.agent_id),
-        });
-    }
+    let crew = at_work::crew_on(&crew_snap, active_pid_ref, own_done, now_ms);
 
     // The parts of the open video each agent holds, and the first scene's lanes.
     let held_parts: Vec<HeldPart> = crew_snap
@@ -3432,6 +3429,7 @@ async fn build_workspace_snapshot_inner(
         checks,
         stops,
         needs_items,
+        agent_works_on,
         notes_view,
         stage_notes,
         reactions,
@@ -3615,13 +3613,15 @@ fn project_open_decision(
 
     // 3. Waiting try / sketch / question round
     if let Some(round) = cecil_agent::quick_questions::open_round(agent_state) {
+        let one_picture = cecil_agent::try_clips::one_picture(round);
         let kind = match round.get("kind").and_then(Value::as_str).unwrap_or("try") {
             "question" => DecisionKind::TryQuestion,
             "variants" => DecisionKind::Variants,
             "pick" => DecisionKind::Pick,
             // Only a round whose clips are made has the stretch of time they show. One without
             // is a question in words, and there is nothing to look at on the stage.
-            _ if round["to"].is_null() => DecisionKind::TryQuestion,
+            // One picture for all the answers is a question about that picture.
+            _ if round["to"].is_null() || one_picture => DecisionKind::TryQuestion,
             _ => DecisionKind::TrySketch,
         };
         let question = round
@@ -3683,6 +3683,7 @@ fn project_open_decision(
             film: None,
             quick: crate::state::QuickAsk {
                 several: round["several"] == true,
+                one_picture,
                 clips: round["status"] == "waiting"
                     && (round["options"].as_array().into_iter().flatten())
                         .any(|option| option["ready"] == true),
@@ -5524,6 +5525,7 @@ impl WorkspaceSyncPayload {
             checks: state.checks.clone(),
             stops: state.stops.clone(),
             needs_items: state.needs_items.clone(),
+            agent_works_on: state.agent_works_on.clone(),
             notes_view: state.notes_view.clone(),
             stage_notes: state.stage_notes.clone(),
             reactions: state.reactions.clone(),

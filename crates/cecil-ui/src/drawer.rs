@@ -2837,8 +2837,8 @@ where
         .cloned()
         .unwrap_or_else(|| BrowserView::at_rest(state));
     let any_working = state.voice.working || state.crew.iter().any(|c| c.working);
-    // Under a question the note is one more answer. A command runs at once: it has one way.
-    let answers = state.asks_quick();
+    // Under a question the note goes to it at once, and so does a command: there is one way.
+    let answers = state.words_go_to_question();
     let edits = state.editing_queued.is_some();
     let ways = if edits {
         Some(SendWays::SaveOrCancel)

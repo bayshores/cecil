@@ -1,8 +1,8 @@
 //! Editorial crafting stage shown while the video has no visual layers yet.
 //!
 //! Combines two harmonious layers over a clean matte cinema surface:
-//! 1. **Background rising stream**: every real visual, file, soundtrack waveform, and step the
-//!    agent touches launches smoothly from below the bottom edge across 5 non-overlapping lanes
+//! 1. **Background rising stream**: every real picture and soundtrack waveform the agent touches
+//!    launches smoothly from below the bottom edge across 5 non-overlapping lanes
 //!    and drifts gently upward until floating cleanly out of view at the top. Rapid bursts of
 //!    agent file reads enqueue cleanly instead of strobing or flashing the screen.
 //! 2. **What the agent does now**, in one line. The big lettering stands in the side panel.
@@ -99,30 +99,17 @@ enum StreamArtifact {
         is_reference: bool,
         frame_index: usize,
     },
-    FileSlip {
-        key: String,
-        name: String,
-        lines: Vec<String>,
-    },
     WaveSlip {
         key: String,
         name: String,
         peaks: Vec<f32>,
-    },
-    NoteSlip {
-        key: String,
-        title: String,
-        detail: String,
     },
 }
 
 impl StreamArtifact {
     fn key(&self) -> &str {
         match self {
-            Self::Image { key, .. }
-            | Self::FileSlip { key, .. }
-            | Self::WaveSlip { key, .. }
-            | Self::NoteSlip { key, .. } => key,
+            Self::Image { key, .. } | Self::WaveSlip { key, .. } => key,
         }
     }
 }
@@ -139,39 +126,6 @@ enum StageModeKind {
     },
     /// Quiet centered status when paused, awaiting plan approval, or idle.
     Quiet { headline: String },
-}
-
-/// Returns true for internal cecil instruction/doc filenames that should not float as user artifacts.
-fn is_internal_doc_name(name: &str) -> bool {
-    let trimmed = name.trim();
-    let base = Path::new(trimmed)
-        .file_name()
-        .and_then(|s| s.to_str())
-        .unwrap_or(trimmed);
-    let lower = base.to_ascii_lowercase();
-    matches!(
-        lower.as_str(),
-        "moves.md"
-            | "skill.md"
-            | "fields.md"
-            | "metrics.tsv"
-            | "agents.md"
-            | "claude.md"
-            | "screens.md"
-            | "building-blocks.md"
-            | "instructions.md"
-            | "sound.md"
-            | "inspire.md"
-            | "taste.md"
-            | "script-layers.md"
-            | "voice.md"
-            | "transitions.md"
-            | "captions.md"
-            | "camera.md"
-            | "cutouts.md"
-            | "3d.md"
-            | "plan.md"
-    )
 }
 
 /// Extracts a calm, human-readable subtitle describing what the agent is currently working on.
@@ -258,35 +212,6 @@ fn collect_stream_artifacts(state: &AppState) -> Vec<StreamArtifact> {
                     });
                 }
             }
-            DeskItem::FileText { name, lines }
-                if !name.trim().is_empty() && !is_internal_doc_name(name) =>
-            {
-                let key = format!("file:{}", name.trim());
-                if seen.insert(key.clone()) {
-                    let snippet: Vec<String> = lines
-                        .iter()
-                        .map(|l| l.trim())
-                        .filter(|l| !l.is_empty())
-                        .take(3)
-                        .map(|l| truncate_chars(l, 34))
-                        .collect();
-                    out.push(StreamArtifact::FileSlip {
-                        key,
-                        name: name.trim().to_string(),
-                        lines: snippet,
-                    });
-                }
-            }
-            DeskItem::Words { said, target } if !said.trim().is_empty() => {
-                let key = format!("words:{}", entry.key);
-                if seen.insert(key.clone()) {
-                    out.push(StreamArtifact::NoteSlip {
-                        key,
-                        title: truncate_chars(said.trim(), 38),
-                        detail: truncate_chars(target.trim(), 38),
-                    });
-                }
-            }
             _ => {}
         }
     }
@@ -314,37 +239,7 @@ fn collect_stream_artifacts(state: &AppState) -> Vec<StreamArtifact> {
         }
     }
 
-    // Found references from library searches.
-    for found in &state.studying.found {
-        let title = found.title.trim();
-        if title.is_empty() {
-            continue;
-        }
-        let key = format!("found:{}", found.id);
-        if seen.insert(key.clone()) {
-            let detail = if !found.maker.trim().is_empty() {
-                found.maker.trim().to_string()
-            } else {
-                found.length_label.clone()
-            };
-            out.push(StreamArtifact::NoteSlip {
-                key,
-                title: truncate_chars(title, 34),
-                detail: truncate_chars(&detail, 30),
-            });
-        }
-    }
-
     out
-}
-
-fn truncate_chars(text: &str, max: usize) -> String {
-    if text.chars().count() <= max {
-        text.to_string()
-    } else {
-        let head: String = text.chars().take(max.saturating_sub(3)).collect();
-        format!("{head}...")
-    }
 }
 
 /// Resolves the stage mode (`Access`, `Crafting`, or `Quiet`).
@@ -413,6 +308,9 @@ fn resolve_stage_mode(state: &AppState, working: bool) -> StageModeKind {
         headline: quiet_words(state).to_string(),
     }
 }
+
+/// What the stage says while an agent works and there is no picture yet.
+const NOTHING_YET: &str = "Nothing to see yet. I'm working on it.";
 
 /// What the empty stage says while no agent is at work this moment.
 fn quiet_words(state: &AppState) -> &'static str {
@@ -946,52 +844,6 @@ fn render_floating_particle(
                     .child(img(card.image).size_full().object_fit(ObjectFit::Fill)),
             )
         }
-        StreamArtifact::FileSlip { name, lines, .. } => {
-            let w = (188.0 * p.scale).clamp(146.0, 206.0);
-            let h = if lines.is_empty() { 42.0 } else { 78.0 };
-            let (left, top, opacity) = particle_layout(p, pose, stage_w, stage_h, w, h);
-            if opacity <= 0.01 {
-                return None;
-            }
-            let mut slip = div()
-                .absolute()
-                .left(px(left))
-                .top(px(top))
-                .w(px(w))
-                .px(px(12.0))
-                .py(px(9.0))
-                .rounded(px(11.0))
-                .bg(pal.slip_bg)
-                .opacity(opacity)
-                .flex()
-                .flex_col()
-                .gap(px(4.0))
-                .child(
-                    div()
-                        .font_family(fonts.display.clone())
-                        .text_size(px(11.5))
-                        .font_weight(FontWeight::SEMIBOLD)
-                        .text_color(pal.ink)
-                        .whitespace_nowrap()
-                        .overflow_hidden()
-                        .text_ellipsis()
-                        .child(name.clone()),
-                );
-            for line in lines.iter().take(3) {
-                slip = slip.child(
-                    div()
-                        .font_family(fonts.code_mono.clone())
-                        .text_size(px(9.5))
-                        .line_height(px(12.5))
-                        .text_color(pal.dim)
-                        .whitespace_nowrap()
-                        .overflow_hidden()
-                        .text_ellipsis()
-                        .child(line.clone()),
-                );
-            }
-            Some(slip)
-        }
         StreamArtifact::WaveSlip { name, peaks, .. } => {
             let w = (196.0 * p.scale).clamp(152.0, 212.0);
             let h = 68.0;
@@ -1045,50 +897,6 @@ fn render_floating_particle(
                     ),
             )
         }
-        StreamArtifact::NoteSlip { title, detail, .. } => {
-            let w = (192.0 * p.scale).clamp(148.0, 210.0);
-            let h = if detail.is_empty() { 44.0 } else { 58.0 };
-            let (left, top, opacity) = particle_layout(p, pose, stage_w, stage_h, w, h);
-            if opacity <= 0.01 {
-                return None;
-            }
-            let mut slip = div()
-                .absolute()
-                .left(px(left))
-                .top(px(top))
-                .w(px(w))
-                .px(px(12.0))
-                .py(px(9.0))
-                .rounded(px(11.0))
-                .bg(pal.slip_bg)
-                .opacity(opacity)
-                .flex()
-                .flex_col()
-                .gap(px(3.0))
-                .child(
-                    div()
-                        .font_family(fonts.ui_sans.clone())
-                        .text_size(px(11.5))
-                        .line_height(px(15.0))
-                        .font_weight(FontWeight::MEDIUM)
-                        .text_color(pal.ink)
-                        .line_clamp(2)
-                        .child(title.clone()),
-                );
-            if !detail.is_empty() {
-                slip = slip.child(
-                    div()
-                        .font_family(fonts.ui_sans.clone())
-                        .text_size(px(10.5))
-                        .text_color(pal.dim)
-                        .whitespace_nowrap()
-                        .overflow_hidden()
-                        .text_ellipsis()
-                        .child(detail.clone()),
-                );
-            }
-            Some(slip)
-        }
     }
 }
 
@@ -1138,6 +946,21 @@ pub(crate) fn render_desk(
             access_notice,
         } => {
             let artifacts = collect_stream_artifacts(state);
+            if artifacts.is_empty() && access_notice.is_none() {
+                // Words that drift by say nothing to the person: one line stands still.
+                let line = Some(subtitle).filter(|words| !words.is_empty());
+                return Some(render_focal_canvas(
+                    line.unwrap_or_else(|| NOTHING_YET.to_string()),
+                    String::new(),
+                    false,
+                    pal,
+                    fonts,
+                    stage_w,
+                    stage_h,
+                    false,
+                    reduce_motion,
+                ));
+            }
             Some(render_crafting_stage(
                 subtitle,
                 access_notice,
@@ -1552,37 +1375,13 @@ mod tests {
     }
 
     #[test]
-    fn internal_cecil_skill_docs_are_filtered_from_rising_stream() {
-        for name in [
-            "SKILL.md",
-            "moves.md",
-            "fields.md",
-            "references/sound.md",
-            "taste.md",
-            "script-layers.md",
-            "3d.md",
-            "plan.md",
-            "building-blocks.md",
-            "instructions.md",
-            "screens.md",
-        ] {
-            assert!(
-                is_internal_doc_name(name),
-                "expected internal doc {name} to be filtered"
-            );
-        }
-        assert!(!is_internal_doc_name("README.md"));
-        assert!(!is_internal_doc_name("fly.py"));
-    }
-
-    #[test]
     fn rising_stream_queues_rapid_bursts_and_rises_bottom_to_top_without_lane_collisions() {
         let mut stream = RisingStreamState::default();
         let burst: Vec<StreamArtifact> = (0..10)
-            .map(|i| StreamArtifact::FileSlip {
-                key: format!("f-{i}"),
-                name: format!("file_{i}.rs"),
-                lines: vec!["fn main() {}".into()],
+            .map(|i| StreamArtifact::WaveSlip {
+                key: format!("s-{i}"),
+                name: format!("song {i}"),
+                peaks: vec![0.4, 0.8],
             })
             .collect();
         stream.ingest(&burst);
@@ -1607,10 +1406,10 @@ mod tests {
     fn spatial_motion_animates_with_stationary_mouse_and_halts_on_idle_and_reduce_motion() {
         let mut st = SpatialMotionState::default();
         let t0 = crate::motion::now();
-        let sample = vec![StreamArtifact::NoteSlip {
-            key: "n1".into(),
-            title: "Searching library".into(),
-            detail: "Scorned - Rawthang".into(),
+        let sample = vec![StreamArtifact::WaveSlip {
+            key: "s1".into(),
+            name: "a song".into(),
+            peaks: vec![0.4, 0.8],
         }];
 
         let (_, running_idle) = st.step(false, false, false, &sample, "", t0);

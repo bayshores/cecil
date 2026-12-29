@@ -1384,6 +1384,13 @@ pub struct QuickAsk {
     pub picked: Vec<usize>,
     /// The answers have clips, which play on the big picture.
     pub clips: bool,
+    /// The answers are about one picture, which is on the big picture and not in their rows.
+    #[serde(default)]
+    pub one_picture: bool,
+    /// The person wrote to this question and the agent has not answered yet: how many messages of
+    /// the agent there were then.
+    #[serde(default)]
+    pub wrote: Option<usize>,
 }
 
 /// A question that a message in the chat answers.
@@ -1773,6 +1780,9 @@ pub struct AppState {
     #[serde(default)]
     pub home_vault_open: bool,
     pub needs_items: Vec<NeedsItem>,
+    /// The video an agent works on right now, whichever app the agent runs in.
+    #[serde(default)]
+    pub agent_works_on: Option<String>,
 
     // Secondary screens & overlays parity state
     pub projects: Vec<ProjectMeta>,
@@ -2120,6 +2130,7 @@ impl AppState {
             redo_popover_open: false,
             home_vault_open: false,
             needs_items: Vec::new(),
+            agent_works_on: None,
             projects: Vec::new(),
             render_done: None,
             render_failed: None,

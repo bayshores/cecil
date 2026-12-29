@@ -43,6 +43,8 @@ pub(super) struct ChoiceView {
     shown: SoftValue,
     /// The picture that leaves the stage, over the one that came.
     leaving: Option<(Arc<RenderImage>, SoftValue)>,
+    /// Brings a question back that nobody answered (`ask_again_later`).
+    note_wait: Option<Task<()>>,
 }
 
 impl ChoiceView {
@@ -60,6 +62,7 @@ impl ChoiceView {
             on_stage: false,
             shown: SoftValue::fade(if picking { 1.0 } else { 0.0 }, MotionSpec::REVEAL),
             leaving: None,
+            note_wait: None,
         }
     }
 }
@@ -76,6 +79,9 @@ fn edge_color(picture: &RenderImage) -> Option<gpui::Hsla> {
     };
     Some(color.into())
 }
+
+/// How long a question steps back for what the person wrote, when no agent says a word.
+const NOTE_WAIT: std::time::Duration = std::time::Duration::from_secs(3 * 60);
 
 impl CecilWorkspaceView {
     /// The agent waits with a question open: a note goes to it now, whichever button sent it, and
@@ -98,9 +104,25 @@ impl CecilWorkspaceView {
             let thanks = crate::decision::THANKS.to_string();
             self.answer_open_decision(None, Some(false), Some(text), thanks);
         } else {
+            self.state.note_reading();
             self.send_bridge_cmd(UiCommand::WriteBack { question, text });
         }
         true
+    }
+
+    /// Nobody answered what the person wrote: the question stands there again.
+    pub(super) fn ask_again_later(&mut self, cx: &mut Context<Self>) {
+        let asked = self.state.decision.as_ref().map(|open| open.target.clone());
+        self.choices.note_wait = Some(cx.spawn(async move |weak, cx| {
+            cx.background_executor().timer(NOTE_WAIT).await;
+            let _ = weak.update(cx, |view, cx| {
+                let open = view.state.video.decision.as_mut();
+                if let Some(open) = open.filter(|open| Some(&open.target) == asked.as_ref()) {
+                    open.quick.wrote = None;
+                    cx.notify();
+                }
+            });
+        }));
     }
 
     /// Starts and ends the reading of a round's clips. Called on every draw of the window.
@@ -526,6 +548,41 @@ mod tests {
             _ => None,
         });
         assert_eq!(note.as_deref(), Some("what is different about B?"));
+    }
+
+    /// A note under the storyboard has one Send button, and its question steps back until the
+    /// agent says something.
+    #[gpui::test]
+    fn a_question_steps_back_for_the_note_under_it(cx: &mut gpui::TestAppContext) {
+        let (_engine, bridge, _commands) = TestEngine::start("cecil-board-note");
+        let (view, cx) = cx.add_window_view(|_, cx| {
+            let mut state = crate::fixtures::fixture("storyboard").expect("fixture");
+            state.settings.reduce_motion = true;
+            state.voice.start("Waiting for you".to_string());
+            CecilWorkspaceView::with_exact_state(state, BundledFonts::default(), None, cx)
+        });
+        cx.simulate_resize(gpui::size(gpui::px(1280.0), gpui::px(800.0)));
+        view.update(cx, |view, cx| {
+            view.live_bridge = Some(bridge);
+            view.chat_draft = "the helmet looks like a ball".to_string();
+            cx.notify();
+        });
+        cx.run_until_parked();
+        assert!(cx.debug_bounds("chat-steer").is_none());
+        let send = cx.debug_bounds("chat-send").expect("one Send button");
+        cx.simulate_click(send.center(), gpui::Modifiers::default());
+        cx.run_until_parked();
+        assert!(cx.debug_bounds("board-note-sent").is_some());
+        assert!(cx.debug_bounds("board-answer-0").is_none());
+        view.update(cx, |view, cx| {
+            let mut said = view.state.chat_messages.last().expect("the note").clone();
+            said.is_user = false;
+            view.state.chat_messages.push(said);
+            view.state.follow_reading();
+            cx.notify();
+        });
+        cx.run_until_parked();
+        assert!(cx.debug_bounds("board-answer-0").is_some());
     }
 
     /// The big picture shows an idea from the start, in a window at the back too, and another one

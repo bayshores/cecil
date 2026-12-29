@@ -47,10 +47,6 @@ pub(super) fn answer_of(
     Some(match (kind, choice) {
         (DecisionKind::Storyboard, 0) => (Storyboard(Approve, ""), AgentNext::MakesVideo.words()),
         (DecisionKind::Storyboard, 1) => (
-            Storyboard(Reject, START_OVER),
-            AgentNext::StartsOver.words(),
-        ),
-        (DecisionKind::Storyboard, 2) => (
             Storyboard(ApproveWithNotes, "You decide"),
             AgentNext::Decides.words(),
         ),
@@ -239,7 +235,7 @@ pub(super) fn look_question(project_id: &str, state: &AgentState) -> Option<Deci
         target,
         asked,
         about,
-        answers,
+        &answers,
     ))
 }
 
@@ -269,20 +265,21 @@ pub(crate) fn look_words(names: &[String]) -> (String, &'static str, [&'static s
 
 const COUNTS: [&str; 5] = ["one", "two", "three", "four", "five"];
 
+/// The button under the rough cut. About the storyboard a person can still write it.
 const START_OVER: &str = "Start over";
 
 /// The message, the question and the answers about the storyboard.
-pub(crate) const BOARD_WORDS: (&str, &str, [&str; 3]) = (
+pub(crate) const BOARD_WORDS: (&str, &str, &[&str]) = (
     "I made a rough plan for your video. Click any clip to play it.",
     "Should I make the real video from this?",
-    ["Make it", START_OVER, "You decide"],
+    &["Make it", "You decide"],
 );
 
 /// The message, the question and the answers about the rough cut.
-pub(crate) const ROUGH_WORDS: (&str, &str, [&str; 3]) = (
+pub(crate) const ROUGH_WORDS: (&str, &str, &[&str]) = (
     "I made a rough version of your video. Press Play to watch it.",
     "Should I finish the video like this?",
-    ["Finish it", START_OVER, "You decide"],
+    &["Finish it", START_OVER, "You decide"],
 );
 
 /// The question about the rough cut that waits. Of the agent's long ask only what the person alone
@@ -299,9 +296,9 @@ fn question(
     target: DecisionTarget,
     question: &str,
     about: String,
-    answers: [&str; 3],
+    answers: &[&str],
 ) -> DecisionPayload {
-    let option = |(letter, title): (char, &str)| DecisionOption {
+    let option = |(letter, title): (char, &&str)| DecisionOption {
         id: format!("answer-{letter}"),
         letter,
         title: title.to_string(),
@@ -348,6 +345,7 @@ pub(super) struct AskedFilm {
     film: BoardFilm,
 }
 
+/// Before the agent asks about its storyboard, the film shows what is drawn so far.
 /// After the person's yes to the storyboard, or their words about what to change, its film stays:
 /// until the agent's work puts the first picture in the video that was not there when it asked, or
 /// until it asks again. A yes that no person gave (Auto, a setting) shows nothing. `kept` holds the
@@ -358,8 +356,17 @@ pub(super) async fn film_stays(
     state: &AgentState,
     document: &Document,
 ) -> Option<FilmStays> {
-    document.board.as_ref()?;
-    let change = last_board_round(state).filter(|round| asks_change(round));
+    let board = document.board.as_ref()?;
+    let last = last_board_round(state);
+    if last.is_none() && cecil_agent::board::active_approval(state).is_none() {
+        // The agent still draws it, and nothing is built: the person watches it grow.
+        let first = !board.shots.is_empty() && pictures_of(document).next().is_none();
+        return first.then(|| FilmStays {
+            question: String::new(),
+            as_asked: false,
+        });
+    }
+    let change = last.filter(|round| asks_change(round));
     let (question, asked_at) = if let Some(round) = change {
         (&round["id"], &round["rev"])
     } else {

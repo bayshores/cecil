@@ -244,6 +244,7 @@ fn run_drive(opts: &SnapshotOptions, script_path: &std::path::Path) {
         .as_deref()
         .and_then(crash::newest_since_last_launch);
     let bridge = runtime.as_ref().map(|rt| rt.live_bridge.clone());
+    let place = (runtime.as_ref().filter(|_| live)).and_then(|rt| rt.place_to_open(&state));
     let prepare = move |view: &mut CecilWorkspaceView, cx: &mut gpui::Context<_>| {
         if let Some(doc) = active_doc {
             view.set_active_document(doc);
@@ -252,6 +253,9 @@ fn run_drive(opts: &SnapshotOptions, script_path: &std::path::Path) {
         view.keep_theme(theme_mode);
         if let Some(bridge) = bridge {
             view.attach_live_bridge(bridge, cx);
+        }
+        if let Some(video) = place {
+            view.open_project_by_id(video, cx);
         }
     };
     let out = &opts.output;
@@ -569,7 +573,15 @@ fn run_desktop(opts: DesktopOptions) {
         let fonts = register_bundled_fonts(cx);
         register_workspace_keybindings(cx);
         cx.bind_keys([gpui::KeyBinding::new("cmd-q", QuitApp, None)]);
-        cx.on_action(|_: &QuitApp, cx| cx.quit());
+        cx.on_action(|_: &QuitApp, cx| {
+            // The person is done here, so the next launch starts on Home.
+            if let Some(guard) = cx.try_global::<DesktopSessionGuard>()
+                && let Some(runtime) = &guard.runtime
+            {
+                let _ = cecil_ui::save_place(&runtime.service.config().data_dir, None);
+            }
+            cx.quit();
+        });
         cx.set_menus(build_app_menus());
 
         // Clicks on notifications are answered by the engine, with or without a window; only one
@@ -722,6 +734,7 @@ fn open_workspace_window(
         ),
     };
     initial_state.crash_log = crash::take_notice();
+    let place = (runtime.as_ref()).and_then(|rt| rt.place_to_open(&initial_state));
 
     let needs_count = u32::try_from(initial_state.needs_items.len()).unwrap_or(999);
     set_dock_badge((needs_count > 0).then_some(needs_count));
@@ -764,6 +777,9 @@ fn open_workspace_window(
                     view.turn_on_sound();
                     view.rise_from_dark();
                     view.open_permissions_if_needed(cx);
+                    if let Some(video) = place {
+                        view.open_project_by_id(video, cx);
+                    }
                 }
                 view
             })

@@ -335,6 +335,9 @@ pub(crate) fn ways_out(
 /// What the person reads when their answer is on its way to the agent.
 pub(crate) const THANKS: &str = "Thanks, I'll use what you picked.";
 
+/// What stands in a question's place once the person wrote to it, until the agent answers.
+const GOT_NOTE: &str = "Got your note. I'm on it.";
+
 /// The question about the storyboard, or about a look it did not have: what it is about, the
 /// question, the yes, and the other answers on one line. The note box under it is one more. In a
 /// low place (`low`) all the answers stand on one line.
@@ -344,6 +347,15 @@ pub(crate) fn board_question(
     low: bool,
     on_event: &StageEventHandler,
 ) -> Div {
+    if decision.quick.wrote.is_some() {
+        return div()
+            .debug_selector(|| "board-note-sent".into())
+            .w_full()
+            .text_color(crate::cinema::ink(theme))
+            .text_size(px(if low { 18.0 } else { 24.0 }))
+            .font_weight(FontWeight::SEMIBOLD)
+            .child(crate::reach::says(GOT_NOTE));
+    }
     let press = |index: usize| {
         let on_event = on_event.clone();
         move |_: &gpui::ClickEvent, _: &mut gpui::Window, _: &mut gpui::App| {

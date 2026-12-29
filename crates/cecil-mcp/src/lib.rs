@@ -1125,6 +1125,14 @@ mod tests {
         assert_eq!(resolved.client_name.as_deref(), Some("claude-code"));
         assert_eq!(resolved.parent_pid, Some(200));
 
+        // A script the agent runs calls cecil once per process: the agent is still the same one.
+        let script = format!("{ps_table}  700 300 /usr/bin/python3 call.py edit a.json\n");
+        let by_script = resolve_session_from_table(None, &script, 700, "agent-fallback");
+        assert_eq!(by_script.session_id, "agent-200");
+        // A script a person runs has no agent app above it.
+        let alone = resolve_session_from_table(None, "  700 1 /usr/bin/python3 call.py", 700, "x");
+        assert_eq!(alone.session_id, "agent-700");
+
         let named = resolve_session_from_table(Some("crew-alpha"), ps_table, 600, "agent-fallback");
         assert_eq!(named.session_id, "crew-alpha");
         assert_eq!(named.client_name.as_deref(), Some("claude-code"));

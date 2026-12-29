@@ -349,6 +349,20 @@ impl CecilWorkspaceView {
         self.sync_ambient_player(cx);
     }
 
+    /// Keeps which video is on screen, so that a restart comes back to it.
+    pub(super) fn keep_place(&mut self) {
+        // A video that is being made has no id yet.
+        let nameless = !self.on_home() && self.state.project.id.is_empty();
+        if self.state.screen != AppScreen::YourVideo || nameless {
+            return;
+        }
+        let video = (!self.on_home()).then(|| self.state.project.id.clone());
+        if self.kept_place.as_ref() != Some(&video) {
+            self.kept_place = Some(video.clone());
+            self.send_bridge_cmd(crate::UiCommand::KeepPlace(video));
+        }
+    }
+
     pub(super) fn on_home(&self) -> bool {
         self.state.screen == AppScreen::YourVideo && self.state.stage_mode == StageMode::NewVideo
     }
@@ -538,6 +552,35 @@ mod tests {
         cx.simulate_resize(gpui::size(gpui::px(1440.0), gpui::px(940.0)));
         cx.refresh().ok();
         (view, cx)
+    }
+
+    /// An agent in a terminal works on a video that is not on screen: one press leads there. The
+    /// video on screen is kept, for the next start.
+    #[gpui::test]
+    fn home_leads_to_the_video_an_agent_works_on(cx: &mut gpui::TestAppContext) {
+        let (view, cx) = editor(cx);
+        let kept = |cx: &mut gpui::VisualTestContext| {
+            view.read_with(cx, |v, _| v.kept_place.clone().flatten())
+        };
+        assert_eq!(kept(cx).as_deref(), Some("row-0"));
+        view.update_in(cx, |v, _, cx| {
+            v.state.settings.reduce_motion = true;
+            v.enter_new_video(cx);
+            cx.notify();
+        });
+        cx.run_until_parked();
+        assert_eq!(kept(cx), None);
+        assert!(cx.debug_bounds("topbar-agent").is_none(), "nobody works");
+        view.update_in(cx, |v, _, cx| {
+            v.state.agent_works_on = Some("row-0".into());
+            cx.notify();
+        });
+        cx.run_until_parked();
+        let button = cx.debug_bounds("topbar-agent").expect("the way there");
+        cx.simulate_click(button.center(), gpui::Modifiers::default());
+        cx.run_until_parked();
+        assert!(!view.read_with(cx, |v, _| v.on_home()));
+        assert_eq!(kept(cx).as_deref(), Some("row-0"));
     }
 
     #[gpui::test]

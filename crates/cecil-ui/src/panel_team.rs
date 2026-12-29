@@ -6,15 +6,15 @@
 //! Pause all and Stop all stand under the rows (`topbar::render_agent_controls`).
 //!
 //! The engine does not say how far one agent is, so a row never shows an invented amount: its
-//! color says waiting, working or done.
+//! words say what it does.
 
 use cecil_agent::swarm::{SwarmRolePreset, SwarmWorkerState, SwarmWorkerStatus};
-use gpui::{App, Div, FontWeight, Hsla, SharedString, Stateful, Window, div, prelude::*, px};
+use gpui::{App, Div, FontWeight, SharedString, Stateful, Window, div, prelude::*, px};
 
-use crate::cinema::{ButtonSize, SlabTone, button, ink, slab};
+use crate::cinema::{ButtonSize, button, ink};
 use crate::drawer::DrawerEvent;
 use crate::lettering::Ink;
-use crate::motion::{MotionSpec, entrance, presence_h, tween};
+use crate::motion::{MotionSpec, entrance, presence_h};
 use crate::state::{AppState, CrewMember, format_agent_label};
 use crate::swarm_sheet::{
     SwarmEvent, active_swarm_count, model_display_name, role_display_label, role_short_hint,
@@ -220,8 +220,7 @@ where
         .aria_label("Team")
         .w_full()
         .flex()
-        .flex_col()
-        .gap(px(6.0));
+        .flex_col();
     for (place, row) in view.rows.into_iter().enumerate() {
         let id = SharedString::from(format!("team-row-{}", row.id));
         list = list.child(
@@ -246,21 +245,21 @@ where
     list
 }
 
+/// How high the row of one agent is.
+const ROW_H: f32 = 32.0;
+
 fn render_row<F>(id: SharedString, row: TeamRow, theme: &CecilTheme, on_event: F) -> Div
 where
     F: Fn(DrawerEvent, &mut Window, &mut App) + Clone + 'static,
 {
     let ink = ink(theme);
-    let silver = crate::cinema::rest_glow(theme);
-    let (color, strength): (Hsla, f32) = match row.doing {
-        Doing::Waiting => (silver, 0.0),
-        Doing::Working => (silver, 0.26),
-        Doing::Done => (silver, 0.5),
-        Doing::Failed => (Ink::stop().accent, 0.6),
-    };
     let toggle = row.toggle.clone();
     let on_toggle = on_event.clone();
     let open = row.open;
+    let words_ink = match row.doing {
+        Doing::Failed => Ink::stop().accent,
+        _ => ink,
+    };
     let head = div()
         .id(id.clone())
         .role(gpui::Role::Button)
@@ -269,33 +268,31 @@ where
         .tab_index(0)
         .relative()
         .w_full()
-        .min_h(px(62.0))
-        .px(px(14.0))
-        .py(px(10.0))
-        .rounded(px(12.0))
+        .min_h(px(ROW_H))
+        .py(px(6.0))
         .flex()
-        .flex_col()
-        .justify_center()
-        .gap(px(3.0))
+        .flex_row()
+        .items_baseline()
+        .gap(px(10.0))
         .cursor_pointer()
+        .hover(|s| s.underline())
         .focus_visible(|s| s.underline())
-        .child(crate::components::control_wash(12.0, false, theme))
+        .text_size(px(15.0))
+        .line_height(px(20.0))
         .child(
             div()
-                .relative()
+                .flex_shrink_0()
+                .max_w(gpui::relative(0.5))
                 .truncate()
-                .text_size(px(16.0))
-                .line_height(px(20.0))
                 .font_weight(FontWeight::SEMIBOLD)
                 .child(row.title),
         )
         .child(
             div()
-                .relative()
+                .flex_1()
                 .min_w(px(0.0))
+                .text_color(words_ink)
                 .map(|d| if open { d } else { d.truncate() })
-                .text_size(px(15.0))
-                .line_height(px(19.0))
                 .child(row.words),
         )
         .on_click(move |_, window, cx| on_toggle(toggle.clone(), window, cx));
@@ -307,7 +304,6 @@ where
         buttons = buttons.child(
             button(SharedString::from(format!("{id}-{label}")), label, theme)
                 .size(ButtonSize::Small)
-                .glow(color)
                 .lit(if on { 0.8 } else { 0.0 })
                 .on_click(move |_, window, cx| on_event(event.clone(), window, cx)),
         );
@@ -316,7 +312,6 @@ where
     let more = presence_h(SharedString::from(format!("{id}-more")), open, move |t| {
         div()
             .w_full()
-            .px(px(14.0))
             .pb(px(12.0))
             .flex()
             .flex_col()
@@ -327,30 +322,7 @@ where
             .when(has_actions, |d| d.child(buttons.pt(px(6.0))))
     });
 
-    slab(SlabTone::Shade, theme)
-        .relative()
-        .w_full()
-        .rounded(px(12.0))
-        .overflow_hidden()
-        .text_color(ink)
-        // The color comes up from the left as the agent starts, and settles when it is done.
-        .child(
-            tween(
-                SharedString::from(format!("{id}-tone")),
-                strength,
-                move |strength| {
-                    div()
-                        .absolute()
-                        .inset_0()
-                        .rounded(px(12.0))
-                        .bg(color.opacity(strength))
-                },
-            )
-            .from(0.0)
-            .duration(MotionSpec::TRAVEL),
-        )
-        .child(head)
-        .child(more)
+    div().w_full().text_color(ink).child(head).child(more)
 }
 
 #[cfg(test)]

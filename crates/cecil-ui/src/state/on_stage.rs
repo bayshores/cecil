@@ -190,6 +190,29 @@ impl AppState {
         {
             new.watched_index = old.watched_index;
             new.quick.picked = old.quick.picked;
+            new.quick.wrote = old.quick.wrote;
+        }
+    }
+
+    fn agent_messages(&self) -> usize {
+        self.chat_messages.iter().filter(|m| !m.is_user).count()
+    }
+
+    /// The person wrote to the open question: it steps back while the agent reads.
+    pub(crate) fn note_reading(&mut self) {
+        let said = self.agent_messages();
+        if let Some(open) = &mut self.video.decision {
+            open.quick.wrote = Some(said);
+        }
+    }
+
+    /// The agent said something and its question is still open: it stands there again.
+    pub(crate) fn follow_reading(&mut self) {
+        let said = self.agent_messages();
+        if let Some(open) = &mut self.video.decision
+            && open.quick.wrote.is_some_and(|before| said > before)
+        {
+            open.quick.wrote = None;
         }
     }
 
@@ -206,7 +229,10 @@ impl AppState {
 
     /// What the empty note box offers while something waits for the person's answer.
     pub fn other_answer_words(&self) -> Option<&'static str> {
-        if self.asks_over_note_box() {
+        let wrote = (self.decision.as_ref()).is_some_and(|open| open.quick.wrote.is_some());
+        if wrote && self.asks_over_note_box() {
+            None
+        } else if self.asks_over_note_box() {
             Some("Or tell me what to change")
         } else if self.picks_on_film() {
             Some("Pick one or ask a question")

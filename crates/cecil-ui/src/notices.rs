@@ -267,19 +267,14 @@ impl Notices {
         let mut out = Vec::new();
         for id in due {
             self.stopped.remove(&id);
-            let Some(member) = self.crew.iter().find(|m| m.id == id) else {
+            if !self.crew.iter().any(|m| m.id == id) {
                 continue;
-            };
-            let what = if member.task_summary.is_empty() {
-                member.status.clone()
-            } else {
-                member.task_summary.clone()
-            };
+            }
             out.push(Notification {
                 kind: NotifyKind::Quiet,
                 tag: notification_tag(NotifyKind::Quiet, &id),
                 title: "cecil".into(),
-                body: format!("Agent {} finished: {what}", member.index + 1),
+                body: "Your agent is done with your video for now.".into(),
                 source: NoticeSource::Project {
                     project_id: self.open_project_id.clone(),
                 }
@@ -581,7 +576,7 @@ mod tests {
         let (_, quiet_at, due) = look(&[], &crew);
         assert_eq!((quiet_at, due.len()), (Some(start + QUIET_AFTER), 0));
         let quiet = notices.due_quiet(start + QUIET_AFTER);
-        assert_eq!(quiet[0].body, "Agent 1 finished: made the title");
+        assert_eq!(quiet[0].body, "Your agent is done with your video for now.");
         assert!(notices.due_quiet(start + QUIET_AFTER * 2).is_empty());
     }
 

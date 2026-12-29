@@ -39,6 +39,8 @@ impl WordsSaid {
             && !state.held
             && !film_has_stage(state)
             && !state.films_on_stage()
+            // A storyboard under way is what there is to see.
+            && !state.shows_storyboard_film()
     }
 
     /// The word to play now, when what goes on has just become something else. Opening a project
