@@ -44,7 +44,9 @@ pub(crate) fn next_call(ops: &[Value], doc: &Document, state: &AgentState) -> Op
     }
     let sound =
         |op: &Value| laid(op) || matches!(op["op"].as_str(), Some("make_sound" | "place_sounds"));
-    (ops.iter().all(sound)).then(|| r#"look {"mode":"audio"}"#.to_string())
+    // Nobody has heard a written sound yet, so it goes first in an edit of more too.
+    let written = ops.iter().any(|op| op["op"] == "make_sound");
+    (written || ops.iter().all(sound)).then(|| r#"look {"mode":"audio"}"#.to_string())
 }
 
 /// A remix in `scene` that plays through the video and has nothing wrong with its sound.

@@ -1464,6 +1464,33 @@ pub fn volume_fall(layer: &Layer, end: f64, start: f64) -> Option<VolumeFall> {
     })
 }
 
+/// A sound this far under the video's own loudness (LU) is as good as gone under it.
+const GONE_UNDER: f64 = 20.0;
+/// A shorter quiet end is a normal fade.
+const QUIET_END: f64 = 1.5;
+
+/// What to say when the sound is gone well before the picture ends: `levels` are (second,
+/// loudness in LUFS or dB) in order. A fact and no finding, as many good films end so.
+pub fn quiet_end_text(levels: &[(f64, f64)], end: f64) -> Option<String> {
+    let loud: Vec<f64> = (levels.iter())
+        .filter(|(_, level)| *level > HEARD_DBFS)
+        .map(|(_, level)| 10f64.powf(level / 10.0))
+        .collect();
+    if loud.is_empty() {
+        return None;
+    }
+    let own = 10.0 * (loud.iter().sum::<f64>() / loud.len() as f64).log10();
+    let (last, _) = levels.iter().rfind(|(_, l)| *l > own - GONE_UNDER)?;
+    let left = end - last;
+    (left >= QUIET_END).then(|| {
+        format!(
+            "quiet end: the sound is last heard at {} s, then the picture runs {} s in near silence. Fine when you mean it (a held logo); else let the last sound ring or the song play on",
+            round2(*last),
+            round2(left)
+        )
+    })
+}
+
 /// Measure how a song layer ends.
 pub fn song_ending_readout(
     layer: &Layer,
