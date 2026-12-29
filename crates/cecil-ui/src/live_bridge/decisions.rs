@@ -898,4 +898,26 @@ mod tests {
         let settings = service.dashboard_state().settings();
         assert_eq!(settings.policy_for(kind), ApprovalPolicy::Ask);
     }
+
+    /// A pick by eye needs pictures. Without any it is asked in words, and the stage keeps the video.
+    #[test]
+    fn choices_without_pictures_are_a_question_in_words() {
+        let temp = TempDir::new("no-pictures");
+        let mut cfg = ServiceConfig::new(&temp.path);
+        cfg.no_outside = true;
+        let service = AgentService::open(cfg).expect("open AgentService");
+        let kind = |made: Value| {
+            let mut round = json!({ "id": "T1", "kind": "sketch", "status": "waiting",
+                "question": "Which face?", "options": [{ "letter": "A", "name": "He grins" },
+                { "letter": "B", "name": "He is serious" }] });
+            round["to"] = made;
+            let mut state = AgentState::default();
+            state.extra.insert("tries".into(), json!([round]));
+            project_open_decision(&service, "p1", &state)
+                .expect("asked")
+                .kind
+        };
+        assert_eq!(kind(Value::Null), DecisionKind::TryQuestion);
+        assert_eq!(kind(json!(2.0)), DecisionKind::TrySketch);
+    }
 }

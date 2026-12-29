@@ -35,6 +35,32 @@ fn clean_words(raw: &str, max_len: usize) -> String {
     collapsed.chars().take(max_len).collect()
 }
 
+/// An agent whose app does not know a field sends a list as text. It reads the same here, once for
+/// everything a round needs: its words and the clips that show its choices.
+pub(crate) fn lists_from_text(input: &Value) -> Value {
+    let mut input = input.clone();
+    let read = |field: &mut Value| {
+        let list = field
+            .as_str()
+            .and_then(|text| serde_json::from_str(text).ok());
+        if let Some(list) = list.filter(Value::is_array) {
+            *field = list;
+        }
+    };
+    for name in ["options", "variants", "questions", "ideas"] {
+        let Some(field) = input.get_mut(name) else {
+            continue;
+        };
+        read(field);
+        for choice in field.as_array_mut().into_iter().flatten() {
+            if let Some(ops) = choice.get_mut("ops") {
+                read(ops);
+            }
+        }
+    }
+    input
+}
+
 /// Return all persisted try and question rounds for the project.
 pub fn list_tries(state: &AgentState) -> Vec<Value> {
     state
@@ -226,8 +252,14 @@ pub fn create_try_round(state: &mut AgentState, input: &Value) -> Result<Value, 
         .or_else(|| input.get("prompt"))
         .or_else(|| input.get("title"))
         .and_then(Value::as_str)
-        .map(|s| clean_words(s, MAX_QUESTION_LEN))
+        .map(|s| clean_words(s, usize::MAX))
         .unwrap_or_default();
+    let length = question.chars().count();
+    if length > MAX_QUESTION_LEN {
+        return Err(AgentError::InvalidInput(format!(
+            "The question has {length} characters and {MAX_QUESTION_LEN} fit. Ask one short thing; what a choice means goes in its detail."
+        )));
+    }
     if question.is_empty() {
         return Err(AgentError::InvalidInput(
             "tries requires a plain-language question (for example: \"Which cut into shot 2?\")."
@@ -235,14 +267,8 @@ pub fn create_try_round(state: &mut AgentState, input: &Value) -> Result<Value, 
         ));
     }
 
-    // A small model may send the list as text; it reads the same.
     let sent = input.get("options").or_else(|| input.get("variants"));
-    let read: Option<Vec<Value>> = match sent {
-        Some(Value::String(text)) => serde_json::from_str(text).ok(),
-        Some(Value::Array(list)) => Some(list.clone()),
-        _ => None,
-    };
-    let raw_options = read.ok_or_else(|| {
+    let raw_options = sent.and_then(Value::as_array).ok_or_else(|| {
         AgentError::InvalidInput(
             "options is a list of 2 to 4 choices: options:[{\"name\":\"Export it as it is\"}, {\"name\":\"Wait for the real words\"}]."
                 .to_string(),
@@ -1014,10 +1040,19 @@ mod tests {
         let mut state = AgentState::default();
         let mut ask =
             json!({ "kind": "question", "question": "Export it?", "options": "[\"Yes\", \"No\"]" });
-        let round = create_try_round(&mut state, &ask).expect("round");
+        let round = create_try_round(&mut state, &lists_from_text(&ask)).expect("round");
         assert_eq!(round["options"][1]["name"], "No");
+        // The moves of a choice too, or its picture would never be made.
+        let shown =
+            json!({ "options": "[{\"name\":\"A\",\"ops\":\"[{\\\"op\\\":\\\"noop\\\"}]\"}]" });
+        let read = lists_from_text(&shown);
+        assert_eq!(read["options"][0]["ops"][0]["op"], "noop", "{read}");
         ask["options"] = json!("yes or no");
         let wrong = create_try_round(&mut state, &ask).expect_err("wrong");
         assert!(wrong.to_string().contains("options:[{"), "{wrong}");
+        // A long question is refused, never cut off in front of the person.
+        ask["question"] = json!("why ".repeat(50));
+        let long = create_try_round(&mut state, &ask).expect_err("long");
+        assert!(long.to_string().contains("160 fit"), "{long}");
     }
 }
