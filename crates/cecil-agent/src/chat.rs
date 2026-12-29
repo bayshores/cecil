@@ -20,9 +20,11 @@ use crate::crew::fallback_agent_name;
 use crate::providers::{ChatStreamEvent, NoteReceiver, ProviderKind};
 use crate::types::AgentError;
 
+mod handover;
 mod queue;
 mod restart;
 
+pub use handover::with_conversation;
 use queue::Sending;
 pub use queue::{MAX_QUEUED_MESSAGES, QueuedClaim, QueuedMessage};
 
