@@ -74,6 +74,7 @@ pub fn render_decision(
         DecisionKind::TrySketch
         | DecisionKind::Variants
         | DecisionKind::TryQuestion
+        | DecisionKind::Material
         | DecisionKind::Stop
         | DecisionKind::Storyboard
         | DecisionKind::RoughCut
@@ -159,9 +160,7 @@ pub fn render_panel_question(
         .gap(px(8.0))
         .text_color(ink)
         // Room between it and the answers that stand over it.
-        .when(decision.kind == DecisionKind::TryQuestion, |el| {
-            el.pt(px(18.0))
-        })
+        .when(decision.kind.taps_answers(), |el| el.pt(px(18.0)))
         .child(
             div()
                 .pb(px(8.0))
@@ -241,7 +240,7 @@ pub fn render_panel_question(
             }));
     }
 
-    if decision.kind == DecisionKind::TryQuestion {
+    if decision.kind.taps_answers() {
         let answers = crate::quick_ask::render_answers(decision, pictures, theme, on_event);
         return column.child(answers);
     }

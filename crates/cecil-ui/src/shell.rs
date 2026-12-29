@@ -1025,6 +1025,17 @@ impl CecilWorkspaceView {
     }
 
     fn open_native_project_files_dialog(&mut self, cx: &mut Context<Self>) {
+        self.choose_files(FilesFor::Media, cx);
+    }
+
+    /// "Yes, I'll add it": the question goes once they chose the file.
+    fn choose_material(&mut self, cx: &mut Context<Self>) {
+        if let Some(asked) = &self.state.decision {
+            self.choose_files(FilesFor::Question(asked.target.clone()), cx);
+        }
+    }
+
+    fn choose_files(&mut self, wanted: FilesFor, cx: &mut Context<Self>) {
         let rx = cx.prompt_for_paths(PathPromptOptions {
             files: true,
             directories: false,
@@ -1036,7 +1047,7 @@ impl CecilWorkspaceView {
                 && !paths.is_empty()
             {
                 let _ = weak.update(cx, |this, cx| {
-                    this.add_files(paths, FilesFor::Media);
+                    this.add_files(paths, wanted);
                     cx.notify();
                 });
             }
@@ -4701,6 +4712,11 @@ impl CecilWorkspaceView {
             }
             StageEvent::UseAnswers => self.use_answers(),
             StageEvent::Film(event) => self.handle_film_event(event, cx),
+            StageEvent::PickDecisionOption(0)
+                if self.state.stage_mode == StageMode::Decision(DecisionKind::Material) =>
+            {
+                self.choose_material(cx);
+            }
             StageEvent::PickDecisionOption(idx) => {
                 let picked = self
                     .state

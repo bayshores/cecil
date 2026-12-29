@@ -20,8 +20,8 @@ use crate::situation::{Mood, just_saved, shown_mood};
 use crate::slash_menu::{NOTE_BOX_PLACE, SlashEvent, SlashView, render_slash_menu};
 use crate::state::{
     ActivityTurn, AppState, ChatMessage, DecisionKind, DrawerTab, FoundRef, InspectedFrame,
-    MaterialNeed, NeedsItem, NoteRow, NoteStatus, OverlayState, StoppedEdit, StudyingView,
-    ToolCallItem, WorkStep, format_moment, format_short_time,
+    NeedsItem, NoteRow, NoteStatus, OverlayState, StoppedEdit, StudyingView, ToolCallItem,
+    WorkStep, format_moment, format_short_time,
 };
 use crate::theme::{BundledFonts, CecilTheme, Geometry, ThemeMode, hex, hexa};
 use crate::tool_browser::{BrowserView, render_tool_browser, render_tool_chips};
@@ -841,22 +841,12 @@ where
     } else {
         // A short conversation stands at the bottom, by the composer.
         list = list.child(div().flex_1().min_h(px(0.0)));
-        // Stopped edits and material needs wait for an answer above the conversation.
+        // Stopped edits wait for an answer above the conversation.
         for item in &state.notes_view.stopped {
             list = list.child(
                 crate::motion::entrance(
                     SharedString::from(format!("stopped-{}", item.id)),
                     render_stopped_card(item, theme, fonts, on_event.clone()),
-                )
-                .duration(crate::motion::MotionSpec::ITEM_ENTER)
-                .rise(crate::motion::MotionSpec::ITEM_RISE_PX),
-            );
-        }
-        for need in &state.notes_view.needs {
-            list = list.child(
-                crate::motion::entrance(
-                    SharedString::from(format!("need-{}", need.id)),
-                    render_need_card(need, theme, fonts, on_event.clone()),
                 )
                 .duration(crate::motion::MotionSpec::ITEM_ENTER)
                 .rise(crate::motion::MotionSpec::ITEM_RISE_PX),
@@ -2765,122 +2755,6 @@ where
                 .child(answer("keep", "Keep".into(), true))
                 .child(answer("let", let_label, false)),
         )
-}
-
-/// What the material cannot give the video: ready answers (the recommended one first),
-/// "I'll add it" and "Skip it"; once answered, the answer as a chip.
-fn render_need_card<F>(
-    need: &MaterialNeed,
-    theme: &CecilTheme,
-    fonts: &BundledFonts,
-    on_event: F,
-) -> Div
-where
-    F: Fn(DrawerEvent, &mut Window, &mut App) + Clone + 'static,
-{
-    let mut card = answer_card(theme)
-        .child(card_label("Missing media", theme, fonts))
-        .child(
-            div()
-                .text_size(px(13.5))
-                .text_color(theme.fg0)
-                .child(crate::reach::says(need.ask.clone())),
-        );
-    if let Some(answer) = &need.answered {
-        return card.child(
-            div().flex().child(
-                crate::motion::entrance(
-                    SharedString::from(format!("need-answer-{}", need.id)),
-                    note_chip(2, theme, fonts).child(answer.clone()),
-                )
-                .duration(crate::motion::MotionSpec::ITEM_ENTER),
-            ),
-        );
-    }
-    let send = |answer: String| {
-        let on_answer = on_event.clone();
-        let id = need.id.clone();
-        move |_: &gpui::ClickEvent, window: &mut Window, cx: &mut App| {
-            on_answer(
-                DrawerEvent::NoteAnswer(NoteActionKind::Need {
-                    id: id.clone(),
-                    answer: answer.clone(),
-                }),
-                window,
-                cx,
-            );
-        }
-    };
-    for option in &need.options {
-        let spoken = if option.recommended {
-            format!("{}, recommended", option.label)
-        } else {
-            option.label.clone()
-        };
-        card = card.child(
-            div()
-                .id(SharedString::from(format!(
-                    "need-option-{}-{}",
-                    need.id, option.number
-                )))
-                .role(gpui::Role::Button)
-                .aria_label(spoken)
-                .aria_description(option.cost.clone())
-                .w_full()
-                .relative()
-                .px(px(10.0))
-                .py(px(7.0))
-                .rounded(px(10.0))
-                .bg(crate::cinema::soft_fill(theme))
-                .cursor_pointer()
-                .flex()
-                .flex_col()
-                .gap(px(2.0))
-                .child(crate::components::control_wash(10.0, false, theme))
-                .on_click(send(format!("option {}", option.number)))
-                .child(
-                    div()
-                        .text_size(px(13.0))
-                        .text_color(theme.fg0)
-                        .child(option.label.clone()),
-                )
-                .child(
-                    div()
-                        .flex()
-                        .flex_row()
-                        .gap(px(8.0))
-                        .text_size(px(12.0))
-                        .text_color(quiet_ink(theme))
-                        .child(option.cost.clone())
-                        .when(option.recommended, |d| {
-                            d.child(
-                                div()
-                                    .font_weight(FontWeight::SEMIBOLD)
-                                    .text_color(theme.accent)
-                                    .child("Recommended"),
-                            )
-                        }),
-                ),
-        );
-    }
-    let plain = |key: &str, label: &'static str, answer: &str| {
-        button(
-            SharedString::from(format!("need-{key}-{}", need.id)),
-            label,
-            theme,
-        )
-        .size(ButtonSize::Small)
-        .on_click(send(answer.to_string()))
-    };
-    card.child(
-        div()
-            .flex()
-            .flex_row()
-            .flex_wrap()
-            .gap(px(6.0))
-            .child(plain("have", "I'll add it", "have"))
-            .child(plain("drop", "Skip it", "drop")),
-    )
 }
 
 /// What the empty composer asks, in the words of what goes on.

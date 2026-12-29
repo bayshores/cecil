@@ -1187,7 +1187,7 @@ async fn action_needs(
         let answered = svc
             .agent_state()
             .update(project_id, |state| {
-                let need = crate::needs::answer_need(state, id, answer, &now)?;
+                let need = crate::needs::answer_need(state, id, answer, input, &now)?;
                 let mut entry = inbox_entry("needs", crate::needs::answer_words(&need));
                 entry["needId"] = need.get("id").cloned().unwrap_or(Value::Null);
                 state.inbox.push(entry);

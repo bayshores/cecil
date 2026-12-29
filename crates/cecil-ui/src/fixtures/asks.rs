@@ -4,7 +4,8 @@ use super::{ask, fixture, say};
 use crate::state::{AnsweredQuestion, AppState, DecisionKind, OverlayState, QuickAsk};
 use crate::undo_ask::UndoQuestion;
 
-/// A new video whose first questions were answered: `quick-who`, `quick-look` or `quick-several`.
+/// A new video whose first questions were answered: `quick-who`, `quick-look`,
+/// `quick-several` or `quick-material`.
 fn quick(name: &str) -> Option<AppState> {
     let mut s = fixture("empty").ok()?;
     s.project.title = "cecil trailer".into();
@@ -34,6 +35,21 @@ fn quick(name: &str) -> Option<AppState> {
     }
     answered(&mut s, "Who is this video for?", "People who build apps");
     let how = "How should the video feel?";
+    if name == "quick-material" {
+        answered(&mut s, how, "Loud and fast");
+        let ways = [
+            (cecil_agent::needs::HAVE_IT, ""),
+            (
+                "No, use the website cecil.run",
+                "You won't see the app in the video.",
+            ),
+        ];
+        let asks = "Do you have a screen recording of someone using cecil?";
+        ask(&mut s, DecisionKind::Material, asks, &ways);
+        let options = s.decision.iter_mut().flat_map(|asked| &mut asked.options);
+        options.for_each(|option| option.recommended = false);
+        return Some(s);
+    }
     if name == "quick-look" {
         let feels = [
             ("Calm and slow", ""),
@@ -65,7 +81,10 @@ fn quick(name: &str) -> Option<AppState> {
 }
 
 pub(super) fn moment(name: &str) -> Option<AppState> {
-    if matches!(name, "quick-who" | "quick-look" | "quick-several") {
+    if matches!(
+        name,
+        "quick-who" | "quick-look" | "quick-several" | "quick-material"
+    ) {
         return quick(name);
     }
     let mut s = fixture("finished").ok()?;

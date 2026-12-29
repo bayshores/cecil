@@ -109,7 +109,7 @@ pub(super) fn pending_approvals(
         .collect()
 }
 
-/// Material an agent asked for and edits it was stopped from making, in the open project.
+/// Edits an agent was stopped from making, in the open project.
 pub(super) fn notes_needs(project_id: &str, notes_view: &NotesView) -> Vec<NeedsItem> {
     let item = |id: &str, label: &str, kind: &str, detail: &str| NeedsItem {
         id: id.to_string(),
@@ -120,15 +120,9 @@ pub(super) fn notes_needs(project_id: &str, notes_view: &NotesView) -> Vec<Needs
         elsewhere: false,
         options: Vec::new(),
     };
-    let asked = notes_view.needs.iter().filter(|n| n.answered.is_none());
-    asked
-        .map(|need| item(&need.id, &need.ask, "material", "Material"))
-        .chain(
-            notes_view
-                .stopped
-                .iter()
-                .map(|edit| item(&edit.id, &edit.summary, "stopped", "Stopped")),
-        )
+    let stopped = notes_view.stopped.iter();
+    stopped
+        .map(|edit| item(&edit.id, &edit.summary, "stopped", "Stopped"))
         .collect()
 }
 
@@ -176,6 +170,14 @@ pub(super) fn waiting_questions(project_id: &str, agent_state: &AgentState) -> V
     if let Some(look) = super::board_screen::look_question(project_id, agent_state) {
         let detail = look.context_detail.unwrap_or_default();
         out.push(item(look.target.item_id, look.question, detail, "look"));
+    }
+    if let Some(asked) = super::material::question(project_id, agent_state) {
+        out.push(item(
+            asked.target.item_id,
+            asked.question,
+            String::new(),
+            "material",
+        ));
     }
     for round in list_tries(agent_state)
         .into_iter()

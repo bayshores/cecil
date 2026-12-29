@@ -55,13 +55,13 @@ use crate::notices::{NoticeChange, NoticeSource, NoticeStep, NoticeView, Notices
 use crate::state::{
     ActiveRender, ActivityTurn, AppState, BoardView, CREW_RECENT_SHOWN, ChatMessage, CheckSeverity,
     CrewCallChip, CrewMember, DecisionKind, DecisionOption, DecisionPayload, DecisionTarget,
-    DockLayout, FilmedVideo, FoundRef, InspectedFrame, InstalledStagePack, LayerKind, MaterialNeed,
-    MediaItem, NeedOption, NeedsItem, NoteFile, NoteRow, NoteStatus, NotesView, OpenVideo,
-    PinnedStageNote, PlanProgress, PlanStepItem, ProjectMeta, QualityCheck, QueuedChatItem,
-    REACTION_MARK_LAG_SECS, ReactionKind, ReactionMark, RenderRecord, SavedRefView, SceneSummary,
-    SettingsState, ShareLinkItem, SideChat, StageBackgroundMode, StageMode, StageMotionMode,
-    StopCheckpoint, StoppedEdit, StoryboardShot, StudyingView, TimelineLayer, ToolCallItem,
-    ViewerComment, VoiceState, WorkStep, approval_mode_name, format_moment, format_short_time,
+    DockLayout, FilmedVideo, FoundRef, InspectedFrame, InstalledStagePack, LayerKind, MediaItem,
+    NeedsItem, NoteFile, NoteRow, NoteStatus, NotesView, OpenVideo, PinnedStageNote, PlanProgress,
+    PlanStepItem, ProjectMeta, QualityCheck, QueuedChatItem, REACTION_MARK_LAG_SECS, ReactionKind,
+    ReactionMark, RenderRecord, SavedRefView, SceneSummary, SettingsState, ShareLinkItem, SideChat,
+    StageBackgroundMode, StageMode, StageMotionMode, StopCheckpoint, StoppedEdit, StoryboardShot,
+    StudyingView, TimelineLayer, ToolCallItem, ViewerComment, VoiceState, WorkStep,
+    approval_mode_name, format_moment, format_short_time,
 };
 use crate::theme::{ThemeMode, ThemePreference};
 
@@ -71,6 +71,7 @@ mod chat_feed;
 mod connections;
 mod decisions;
 mod engine_call;
+mod material;
 mod mods;
 mod needs;
 mod notes;
@@ -282,6 +283,8 @@ pub enum UiCommand {
         target: DecisionTarget,
         picks: Vec<usize>,
     },
+    /// The files the person chose for a question about missing material.
+    GiveMaterial(DecisionTarget, Vec<NoteFile>),
     /// Asks an answered quick question again.
     AskAgain(DecisionTarget),
     /// A permission was answered beside the bridge or outside the window: keep the address of a
@@ -448,8 +451,6 @@ pub enum NoteActionKind {
     Always { id: String, on: bool },
     /// A stopped edit: keep what it would remove, or let the agent remove it.
     Stopped { id: String, keep: bool },
-    /// A material need: "have", "drop" or "option N".
-    Need { id: String, answer: String },
 }
 
 impl NoteActionKind {
@@ -465,9 +466,6 @@ impl NoteActionKind {
                 "action": "stopped", "id": id, "project": project_id,
                 "answer": if *keep { "keep" } else { "let" },
             }),
-            Self::Need { id, answer } => {
-                json!({ "action": "needs", "id": id, "answer": answer, "project": project_id })
-            }
         }
     }
 
@@ -484,7 +482,6 @@ impl NoteActionKind {
             .to_string(),
             Self::Stopped { keep: true, .. } => "Kept.".to_string(),
             Self::Stopped { keep: false, .. } => "Allowed edit.".to_string(),
-            Self::Need { .. } => "Response sent.".to_string(),
         }
     }
 }
@@ -2016,6 +2013,9 @@ impl LiveDesktopBridge {
                         spot: None,
                     });
                 }
+                FilesFor::Question(target) => {
+                    let _ = commands.send(UiCommand::GiveMaterial(target, added.files));
+                }
                 FilesFor::Note => {
                     let files = added.files;
                     push_event(&queue, &notify, LiveEvent::NoteFiles { project_id, files });
@@ -2280,7 +2280,7 @@ fn push_event(
 }
 
 /// What the files a person gives an open video are for.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub enum FilesFor {
     /// Its media, and nothing else happens.
     Media,
@@ -2288,6 +2288,8 @@ pub enum FilesFor {
     AgentNow,
     /// The note being written: they go to the agent with it.
     Note,
+    /// The answer to a question about missing material.
+    Question(DecisionTarget),
 }
 
 /// Files as an agent needs them: each name with its address in the media library.
@@ -2759,6 +2761,7 @@ async fn handle_ui_command(
         UiCommand::UseAnswers { target, picks } => {
             quick_answers::use_several(&mut ctx, target, picks).await;
         }
+        UiCommand::GiveMaterial(target, files) => material::give(&mut ctx, target, files).await,
         UiCommand::AskAgain(target) => quick_answers::ask_again(&mut ctx, target).await,
         UiCommand::AnswerDecision {
             target,
@@ -3260,7 +3263,10 @@ async fn build_workspace_snapshot_inner(
         .live
         .iter()
         .filter(|p| {
+            // One command in a terminal is over when it answered: no agent rests there.
+            let one_command = p.kind == "cli" && p.running == 0;
             p.name != "Desktop"
+                && !one_command
                 && active_pid_ref.is_none_or(|pid| p.project_id.as_deref() == Some(pid))
         })
         .collect();
@@ -3663,7 +3669,7 @@ fn project_open_decision(
         });
     }
 
-    None
+    material::question(project_id, agent_state)
 }
 
 /// Plain words for a tool the agent runs (`mcp__cecil__look` is "Looking at frames").
@@ -4446,60 +4452,7 @@ fn project_notes_view(agent_state: &AgentState, messages: &[ChatMessage]) -> Not
         })
         .collect();
 
-    let needs = cecil_agent::needs::open_needs(agent_state)
-        .iter()
-        .filter_map(|need| {
-            let id = str_of(need, "id")?;
-            let mut options: Vec<NeedOption> = need
-                .get("options")
-                .and_then(Value::as_array)
-                .map(|list| {
-                    list.iter()
-                        .enumerate()
-                        .map(|(i, o)| NeedOption {
-                            number: i + 1,
-                            label: str_of(o, "do").unwrap_or_default(),
-                            cost: str_of(o, "cost").unwrap_or_default(),
-                            recommended: o.get("recommended").and_then(Value::as_bool)
-                                == Some(true),
-                        })
-                        .collect()
-                })
-                .unwrap_or_default();
-            options.sort_by_key(|o| !o.recommended);
-            let answer = need.get("answer");
-            let answered = match answer.and_then(|a| a.get("kind")).and_then(Value::as_str) {
-                None => None,
-                Some("have") => Some("Provided".to_string()),
-                Some("drop") => Some("Skipped".to_string()),
-                Some(_) => {
-                    let n = answer
-                        .and_then(|a| a.get("option"))
-                        .and_then(Value::as_u64)
-                        .unwrap_or(1) as usize;
-                    Some(
-                        options
-                            .iter()
-                            .find(|o| o.number == n)
-                            .map(|o| o.label.clone())
-                            .unwrap_or_else(|| format!("Option {n}")),
-                    )
-                }
-            };
-            Some(MaterialNeed {
-                id,
-                ask: str_of(need, "ask").unwrap_or_default(),
-                options,
-                answered,
-            })
-        })
-        .collect();
-
-    NotesView {
-        notes,
-        stopped,
-        needs,
-    }
+    NotesView { notes, stopped }
 }
 
 /// One plain line for a turn: how much it changed, or that it only looked.
@@ -5727,10 +5680,8 @@ mod tests {
     }
 
     #[test]
-    fn notes_view_links_note_states_and_lists_stopped_edits_and_needs() {
-        let option =
-            |what: &str, best: bool| json!({ "do": what, "cost": "a minute", "recommended": best });
-        let mut state = AgentState {
+    fn notes_view_links_note_states_and_lists_stopped_edits() {
+        let state = AgentState {
             notes: vec![
                 json!({ "id": "N1", "text": "tighten", "time": 1.0, "status": "addressed", "always": true }),
             ],
@@ -5739,16 +5690,6 @@ mod tests {
             ],
             ..AgentState::default()
         };
-        state.extra.insert(
-            "needs".into(),
-            json!({ "items": [
-                { "id": "M1", "ask": "No product shot", "status": "open",
-                  "options": [option("Use the logo", false), option("Draw it", true)] },
-                { "id": "M2", "ask": "No music", "status": "planned",
-                  "answer": { "kind": "option", "option": 1 }, "options": [option("Quiet pad", true)] },
-                { "id": "M3", "ask": "Gone", "status": "dropped", "options": [] },
-            ]}),
-        );
         let messages = project_chat_messages(None, &state, &[], "p", false);
         let view = project_notes_view(&state, &messages);
         assert_eq!(
@@ -5762,16 +5703,6 @@ mod tests {
         );
         assert_eq!(view.stopped[0].note_text.as_deref(), Some("tighten"));
         assert_eq!(view.stopped[0].agent, "Claude");
-        // The recommended option comes first and keeps its number; dropped needs are gone.
-        assert_eq!(view.needs.len(), 2);
-        assert_eq!(
-            (
-                view.needs[0].options[0].number,
-                view.needs[0].answered.as_deref()
-            ),
-            (2, None)
-        );
-        assert_eq!(view.needs[1].answered.as_deref(), Some("Quiet pad"));
     }
 
     #[test]
