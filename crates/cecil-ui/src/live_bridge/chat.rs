@@ -670,6 +670,7 @@ pub(super) fn start_agent_run<'a>(
         let rt_bg = rt.clone();
         let (queue_bg, notify_bg) = (Arc::clone(queue), notify.clone());
         let thread_id = thread.id.clone();
+        let usage_project = thread.project_id.clone();
         let chats = Arc::clone(chats);
         rt.spawn(async move {
             let mut ended_cleanly = false;
@@ -677,6 +678,8 @@ pub(super) fn start_agent_run<'a>(
                 &config,
                 &prompt_owned,
                 |ev| {
+                    let model = config.model.as_deref();
+                    (svc_bg.usage()).from_run(config.kind, usage_project.as_deref(), model, &ev);
                     let is_ok_end = matches!(ev, ChatStreamEvent::End { ok: true, .. });
                     if let Ok(applied) =
                         chats.apply_provider_event_for_run(&svc_bg, &thread_id, run_id, &ev)

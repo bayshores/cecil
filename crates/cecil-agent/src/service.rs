@@ -6,6 +6,7 @@ use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 
 use cecil_store::current_turn;
+use cecil_store::usage::StartedBy;
 use chrono::Utc;
 use serde_json::{Map, Value, json};
 
@@ -104,7 +105,7 @@ pub fn is_mutating_call(verb: ToolVerb, input: &Value) -> bool {
                 .unwrap_or("list")
                 .trim()
                 .to_ascii_lowercase();
-            !matches!(action.as_str(), "list" | "diff")
+            !matches!(action.as_str(), "list" | "diff" | "usage")
         }
         ToolVerb::Render => {
             let action = input
@@ -365,6 +366,15 @@ pub async fn dispatch(
     let caller = normalize_caller(&raw_caller);
     let input = crate::call_target::with_project_ids(svc, verb, input).await?;
     let project_id = crate::call_target::project_of_call(svc, verb, &input, &caller);
+    if let Some(log) = &caller.log
+        && (log.by == StartedBy::Cecil
+            || svc.dashboard_state().settings().agents.usage_from_terminal)
+    {
+        let work = crate::usage_watch::work_of(verb, &input);
+        let session = caller.session_id.as_deref();
+        svc.usage()
+            .called(log, session, project_id.as_deref(), work);
+    }
 
     if caller.side_chat {
         return crate::side_call::run(svc, verb, &input, &caller, project_id.as_deref()).await;

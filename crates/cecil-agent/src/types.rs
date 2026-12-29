@@ -126,6 +126,9 @@ pub fn env_side_chat() -> bool {
     std::env::var_os(ENV_SIDE_CHAT).is_some()
 }
 
+/// Env var set for every agent cecil starts, and for its `cecil mcp`.
+pub const ENV_STARTED: &str = "CECIL_STARTED_AGENT";
+
 /// Metadata identifying who invoked an agent verb and how gating/metering applies.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -145,6 +148,9 @@ pub struct CallerContext {
     #[serde(default)]
     pub side_chat: bool,
     pub meter_file: Option<PathBuf>,
+    /// The agent's own log, where cecil reads how many tokens it used.
+    #[serde(default)]
+    pub log: Option<crate::usage_logs::AgentLog>,
     /// Set only when the person allowed this call in the app (approvals::run_approved); never read
     /// from the wire.
     #[serde(skip)]
@@ -166,6 +172,7 @@ impl Default for CallerContext {
             watches_video: false,
             side_chat: false,
             meter_file: None,
+            log: None,
             approved: None,
         }
     }

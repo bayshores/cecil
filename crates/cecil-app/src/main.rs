@@ -611,6 +611,7 @@ fn run_desktop(opts: DesktopOptions) {
                         .duration_since(std::time::UNIX_EPOCH)
                         .map_or(0, |since| since.as_millis() as i64);
                     runtime.service.chat().note_quit(now);
+                    runtime.service.usage().finish();
                 }
                 let _ = cx.remove_global::<DesktopSessionGuard>();
             }

@@ -18,7 +18,11 @@ use tokio::io::{AsyncBufRead, AsyncBufReadExt, AsyncWrite, AsyncWriteExt, BufRea
 use tokio::process::Command;
 use tokio::sync::{mpsc, watch};
 
+use cecil_store::usage::{PlanLimit, Tokens, UsageApp};
+
+pub use crate::agent_env::{PARENT_SESSION_ENV_VARS, apply_env_flag, sanitized_agent_env};
 use crate::types::AgentError;
+use crate::usage_told::{acp_tokens, claude_limits, tell_used};
 
 /// MCP server name used inside Antigravity ACP sessions (distinct from the user's own "cecil").
 pub const ACP_SERVER_NAME: &str = "cecil_app";
@@ -33,15 +37,6 @@ const ACP_READING_KINDS: &[&str] = &["read", "search", "fetch"];
 const NOISE_LIMIT: usize = 2_000;
 const STDERR_LIMIT: usize = 4_096;
 const STOP_GRACE_MS: u64 = 1_500;
-
-/// Environment variables from a parent agent session that must never leak into child runs.
-pub const PARENT_SESSION_ENV_VARS: &[&str] = &[
-    "CLAUDECODE",
-    "CLAUDE_CODE_SESSION_ID",
-    "CLAUDE_CODE_ENTRYPOINT",
-    "CLAUDE_PROJECT_DIR",
-    "CODEX_THREAD_ID",
-];
 
 /// Supported agent CLI backends that cecil can launch using the user's own install and login.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
@@ -68,6 +63,15 @@ impl ProviderKind {
             ProviderKind::ClaudeCode => "claude-code",
             ProviderKind::Codex => "codex",
             ProviderKind::Agy => "agy",
+        }
+    }
+
+    /// Under which name its tokens are counted.
+    pub const fn usage_app(self) -> UsageApp {
+        match self {
+            ProviderKind::ClaudeCode => UsageApp::ClaudeCode,
+            ProviderKind::Codex => UsageApp::Codex,
+            ProviderKind::Agy => UsageApp::Agy,
         }
     }
 
@@ -212,7 +216,7 @@ fn default_true() -> bool {
 }
 
 /// Normalized streaming turn event emitted by every provider backend.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "type", rename_all = "snake_case")]
 pub enum ChatStreamEvent {
     Session {
@@ -239,6 +243,14 @@ pub enum ChatStreamEvent {
     },
     Problem {
         text: String,
+    },
+    /// Tokens used since the last one of these. Only Gemini: the others write a log cecil reads.
+    Usage {
+        tokens: Tokens,
+    },
+    /// How much of the person's plan is used.
+    Limits {
+        limits: Vec<PlanLimit>,
     },
     PermissionRequest {
         id: String,
@@ -322,45 +334,6 @@ pub fn failure_words(kind: ProviderKind, output: &str, exit_code: Option<i32>) -
         format!("{label} stopped (exit code {code}).")
     } else {
         format!("{label} stopped.")
-    }
-}
-
-/// Construct a sanitized child environment without cecil internal secrets or parent agent sessions.
-pub fn sanitized_agent_env(
-    base: &HashMap<String, String>,
-    overrides: &BTreeMap<String, String>,
-) -> HashMap<String, String> {
-    let mut env = HashMap::new();
-    for (key, value) in base {
-        let is_internal = key.starts_with("CECIL_")
-            || key.starts_with("MOTION_")
-            || key.starts_with("OPEN_MOTION_")
-            || key == "ELECTRON_RUN_AS_NODE";
-        let is_parent = PARENT_SESSION_ENV_VARS.contains(&key.as_str());
-        if !is_internal && !is_parent {
-            env.insert(key.clone(), value.clone());
-        }
-    }
-    for (key, value) in overrides {
-        env.insert(key.clone(), value.clone());
-    }
-    env
-}
-
-/// Sets the env var `key` to 1 for both the spawned agent and its MCP server when `on`; clears it
-/// otherwise.
-pub fn apply_env_flag(
-    child_env: &mut HashMap<String, String>,
-    mcp_env: &mut BTreeMap<String, String>,
-    key: &str,
-    on: bool,
-) {
-    if on {
-        child_env.insert(key.to_string(), "1".to_string());
-        mcp_env.insert(key.to_string(), "1".to_string());
-    } else {
-        child_env.remove(key);
-        mcp_env.remove(key);
     }
 }
 
@@ -479,6 +452,13 @@ pub fn parse_claude_stream_line(line: &str) -> Vec<ChatStreamEvent> {
                 return vec![ChatStreamEvent::Session { id: id.to_string() }];
             }
             Vec::new()
+        }
+        "rate_limit_event" => {
+            let limits = claude_limits(&parsed["rate_limit_info"]);
+            match limits.is_empty() {
+                true => Vec::new(),
+                false => vec![ChatStreamEvent::Limits { limits }],
+            }
         }
         "stream_event" => {
             let ev = parsed.get("event");
@@ -1128,6 +1108,7 @@ where
             .map_err(|e| (None, e))?;
         // Requests still without an answer, each with the live note it carried.
         let mut open: Vec<(u64, Option<String>)> = vec![(id, None)];
+        let mut turn_used = Tokens::default();
         let mut held: Vec<String> = Vec::new();
         let mut one_at_a_time = false;
 
@@ -1212,6 +1193,11 @@ where
                                 held.push(text);
                             }
                         }
+                        if live {
+                            let usage = msg.pointer("/result/usage").unwrap_or(&Value::Null);
+                            tell_used(acp_tokens(usage), &mut turn_used, on_event);
+                            turn_used = Tokens::default();
+                        }
                         if held.is_empty() || cancel_sent {
                             return Ok(msg.get("result").cloned().unwrap_or(Value::Null));
                         }
@@ -1240,6 +1226,11 @@ where
                                                 text: chunk.to_string(),
                                             });
                                         }
+                                    }
+                                    Some("usage_update") => {
+                                        let usage = update.pointer("/_meta/antigravity/turnUsage");
+                                        let usage = acp_tokens(usage.unwrap_or(&Value::Null));
+                                        tell_used(usage, &mut turn_used, on_event);
                                     }
                                     Some("agent_thought_chunk") => {
                                         on_event(ChatStreamEvent::Thinking);
@@ -1757,6 +1748,7 @@ where
     for (key, on) in [
         (crate::types::ENV_AGENT_WATCHES_VIDEO, config.watches_video),
         (crate::types::ENV_SIDE_CHAT, config.side_chat),
+        (crate::types::ENV_STARTED, true),
     ] {
         apply_env_flag(&mut child_env, &mut effective_config.mcp.env, key, on);
     }
@@ -2199,6 +2191,12 @@ mod tests {
 
     #[test]
     fn parse_claude_stream_events() {
+        let plan = r#"{"type":"rate_limit_event","rate_limit_info":{"status":"allowed","rateLimitType":"seven_day","resetsAt":1799110037,"unifiedWindows":{"seven_day":{"utilization":0.26,"resetsAt":1799110037}}}}"#;
+        let [ChatStreamEvent::Limits { limits }] = &parse_claude_stream_line(plan)[..] else {
+            panic!("the plan limits were not read");
+        };
+        assert_eq!((limits[0].minutes, limits[0].used), (10_080, Some(0.26)));
+
         let mut parser = TurnStreamParser::new(ProviderKind::ClaudeCode);
         let chunk = concat!(
             r#"{"type":"system","subtype":"init","session_id":"s-42"}"#,
@@ -2466,11 +2464,22 @@ mod tests {
             assert_eq!(ans2["id"], 902);
             assert_eq!(ans2["result"]["outcome"]["optionId"], "opt-reject");
 
+            // The numbers so far, then all of them with the answer.
+            let used = |output: u64| json!({ "inputTokens": 100, "cachedReadTokens": 60, "outputTokens": output });
+            let so_far = json!({ "jsonrpc": "2.0", "method": "session/update", "params": { "update": {
+                "sessionUpdate": "usage_update", "used": 105,
+                "_meta": { "antigravity": { "turnUsage": used(5) } }
+            } } });
+            agent_to_client
+                .write_all(format!("{so_far}\n").as_bytes())
+                .await
+                .unwrap();
+
             // Complete turn
             let done = json!({
                 "jsonrpc": "2.0",
                 "id": prompt_req["id"],
-                "result": { "stopReason": "end_turn" }
+                "result": { "stopReason": "end_turn", "usage": used(9) }
             });
             agent_to_client
                 .write_all(format!("{done}\n").as_bytes())
@@ -2497,6 +2506,14 @@ mod tests {
         assert!(result.ok);
         assert_eq!(result.session.as_deref(), Some("acp-sess-1"));
         assert_eq!(result.text, "Working on your scene.");
+        let mut used = Tokens::default();
+        for event in &seen {
+            if let ChatStreamEvent::Usage { tokens } = event {
+                used += *tokens;
+            }
+        }
+        let numbers = (used.new_input, used.cache_read, used.output);
+        assert_eq!(numbers, (40, 60, 9), "each token is told once");
         assert!(seen.contains(&ChatStreamEvent::Tool {
             name: "run_command".to_string(),
             said: Some("Look for the song".to_string()),

@@ -171,6 +171,7 @@ const HISTORY_FIELDS: &[FieldSpec] = &[
     f_scalar("action"),
     f_scalar("turn"),
     f_scalar("rev"),
+    f_scalar("days"),
     f_scalar("why"),
     f_scalar("next"),
 ];
@@ -1933,6 +1934,17 @@ fn apply_verb_positionals(
     {
         input.insert("rev".to_string(), Value::from(rev_num));
         input.remove("turn");
+    }
+
+    // history usage <days>
+    if verb == ToolVerb::History
+        && input.get("action").and_then(Value::as_str) == Some("usage")
+        && let Some(days) = input.remove("turn")
+    {
+        let days = days.as_str().and_then(|days| days.parse::<u64>().ok());
+        let wrong = "history usage takes a number of days, as in: cecil history usage 30";
+        let days = days.ok_or_else(|| UsageError(wrong.to_string()))?;
+        input.insert("days".to_string(), Value::from(days));
     }
 
     // Absolutize render `out`

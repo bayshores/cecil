@@ -202,6 +202,8 @@ pub(super) async fn launch_swarm_on_project(
                 &config,
                 &prompt,
                 |ev| {
+                    let model = config.model.as_deref();
+                    (svc_bg.usage()).from_run(config.kind, Some(&pid_bg), model, &ev);
                     if let ChatStreamEvent::Tool { name, said, .. } = ev {
                         let brief = said.unwrap_or(name);
                         svc_bg.swarm().update_worker_status(
