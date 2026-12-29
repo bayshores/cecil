@@ -1469,6 +1469,70 @@ fn cinema_dsp_rack_eq_ping_pong_delay_saturation_transient_and_width() {
 }
 
 #[test]
+fn a_part_of_a_song_moves_by_itself_and_a_song_without_a_mix_stays_as_it_is() {
+    let sr = OUTPUT_SAMPLE_RATE;
+    let tone = |hz: f64| synth_stereo_sine(sr, 3.0, hz, hz, 0.2);
+    let rendered = |parts: &[&str]| {
+        let mut layer = create_layer(LayerType::Audio);
+        layer.media_duration = 3.0;
+        for part in parts {
+            // Off from 1 s to 2 s, with a move of 50 ms on each side.
+            for (start, from, to) in [(0.95, 1.0, 0.0), (2.0, 0.0, 1.0)] {
+                let moved: Animation = serde_json::from_value(json!({
+                    "id": format!("{part}-{start}"), "name": "Mix", "kind": "custom",
+                    "start": start, "duration": 0.05, "easing": "linear",
+                    "from": { *part: from }, "to": { *part: to }
+                }))
+                .expect("a move of one part");
+                layer.animations.push(moved);
+            }
+        }
+        let range = cecil_anim::MediaPlaybackRange {
+            start: 0.0,
+            end: 3.0,
+            offset: 0.0,
+            duration: 3.0,
+            remapped: false,
+        };
+        let silence = Arc::new(StereoAudio::silence((sr * 3) as usize, sr));
+        let mut mixer = AudioMixer::new(MixerConfig {
+            limiter_enabled: false,
+            ..MixerConfig::default()
+        });
+        let song = MixerTrack::from_layer(layer, range, silence, sr);
+        mixer.add_track(song.with_stems(ExternalStemBuffers {
+            drums: tone(500.0).into(),
+            bass: tone(80.0).into(),
+            vocals: tone(2000.0).into(),
+            other: tone(900.0).into(),
+        }));
+        mixer.render_all(3.0).left
+    };
+    let heard = |sound: &[f32], from: f64, to: f64, hz: f64| {
+        let at = |t: f64| (t * sr as f64) as usize;
+        tone_magnitude_at(&sound[at(from)..at(to)], sr, hz)
+    };
+
+    let whole = rendered(&[]);
+    let mixed = rendered(&["drums"]);
+    let drums = |from, to| heard(&mixed, from, to, 500.0) / heard(&whole, from, to, 500.0);
+    assert!(drums(1.1, 1.9) < 0.01, "the drums are off");
+    assert!((drums(0.2, 0.8) - 1.0).abs() < 0.01 && (drums(2.2, 2.8) - 1.0).abs() < 0.01);
+    for hz in [80.0, 900.0, 2000.0] {
+        let kept = heard(&mixed, 1.1, 1.9, hz) / heard(&whole, 1.1, 1.9, hz);
+        assert!((kept - 1.0).abs() < 0.01, "{hz} Hz plays on: {kept}");
+    }
+    let before = (0.9 * sr as f64) as usize;
+    assert_eq!(mixed[..before], whole[..before], "nothing else changes");
+    let step = |s: &[f32]| {
+        s.windows(2)
+            .map(|w| (w[1] - w[0]).abs())
+            .fold(0.0, f32::max)
+    };
+    assert!(step(&mixed) <= step(&whole) * 1.05, "no click");
+}
+
+#[test]
 fn stem_mix_drum_dropout_mutes_drums_cleanly_while_bass_stays_full() {
     let sr = OUTPUT_SAMPLE_RATE;
     let duration_s = 3.0;

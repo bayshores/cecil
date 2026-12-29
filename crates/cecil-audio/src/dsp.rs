@@ -17,12 +17,12 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use cecil_anim::{
-    MAX_VOLUME, MediaClock, MediaPlaybackRange, animates_highpass, animates_lowpass,
+    Loudness, MAX_VOLUME, MediaClock, MediaPlaybackRange, animates_highpass, animates_lowpass,
     animates_speed, animates_volume, constant_speed, highpass_at, is_remapped, is_reversed,
     lowpass_at, volume_at,
 };
 use cecil_audio_plan::{audible_ranges, audio_playback_range};
-use cecil_schema::{AudioFxRack, Layer, LayerType, MediaPitch, Scene, StemMixSpec};
+use cecil_schema::{AudioFxRack, Layer, LayerType, MediaPitch, Scene, SongPart, StemMixSpec};
 
 use crate::decode::{ClipSound, DecodedClipCache, StereoAudio};
 use crate::fx::{TrackFxRack, WsolaTimeStretch};
@@ -1398,6 +1398,30 @@ impl MixerTrack {
         }
     }
 
+    /// How loud each part of the song is over time, in the order of [`SongPart::ALL`]. `None` when
+    /// no part ever moves.
+    fn part_levels(&self) -> Option<[Loudness; 4]> {
+        let layer = self.layer.as_ref().filter(|_| self.stems.is_some())?;
+        let levels = SongPart::ALL.map(|part| Loudness::of_part(layer, part));
+        levels.iter().any(Loudness::moves).then_some(levels)
+    }
+
+    /// Each part's level at the start and the end of a stretch.
+    fn part_gains(
+        &self,
+        levels: &mut Option<[Loudness; 4]>,
+        from: f64,
+        to: f64,
+    ) -> [(f32, f32); 4] {
+        let (Some(levels), Some(layer)) = (levels.as_mut(), self.layer.as_ref()) else {
+            return [(1.0, 1.0); 4];
+        };
+        levels.each_mut().map(|level| {
+            let start = level.at(layer, from) as f32;
+            (start, level.at(layer, to) as f32)
+        })
+    }
+
     fn gain_at(&self, scene_time: f64, moves: SoundMoves) -> f64 {
         let base_vol = if let Some(layer) = &self.layer {
             if moves.volume {
@@ -1573,6 +1597,7 @@ impl MixerTrack {
         let audio_sr = self.audio.sample_rate.max(1) as f64;
         let (pan_l, pan_r) = pan_gains(self.pan);
         let moves = self.sound_moves();
+        let mut part_levels = self.part_levels();
         // Where the file is at the start of every sub-block, and at the end of the last.
         let mut file_times = std::mem::take(&mut self.file_times);
         file_times.clear();
@@ -1617,6 +1642,7 @@ impl MixerTrack {
             let t1 = file_times[offset / SUBBLOCK_FRAMES + 1];
             let dt = (t1 - t0) / chunk as f64;
 
+            let parts = self.part_gains(&mut part_levels, sub_start_t, sub_end_t);
             if let Some(ref stems) = self.stems {
                 let default_spec = StemMixSpec::default();
                 let spec = self.stem_mix.as_ref().unwrap_or(&default_spec);
@@ -1680,10 +1706,15 @@ impl MixerTrack {
                         1.0
                     };
 
-                    scratch_l[i] =
-                        vl * g_voc * voc_duck_g + dl * g_drm * drop_g + bl * g_bas + ol * g_oth;
-                    scratch_r[i] =
-                        vr * g_voc * voc_duck_g + dr * g_drm * drop_g + br * g_bas + or * g_oth;
+                    let along = i as f32 / chunk as f32;
+                    let [drums, bass, vocals, other] =
+                        parts.map(|(from, to)| from + (to - from) * along);
+                    let g_voc = g_voc * voc_duck_g * vocals;
+                    let g_drm = g_drm * drop_g * drums;
+                    let g_bas = g_bas * bass;
+                    let g_oth = g_oth * other;
+                    scratch_l[i] = vl * g_voc + dl * g_drm + bl * g_bas + ol * g_oth;
+                    scratch_r[i] = vr * g_voc + dr * g_drm + br * g_bas + or * g_oth;
                 }
             } else if use_wsola {
                 let wsola = self.wsola.as_mut().expect("wsola initialized above");

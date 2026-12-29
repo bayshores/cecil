@@ -7,6 +7,7 @@
 use std::collections::{BTreeMap, VecDeque};
 use std::sync::Arc;
 
+use cecil_anim::Loudness;
 use cecil_audio::AudioPeaksSidecar;
 use cecil_schema::{Animation, Layer, LayerType, Scene};
 
@@ -153,30 +154,11 @@ pub fn wave_of(layer: &Layer, scene_duration: f64, peaks: &AudioPeaksSidecar) ->
 /// How far `layer` is turned up at each of `count` times, 1 where it is loudest, as the mixer has
 /// it. `None` when its volume never moves.
 fn turned_up(layer: &Layer, count: usize, time: impl Fn(usize) -> f64) -> Option<Vec<f32>> {
-    if !cecil_anim::animates_volume(layer) {
+    let mut volume = Loudness::of_volume(layer);
+    if !volume.moves() {
         return None;
     }
-    let moves: Vec<(f64, f64)> = layer
-        .animations
-        .iter()
-        .filter_map(|animation| match animation {
-            Animation::In(t) | Animation::Out(t) | Animation::Custom(t) => {
-                Some((t.start, t.start + t.duration))
-            }
-            _ => None,
-        })
-        .collect();
-    // Working out a volume reads every move, so it is only done where one is going on.
-    let mut volumes: Vec<f64> = Vec::with_capacity(count);
-    for i in 0..count {
-        let now = time(i);
-        let before = volumes.last().map(|volume| (time(i - 1), *volume));
-        let still = |then: f64| moves.iter().all(|&(from, to)| now < from || then > to);
-        volumes.push(match before {
-            Some((then, volume)) if still(then) => volume,
-            _ => cecil_anim::volume_at(layer, now),
-        });
-    }
+    let volumes: Vec<f64> = (0..count).map(|i| volume.at(layer, time(i))).collect();
     let loudest = volumes.iter().copied().fold(0.0, f64::max).max(1e-6);
     Some(volumes.iter().map(|v| (v / loudest) as f32).collect())
 }

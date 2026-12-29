@@ -261,11 +261,11 @@ pub(crate) async fn get(
     }
 }
 
-/// The songs a scene plays in parts (`stemMix`): the layer's id and the file.
+/// The songs a scene plays in parts: the layer's id and the file.
 fn songs(library: &MediaLibrary, scene: &Scene) -> Vec<(String, PathBuf)> {
     cecil_audio::dsp::sounding_layers(scene)
         .into_iter()
-        .filter(|(layer, _)| layer.stem_mix.is_some())
+        .filter(|(layer, _)| cecil_anim::plays_in_parts(layer))
         .filter_map(|(layer, _)| {
             let file = library.media_path(&parse_media_source(&layer.src)?.id);
             file.is_file().then(|| (layer.id.clone(), file))

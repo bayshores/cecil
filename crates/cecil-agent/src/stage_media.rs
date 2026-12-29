@@ -1243,8 +1243,8 @@ fn mixed(
         let path = library.media_path(&parse_media_source(src)?.id);
         path.is_file().then_some(path)
     };
-    let parts = |layer: &Layer| match (&layer.stem_mix, find(&layer.src)) {
-        (Some(_), Some(song)) => parts_of(&song),
+    let parts = |layer: &Layer| match (cecil_anim::plays_in_parts(layer), find(&layer.src)) {
+        (true, Some(song)) => parts_of(&song),
         _ => Ok(None),
     };
     AudioMixer::from_scene_with_stems(scene, find, parts, cache, config)

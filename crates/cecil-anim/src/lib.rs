@@ -8,6 +8,7 @@ pub mod components;
 pub mod easing;
 pub mod effects;
 pub mod evaluate;
+mod loudness;
 pub mod playback;
 pub mod presets;
 pub mod render_tree;
@@ -76,20 +77,20 @@ pub use evaluate::{
     SceneDriftConfig, SceneDriftDirection, StaggerChange, StaggerItem, StaggerOrder, StaggerPart,
     StaggerPlanResult, TEXT_LOOP_RAMP, TextLoopOffset, UnitGroupPosition,
     VISIBILITY_TIME_TOLERANCE, WipeEdges, WipeField, WipeSettings, animates_clip_time,
-    animates_highpass, animates_lowpass, animates_speed, animates_volume, animation_tree_entries,
-    apply_pin, apply_scene_drift, background_layer, background_paint_at, box_style_patch,
-    effective_box_style, enabled_animations, evaluate_layer, evaluate_scene,
-    evaluate_scene_background, evaluate_scene_with_reduced_motion, flatten_animations,
-    has_text_range, hidden_ranges, highpass_at, hold_low_frames, holds_from_before_start,
-    interpolate_reveal, is_animation_compatible, is_animation_enabled, is_legacy_style_override,
-    legacy_box_styles, letterbox_bar, low_runs, lowpass_at, mask_style, mask_switched_off,
-    normalize_reveal_value, operation_stagger, ordered_visibility_operations, parse_scene_drift,
-    path_at, resizable_sides, resize_anchor_shift, resize_anchor_uv, resolve_initial_animations,
-    speed_animations, speed_at, stagger_plan, stagger_slots, text_loop_offset, text_loop_unit,
-    text_range_progress, total_unit_delay, unit_delay, unit_scatter, uses_current_initial_value,
-    visible_by_operations, volume_at, wipe_edges, wipe_field, wipe_field_at, wipe_settings,
-    with_scene_finish,
+    animates_highpass, animates_lowpass, animates_speed, animation_tree_entries, apply_pin,
+    apply_scene_drift, background_layer, background_paint_at, box_style_patch, effective_box_style,
+    enabled_animations, evaluate_layer, evaluate_scene, evaluate_scene_background,
+    evaluate_scene_with_reduced_motion, flatten_animations, has_text_range, hidden_ranges,
+    highpass_at, hold_low_frames, holds_from_before_start, interpolate_reveal,
+    is_animation_compatible, is_animation_enabled, is_legacy_style_override, legacy_box_styles,
+    letterbox_bar, low_runs, lowpass_at, mask_style, mask_switched_off, normalize_reveal_value,
+    operation_stagger, ordered_visibility_operations, parse_scene_drift, path_at, resizable_sides,
+    resize_anchor_shift, resize_anchor_uv, resolve_initial_animations, speed_animations, speed_at,
+    stagger_plan, stagger_slots, text_loop_offset, text_loop_unit, text_range_progress,
+    total_unit_delay, unit_delay, unit_scatter, uses_current_initial_value, visible_by_operations,
+    wipe_edges, wipe_field, wipe_field_at, wipe_settings, with_scene_finish,
 };
+pub use loudness::{Loudness, animates_volume, plays_in_parts, volume_at};
 pub use playback::{
     HOLD_BEFORE_END, MAX_MEDIA_FRAME_RATE, MAX_MEDIA_OFFSET, MAX_MEDIA_SPEED, MAX_PLAY_END,
     MAX_PLAY_TIME, MAX_SHUTTER_ANGLE, MAX_VOLUME, MEDIA_SAMPLE_TOLERANCE, MIN_MEDIA_FRAME_RATE,
