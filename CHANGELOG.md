@@ -6,7 +6,9 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
-This becomes 0.2.3.
+## [0.2.3] - 2026-12-29
+
+The native Mac app (Rust), signed and notarized for Apple silicon: `cecil-0.2.3-mac-arm64.dmg`, with the zip and `cecil-update.json` that in-app updates read, plus the Linux x86_64 archive built by GitHub Actions.
 
 ### Added
 - While an agent draws, every try stands in a row under the big picture with what changed in it. A click shows one large, Compare lays two over each other with a line to drag, a click on a spot starts a note about that spot of that drawing, and "Use this one" sends the agent on from it. The steps of a movement play (#455).
