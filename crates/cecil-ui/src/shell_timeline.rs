@@ -40,6 +40,15 @@ impl CecilWorkspaceView {
             )
     }
 
+    /// The open timeline's height `open_h`, or more while the song's four parts need it: the
+    /// picture gives it, down to its own least (`max_h` is what that leaves).
+    pub(super) fn song_height(&self, open_h: f32, max_h: f32) -> f32 {
+        if !crate::timeline::song_rows::shown(&self.state) {
+            return open_h;
+        }
+        open_h.max(crate::timeline::song_rows::room_needed().min(max_h))
+    }
+
     /// Whether the edge over the timeline can be dragged: only while the timeline itself is there.
     pub(super) fn timeline_resizes(&self) -> bool {
         self.state.timeline_open && self.state.timeline_ready() && !self.state.films_on_stage()

@@ -3,8 +3,7 @@
 //! agent's own `ops`; cecil has none ready. What earlier videos did is remembered, so an agent sees
 //! when it is about to do the same again.
 
-use cecil_audio_plan::mix_song::{PartMix, song_mixes};
-use cecil_audio_plan::music::song_layer_for;
+use cecil_audio_plan::mix_song::{PartMix, song_mixes, song_of};
 use cecil_schema::{Document, LayerType, Scene, SongPart};
 use cecil_store::{AgentState, HouseMemoryRecord};
 use serde_json::{Value, json};
@@ -24,7 +23,7 @@ const MOST_TOLD: usize = 3;
 
 /// Whether `scene` has a song to mix.
 fn has_song(scene: &Scene) -> bool {
-    song_layer_for(scene, None, 0.0).is_ok()
+    song_of(scene, &[]).is_some()
 }
 
 /// The changes of the song in `scene`, one list for all its pieces: each piece holds them all.
@@ -93,6 +92,51 @@ fn earlier(mut house: Vec<HouseMemoryRecord>) -> String {
     )
 }
 
+/// Under this share of the song's loudest moment a part is not heard.
+const HEARD: f32 = 0.06;
+/// A part that rests shorter than this plays on.
+const REST: f64 = 2.0;
+
+/// When each part of the song in `scene` is heard: "drums 0 to 52.5 s; no bass, no vocals".
+/// `None` while the song is not split yet.
+async fn what_plays(svc: &AgentService, scene: &Scene) -> Option<String> {
+    let song = song_of(scene, &[])?;
+    let parts = crate::song_parts::kept_or_later(svc, &song.src).await?;
+    let peaks = crate::audio_peaks::peaks_of_parts(parts).await?;
+    let loudest = (peaks.iter().flat_map(|p| &p.peaks)).fold(0.0_f32, |a, b| a.max(*b));
+    let range = cecil_anim::media_playback_range(song, scene.duration)?;
+    let mut playing = Vec::new();
+    let mut silent = Vec::new();
+    for (part, peaks) in SongPart::ALL.into_iter().zip(&peaks) {
+        let each = peaks.seconds_per_peak.max(1e-6);
+        let mut spans: Vec<(f64, f64)> = Vec::new();
+        let mut at = range.start;
+        while at < range.end {
+            let index = (cecil_anim::media_sound_time(song, at) / each).max(0.0) as usize;
+            if peaks.peaks.get(index).is_some_and(|p| *p > loudest * HEARD) {
+                match spans.last_mut() {
+                    Some(last) if at - last.1 < REST => last.1 = at,
+                    _ => spans.push((at, at)),
+                }
+            }
+            at += 0.1;
+        }
+        spans.retain(|(from, to)| to - from > 0.3);
+        if spans.is_empty() {
+            silent.push(format!("no {}", part.name()));
+        } else {
+            let spans = spans
+                .iter()
+                .map(|(from, to)| format!("{from:.1} to {to:.1}"));
+            let spans: Vec<_> = spans.take(12).collect();
+            playing.push(format!("{} {} s", part.name(), spans.join(", ")));
+        }
+    }
+    let silent = (!silent.is_empty()).then(|| silent.join(", "));
+    playing.extend(silent);
+    Some(playing.join("; "))
+}
+
 /// The remix as an agent sends it, with the places it fills in.
 fn example() -> Value {
     json!({ "action": "try", "kind": "sound", "ops": [{ "op": "mix_song", "from": "bar <n>",
@@ -139,9 +183,13 @@ pub(crate) async fn round(
     }
     let ops = input["ops"].as_array().filter(|ops| !ops.is_empty());
     let Some(ops) = ops else {
+        let plays = what_plays(svc, scene).await.map_or_else(
+            || " What plays when is known in about a minute: send this again.".to_string(),
+            |plays| format!(" In this video the song plays: {plays}."),
+        );
         let told = earlier(svc.house().others(project_id, Some(doc.name.as_str())));
         return Err(refuse(format!(
-            "The remix is yours to write: look at what the picture does and answer it with one part of the song (references/mixing.md), notes {}.{told}",
+            "The remix is yours to write: look at what the picture does and answer it with one part of the song (references/mixing.md), notes {}.{plays}{told}",
             example()
         )));
     };
@@ -260,14 +308,19 @@ mod tests {
         let id = "0123abcd-0000-4000-8000-0000000050a7.wav";
         let song = svc.media().media_path(id);
         std::fs::create_dir_all(song.parent().expect("media")).expect("media");
-        crate::song_parts::tests::write_song(&song, 3);
+        crate::song_parts::tests::write_song(&song, 9);
         let add = json!({ "ops": [
-            { "op": "update_scene", "properties": { "duration": 3 } },
+            { "op": "update_scene", "properties": { "duration": 9 } },
             { "op": "add_layer", "layerType": "audio", "name": "Song",
               "properties": { "src": format!("/api/media/{id}") } }] });
         call(ToolVerb::Edit, add).await.expect("a song");
         let open = call(ToolVerb::Notes, ask.clone()).await.unwrap_err();
         assert!(open.contains("yours to write"), "{open}");
+        assert!(open.contains("send this again"), "not split yet: {open}");
+        crate::song_parts::split(&ws.dir, &song, None).expect("split");
+        let open = call(ToolVerb::Notes, json!({ "action": "try", "kind": "sound" })).await;
+        let open = open.unwrap_err();
+        assert!(open.contains("the song plays: drums 0.0 to"), "{open}");
 
         let mut remix = ask;
         remix["ops"] = json!([{ "op": "mix_song", "from": 1, "to": 2, "snap": false,
@@ -318,7 +371,7 @@ mod tests {
         let mut record: HouseMemoryRecord = serde_json::from_value(record).expect("record");
         record.extra = extra;
         let told = earlier(vec![record]);
-        let together = "bass and vocals and other off at 32% (The room goes silent)";
+        let together = "bass and vocals and other off at 11% (The room goes silent)";
         assert!(told.contains(together), "{told}");
     }
 
@@ -327,8 +380,10 @@ mod tests {
         let mut doc = cecil_schema::create_document();
         let state = AgentState::default();
         assert!(step(&state, &doc, |_| false).is_none(), "no song");
+        doc.scenes[0].duration = 20.0;
         let mut song = cecil_schema::create_layer_with_id(LayerType::Audio, "song");
         song.src = "/api/media/song.mp3".to_string();
+        song.media_duration = 20.0;
         doc.scenes[0].layers.push(song);
         let (words, call) = step(&state, &doc, |_| false).expect("a step");
         assert!(words.contains("remix"), "{words}");

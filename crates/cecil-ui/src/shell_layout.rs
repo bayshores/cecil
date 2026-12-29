@@ -207,23 +207,23 @@ impl CecilWorkspaceView {
                 Geometry::STAGE_MIN_H_MED,
             )
         };
-        let mut fits_film =
-            Geometry::editor_timeline_height(viewport_h, viewport_w - full_drawer_w);
+        let left_w = viewport_w - full_drawer_w;
+        let mut fits_film = Geometry::editor_timeline_height(viewport_h, left_w);
         if across {
             // The panel keeps its room when it is so wide that the picture gets small.
             fits_film = fits_film.min(viewport_h - min_stage_h);
         }
+        // A height close to the one that lets the picture fill its column snaps to it.
+        let asked = (sizes.timeline_height).filter(|h| (h - fits_film).abs() > TIMELINE_SNAP);
         let open_timeline_h = Geometry::clamp_timeline_height(
-            // A height close to the one that lets the picture fill its column snaps to it.
-            sizes
-                .timeline_height
-                .filter(|h| (h - fits_film).abs() > TIMELINE_SNAP),
+            asked,
             viewport_h,
             viewport_h,
             0.0,
             min_stage_h,
             fits_film,
         );
+        let open_timeline_h = self.song_height(open_timeline_h, viewport_h - min_stage_h);
         // The side chat stands between the film and the main chat, and is `aside` (0 to 1) of the
         // way in.
         let aside = self.side_chat_shown(wide, window);

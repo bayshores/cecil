@@ -8,8 +8,8 @@ it needs). The song is placed first (`fit_music`, [sound](sound.md)); the remix 
 
 1. Look at the cut (`look`), and write down the 2 to 4 moments where something in it really changes:
    a light goes out, someone is alone, a hand lets go, the same room is empty now.
-2. For each, ask what the person should notice in the song. Listen to what it has there:
-   `inspect {targets:["<song>"]}` and its sections; a part that is not playing cannot stop.
+2. For each, ask what the person should notice in the song. `notes {action:"try", kind:"sound"}`
+   without `ops` says when each part plays; a part that is not playing cannot stop.
 3. Pick the part that says it, and what it does. The parts are instruments you play, not switches:
    - `drums` carry the walk. Without them time hangs; back alone, before the rest, they announce.
    - `bass` is weight. Taken out, the picture floats; it can come back later than the drums.
@@ -39,7 +39,7 @@ What the cut does not ask for stays as recorded. Two changes a person remembers 
 
 ## Not the same remix again
 
-`notes {action:"try", kind:"sound"}` without `ops` lists what your last videos did with their songs.
+`notes {action:"try", kind:"sound"}` without `ops` also lists what your last videos did with their songs.
 If your plan reads like one of them, look at the picture again: the same stop before the same hit is
 what makes remixes boring. `song_move` (gap, stutter, reverse, muffle, tape stop, echo out) is for a
 person who asks for exactly that.

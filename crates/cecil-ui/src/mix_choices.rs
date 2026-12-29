@@ -87,12 +87,18 @@ pub fn marks_of(round: &serde_json::Value) -> Vec<Vec<MixMark>> {
                     continue;
                 };
                 let how = mark["how"].as_str().unwrap_or("changed");
+                let name = match part {
+                    cecil_schema::SongPart::Other => "The rest",
+                    part => part_name(part),
+                };
                 match found.iter_mut().find(|m| m.0 == at && m.1 == how) {
-                    Some(together) => together.2.push(part_name(part)),
-                    None => found.push((at, how.to_string(), vec![part_name(part)])),
+                    Some(together) => together.2.push(name),
+                    None => found.push((at, how.to_string(), vec![name])),
                 }
             }
-            found.sort_by(|a, b| a.0.total_cmp(&b.0));
+            // What stops is said first: of two at one moment only the first may have room.
+            let sounds = |how: &str| how != "off";
+            found.sort_by(|a, b| a.0.total_cmp(&b.0).then(sounds(&a.1).cmp(&sounds(&b.1))));
             (found.into_iter())
                 .map(|(at, how, parts)| MixMark {
                     at: (at - from).max(0.0),
@@ -353,10 +359,15 @@ mod tests {
     fn a_remix_says_what_changes_and_when() {
         let mark =
             |part: &str, how: &str, from: f64| json!({ "part": part, "how": how, "from": from });
-        let round = json!({ "kind": "sound", "from": 8.0, "options": [
-            { "name": "Original" },
-            { "name": "Remix", "marks": [mark("vocals", "quieter", 14.0), mark("drums", "off", 12.0),
-                mark("bass", "off", 12.0)] }] });
+        let marks = [
+            mark("vocals", "quieter", 14.0),
+            mark("drums", "off", 12.0),
+            mark("bass", "off", 12.0),
+            mark("drums", "louder", 20.0),
+            mark("other", "off", 20.0),
+        ];
+        let round = json!({ "kind": "sound", "from": 8.0,
+            "options": [{ "name": "Original" }, { "name": "Remix", "marks": marks }] });
         let mark = |at: f64, words: &str| MixMark {
             at,
             words: words.into(),
@@ -364,6 +375,8 @@ mod tests {
         let remix = vec![
             mark(4.0, "Drums and bass off"),
             mark(6.0, "Singing quieter"),
+            mark(12.0, "The rest off"),
+            mark(12.0, "Drums louder"),
         ];
         assert_eq!(marks_of(&round), [vec![], remix]);
         assert!(marks_of(&json!({ "kind": "sketch", "options": [{}] })).is_empty());
