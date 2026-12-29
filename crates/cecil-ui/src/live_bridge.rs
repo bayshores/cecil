@@ -3643,6 +3643,9 @@ fn project_open_decision(
             "question" => DecisionKind::TryQuestion,
             "variants" => DecisionKind::Variants,
             "pick" => DecisionKind::Pick,
+            // Only a round whose clips are made has the stretch of time they show. One without
+            // is a question in words, and there is nothing to look at on the stage.
+            _ if round["to"].is_null() => DecisionKind::TryQuestion,
             _ => DecisionKind::TrySketch,
         };
         let question = round
