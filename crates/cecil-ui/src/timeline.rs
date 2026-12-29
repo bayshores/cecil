@@ -7,10 +7,15 @@
 
 #[path = "timeline_board.rs"]
 mod board;
+#[path = "song_rows.rs"]
+pub mod song_rows;
+#[path = "timeline_sound.rs"]
+mod sound;
 
 use std::rc::Rc;
 use std::sync::Arc;
 
+use cecil_schema::SongPart;
 use gpui::{
     AnyElement, App, BorderStyle, Bounds, Corners, Div, FontWeight, Hsla, MouseButton,
     MouseDownEvent, Pixels, RenderImage, SharedString, Stateful, Window, canvas, div, point,
@@ -18,6 +23,7 @@ use gpui::{
 };
 
 use board::{BOARD_DENSITY, shot_to_play, shot_versions};
+use sound::{beat_marks, wave_marks};
 
 use crate::cinema;
 use crate::lanes::LaneBlock;
@@ -257,6 +263,17 @@ pub enum TimelineEvent {
     NoteRange,
     /// Clear the pointed range.
     ClearRange,
+    /// A drag along a part of the song, or a press on a change there, points at a stretch of it.
+    PointPart {
+        part: SongPart,
+        start: f64,
+        end: f64,
+    },
+    /// Hear only this part of the song, or all of it again.
+    HearAlone(SongPart),
+    /// Play the pointed stretch without what the agent changed in the song.
+    HearOriginal,
+    PutOriginalBack,
     /// Put this version of the storyboard's picked shot on the big picture.
     WatchVersion(usize),
 }
@@ -584,6 +601,8 @@ struct Rows {
     sheet: Sheet,
     hits: Vec<AnyElement>,
     boxes: Vec<TimelineHitBox>,
+    /// What stands over the playhead's line.
+    over: Option<AnyElement>,
 }
 
 fn render_open_timeline<F>(frame: TimelineFrame<'_>, on_event: F) -> Stateful<Div>
@@ -613,11 +632,14 @@ where
     // A storyboard shows each shot's words and effect and the song, not what they are built from.
     let on_board = state.board.is_some();
     let lanes = &state.lanes;
+    // The open song stands right under the shots, with all the room there is.
+    let in_parts = song_rows::shown(state);
     let elsewhere = |id: &String| lanes.caption_ids.contains(id) || lanes.shot_ids.contains(id);
     let visual: Vec<&TimelineLayer> = state
         .layers
         .iter()
-        .filter(|l| !on_board && l.kind != LayerKind::Audio && !elsewhere(&l.id))
+        .filter(|_| !on_board && !in_parts)
+        .filter(|l| l.kind != LayerKind::Audio && !elsewhere(&l.id))
         .collect();
     // Sound splits into the voice lane (drawn from its sentences), music and the other sounds.
     let audio = |music: bool| -> Vec<&TimelineLayer> {
@@ -628,7 +650,7 @@ where
                 l.kind == LayerKind::Audio
                     && !lanes.voice_ids.contains(&l.id)
                     && lanes.music_ids.contains(&l.id) == music
-                    && (music || !on_board)
+                    && (music || !(on_board || in_parts))
             })
             .collect()
     };
@@ -645,11 +667,11 @@ where
     let groups: Vec<RowGroup> = [
         RowGroup::Lanes(lanes.agents.len()),
         RowGroup::Film,
-        RowGroup::Lanes(usize::from(!lanes.captions.is_empty())),
-        RowGroup::Lanes(usize::from(!lanes.effects.is_empty())),
+        RowGroup::Lanes(usize::from(!in_parts && !lanes.captions.is_empty())),
+        RowGroup::Lanes(usize::from(!in_parts && !lanes.effects.is_empty())),
         RowGroup::Lanes(visual.len()),
-        RowGroup::Lanes(usize::from(!lanes.voice.is_empty())),
-        RowGroup::Sounds(music.len()),
+        RowGroup::Lanes(usize::from(!in_parts && !lanes.voice.is_empty())),
+        RowGroup::Sounds(if in_parts { 4 } else { music.len() }),
         RowGroup::Sounds(sound.len()),
     ]
     .into_iter()
@@ -662,7 +684,11 @@ where
     let plan = plan_rows(
         rows_h,
         &groups,
-        if on_board { BOARD_DENSITY } else { DENSITY },
+        match (on_board, in_parts) {
+            (true, _) => BOARD_DENSITY,
+            (_, true) => song_rows::density(),
+            _ => DENSITY,
+        },
     );
     let content_h = plan.total(&groups).max(rows_h);
 
@@ -670,6 +696,7 @@ where
         sheet: Sheet::default(),
         hits: Vec::new(),
         boxes: Vec::new(),
+        over: None,
     };
     let shades = Shades::of(theme);
     let at = state.playhead_secs;
@@ -747,7 +774,7 @@ where
         ("timeline-caption", &lanes.captions),
         ("timeline-effect", &lanes.effects),
     ] {
-        if !blocks.is_empty() {
+        if !in_parts && !blocks.is_empty() {
             blocks_row(&mut rows, y, id, blocks, None);
             y += plan.lane_h + plan.group_gap;
         }
@@ -805,11 +832,18 @@ where
     if !visual.is_empty() {
         y += plan.group_gap - plan.lane_gap;
     }
-    if !lanes.voice.is_empty() {
+    if !in_parts && !lanes.voice.is_empty() {
         blocks_row(&mut rows, y, "timeline-voice", &lanes.voice, None);
         y += plan.lane_h + plan.group_gap;
     }
     for (group, is_music) in [(&music, true), (&sound, false)] {
+        if is_music && in_parts {
+            let sizes = (y, plan.sound_h, plan.lane_gap);
+            let on_part = on_event.clone();
+            y = song_rows::draw(&mut rows, sizes, track, playhead_x, frame, on_part);
+            y += plan.group_gap - plan.lane_gap;
+            continue;
+        }
         for lane in group {
             for layer in lane {
                 let (from, to) = preview_layer_span(layer, edit.preview);
@@ -826,7 +860,9 @@ where
                         if !is_music {
                             own.add(0.6, plain(place, 6.0, shades.rest));
                         }
-                        wave_marks(&mut own, wave, place, track, playhead_x, shades.ink);
+                        wave_marks(&mut own, wave, place, track, playhead_x, shades.ink, |_| {
+                            false
+                        });
                     }
                     // Its loudness is not measured yet: its name, no drawing of a sound.
                     None => block_marks(&mut own, place, &layer.name, 0.0, shades),
@@ -853,7 +889,12 @@ where
     // The playhead runs over what is on the timeline, so it ends above the versions.
     let line_h = rows_h - (rows_h - under_film) * (1.0 - lanes_shown);
 
-    let Rows { sheet, hits, boxes } = rows;
+    let Rows {
+        sheet,
+        hits,
+        boxes,
+        over: over_line,
+    } = rows;
     MARQUEE_BOXES.with(|slot| *slot.borrow_mut() = boxes);
     let place_rows = canvas(
         |bounds, _, _| {
@@ -873,31 +914,7 @@ where
         .children(sheet.draw(width, content_h))
         .children(hits);
 
-    let marquee = edit.marquee.map(|rect| {
-        let (fill, line) = (theme.accent.opacity(0.14), theme.accent.opacity(0.65));
-        canvas(
-            |_, _, _| (),
-            move |_, (), window, _| {
-                let bounds = Bounds::from_corners(
-                    point(px(rect.left), px(rect.top)),
-                    point(
-                        px(rect.right.max(rect.left + 1.0)),
-                        px(rect.bottom.max(rect.top + 1.0)),
-                    ),
-                );
-                window.paint_quad(gpui::quad(
-                    bounds,
-                    Corners::all(px(3.0)),
-                    fill,
-                    px(1.0),
-                    line,
-                    BorderStyle::Solid,
-                ));
-            },
-        )
-        .absolute()
-        .inset_0()
-    });
+    let marquee = edit.marquee.map(|rect| marquee_box(rect, theme));
 
     let selected =
         state.layers.iter().any(|l| l.selected) || state.storyboard.iter().any(|s| s.selected);
@@ -908,7 +925,8 @@ where
         && edit.marquee.is_none()
         && edit.context_menu.is_none())
     .then(|| render_selection_bar(state, 0.0, width, theme, on_event.clone()));
-    let pointed = state.pointed_range.map(|(from, to)| {
+    let on_ruler = state.song.pointed.is_none();
+    let pointed = state.pointed_range.filter(|_| on_ruler).map(|(from, to)| {
         render_pointed_range(from, to, start, seconds, width, theme, on_event.clone())
     });
     let window_share = (
@@ -964,6 +982,7 @@ where
                 )),
         )
         .child(over_rows(frame, track, playhead_x, line_h))
+        .children(over_line)
         .child(versions)
         .child(
             div()
@@ -1041,67 +1060,6 @@ fn one_line(words: &str) -> SharedString {
         words.replace('\n', " ").into()
     } else {
         words.to_string().into()
-    }
-}
-
-/// The loudness of a sound as bars around its middle. Every bar belongs to a moment of the film,
-/// so the bars slide with it. The played part is at full strength.
-fn wave_marks(
-    sheet: &mut Sheet,
-    wave: &[f32],
-    place: Place,
-    track: Track,
-    playhead_x: f32,
-    ink: Hsla,
-) {
-    const STEP: f32 = 4.0;
-    let count = (place.w / STEP).ceil().max(1.0) as usize;
-    let first = ((-place.x / STEP).floor().max(0.0)) as usize;
-    let last = (((track.width - place.x) / STEP).ceil().max(0.0) as usize).min(count);
-    let middle = place.y + place.h * 0.55;
-    for index in first..last {
-        let level = crate::sound_waves::bar_level(wave, index, count);
-        let h = (level * place.h * 0.86).max(2.0);
-        let x = place.x + index as f32 * STEP;
-        let played = x < playhead_x;
-        sheet.add(
-            1.0,
-            Mark::Box {
-                place: Place::new(x, middle - h * 0.5, 2.0, h),
-                radius: 1.0,
-                fill: ink.opacity(if played { 1.0 } else { 0.3 }),
-                line: None,
-            },
-        );
-    }
-}
-
-/// The least points between two beat marks; a wide view shows every second or fourth beat.
-const BEAT_GAP: f32 = 9.0;
-
-/// The song's beats: a short mark each over its wave, the locked ones in color.
-fn beat_marks(sheet: &mut Sheet, state: &AppState, track: Track, y: f32, theme: &CecilTheme) {
-    let beats = &state.lanes.beats;
-    let gap = match beats.as_slice() {
-        [first, .., last] => {
-            ((last - first) / (beats.len() - 1) as f64) as f32 * track.px_per_sec()
-        }
-        _ => BEAT_GAP,
-    };
-    let every = ((BEAT_GAP / gap.max(0.01)).ceil().max(1.0) as usize).next_power_of_two();
-    let ink = cinema::ink(theme).opacity(0.6);
-    for &beat in beats.iter().step_by(every) {
-        let x = track.x(beat);
-        if x > 0.0 && x < track.width {
-            sheet.add(1.0, plain(Place::new(x - 1.0, y - 1.0, 2.0, 5.0), 0.0, ink));
-        }
-    }
-    for &beat in &state.locked_beats {
-        let x = track.x(beat);
-        if x > 0.0 && x < track.width {
-            let place = Place::new(x - 1.0, y - 1.0, 2.0, 5.0);
-            sheet.add(1.0, plain(place, 0.0, theme.ok));
-        }
     }
 }
 
@@ -1578,6 +1536,33 @@ struct RulerPress {
 /// Whether the mouse is down on the ruler.
 pub(crate) fn ruler_held() -> bool {
     RULER_PRESS.with(|press| press.get()).is_some()
+}
+
+/// The box a drag over empty room draws.
+fn marquee_box(rect: TimelineMarqueeRect, theme: &CecilTheme) -> impl IntoElement {
+    let (fill, line) = (theme.accent.opacity(0.14), theme.accent.opacity(0.65));
+    canvas(
+        |_, _, _| (),
+        move |_, (), window, _| {
+            let bounds = Bounds::from_corners(
+                point(px(rect.left), px(rect.top)),
+                point(
+                    px(rect.right.max(rect.left + 1.0)),
+                    px(rect.bottom.max(rect.top + 1.0)),
+                ),
+            );
+            window.paint_quad(gpui::quad(
+                bounds,
+                Corners::all(px(3.0)),
+                fill,
+                px(1.0),
+                line,
+                BorderStyle::Solid,
+            ));
+        },
+    )
+    .absolute()
+    .inset_0()
 }
 
 /// The ruler: a click moves the playhead there, a drag of the playhead's cap takes it along, and a

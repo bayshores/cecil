@@ -6,6 +6,7 @@ mod asks;
 mod board;
 mod chat;
 mod pictures;
+mod song;
 mod working;
 
 pub use pictures::{
@@ -39,6 +40,8 @@ pub const DESIGN_FIXTURES: &[&str] = &[
     "home-files",
     "note-files",
     "note-menu",
+    "song-parts",
+    "song-point",
     "home-projects",
     "home-news",
     "tools",
@@ -141,6 +144,8 @@ pub fn fixture(name: &str) -> Result<AppState, String> {
                 .to_vec();
             s
         }
+        "song-parts" => song::parts(None),
+        "song-point" => song::parts(Some((24.0, 28.0))),
         "note-menu" => AppState {
             note_menu_open: true,
             ..cutting()

@@ -24,6 +24,7 @@ use crate::reference::render_reference;
 use crate::stage_board::{BoardEvent, board_buttons};
 use crate::state::{AppState, NewVideoPopover, StageMode, TogglePlay, UndoTurn, format_moment};
 use crate::theme::{BundledFonts, CecilTheme, Geometry, ThemeMode, hex, hexa};
+use crate::timeline::song_rows;
 
 /// Height kept under the video for the transport row.
 pub const TRANSPORT_BELOW_H: f32 = 64.0;
@@ -77,6 +78,8 @@ pub enum StageEvent {
     MarkGoodFrame,
     MarkBadFrame,
     ToggleLockBeat,
+    /// Open the music row into the song's parts, or close it.
+    ToggleSongParts,
     ToggleRedoPopover,
     RedoWithReason(String),
     RedoSayWhy,
@@ -1218,6 +1221,13 @@ fn render_transport_row(
         .children((!asks || width >= 800.0).then(|| {
             crate::stage_film::time_words(state.playhead_secs, state.project.duration_secs, theme)
         }))
+        .children(
+            (width >= 640.0 && !asks && !film_alone && song_rows::can_open(state)).then(|| {
+                pill("stage-song-parts", "Song parts")
+                    .lit(if song_rows::shown(state) { 0.55 } else { 0.0 })
+                    .on_click(send(StageEvent::ToggleSongParts))
+            }),
+        )
         .child(div().flex_1())
         .child(crate::motion::key_fade(
             "stage-right",

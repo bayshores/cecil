@@ -112,6 +112,9 @@ pub struct OpenVideo {
     /// while it is up is about that range.
     #[serde(default)]
     pub pointed_range: Option<(f64, f64)>,
+    /// What the song's parts show.
+    #[serde(default)]
+    pub song: crate::timeline::song_rows::SongView,
     /// The spot the person clicked on the frame while writing a frame note (0..1 of the
     /// picture's width and height); the note is pinned there.
     #[serde(default)]
@@ -206,6 +209,7 @@ impl OpenVideo {
             looked_times: Vec::new(),
             pointed_items: Vec::new(),
             pointed_range: None,
+            song: Default::default(),
             pointed_spot: None,
             note_files: Vec::new(),
             active_chat_provider: None,

@@ -34,6 +34,9 @@ Ask the AI a question while it works.
 
 - I cleaned up the chat box. Extras are under the plus.
 - Click a version and you hear it too, not just see it.
+- I can mix the drums, bass and singing of your song.
+- See what I changed in your song, and why.
+- Listen to just the drums, or just the singing.
 - The sound wave shrinks when the song gets quieter.
 - Drawn videos follow the song to its real last chord.
 - If you type a few words, I ask what you have in mind.

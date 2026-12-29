@@ -14,6 +14,7 @@ pub mod common;
 pub mod keep_line;
 pub mod lip_sync;
 pub mod mix;
+pub mod mix_song;
 pub mod music;
 pub mod peak_trim;
 pub mod peaks;

@@ -94,8 +94,8 @@ impl WorksOn {
             | "match_color" | "match_cut" | "lift_dark" | "splatter" | "hatch" | "doodle" => {
                 Self::Seen
             }
-            "fit_music" | "song_move" | "duck_audio" | "detect_beats" | "keep_line"
-            | "cut_speech" | "sync_clips" | "isolate_voice" => Self::Heard,
+            "fit_music" | "song_move" | "mix_song" | "duck_audio" | "detect_beats"
+            | "keep_line" | "cut_speech" | "sync_clips" | "isolate_voice" => Self::Heard,
             _ => Self::Any,
         }
     }

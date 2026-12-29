@@ -1,6 +1,7 @@
 //! Audio, caption, beat, sequence, speech, B-roll, ducking, music-fit, sound-action, and song-move
 //! operation dispatch.
 
+use cecil_audio_plan::mix_song::{MixSongOp, apply_mix_song};
 use cecil_audio_plan::{
     AddCaptionsOp, AddSequenceOp, AudioPlanError, CutSpeechOp, DefaultTextMeasurer, DetectBeatsOp,
     DuckAudioOp, FitMusicOp, KeepLineOp, PlaceBrollOp, PlaceSoundsOp, SetCuesOp, SongMoveOp,
@@ -32,9 +33,10 @@ pub const AUDIO_CAPTION_OPERATIONS: &[&str] = &[
     "keep_line",
     "place_sounds",
     "song_move",
+    "mix_song",
 ];
 
-/// Returns `true` if `op_type` is one of the 12 audio/caption/sequence operations.
+/// Returns `true` if `op_type` is one of the 13 audio/caption/sequence operations.
 pub fn is_audio_caption_op(op_type: &str) -> bool {
     AUDIO_CAPTION_OPERATIONS.contains(&op_type)
 }
@@ -251,6 +253,11 @@ pub fn apply_audio_caption_operation(
             let parsed: PlaceSoundsOp = parse_op(op_type, op)?;
             let receipt = apply_place_sounds(document, &parsed).map_err(map_audio_error)?;
             to_report(&receipt)
+        }
+        "mix_song" => {
+            let mut parsed: MixSongOp = parse_op(op_type, op)?;
+            parsed.fps = parsed.fps.or(document.fps.map(|fps| fps.as_f64()));
+            to_report(&apply_mix_song(document, &parsed).map_err(map_audio_error)?)
         }
         "song_move" => {
             let mut normalized = op.clone();

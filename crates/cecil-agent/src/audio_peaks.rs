@@ -151,6 +151,20 @@ pub async fn sound_peaks_and_beats(
         .unwrap_or_default()
 }
 
+/// The peaks of each part of the song `src` plays, in the order of `SongPart::ALL`, for the app's
+/// timeline. The song is split first when it is not yet, which takes a while. `None` when it
+/// cannot be split now.
+pub async fn song_part_peaks(svc: &AgentService, src: &str) -> Option<[AudioPeaksSidecar; 4]> {
+    let (_, song) = library_file(svc.media(), src)?;
+    let (parts, _) = crate::song_parts::get(svc, &song, None).await.ok()?;
+    tokio::task::spawn_blocking(move || {
+        let ffmpeg = cecil_schema::tools::media_tool("ffmpeg");
+        cecil_schema::SongPart::ALL.map(|part| keep_peaks(&ffmpeg, &parts.of(part), true))
+    })
+    .await
+    .ok()
+}
+
 /// The waveform peaks of the library file `src` plays, made on a blocking thread when none are
 /// kept yet (one decode at a time, at low priority). The app's timeline asks for the sound layers
 /// it shows. `None` for a source outside the library or a sound that could not be read.

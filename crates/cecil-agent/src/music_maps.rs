@@ -182,12 +182,15 @@ pub(crate) fn song_places(
     Some(SongPlaces { pieces, starts })
 }
 
-/// What a `fit_music` report says about its cut and the other plans, for the answer's text.
+/// What a `mix_song` report says it changed, and a `fit_music` report about its cut and the other
+/// plans, for the answer's text.
 pub(crate) fn song_notes(report: &Value) -> Option<String> {
-    if report["operationType"] != "fit_music" {
-        return None;
-    }
     let said = &report["report"];
+    match report["operationType"].as_str()? {
+        "mix_song" => return said["summary"].as_str().map(str::to_string),
+        "fit_music" => {}
+        _ => return None,
+    }
     let list = |key: &str| {
         let lines = said[key].as_array().into_iter().flatten();
         lines.filter_map(Value::as_str).collect::<Vec<_>>()

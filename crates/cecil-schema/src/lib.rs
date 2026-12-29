@@ -64,7 +64,7 @@ pub use layer::{
     LayerRecipe, LayerRole, LayerType, LetterJitter, MAX_STEM_DROPOUT_WINDOWS,
     MAX_TEXT_PATH_POINTS, MaskMode, MediaFreeze, MediaInterpolation, MediaPitch, ParametricEq4,
     PathBounds, PlaybackWindow, ProceduralBackdropPreset, ProceduralBackdropSpec, ReverbFx,
-    SaturationFx, SidechainDuckFx, StandSpec, StemMixSpec, TextAlign, TextCase, TextLoop,
+    SaturationFx, SidechainDuckFx, SongPart, StandSpec, StemMixSpec, TextAlign, TextCase, TextLoop,
     TextPathKind, TextPathSpec, TextRangeStyle, TextResize, TextStyleRange, TimeBend,
     TransientShaperFx, VerticalAlign, create_layer, create_layer_with_id,
 };

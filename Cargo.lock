@@ -4013,6 +4013,7 @@ dependencies = [
  "cecil-agent",
  "cecil-anim",
  "cecil-audio",
+ "cecil-audio-plan",
  "cecil-platform",
  "cecil-render-gpu",
  "cecil-schema",
