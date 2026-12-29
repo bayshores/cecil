@@ -1,18 +1,21 @@
 //! When two calls ask the person the same question, and when an earlier answer still counts.
 
-use crate::dashboard_state::{ApprovalRecord, ApprovalRequest, FILM_APP, FILM_RISKY, FILM_SITE};
+use crate::dashboard_state::{
+    ApprovalRecord, ApprovalRequest, DRAW_PICTURE, FILM_APP, FILM_RISKY, FILM_SITE,
+};
 
-/// The filming kind a question is about, with what the yes would cover.
-pub(crate) fn filmed_by(req: &ApprovalRequest) -> Option<(&str, &Vec<String>)> {
+/// The kind of a question that is about one target and not about one call (filming a place,
+/// drawing with an app), with what the yes would cover.
+pub(crate) fn target_asked(req: &ApprovalRequest) -> Option<(&str, &Vec<String>)> {
     (req.kinds.iter())
-        .find(|k| [FILM_APP, FILM_SITE, FILM_RISKY].contains(&k.kind.as_str()))
+        .find(|k| [FILM_APP, FILM_SITE, FILM_RISKY, DRAW_PICTURE].contains(&k.kind.as_str()))
         .and_then(|k| Some((k.kind.as_str(), k.targets.as_ref()?)))
 }
 
-/// What makes two calls the same question. Two calls that film the same thing or press the same
-/// button are one, whatever else is in them, and so is one call sent again with another `why`.
+/// What makes two calls the same question. Two calls that film the same thing, press the same
+/// button or draw with the same app are one, whatever else is in them, and so is one call sent again with another `why`.
 pub(crate) fn question_key(req: &ApprovalRequest) -> String {
-    match filmed_by(req) {
+    match target_asked(req) {
         Some((_, targets)) => serde_json::json!([req.verb, targets.first()]),
         None => {
             let mut same = req.input.clone();

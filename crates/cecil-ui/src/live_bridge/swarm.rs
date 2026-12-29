@@ -121,7 +121,8 @@ pub(super) async fn launch_swarm_on_project(
         let Some(cancel_rx) = cancel_map.remove(&worker.spec.id) else {
             continue;
         };
-        let Some(program) = find_provider_binary(worker.spec.provider, &agent_env) else {
+        let Some(program) = cecil_agent::ready::find_provider(worker.spec.provider, &agent_env)
+        else {
             service.swarm().update_worker_status(
                 pid,
                 &worker.spec.id,

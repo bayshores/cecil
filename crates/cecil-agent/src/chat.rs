@@ -905,7 +905,10 @@ impl ChatManager {
         };
         if let Some(handle) = cancelled_handle {
             handle.cancel();
-            if self.load_thread(chat_id)?.is_some() {
+            if let Some(thread) = self.load_thread(chat_id)? {
+                if let Some(project) = &thread.project_id {
+                    crate::draw_picture::stop(project);
+                }
                 let (thread, ()) = self.change_thread(chat_id, |thread| {
                     thread.state = ChatRunState::Cancelled;
                     thread.active_tool = None;

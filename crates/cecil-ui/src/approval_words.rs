@@ -107,6 +107,10 @@ fn plain_question(kinds: &[&str], facts: &Value) -> Option<String> {
         ["film-app"] if yes("drive") => drive_question(facts),
         ["film-app"] => film_app_question(facts),
         ["film-site"] => Some(format!("Film {} for this video?", short(text("site")?))),
+        ["draw-picture"] => Some(
+            "Okay to send words and a few pictures from this video to Codex so it can draw?"
+                .to_string(),
+        ),
         ["film-risky"] => {
             let press = format!(
                 "Press {} on {}?",
@@ -421,6 +425,10 @@ mod tests {
         assert_eq!(
             asked(&["film-site"], json!({ "site": "localhost:3000" })),
             "Film localhost:3000 for this video?"
+        );
+        assert_eq!(
+            asked(&["draw-picture"], json!({})),
+            "Okay to send words and a few pictures from this video to Codex so it can draw?"
         );
         // The stage shows the same facts, when the question is to film clips.
         let site = json!({ "site": "a.dev", "clips": ["Home", "Prices"], "instead": "b.dev" });

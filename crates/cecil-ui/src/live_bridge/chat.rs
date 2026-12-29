@@ -599,7 +599,7 @@ pub(super) fn start_agent_run<'a>(
         };
         let target_provider = chosen.app;
         let agent_env = service.ready_probe().effective_env().await;
-        let Some(program) = find_provider_binary(target_provider, &agent_env) else {
+        let Some(program) = cecil_agent::ready::find_provider(target_provider, &agent_env) else {
             return Ok(AgentStart::Missing(target_provider.label().to_string()));
         };
         // An agent without a session remembers nothing.

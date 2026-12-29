@@ -1,6 +1,6 @@
-//! `project` verb handler covering all 13 project actions:
+//! `project` verb handler covering all 14 project actions:
 //! `list`, `new` (alias `create`), `open`, `rename`, `duplicate`, `delete` (alias `archive`),
-//! `export`, `import`, `settings` (including `appearance` and `stageThemeId`), `share`, `record`, `manage`
+//! `export`, `import`, `draw` (draw_picture.rs), `settings` (including `appearance` and `stageThemeId`), `share`, `record`, `manage`
 //! (workspace actions, in manage.rs) and `mods` (mods.rs).
 
 use std::fs;
@@ -19,7 +19,7 @@ use crate::call_target::{need_project_tool_project, project_tool_project};
 use crate::media_import::{import_for_project_with, imported_text};
 use crate::types::{AgentError, CallerContext, ToolResponse};
 
-const PROJECT_ACTIONS: [&str; 13] = [
+const PROJECT_ACTIONS: [&str; 14] = [
     "list",
     "new",
     "open",
@@ -28,6 +28,7 @@ const PROJECT_ACTIONS: [&str; 13] = [
     "delete",
     "export",
     "import",
+    "draw",
     "settings",
     "share",
     "record",
@@ -38,7 +39,7 @@ const PROJECT_ACTIONS: [&str; 13] = [
 /// The answer to an agent that tries to change the approvals, the stops, Auto mode or a limit.
 const PERSON_ONLY_SETTINGS: &str = "Not saved: approvals, stops, the approval mode, the three stops switch and limits are the person's to change, in cecil Settings. An agent cannot change them.";
 
-/// Dispatch all 13 `project` verb actions against `cecil_store`.
+/// Dispatch all 14 `project` verb actions against `cecil_store`.
 pub async fn handle_project(
     svc: &AgentService,
     input: &Value,
@@ -60,6 +61,7 @@ pub async fn handle_project(
         "delete" | "archive" | "trash" => action_delete(svc, input, caller).await,
         "export" => action_export(svc, input, caller).await,
         "import" => action_import(svc, input, caller).await,
+        "draw" => Box::pin(crate::draw_picture::action(svc, input, caller)).await,
         "settings" => action_settings(svc, input, caller).await,
         "share" => action_share(svc, input, caller).await,
         "record" => action_record(svc, input, caller).await,
@@ -778,7 +780,15 @@ async fn import_once(
             (svc.clone(), input.clone(), file.to_string(), caller.clone());
         async move { import_media(&svc, &input, &file, &caller).await }
     };
-    crate::import_jobs::once(&svc.config().data_dir, &what, &again, wait, work).await
+    crate::import_jobs::once(
+        crate::import_jobs::LongJob::Import,
+        &svc.config().data_dir,
+        &what,
+        &again,
+        wait,
+        work,
+    )
+    .await
 }
 
 /// `import {file}`: a cecil project file opens as a new project, anything else joins the media
