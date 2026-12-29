@@ -8,7 +8,7 @@ use std::collections::{BTreeMap, VecDeque};
 use std::sync::Arc;
 
 use cecil_audio::AudioPeaksSidecar;
-use cecil_schema::{Layer, LayerType, Scene};
+use cecil_schema::{Animation, Layer, LayerType, Scene};
 
 /// The most files whose peaks are kept.
 pub const KEPT_FILES: usize = 32;
@@ -124,12 +124,14 @@ pub fn shown_sources(
 
 /// `layer`'s loudness (0 to 1) across its span on the timeline, evenly spaced, from its file's
 /// peaks: each value is the loudest peak the clip plays in that stretch (speed and offset count).
+/// Where the clip is turned down it is lower, next to the loudest it is turned up to.
 pub fn wave_of(layer: &Layer, scene_duration: f64, peaks: &AudioPeaksSidecar) -> Vec<f32> {
     let (start, end) = span_of(layer, scene_duration);
     let count = (((end - start) / WAVE_STEP).ceil() as usize).clamp(1, MAX_WAVE);
     let each = peaks.seconds_per_peak.max(1e-6);
     let step = (end - start) / count as f64;
     let source = |t: f64| cecil_anim::media_sound_time(layer, t) / each;
+    let turned = turned_up(layer, count, |i| start + (i as f64 + 0.5) * step);
     (0..count)
         .map(|i| {
             let (a, b) = (
@@ -143,8 +145,40 @@ pub fn wave_of(layer: &Layer, scene_duration: f64, peaks: &AudioPeaksSidecar) ->
                 .get(first..last.min(peaks.peaks.len()))
                 .map_or(0.0, |part| part.iter().copied().fold(0.0, f32::max))
                 .clamp(0.0, 1.0)
+                * turned.as_ref().map_or(1.0, |turned| turned[i])
         })
         .collect()
+}
+
+/// How far `layer` is turned up at each of `count` times, 1 where it is loudest, as the mixer has
+/// it. `None` when its volume never moves.
+fn turned_up(layer: &Layer, count: usize, time: impl Fn(usize) -> f64) -> Option<Vec<f32>> {
+    if !cecil_anim::animates_volume(layer) {
+        return None;
+    }
+    let moves: Vec<(f64, f64)> = layer
+        .animations
+        .iter()
+        .filter_map(|animation| match animation {
+            Animation::In(t) | Animation::Out(t) | Animation::Custom(t) => {
+                Some((t.start, t.start + t.duration))
+            }
+            _ => None,
+        })
+        .collect();
+    // Working out a volume reads every move, so it is only done where one is going on.
+    let mut volumes: Vec<f64> = Vec::with_capacity(count);
+    for i in 0..count {
+        let now = time(i);
+        let before = volumes.last().map(|volume| (time(i - 1), *volume));
+        let still = |then: f64| moves.iter().all(|&(from, to)| now < from || then > to);
+        volumes.push(match before {
+            Some((then, volume)) if still(then) => volume,
+            _ => cecil_anim::volume_at(layer, now),
+        });
+    }
+    let loudest = volumes.iter().copied().fold(0.0, f64::max).max(1e-6);
+    Some(volumes.iter().map(|v| (v / loudest) as f32).collect())
 }
 
 /// Each drawn sound clip's wave in `scene`, for the files whose peaks are kept.
@@ -256,6 +290,23 @@ mod tests {
         assert!(wave[..19].iter().all(|&v| (v - 0.1).abs() < 1e-6));
         assert!(wave[21..].iter().all(|&v| v == 1.0));
 
+        // Turned down to nothing for its second half: the loud part lies flat, as it is heard.
+        let mut faded = clip.clone();
+        faded.volume = 0.5;
+        faded.animations = serde_json::from_value(serde_json::json!([{
+            "id": "dip", "name": "Dip", "kind": "custom", "start": 1.9, "duration": 0.1, "easing": "linear",
+            "from": {"volume": 0.5}, "to": {"volume": 0.0}
+        }]))
+        .expect("a volume move");
+        let heard = wave_of(&faded, 20.0, &peaks);
+        assert!(
+            heard[..17].iter().all(|&v| (v - 0.1).abs() < 1e-6),
+            "{heard:?}"
+        );
+        assert!(heard[21..].iter().all(|&v| v < 1e-3), "{heard:?}");
+        // A whole song that is one volume keeps the height of its wave.
+        faded.animations.clear();
+        assert_eq!(wave_of(&faded, 20.0, &peaks), wave);
         let mut cache = PeaksCache::default();
         cache.put(
             "/api/media/a".into(),

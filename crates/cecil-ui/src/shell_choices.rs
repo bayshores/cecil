@@ -2,6 +2,7 @@
 //! picture, and how one picture there dissolves into the next. How the choices look is in
 //! `stage_choices.rs`.
 
+use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -13,6 +14,7 @@ use crate::choice_clips::{ChoiceClips, ChoiceFrame};
 use crate::live_bridge::{UiCommand, with_frame_tag};
 use crate::motion::{MotionSpec, SoftValue, now};
 use crate::stage_choices::ChoiceParts;
+use crate::stage_sound::ClipSound;
 use crate::state::DecisionTarget;
 use crate::theme::{CecilTheme, Geometry};
 
@@ -22,6 +24,12 @@ const DISSOLVE: Duration = Duration::from_millis(400);
 pub(super) struct ChoiceView {
     round: Option<DecisionTarget>,
     clips: Option<ChoiceClips>,
+    /// The file of each choice.
+    files: Vec<PathBuf>,
+    /// The person pressed a choice: it is heard when it starts.
+    hears: bool,
+    /// The sound output has a choice's sound, not the video's.
+    has_sound: bool,
     task: Option<Task<()>>,
     /// One place per choice; the outer `None` is a choice that has no clip.
     pictures: Vec<Option<Option<Arc<RenderImage>>>>,
@@ -42,6 +50,9 @@ impl ChoiceView {
         Self {
             round: None,
             clips: None,
+            files: Vec::new(),
+            hears: false,
+            has_sound: false,
             task: None,
             pictures: Vec::new(),
             wants: None,
@@ -110,6 +121,7 @@ impl CecilWorkspaceView {
             let letters: Vec<char> = decision
                 .map(|decision| decision.options.iter().map(|o| o.letter).collect())
                 .unwrap_or_default();
+            self.silence_choice();
             self.choices.pictures.clear();
             if let (Some(round), Some(bridge)) = (&round, &self.live_bridge) {
                 let folder = cecil_agent::try_clips::clips_dir(
@@ -126,6 +138,7 @@ impl CecilWorkspaceView {
                     })
                     .collect();
                 self.choices.pictures = files.iter().map(|f| f.is_file().then_some(None)).collect();
+                self.choices.files.clone_from(&files);
                 let (clips, mut frames) = ChoiceClips::start(files);
                 self.choices.clips = Some(clips);
                 self.choices.task = Some(cx.spawn(async move |weak, cx| {
@@ -153,15 +166,29 @@ impl CecilWorkspaceView {
         }
         if let Some(clips) = &self.choices.clips {
             if !self.window_active {
-                // It waits while the window is at the back, and goes on in front.
+                // It waits while the window is at the back, and goes on in front, without sound.
                 if let Some(index) = self.choices.plays.take() {
                     clips.stop();
                     self.choices.wants.get_or_insert(index);
+                    self.silence_choice();
                 }
             } else if let Some(index) = self.choices.wants.take() {
-                clips.play(index, reduce_motion);
+                let heard = std::mem::take(&mut self.choices.hears);
+                let file = self.choices.files.get(index).filter(|_| heard);
+                let sound = (file.zip(self.sound.as_mut())).map(|(file, out)| out.set_clip(file));
+                let sound = sound.map(|sound| Box::new(sound) as Box<dyn ClipSound>);
+                self.choices.has_sound |= sound.is_some();
+                clips.play(index, reduce_motion, sound);
                 self.choices.plays = Some(index);
             }
+        }
+        if self.choices.has_sound
+            && let Some(problem) = self
+                .sound
+                .as_ref()
+                .and_then(|out| out.take_problems().pop())
+        {
+            self.state.status_flash = Some(problem);
         }
         self.choices
             .shown
@@ -171,6 +198,18 @@ impl CecilWorkspaceView {
             && share.sample(window, reduce_motion) <= 0.004
         {
             self.choices.leaving = None;
+        }
+    }
+
+    /// Ends the sound of a choice and gives the sound output back to the video.
+    fn silence_choice(&mut self) {
+        self.choices.hears = false;
+        if std::mem::take(&mut self.choices.has_sound) {
+            if let Some(sound) = &self.sound {
+                sound.pause();
+            }
+            // The video's sound is sent again before it plays.
+            self.sound_document = 0;
         }
     }
 
@@ -186,8 +225,15 @@ impl CecilWorkspaceView {
         }
     }
 
-    /// The person pressed a choice: it plays on the big picture.
-    pub(super) fn watch_choice(&mut self, index: usize) {
+    /// The person pressed a choice: it plays on the big picture, from its start and with its sound.
+    pub(super) fn hear_choice(&mut self, index: usize) {
+        self.choices.plays = None;
+        self.choices.hears = true;
+        self.watch_choice(index);
+    }
+
+    /// A choice plays on the big picture.
+    fn watch_choice(&mut self, index: usize) {
         let Some(decision) = &mut self.state.decision else {
             return;
         };
