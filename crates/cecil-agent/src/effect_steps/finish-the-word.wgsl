@@ -29,8 +29,9 @@ fn paint(uv: vec2f) -> vec4f {
     if (letter(vec2f(at, foot.y) / size).a > 0.5 && abs(at - middle) < best) { best = abs(at - middle); foot.x = at; }
   }
   let p = uv * size; let s = vec2f(from_x, from_y) / 100.0 * size; let e = home + foot;
-  // Up like a ball: away from the ground, then straight up into the letter.
-  let c1 = mix(s, e, 0.42) + vec2f(0.0, 0.19 * size.y); let c2 = vec2f(e.x, mix(e.y, s.y, 0.62));
+  // Up like a ball: low away from the ground (never under it), then straight up into the letter.
+  var c1 = mix(s, e, 0.42) + vec2f(0.0, 0.19 * size.y); let c2 = vec2f(e.x, mix(e.y, s.y, 0.62));
+  c1.y = min(c1.y, s.y - 0.4 * abs(c1.x - s.x));
   var closest = vec2f(1e5, 0.0); var last = s;
   for (var i = 1; i <= 24; i++) {
     let t = f32(i) / 24.0; let q = 1.0 - t;

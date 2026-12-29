@@ -19,6 +19,11 @@ Most people know nothing about effects: put one on, show it, and say in plain wo
   request is about. Take the spot at a second where that person stands clear of the others (`at`), or only a
   part of them, such as a shirt, may be found.
 - A moment is a second of the clip, or a share of it (`"35%"`). Put it on the peak of the motion.
+- An effect that follows something real (a ball, a jump) needs its real path: step through the frames
+  around the moment (`look {mode:"frames", from, to, every:1}`), then set `from`, `place` and the moment by
+  what you saw. After it is on, step through the same frames again.
+- Pop before the cut: two shots that belong together. A person cut off by the bottom edge looks right with
+  `rise` 0.6; one shown whole seems to float.
 - A cut-out may still be being made: nothing of the effect is saved then. Send the same edit again.
 - A second effect goes on top of the first. Two people in neon are two effects, the second with `dark:0`.
 - One undo takes the whole effect away.
