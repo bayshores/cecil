@@ -95,7 +95,22 @@ async fn ideas_about_an_app_wait_for_its_picture() {
     // Where filming cannot work, the ideas go on after the second time.
     let again = film.agent(ToolVerb::Look, list.clone()).await;
     assert_eq!(again.error_code.as_deref(), Some("app_not_filmed"));
-    assert!(film.agent(ToolVerb::Look, list).await.ok);
+    let bare = film.agent(ToolVerb::Look, list).await;
+
+    // An idea is a story the person can follow: one that only says what an effect does goes back.
+    assert_eq!(bare.error_code.as_deref(), Some("no_story"));
+    let next = bare.next.unwrap_or_default();
+    assert!(next.contains("start") && next.contains("end"), "{next}");
+    let told = |i: usize| {
+        json!({ "name": format!("idea {i}"), "on": format!("thing{i}"), "start": "A page waits",
+            "middle": "Someone types", "end": "Their shop is open" })
+    };
+    let told = json!({ "mode": "variants", "obvious": "paper",
+        "ideas": (0..12).map(told).collect::<Vec<_>>() });
+    let drawn = film.agent(ToolVerb::Look, told).await;
+    assert!(drawn.ok, "{}", drawn.text);
+    let next = drawn.next.unwrap_or_default();
+    assert!(next.contains("Their shop is open"), "{next}");
 
     // With the app in the project, an idea that leaves it out is not shown.
     if cecil_render_gpu::GpuCompositor::new().is_err() {
@@ -120,17 +135,34 @@ async fn ideas_about_an_app_wait_for_its_picture() {
             .extend(more.as_object().expect("fields").clone());
         json!({ "op": "add_layer", "layerType": kind, "name": "it", "properties": look })
     };
+    // Three gray pictures, one after the other.
+    let steps = |code: &str| json!({ "op": "add_animation", "layer": "it", "effect": "program", "code": code });
+    let back = steps(
+        "fn paint(uv: vec2f) -> vec4f { return vec4f(vec3f(0.9 - uv.y * 0.1 - floor(time / 3.5) * 0.4), 1.0); }",
+    );
+    let steps = steps(
+        "fn paint(uv: vec2f) -> vec4f { return vec4f(vec3f(uv.x * 0.1 + floor(time / 3.5) * 0.4), 1.0); }",
+    );
     let sheet = json!({ "mode": "variants", "obvious": "paper", "inline": false, "ideas": [
         { "name": "only a name", "ops": [shape("text", json!({ "text": "Tide", "fontSize": 300 }))] },
-        { "name": "the app", "ops": [shape("image", json!({ "src": src }))] }] });
+        { "name": "one picture", "ops": [shape("image", json!({ "src": src }))] },
+        { "name": "the app", "ops": [shape("image", json!({ "src": src })), steps] },
+        { "name": "backward", "ops": [shape("image", json!({ "src": src })), back] }] });
     let sheet = film.agent(ToolVerb::Look, sheet).await;
     let shown = sheet.data["variants"].as_array().map(Vec::len);
-    assert_eq!(shown, Some(1), "{}", sheet.text);
-    assert!(
-        sheet.text.contains("only a name: does not show the app"),
-        "{}",
-        sheet.text
-    );
+    assert_eq!(shown, Some(2), "{}", sheet.text);
+    for why in [
+        "only a name: does not show the app",
+        "one picture: no story yet",
+    ] {
+        assert!(sheet.text.contains(why), "{}", sheet.text);
+    }
+    // The person watches the whole story, not the first seconds of it.
+    let show = json!({ "action": "tries", "kind": "sketch", "ideas": [
+        { "idea": "V1", "detail": "A page waits, and a shop opens." },
+        { "idea": "V2", "detail": "A shop closes for the night." }] });
+    let shown = film.agent(ToolVerb::Notes, show).await;
+    assert_eq!(shown.data["round"]["to"], 10.0, "{}", shown.data["round"]);
 }
 
 /// Auto mode covers permissions. The ideas, the storyboard and the rough cut of a new video wait
