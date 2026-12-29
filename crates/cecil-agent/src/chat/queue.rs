@@ -6,7 +6,7 @@ use std::sync::{Arc, Mutex};
 use chrono::Utc;
 use serde::{Deserialize, Serialize};
 
-use super::{ChatManager, ChatMessage, Keep, MAX_MESSAGE_BYTES, truncate_utf8};
+use super::{ChatManager, ChatMessage, ChatThread, Keep, MAX_MESSAGE_BYTES, truncate_utf8};
 use crate::AgentService;
 use crate::types::AgentError;
 
@@ -42,7 +42,7 @@ impl QueuedMessage {
 /// The waiting messages that are being sent, by chat and message id.
 pub(super) type Sending = Arc<Mutex<HashSet<(String, String)>>>;
 
-/// The right to send one waiting message. Only one is given at a time, and the message stays in
+/// The right to send or edit one waiting message. Only one is given at a time, and the message stays in
 /// the queue until `ChatManager::send_queued` saves it in the chat. Dropped before that, the
 /// message waits again.
 #[derive(Debug)]
@@ -56,12 +56,23 @@ impl QueuedClaim {
     pub fn item(&self) -> &QueuedMessage {
         &self.item
     }
+
+    pub fn chat_id(&self) -> &str {
+        &self.key.0
+    }
 }
 
 impl Drop for QueuedClaim {
     fn drop(&mut self) {
         let mut sending = self.sending.lock().expect("sending lock poisoned");
         sending.remove(&self.key);
+    }
+}
+
+impl ChatThread {
+    fn place_in_line(&self, queued_id: &str) -> Result<usize, AgentError> {
+        let at = self.queued.iter().position(|q| q.id == queued_id);
+        at.ok_or_else(|| AgentError::NotFound("That message no longer waits.".to_string()))
     }
 }
 
@@ -132,6 +143,55 @@ impl ChatManager {
         Ok(item)
     }
 
+    /// Gives the waiting message that `claim` holds other words. It keeps its place in the line and
+    /// what it points at, and waits again.
+    pub fn edit_queued(
+        &self,
+        svc: &AgentService,
+        claim: QueuedClaim,
+        text: &str,
+    ) -> Result<(), AgentError> {
+        let text = text.trim();
+        if text.is_empty() {
+            return Err(AgentError::InvalidInput(
+                "Queued message cannot be empty.".to_string(),
+            ));
+        }
+        let (chat_id, queued_id) = &claim.key;
+        let (thread, ()) = self.change_thread(chat_id, |thread| {
+            let at = thread.place_in_line(queued_id)?;
+            thread.queued[at].text = truncate_utf8(text, MAX_MESSAGE_BYTES);
+            Ok((Keep::Saved, ()))
+        })?;
+        self.emit_chat_event(svc, &thread, None);
+        Ok(())
+    }
+
+    /// Moves the waiting message `queued_id` to the place `to` in the line, 0 first. A place past
+    /// the end is the last one.
+    pub fn move_queued(
+        &self,
+        svc: &AgentService,
+        chat_id: &str,
+        queued_id: &str,
+        to: usize,
+    ) -> Result<(), AgentError> {
+        let (thread, moved) = self.change_thread(chat_id, |thread| {
+            let from = thread.place_in_line(queued_id)?;
+            let to = to.min(thread.queued.len() - 1);
+            if from == to {
+                return Ok((Keep::Unchanged, false));
+            }
+            let item = thread.queued.remove(from);
+            thread.queued.insert(to, item);
+            Ok((Keep::Saved, true))
+        })?;
+        if moved {
+            self.emit_chat_event(svc, &thread, None);
+        }
+        Ok(())
+    }
+
     /// Lets one sender have the waiting message `queued_id`. `None` when it left the queue, or
     /// when someone else sends it now.
     pub fn claim_queued(
@@ -186,9 +246,7 @@ impl ChatManager {
     ) -> Result<ChatMessage, AgentError> {
         let (chat_id, queued_id) = &claim.key;
         let (thread, msg) = self.change_thread(chat_id, |thread| {
-            let at = thread.queued.iter().position(|q| q.id == *queued_id);
-            let at = at
-                .ok_or_else(|| AgentError::NotFound("That message no longer waits.".to_string()))?;
+            let at = thread.place_in_line(queued_id)?;
             let msg = thread.add_user_message(text, project_rev)?;
             thread.queued.remove(at);
             Ok((Keep::Saved, msg))

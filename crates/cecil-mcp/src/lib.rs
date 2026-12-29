@@ -127,12 +127,15 @@ impl McpServer {
 
     /// Build [`ProtocolOptions`] from this server handle.
     pub fn protocol_options(&self) -> ProtocolOptions {
+        let side_chat = cecil_agent::types::env_side_chat();
         ProtocolOptions {
-            channels: self.channels,
+            // The person's notes are for the agent that makes the video.
+            channels: self.channels && !side_chat,
             client_name_override: self.config.client_name.clone(),
             session: self.session.clone(),
             meter: self.meter.clone(),
             home_override: self.home_override.clone(),
+            side_chat,
         }
     }
 
@@ -407,7 +410,34 @@ mod tests {
             },
             meter: MeterRecorder::disabled(),
             home_override: Some("/fake-home/someone".to_string()),
+            side_chat: false,
         }
+    }
+
+    #[tokio::test]
+    async fn a_side_chat_gets_the_tools_that_look_and_its_calls_say_so() {
+        let fake = Arc::new(FakeBackend::new());
+        let options = ProtocolOptions {
+            side_chat: true,
+            ..default_options()
+        };
+        let (mut client, handle) = TestClient::spawn(fake.clone(), options);
+        let (_, hello) = client.request("initialize", json!({})).await;
+        let rules = hello["result"]["instructions"].as_str().unwrap();
+        assert!(rules.contains("side chat"), "{rules}");
+        let (_, list) = client.request("tools/list", json!({})).await;
+        let mut names: Vec<&str> = list["result"]["tools"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter_map(|tool| tool["name"].as_str())
+            .collect();
+        names.sort_unstable();
+        assert_eq!(names, ["inspect", "look", "status"]);
+        let call = json!({ "name": "status", "arguments": {} });
+        client.request("tools/call", call).await;
+        assert!(fake.calls()[0].caller.side_chat);
+        client.shutdown(handle).await;
     }
 
     #[tokio::test]

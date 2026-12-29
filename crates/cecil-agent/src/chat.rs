@@ -23,10 +23,12 @@ use crate::types::AgentError;
 mod handover;
 mod queue;
 mod restart;
+mod side;
 
 pub use handover::with_conversation;
 use queue::Sending;
 pub use queue::{MAX_QUEUED_MESSAGES, QueuedClaim, QueuedMessage};
+pub use side::{AgentChoice, KEPT_SIDE_CHATS, SideState};
 
 /// Maximum messages persisted per chat thread.
 pub const MAX_MESSAGES_KEPT: usize = 200;
@@ -177,6 +179,9 @@ pub struct ChatThread {
     pub agent_session: String,
     #[serde(default)]
     pub project_id: Option<String>,
+    /// Set for a side chat, `None` for the main chat of a video.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub side: Option<SideState>,
     pub created_at: String,
     pub updated_at: String,
     #[serde(default)]
@@ -536,8 +541,17 @@ pub struct ChatManager {
 impl ChatManager {
     /// Create a chat manager rooted at `<data_dir>/agent/chat`.
     pub fn new(data_dir: impl AsRef<Path>) -> Self {
+        Self::in_folder(data_dir.as_ref().join("agent").join("chat"))
+    }
+
+    /// The manager of the side chats, in `<data_dir>/agent/side-chat`.
+    pub fn for_side_chats(data_dir: impl AsRef<Path>) -> Self {
+        Self::in_folder(data_dir.as_ref().join("agent").join("side-chat"))
+    }
+
+    fn in_folder(chat_dir: PathBuf) -> Self {
         Self {
-            chat_dir: data_dir.as_ref().join("agent").join("chat"),
+            chat_dir,
             threads: Arc::new(RwLock::new(HashMap::new())),
             changing: Arc::default(),
             sending: Arc::default(),
@@ -547,7 +561,8 @@ impl ChatManager {
         }
     }
 
-    fn thread_folder(&self, chat_id: &str) -> PathBuf {
+    /// The folder of one chat: its file and its agent's working folder.
+    pub fn thread_folder(&self, chat_id: &str) -> PathBuf {
         self.chat_dir.join(chat_id)
     }
 
@@ -562,6 +577,20 @@ impl ChatManager {
         app: ProviderKind,
         project_id: Option<&str>,
     ) -> Result<ChatThread, AgentError> {
+        let thread = self.new_thread(app, project_id, None)?;
+        if let Some(pid) = project_id {
+            self.link_project_state(svc, pid, &thread.id).await?;
+        }
+        self.emit_chat_event(svc, &thread, None);
+        Ok(thread)
+    }
+
+    fn new_thread(
+        &self,
+        app: ProviderKind,
+        project_id: Option<&str>,
+        side: Option<SideState>,
+    ) -> Result<ChatThread, AgentError> {
         let raw = Uuid::new_v4().simple().to_string();
         let id = raw[..12].to_string();
         let now = Utc::now().to_rfc3339();
@@ -575,6 +604,7 @@ impl ChatManager {
             session: None,
             agent_session: Uuid::new_v4().simple().to_string(),
             project_id: project_id.map(ToOwned::to_owned),
+            side,
             created_at: now.clone(),
             updated_at: now,
             messages: Vec::new(),
@@ -600,11 +630,6 @@ impl ChatManager {
         self.save_thread(&thread)?;
         self.cache_thread(thread.clone());
         self.trim_disk_folders();
-
-        if let Some(pid) = project_id {
-            self.link_project_state(svc, pid, &thread.id).await?;
-        }
-        self.emit_chat_event(svc, &thread, None);
         Ok(thread)
     }
 
@@ -1396,9 +1421,16 @@ impl ChatManager {
         let remove_count = folders.len() - MAX_CHAT_FOLDERS;
         for (id, _) in folders.into_iter().take(remove_count) {
             if !self.is_running(&id) {
-                let _ = std::fs::remove_dir_all(self.thread_folder(&id));
+                self.forget(&id);
             }
         }
+    }
+
+    /// Deletes a chat's folder and takes it out of memory.
+    fn forget(&self, chat_id: &str) {
+        let mut threads = self.threads.write().expect("chat threads lock poisoned");
+        threads.remove(chat_id);
+        let _ = std::fs::remove_dir_all(self.thread_folder(chat_id));
     }
 
     async fn link_project_state(
@@ -1757,6 +1789,30 @@ mod tests {
 
         let left = mgr.load_thread(&thread.id).expect("read").expect("there");
         assert_eq!(left.queued.as_slice(), std::slice::from_ref(&q1));
+
+        // New words keep the place and the moment. While a message is edited, none is sent.
+        let q3 = mgr
+            .enqueue_message(&svc, &thread.id, "After turn 3", None, None, None)
+            .expect("q3");
+        let held = mgr.claim_queued(&thread.id, &q1.id).expect("claim");
+        assert!(mgr.claim_next_queued(&thread.id).expect("read").is_none());
+        let held = held.expect("it waits");
+        mgr.edit_queued(&svc, held, " Bigger title ").expect("edit");
+        let next = mgr.claim_next_queued(&thread.id).expect("read");
+        let next = next.expect("free again").item().clone();
+        assert_eq!(next.text, "Bigger title");
+        assert_eq!((&next.id, next.frame_time_ms), (&q1.id, Some(2500)));
+        let line = || {
+            let now = mgr.load_thread(&thread.id).expect("read").expect("there");
+            now.queued.into_iter().map(|q| q.id).collect::<Vec<_>>()
+        };
+        mgr.move_queued(&svc, &thread.id, &q3.id, 0).expect("up");
+        assert_eq!(line(), [q3.id.clone(), q1.id.clone()]);
+        mgr.move_queued(&svc, &thread.id, &q3.id, 9).expect("down");
+        assert_eq!(line(), [q1.id.clone(), q3.id.clone()]);
+        assert!(mgr.move_queued(&svc, &thread.id, "gone", 0).is_err());
+        mgr.remove_queued(&svc, &thread.id, &q3.id).expect("out");
+        let q1 = next;
 
         // A full queue refuses the next message. It never drops the oldest one.
         let add = |text: &str| mgr.enqueue_message(&svc, &thread.id, text, None, None, None);

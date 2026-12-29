@@ -182,6 +182,7 @@ pub(super) async fn launch_swarm_on_project(
             },
             stream: true,
             watches_video,
+            side_chat: false,
             env_overrides,
         };
         service.swarm().update_worker_status(

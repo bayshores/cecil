@@ -931,3 +931,96 @@ async fn an_answered_question_stands_in_the_chat_until_it_is_changed() {
         );
     }
 }
+
+/// A question on the side starts an agent of its own that may only look. The main chat, its agent
+/// and what waits for it stay as they are.
+#[test]
+fn a_side_chat_answers_and_leaves_the_main_chat_alone() {
+    const NAME: &str =
+        "live_bridge::command_tests::a_side_chat_answers_and_leaves_the_main_chat_alone";
+    let Some(stub) = std::env::var_os("CECIL_CLAUDE").map(PathBuf::from) else {
+        let temp = TempDir::new("stand-in-side");
+        let stub = temp.path.join("agent");
+        let script = "#!/bin/sh\nread -r asked\necho \"side=$CECIL_SIDE_CHAT $* $asked\" | tr '\\n' ' ' >> \"$0.log\"\necho >> \"$0.log\"\n\
+                      echo '{\"type\":\"system\",\"subtype\":\"init\",\"session_id\":\"kept\"}'\n\
+                      echo '{\"type\":\"result\",\"subtype\":\"success\",\"is_error\":false,\"result\":\"It gets louder.\",\"session_id\":\"kept\"}'\n";
+        cecil_platform::shell::write_script(&stub, script).expect("a stand-in");
+        let again = std::process::Command::new(std::env::current_exe().expect("this test"))
+            .args(["--exact", NAME, "--nocapture"])
+            .env("HOME", &temp.path)
+            .env("CECIL_CLAUDE", &stub)
+            .env_remove("CECIL_NO_OUTSIDE")
+            .output()
+            .expect("run it again");
+        let said = String::from_utf8_lossy(&again.stderr);
+        assert!(again.status.success(), "{said}");
+        return;
+    };
+    let log = PathBuf::from(format!("{}.log", stub.display()));
+    let rt = tokio::runtime::Runtime::new().expect("runtime");
+    rt.block_on(async {
+        let mut desk = Desk::open("side-chat", false).await;
+        let chats = Arc::clone(desk.service.chat());
+        let made =
+            chats.create_thread(&desk.service, ProviderKind::ClaudeCode, Some(&desk.project));
+        let main = made.await.expect("main chat").id;
+        let said = chats.append_user_message(&desk.service, &main, "Make a bell film");
+        said.expect("the first request");
+        // The main agent is at work, and one message waits for it.
+        chats
+            .start_run_tracked(&desk.service, &main)
+            .expect("a run");
+        let waits = chats.enqueue_message(&desk.service, &main, "Then blue", None, None, None);
+        waits.expect("a waiting message");
+        let before = chats.load_thread(&main).expect("read").expect("there");
+
+        let mut chat = None;
+        for (count, text) in ["Why this song?", "And the end?"].into_iter().enumerate() {
+            let ask = UiCommand::SideChat(SideChatCommand::Send {
+                chat: chat.clone(),
+                text: text.to_string(),
+            });
+            assert_eq!(error_of(&desk.run(ask).await), None);
+            for _ in 0..200 {
+                let (snap, _) = build_workspace_snapshot(&desk.service).await;
+                let side = snap.side_chats.first().expect("the side chat");
+                chat = Some(side.id.clone());
+                if !side.working && side.messages.len() == 2 * (count + 1) {
+                    break;
+                }
+                tokio::time::sleep(Duration::from_millis(50)).await;
+            }
+        }
+        let (snap, _) = build_workspace_snapshot(&desk.service).await;
+        assert_eq!(snap.side_chats.len(), 1);
+        let texts: Vec<&str> = snap.side_chats[0]
+            .messages
+            .iter()
+            .map(|m| m.text.as_str())
+            .collect();
+        assert_eq!(
+            texts,
+            [
+                "Why this song?",
+                "It gets louder.",
+                "And the end?",
+                "It gets louder."
+            ]
+        );
+        let heard = fs::read_to_string(&log).expect("the agent ran");
+        let turns: Vec<&str> = heard.lines().collect();
+        assert_eq!(turns.len(), 2, "{heard}");
+        assert!(
+            turns.iter().all(|turn| turn.starts_with("side=1 ")),
+            "{heard}"
+        );
+        assert!(turns[0].contains("Make a bell film") && !turns[0].contains("--resume"));
+        assert!(turns[1].contains("--resume kept") && !turns[1].contains("Make a bell film"));
+
+        let after = chats.load_thread(&main).expect("read").expect("there");
+        assert_eq!(after, before);
+        assert!(chats.is_running(&main));
+        let state = desk.service.agent_state().read(&desk.project).await;
+        assert!(state.expect("state").inbox.is_empty());
+    });
+}

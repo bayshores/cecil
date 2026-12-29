@@ -59,9 +59,9 @@ use crate::state::{
     MediaItem, NeedOption, NeedsItem, NoteFile, NoteRow, NoteStatus, NotesView, OpenVideo,
     PinnedStageNote, PlanProgress, PlanStepItem, ProjectMeta, QualityCheck, QueuedChatItem,
     REACTION_MARK_LAG_SECS, ReactionKind, ReactionMark, RenderRecord, SavedRefView, SceneSummary,
-    SettingsState, ShareLinkItem, StageBackgroundMode, StageMode, StageMotionMode, StopCheckpoint,
-    StoppedEdit, StoryboardShot, StudyingView, TimelineLayer, ToolCallItem, ViewerComment,
-    VoiceState, WorkStep, approval_mode_name, format_moment, format_short_time,
+    SettingsState, ShareLinkItem, SideChat, StageBackgroundMode, StageMode, StageMotionMode,
+    StopCheckpoint, StoppedEdit, StoryboardShot, StudyingView, TimelineLayer, ToolCallItem,
+    ViewerComment, VoiceState, WorkStep, approval_mode_name, format_moment, format_short_time,
 };
 use crate::theme::{ThemeMode, ThemePreference};
 
@@ -82,6 +82,7 @@ mod renders;
 mod settings;
 mod shares;
 mod shoot;
+mod side_chat;
 mod stage_packs;
 mod stop_words;
 mod storage;
@@ -89,6 +90,7 @@ mod swarm;
 mod timeline;
 mod undo_words;
 mod updates;
+mod waiting;
 
 pub use board_screen::{BoardWork, VersionPart};
 use cecil_agent::ideas_stop::ShowsNext;
@@ -110,6 +112,7 @@ pub use settings::{
     read_dismissed_needs, read_panel_sizes, read_permissions_prefs, read_whats_new_seen,
     save_dismissed_need, save_panel_sizes, save_permissions_prefs, save_whats_new_seen,
 };
+pub use side_chat::SideChatCommand;
 pub(crate) use stop_words::{stop_headline, stop_person_lines};
 use updates::start_updater;
 
@@ -190,6 +193,19 @@ pub enum UiCommand {
     /// Remove a queued prompt without sending it.
     RemoveQueuedChat {
         queued_id: String,
+    },
+    /// Hold a queued prompt while the person edits it: nothing queued is sent meanwhile.
+    HoldQueuedChat {
+        queued_id: String,
+    },
+    /// End the edit of the held prompt, with its new words, or as it was (`None`).
+    ReleaseQueuedChat {
+        text: Option<String>,
+    },
+    /// Move a queued prompt to another place in the line, 0 first.
+    MoveQueuedChat {
+        queued_id: String,
+        to: usize,
     },
     /// A note about the stretch of time the person pointed at on the timeline.
     SendRangeNote {
@@ -336,6 +352,8 @@ pub enum UiCommand {
         reset_session: bool,
         stop_active: bool,
     },
+    /// Something in a side chat of the open video.
+    SideChat(SideChatCommand),
     /// Starts this team on the open project.
     LaunchSwarm {
         goal: String,
@@ -490,6 +508,8 @@ pub struct WorkspaceSyncPayload {
     pub desk: Vec<crate::desk::DeskEntry>,
     pub plan_progress: Option<PlanProgress>,
     pub chat_messages: Vec<ChatMessage>,
+    /// The kept side chats of this video, newest first.
+    pub side_chats: Vec<SideChat>,
     pub queued_messages: Vec<QueuedChatItem>,
     pub activity_turns: Vec<ActivityTurn>,
     pub crew: Vec<CrewMember>,
@@ -684,6 +704,7 @@ impl WorkspaceSyncPayload {
             state.desk = self.desk.clone();
             state.plan_progress = self.plan_progress.clone();
             state.chat_messages = self.chat_messages.clone();
+            state.side_chats = self.side_chats.clone();
             state.queued_messages = self.queued_messages.clone();
             state.activity_turns = self.activity_turns.clone();
             state.checks = self.checks.clone();
@@ -938,6 +959,8 @@ struct CachedProjectDimensions {
 }
 
 struct BridgeRuntimeState {
+    /// The queued message the person edits now.
+    held_message: Option<QueuedClaim>,
     /// Findings by project and revision; `None` for a revision that could not be checked.
     check_cache: VecDeque<CheckedRevision>,
     /// Checks the open video beside the bridge; `None` for a one-off snapshot.
@@ -1516,6 +1539,7 @@ impl BridgeRuntimeState {
 
     fn new() -> Self {
         Self {
+            held_message: None,
             elsewhere_needs: HashMap::new(),
             dismissed_needs: None,
             notices: Notices::default(),
@@ -2702,14 +2726,22 @@ async fn handle_ui_command(
             chat::queue(&mut ctx, message).await;
         }
         UiCommand::SendQueuedChatNow { queued_id } => {
-            chat::send_queued_now(&mut ctx, queued_id).await
+            waiting::send_queued_now(&mut ctx, queued_id).await
         }
-        UiCommand::RemoveQueuedChat { queued_id } => chat::remove_queued(&mut ctx, queued_id).await,
+        UiCommand::RemoveQueuedChat { queued_id } => {
+            waiting::remove_queued(&mut ctx, queued_id).await
+        }
+        UiCommand::HoldQueuedChat { queued_id } => waiting::hold_queued(&mut ctx, &queued_id).await,
+        UiCommand::ReleaseQueuedChat { text } => waiting::release_queued(&mut ctx, text).await,
+        UiCommand::MoveQueuedChat { queued_id, to } => {
+            waiting::move_queued(&mut ctx, &queued_id, to).await
+        }
         UiCommand::RetryAgent => chat::retry_agent(&mut ctx).await,
         UiCommand::RewindChat { message_id, scope } => {
             chat::rewind(&mut ctx, &message_id, scope).await
         }
         UiCommand::StopAgent => chat::stop_agent(&mut ctx).await,
+        UiCommand::SideChat(command) => side_chat::run(&mut ctx, command).await,
         UiCommand::SwitchChatModel {
             provider,
             model,
@@ -2978,6 +3010,7 @@ async fn build_workspace_snapshot_inner(
     let mut brief_summary = String::new();
     let mut plan_steps = Vec::new();
     let mut chat_messages = Vec::new();
+    let mut side_chats = Vec::new();
     let mut queued_messages = Vec::new();
     let mut activity_turns = Vec::new();
     let mut checks = None;
@@ -3136,19 +3169,8 @@ async fn build_workspace_snapshot_inner(
             &pid,
             can_change,
         );
-        queued_messages = thread
-            .as_ref()
-            .map(|t| {
-                t.queued
-                    .iter()
-                    .map(|q| QueuedChatItem {
-                        id: q.id.clone(),
-                        text: q.text.clone(),
-                        frame_time_secs: q.frame_time_secs(),
-                    })
-                    .collect()
-            })
-            .unwrap_or_default();
+        side_chats = side_chat::views(service, &agent_state, &pid);
+        queued_messages = waiting::views(thread.as_ref());
         notes_view = project_notes_view(&agent_state, &chat_messages);
         needs_items.extend(notes_needs(&pid, &notes_view));
 
@@ -3383,6 +3405,7 @@ async fn build_workspace_snapshot_inner(
         desk,
         plan_progress,
         chat_messages,
+        side_chats,
         queued_messages,
         activity_turns,
         crew,
@@ -5538,6 +5561,7 @@ impl WorkspaceSyncPayload {
             desk: state.desk.clone(),
             plan_progress: state.plan_progress.clone(),
             chat_messages: state.chat_messages.clone(),
+            side_chats: state.side_chats.clone(),
             queued_messages: state.queued_messages.clone(),
             activity_turns: state.activity_turns.clone(),
             crew: state.crew.clone(),
@@ -6849,6 +6873,7 @@ mod tests {
             session: None,
             agent_session: "s1".into(),
             project_id: Some("p1".into()),
+            side: None,
             created_at: "2026-12-18T10:00:00Z".into(),
             updated_at: "2026-12-18T10:00:00Z".into(),
             messages: Vec::new(),

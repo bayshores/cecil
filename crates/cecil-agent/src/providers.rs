@@ -200,6 +200,9 @@ pub struct ProviderConfig {
     /// True when the chosen model watches video natively (sets `CECIL_AGENT_WATCHES_VIDEO=1`).
     #[serde(default)]
     pub watches_video: bool,
+    /// The turn answers in a side chat: it may look and never change (`side_call`).
+    #[serde(default)]
+    pub side_chat: bool,
     #[serde(default)]
     pub env_overrides: BTreeMap<String, String>,
 }
@@ -344,15 +347,15 @@ pub fn sanitized_agent_env(
     env
 }
 
-/// Propagate `CECIL_AGENT_WATCHES_VIDEO=1` into both the spawned agent env and its MCP server env
-/// when the chosen model watches video natively; clear it otherwise.
-pub fn apply_watches_video_env(
+/// Sets the env var `key` to 1 for both the spawned agent and its MCP server when `on`; clears it
+/// otherwise.
+pub fn apply_env_flag(
     child_env: &mut HashMap<String, String>,
     mcp_env: &mut BTreeMap<String, String>,
-    watches_video: bool,
+    key: &str,
+    on: bool,
 ) {
-    let key = crate::types::ENV_AGENT_WATCHES_VIDEO;
-    if watches_video {
+    if on {
         child_env.insert(key.to_string(), "1".to_string());
         mcp_env.insert(key.to_string(), "1".to_string());
     } else {
@@ -378,6 +381,14 @@ pub fn write_claude_mcp_config(folder: &Path, mcp: &McpServerSpec) -> Result<Pat
         .map_err(|e| AgentError::Internal(format!("failed to serialize mcp.json: {e}")))?;
     write_atomic(&path, &serialized)?;
     Ok(path)
+}
+
+fn rules_of(config: &ProviderConfig) -> &'static str {
+    if config.side_chat {
+        crate::side_call::SIDE_RULES
+    } else {
+        CHAT_RULES
+    }
 }
 
 /// Build CLI arguments for one Claude Code turn.
@@ -420,7 +431,7 @@ pub fn build_claude_args(config: &ProviderConfig, prompt: &str) -> Vec<String> {
     }
     args.push(allowed.join(","));
     args.push("--append-system-prompt".to_string());
-    args.push(CHAT_RULES.to_string());
+    args.push(rules_of(config).to_string());
     if let Some(model) = &config.model {
         args.push("--model".to_string());
         args.push(model.clone());
@@ -1743,14 +1754,16 @@ where
     let current_env: HashMap<String, String> = std::env::vars().collect();
     let mut child_env = sanitized_agent_env(&current_env, &config.env_overrides);
     let mut effective_config = config.clone();
-    apply_watches_video_env(
-        &mut child_env,
-        &mut effective_config.mcp.env,
-        config.watches_video,
-    );
+    for (key, on) in [
+        (crate::types::ENV_AGENT_WATCHES_VIDEO, config.watches_video),
+        (crate::types::ENV_SIDE_CHAT, config.side_chat),
+    ] {
+        apply_env_flag(&mut child_env, &mut effective_config.mcp.env, key, on);
+    }
     let config = &effective_config;
     // Claude Code takes the chat's rules as a system prompt (`build_claude_args`).
-    let ruled = (config.kind != ProviderKind::ClaudeCode).then(|| with_chat_rules(prompt));
+    let ruled = (config.kind != ProviderKind::ClaudeCode)
+        .then(|| with_chat_rules(rules_of(config), prompt));
     let prompt = ruled.as_deref().unwrap_or(prompt);
 
     if config.kind == ProviderKind::Agy {
@@ -2006,6 +2019,7 @@ mod tests {
             tools: ProviderToolsMode::CecilOnly,
             stream: true,
             watches_video: false,
+            side_chat: false,
             env_overrides: BTreeMap::new(),
         }
     }
@@ -2737,24 +2751,16 @@ echo '{"type":"result","subtype":"success","is_error":false,"result":"Hi"}'"#
     }
 
     #[test]
-    fn watches_video_env_is_set_only_when_enabled() {
+    fn an_env_flag_is_set_only_when_on() {
         let mut child = HashMap::from([("PATH".to_string(), "/usr/bin".to_string())]);
         let mut mcp = BTreeMap::new();
-        apply_watches_video_env(&mut child, &mut mcp, true);
-        assert_eq!(
-            child
-                .get(crate::types::ENV_AGENT_WATCHES_VIDEO)
-                .map(String::as_str),
-            Some("1")
-        );
-        assert_eq!(
-            mcp.get(crate::types::ENV_AGENT_WATCHES_VIDEO)
-                .map(String::as_str),
-            Some("1")
-        );
-        apply_watches_video_env(&mut child, &mut mcp, false);
-        assert!(!child.contains_key(crate::types::ENV_AGENT_WATCHES_VIDEO));
-        assert!(!mcp.contains_key(crate::types::ENV_AGENT_WATCHES_VIDEO));
+        let key = crate::types::ENV_AGENT_WATCHES_VIDEO;
+        apply_env_flag(&mut child, &mut mcp, key, true);
+        assert_eq!(child.get(key).map(String::as_str), Some("1"));
+        assert_eq!(mcp.get(key).map(String::as_str), Some("1"));
+        apply_env_flag(&mut child, &mut mcp, key, false);
+        assert!(!child.contains_key(key));
+        assert!(!mcp.contains_key(key));
     }
 
     #[test]

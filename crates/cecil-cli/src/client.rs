@@ -188,13 +188,16 @@ pub async fn call_live_server(
         body_map.insert("by".to_string(), Value::String("you".to_string()));
     }
 
-    let req = apply_auth_headers(
+    let mut req = apply_auth_headers(
         client
             .post(&url)
             .header("x-cecil-session", session_id)
             .json(&Value::Object(body_map)),
         conn,
     );
+    if cecil_agent::types::env_side_chat() {
+        req = req.header("x-cecil-side-chat", "1");
+    }
 
     let response = req.send().await?;
     let status = response.status();
@@ -401,6 +404,9 @@ pub async fn call_live_mcp_server(
     let url = format!("{}/api/agent/{}", conn.base_url, verb.as_str());
     let mut req = apply_auth_headers(client.post(&url), conn)
         .header("x-cecil-channel", caller.channel.as_str());
+    if caller.side_chat {
+        req = req.header("x-cecil-side-chat", "1");
+    }
     if let Some(ref sid) = caller.session_id {
         req = req.header("x-cecil-session", sid);
     }

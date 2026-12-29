@@ -1333,4 +1333,17 @@ async fn attention_lists_warnings_with_a_picture_and_the_wire_cannot_be_the_pers
     assert_eq!(asks["data"]["status"], "awaiting_approval", "{asks}");
     let kept = service.store().get_project(&pid).await.unwrap().unwrap();
     assert!(kept.trashed_at.is_none());
+
+    // The mark of a side chat comes through: what it may not do is refused.
+    let side = Request::builder()
+        .method(Method::POST)
+        .uri("/api/agent/notes")
+        .header(header::CONTENT_TYPE, "application/json")
+        .header("x-cecil-side-chat", "1")
+        .body(Body::from(
+            json!({ "action": "add", "text": "x" }).to_string(),
+        ))
+        .unwrap();
+    let refused = read_json(app.clone().oneshot(side).await.unwrap()).await;
+    assert!(refused.to_string().contains("side chat"), "{refused}");
 }

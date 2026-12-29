@@ -545,7 +545,6 @@
    "read_brief"
   ],
   "crates/cecil-agent/src/chat.rs": [
-   "append_user_message",
    "attach_project",
    "list_threads",
    "start_run"

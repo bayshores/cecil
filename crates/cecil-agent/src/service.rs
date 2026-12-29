@@ -332,6 +332,28 @@ fn shown_name(verb: ToolVerb, input: &Value) -> &'static str {
     }
 }
 
+/// Runs the tool itself. Each handler future is boxed so `AgentService::call` keeps a tiny stack
+/// frame in debug builds.
+pub(crate) async fn run_verb(
+    svc: &AgentService,
+    verb: ToolVerb,
+    input: &Value,
+    caller: &CallerContext,
+) -> Result<ToolResponse, AgentError> {
+    match verb {
+        ToolVerb::Status => Box::pin(handle_status(svc, input, caller)).await,
+        ToolVerb::Edit => Box::pin(handle_edit(svc, input, caller)).await,
+        ToolVerb::Check => Box::pin(handle_check(svc, input, caller)).await,
+        ToolVerb::Inspect => Box::pin(handle_inspect(svc, input, caller)).await,
+        ToolVerb::Look => Box::pin(handle_look(svc, input, caller)).await,
+        ToolVerb::Render => Box::pin(handle_render(svc, input, caller)).await,
+        ToolVerb::Notes => Box::pin(handle_notes(svc, input, caller)).await,
+        ToolVerb::Library => Box::pin(handle_library(svc, input, caller)).await,
+        ToolVerb::Project => Box::pin(handle_project(svc, input, caller)).await,
+        ToolVerb::History => Box::pin(handle_history(svc, input, caller)).await,
+    }
+}
+
 /// Execute the complete agent dispatch pipeline for `AgentService::call`.
 pub async fn dispatch(
     svc: &AgentService,
@@ -342,6 +364,10 @@ pub async fn dispatch(
     let caller = normalize_caller(&raw_caller);
     let input = crate::call_target::with_project_ids(svc, verb, input).await?;
     let project_id = crate::call_target::project_of_call(svc, verb, &input, &caller);
+
+    if caller.side_chat {
+        return crate::side_call::run(svc, verb, &input, &caller, project_id.as_deref()).await;
+    }
 
     let shown_name = shown_name(verb, &input);
 
@@ -406,19 +432,7 @@ pub async fn dispatch(
     }
 
     // 3. Dispatch to the verb handler.
-    // Box each handler future so `AgentService::call` keeps a tiny stack frame in debug builds.
-    let result = match verb {
-        ToolVerb::Status => Box::pin(handle_status(svc, &input, &caller)).await,
-        ToolVerb::Edit => Box::pin(handle_edit(svc, &input, &caller)).await,
-        ToolVerb::Check => Box::pin(handle_check(svc, &input, &caller)).await,
-        ToolVerb::Inspect => Box::pin(handle_inspect(svc, &input, &caller)).await,
-        ToolVerb::Look => Box::pin(handle_look(svc, &input, &caller)).await,
-        ToolVerb::Render => Box::pin(handle_render(svc, &input, &caller)).await,
-        ToolVerb::Notes => Box::pin(handle_notes(svc, &input, &caller)).await,
-        ToolVerb::Library => Box::pin(handle_library(svc, &input, &caller)).await,
-        ToolVerb::Project => Box::pin(handle_project(svc, &input, &caller)).await,
-        ToolVerb::History => Box::pin(handle_history(svc, &input, &caller)).await,
-    };
+    let result = run_verb(svc, verb, &input, &caller).await;
 
     svc.crew().presence_done(
         svc,

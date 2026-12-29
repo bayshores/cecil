@@ -1228,6 +1228,13 @@ pub fn tools_hash(tools: &[JsonNode]) -> String {
     hex
 }
 
+/// Whether a side chat has this tool.
+pub(crate) fn tool_only_looks(tool: &JsonNode) -> bool {
+    let name = tool.get("name").and_then(JsonNode::as_str);
+    name.and_then(cecil_agent::ToolVerb::parse)
+        .is_some_and(|verb| cecil_agent::side_call::SIDE_TOOLS.contains(&verb))
+}
+
 /// Snapshot of a tool list and its SHA-256 hash (used for `x-cecil-tools` hot reload).
 #[derive(Debug, Clone)]
 pub struct ToolListSnapshot {

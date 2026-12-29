@@ -51,6 +51,7 @@ impl DesktopRuntime {
 
         if serve {
             service.chat().own_runs();
+            service.side_chats().own_runs();
         }
 
         let tokio_rt = tokio::runtime::Builder::new_multi_thread()

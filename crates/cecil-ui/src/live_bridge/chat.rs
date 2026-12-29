@@ -1,79 +1,8 @@
 //! The chat with the agent: sending, steering, queueing, rewinding, and the agent's turn.
 
+use cecil_agent::chat::AgentChoice;
+
 use super::*;
-
-/// Sends a waiting message now.
-pub(super) async fn send_queued_now(ctx: &mut CommandCtx<'_>, queued_id: String) {
-    let Some(pid) = ctx.service.current_project().read() else {
-        return;
-    };
-    let thread = match ctx
-        .service
-        .chat()
-        .thread_for_project(ctx.service, &pid)
-        .await
-    {
-        Ok(Some(t)) => t,
-        Ok(None) => return,
-        Err(err) => {
-            let text = format!("Could not send queued message: {err}");
-            ctx.fail(text);
-            return;
-        }
-    };
-    let claim = match ctx.service.chat().claim_queued(&thread.id, &queued_id) {
-        Ok(Some(claim)) => claim,
-        // It was sent or taken out already, the queue sends it now, or the window's own row had
-        // no engine id yet.
-        Ok(None) => {
-            ctx.sync().await;
-            ctx.fail("The waiting messages had changed, so nothing was sent.".to_string());
-            return;
-        }
-        Err(err) => {
-            ctx.fail(format!("Could not send queued message: {err}"));
-            return;
-        }
-    };
-    let item = claim.item().clone();
-    let message = Outgoing {
-        steer: thread.state.is_alive() || ctx.service.chat().is_running(&thread.id),
-        ..Outgoing::queued(&item, claim)
-    };
-    let sent =
-        send_chat_message_live(ctx.service, ctx.rt, &pid, message, ctx.queue, ctx.notify).await;
-    let flash = match sent {
-        Ok((flash, start)) => {
-            ctx.state.note_agent_start(&pid, &start);
-            ctx.state.mark_storage_dirty();
-            LiveEvent::StatusFlash(flash)
-        }
-        Err(err) => LiveEvent::ErrorFlash(err.why),
-    };
-    ctx.sync().await;
-    ctx.tell(flash);
-}
-
-/// Takes a waiting message out without sending it.
-pub(super) async fn remove_queued(ctx: &mut CommandCtx<'_>, queued_id: String) {
-    let Some(pid) = ctx.service.current_project().read() else {
-        return;
-    };
-    let chat = ctx.service.chat();
-    let taken = match chat.thread_for_project(ctx.service, &pid).await {
-        Ok(Some(thread)) => chat.remove_queued(ctx.service, &thread.id, &queued_id),
-        Ok(None) => Ok(None),
-        Err(err) => Err(err),
-    };
-    // After a failure too: the window already took the row away, and a message that still waits
-    // comes back.
-    ctx.sync().await;
-    match taken {
-        Ok(Some(_)) => {}
-        Ok(None) => ctx.fail("That message no longer waits.".to_string()),
-        Err(err) => ctx.fail(format!("Could not take the message out: {err}")),
-    }
-}
 
 /// Stops the agent's turn on the open video.
 pub(super) async fn stop_agent(ctx: &mut CommandCtx<'_>) {
@@ -345,7 +274,7 @@ pub(super) struct Outgoing<'a> {
 }
 
 impl<'a> Outgoing<'a> {
-    fn queued(item: &'a QueuedMessage, claim: QueuedClaim) -> Self {
+    pub(super) fn queued(item: &'a QueuedMessage, claim: QueuedClaim) -> Self {
         Self {
             text: &item.text,
             frame_time: item.frame_time_secs(),
@@ -373,7 +302,7 @@ impl From<String> for Unsent {
 
 /// Tells the person why a new message was not sent, and gives its words back. The sync comes
 /// first: it drops the row or the bubble the window showed before the engine had answered.
-async fn give_back(ctx: &mut CommandCtx<'_>, text: &str, unsent: Unsent) {
+pub(super) async fn give_back(ctx: &mut CommandCtx<'_>, text: &str, unsent: Unsent) {
     ctx.sync().await;
     if !unsent.saved {
         ctx.tell(LiveEvent::MessageBack(text.to_string()));
@@ -592,10 +521,11 @@ pub(super) enum AgentStart {
     Off,
 }
 
-/// Starts a background turn of the chosen agent app on `prompt`, streaming into `ChatManager`.
+/// Starts a background turn of the chosen agent app on `prompt`, streaming into the chat. A side
+/// chat runs its own agent, which only looks.
 /// The app is looked up across the login shell's PATH and common tool folders, because an app
 /// opened from Finder gets only `/usr/bin:/bin:/usr/sbin:/sbin`.
-fn start_agent_run<'a>(
+pub(super) fn start_agent_run<'a>(
     service: &'a AgentService,
     rt: &'a tokio::runtime::Handle,
     thread: &'a cecil_agent::chat::ChatThread,
@@ -608,40 +538,58 @@ fn start_agent_run<'a>(
             return Ok(AgentStart::Off);
         }
         let settings = service.dashboard_state().settings();
-        let provider =
-            ProviderKind::parse(&settings.agents.app).unwrap_or(ProviderKind::ClaudeCode);
-        let target_provider = thread.routing.target_provider.unwrap_or(provider);
+        let side_chat = thread.side.is_some();
+        let (chats, chosen) = if side_chat {
+            (service.side_chats(), thread.side_agent(&settings.agents))
+        } else {
+            let provider = ProviderKind::parse(&settings.agents.app);
+            let app = thread.routing.target_provider.or(provider);
+            let app = app.unwrap_or(ProviderKind::ClaudeCode);
+            let chosen = AgentChoice {
+                app,
+                model: settings.agents.models.get(app.as_str()).cloned(),
+                effort: settings.agents.efforts.get(app.as_str()).cloned(),
+            };
+            (service.chat(), chosen)
+        };
+        let target_provider = chosen.app;
         let agent_env = service.ready_probe().effective_env().await;
         let Some(program) = find_provider_binary(target_provider, &agent_env) else {
             return Ok(AgentStart::Missing(target_provider.label().to_string()));
         };
-        let (run_id, cancel_rx) = service
-            .chat()
+        // An agent without a session remembers nothing.
+        let prompt_owned = if side_chat {
+            let project = thread.project_id.as_deref().unwrap_or_default();
+            let main = service.chat().thread_for_project(service, project).await;
+            let main = main.map_err(|e| format!("Could not read the main chat: {e}"))?;
+            chats
+                .side_prompt(&thread.id, target_provider, main.as_ref(), prompt)
+                .map_err(|e| format!("Could not save the side chat: {e}"))?
+        } else {
+            // The saved chat, not `thread`: a message that was just sent is in it.
+            let saved = chats.load_thread(&thread.id).ok().flatten();
+            saved
+                .and_then(|saved| cecil_agent::chat::with_conversation(&saved, prompt))
+                .unwrap_or_else(|| prompt.to_string())
+        };
+        let session = match chats.load_thread(&thread.id) {
+            Ok(Some(saved)) if side_chat => saved.session,
+            _ => thread.session.clone(),
+        };
+        let (run_id, cancel_rx) = chats
             .start_run_tracked(service, &thread.id)
             .map_err(|e| format!("Could not start agent turn: {e}"))?;
-        let mut notes = service
-            .chat()
-            .open_notes(&thread.id, run_id, target_provider);
+        let mut notes = chats.open_notes(&thread.id, run_id, target_provider);
 
-        let chat_dir = service
-            .config()
-            .data_dir
-            .join("agent")
-            .join("chat")
-            .join(&thread.id);
+        let chat_dir = chats.thread_folder(&thread.id);
         let work_dir = chat_dir.join("work");
         let cecil_bin = std::env::current_exe()
             .ok()
             .and_then(|p| p.to_str().map(ToString::to_string))
             .unwrap_or_else(|| "cecil".to_string());
-        let app_key = target_provider.as_str();
         let model_cache = ModelCache::load(&ModelCache::path_in(&service.config().data_dir));
-        let saved_model = settings.agents.models.get(app_key).map(String::as_str);
-        let launch = model_cache.launch(
-            target_provider,
-            saved_model,
-            settings.agents.efforts.get(app_key).map(String::as_str),
-        );
+        let saved_model = chosen.model.as_deref();
+        let launch = model_cache.launch(target_provider, saved_model, chosen.effort.as_deref());
         let watches_video =
             model_cache.watches_video(target_provider, launch.model.as_deref(), saved_model);
 
@@ -655,7 +603,7 @@ fn start_agent_run<'a>(
                 args: agent_mcp_args(&service.config().data_dir, agent_env.get("HOME")),
                 env: std::collections::BTreeMap::new(),
             },
-            session: thread.session.clone(),
+            session,
             // The chosen model and effort while the app still lists them; otherwise its own.
             model: launch.model,
             effort: launch.effort,
@@ -665,6 +613,7 @@ fn start_agent_run<'a>(
             },
             stream: true,
             watches_video,
+            side_chat,
             env_overrides: agent_process_env(&service.config().data_dir, &agent_env),
         };
 
@@ -672,13 +621,7 @@ fn start_agent_run<'a>(
         let rt_bg = rt.clone();
         let (queue_bg, notify_bg) = (Arc::clone(queue), notify.clone());
         let thread_id = thread.id.clone();
-        let project_id = thread.project_id.clone();
-        // An agent without a session remembers nothing. The saved chat, not `thread`: a message that
-        // was just sent is in it.
-        let saved = service.chat().load_thread(&thread_id).ok().flatten();
-        let prompt_owned = saved
-            .and_then(|saved| cecil_agent::chat::with_conversation(&saved, prompt))
-            .unwrap_or_else(|| prompt.to_string());
+        let chats = Arc::clone(chats);
         rt.spawn(async move {
             let mut ended_cleanly = false;
             let outcome = run_provider_turn(
@@ -686,9 +629,8 @@ fn start_agent_run<'a>(
                 &prompt_owned,
                 |ev| {
                     let is_ok_end = matches!(ev, ChatStreamEvent::End { ok: true, .. });
-                    if let Ok(applied) = svc_bg
-                        .chat()
-                        .apply_provider_event_for_run(&svc_bg, &thread_id, run_id, &ev)
+                    if let Ok(applied) =
+                        chats.apply_provider_event_for_run(&svc_bg, &thread_id, run_id, &ev)
                         && applied
                         && is_ok_end
                     {
@@ -705,8 +647,8 @@ fn start_agent_run<'a>(
                     if result.ok
                         && !result.cancelled
                         && !ended_cleanly
-                        && svc_bg.chat().is_active_run(&thread_id, run_id)
-                        && let Ok(Some(_)) = svc_bg.chat().finish_run_for_run(
+                        && chats.is_active_run(&thread_id, run_id)
+                        && let Ok(Some(_)) = chats.finish_run_for_run(
                             &svc_bg,
                             &thread_id,
                             run_id,
@@ -723,7 +665,7 @@ fn start_agent_run<'a>(
                 }
                 Err(err) => {
                     ended_cleanly = false;
-                    let _ = svc_bg.chat().finish_run_for_run(
+                    let _ = chats.finish_run_for_run(
                         &svc_bg,
                         &thread_id,
                         run_id,
@@ -741,8 +683,8 @@ fn start_agent_run<'a>(
             }
             if ended_cleanly
                 && !missed.is_empty()
-                && !svc_bg.chat().is_running(&thread_id)
-                && let Ok(Some(thread)) = svc_bg.chat().load_thread(&thread_id)
+                && !chats.is_running(&thread_id)
+                && let Ok(Some(thread)) = chats.load_thread(&thread_id)
             {
                 let missed = missed.join("\n\n");
                 let again =
@@ -753,21 +695,8 @@ fn start_agent_run<'a>(
                 return;
             }
             // Auto-drain the next queued prompt only after a clean, uncancelled completion.
-            if ended_cleanly
-                && let Some(pid) = project_id
-                && !svc_bg.chat().is_running(&thread_id)
-                && let Ok(Some(thread)) = svc_bg.chat().load_thread(&thread_id)
-                && thread.state == ChatRunState::Ended
-                && let Ok(Some(claim)) = svc_bg.chat().claim_next_queued(&thread_id)
-            {
-                let item = claim.item().clone();
-                let next = Outgoing::queued(&item, claim);
-                let sent =
-                    send_chat_message_live(&svc_bg, &rt_bg, &pid, next, &queue_bg, &notify_bg)
-                        .await;
-                if let Err(err) = sent {
-                    push_event(&queue_bg, &notify_bg, LiveEvent::ErrorFlash(err.why));
-                }
+            if ended_cleanly && !side_chat {
+                waiting::send_next_queued(&svc_bg, &rt_bg, &thread_id, &queue_bg, &notify_bg).await;
             }
         });
         Ok(AgentStart::Started(target_provider.label().to_string()))
@@ -1144,8 +1073,28 @@ mod tests {
         let agent_st = service.agent_state().read(&pid).await.unwrap();
         assert!(agent_st.inbox.is_empty());
 
-        // Remove the second queued prompt.
+        // The second one goes first, gets other words, and goes back.
         let second_id = snap.queued_messages[1].id.clone();
+        let edits = [
+            UiCommand::MoveQueuedChat {
+                queued_id: second_id.clone(),
+                to: 0,
+            },
+            UiCommand::HoldQueuedChat {
+                queued_id: second_id.clone(),
+            },
+            UiCommand::ReleaseQueuedChat {
+                text: Some("more bass on the drop".to_string()),
+            },
+        ];
+        for edit in edits {
+            handle_ui_command(&service, &rt, edit, &mut bridge_state, &queue, &notify).await;
+        }
+        let (edited, _) = build_workspace_snapshot(&service).await;
+        assert_eq!(edited.queued_messages[0].text, "more bass on the drop");
+        assert_eq!(edited.queued_messages[1].text, "tighten intro pacing");
+
+        // Remove the second queued prompt.
         handle_ui_command(
             &service,
             &rt,
