@@ -72,6 +72,18 @@ impl AppState {
         self.has_pick() && shoot.is_none_or(|screen| screen.now == ShootNow::GettingReady)
     }
 
+    /// True while a question with answers to tap waits: it stands over the note box.
+    pub fn asks_quick(&self) -> bool {
+        self.decision.is_some() && self.stage_mode == StageMode::Decision(DecisionKind::TryQuestion)
+    }
+
+    /// True while the made versions of a choice, or the clips of a question, play on the big
+    /// picture.
+    pub fn plays_choices(&self) -> bool {
+        let clips = |decision: &DecisionPayload| decision.quick.clips;
+        self.picks_on_film() || (self.asks_quick() && self.decision.as_ref().is_some_and(clips))
+    }
+
     /// True while the filming screen has the film's place.
     pub fn films_on_stage(&self) -> bool {
         self.film_moment().is_some()
@@ -175,6 +187,7 @@ impl AppState {
             && old.target == new.target
         {
             new.watched_index = old.watched_index;
+            new.quick.picked = old.quick.picked;
         }
     }
 
@@ -195,6 +208,8 @@ impl AppState {
             Some("Or tell me what to change")
         } else if self.picks_on_film() {
             Some("Or type your own idea")
+        } else if self.asks_quick() {
+            Some("Or tell me in your own words")
         } else if self.decision.is_some() || self.open_render_failed().is_some() {
             Some("Or tell me something else")
         } else {

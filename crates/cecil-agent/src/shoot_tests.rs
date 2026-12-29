@@ -966,10 +966,15 @@ async fn a_video_about_an_app_with_no_footage_names_the_shoot_as_its_next_step()
     let agent = || CallerContext::for_channel("mcp");
     let call = |verb, input| set.svc.call(verb, input, agent());
     call(ToolVerb::Project, made).await.unwrap();
-    let ask = "Make a 20 s demo of localhost:3000 for our landing page.";
+    let ask = "Make a 20 s demo of localhost:3000 for our landing page. Just start.";
     let brief = json!({ "action": "brief", "project": "tides", "ask": ask });
     let saved = call(ToolVerb::Notes, brief).await.unwrap();
     let step = "there is no footage of the app yet: film it";
+    // What a short request leaves open is asked first, unless they do not want that.
+    assert!(!saved.text.contains(step), "{}", saved.text);
+    let start = json!({ "action": "brief", "project": "tides",
+        "no_playback": format!("just start: {ask}") });
+    let saved = call(ToolVerb::Notes, start).await.unwrap();
     assert!(saved.text.contains(step), "{}", saved.text);
     assert!(saved.text.contains("localhost:3000"), "{}", saved.text);
     let status = || {

@@ -1,6 +1,6 @@
 use serde_json::{Value, json};
 
-use super::answered;
+use super::can_change;
 use crate::ToolVerb;
 use crate::test_support::Film;
 
@@ -118,13 +118,15 @@ async fn answers_are_the_persons_words_and_can_change() {
 
     let entry = film.svc.store().get_project_readonly(&film.id).await;
     let doc = entry.expect("read").expect("the project").document;
-    let shown = answered(&state, &doc);
-    assert_eq!(shown.len(), 2);
-    assert_eq!(
-        shown[1].answer,
-        "Someone typing one line, The finished video"
-    );
-    assert!(shown.iter().all(|one| one.can_change));
+    assert!(can_change(&state, &doc));
+    let said = |state: &cecil_store::AgentState| -> Vec<Option<String>> {
+        super::asked(state)
+            .iter()
+            .map(super::Asked::as_said)
+            .collect()
+    };
+    let show = "What should the video show? Someone typing one line, The finished video";
+    assert_eq!(said(&state)[1].as_deref(), Some(show));
 
     let again = json!({ "action": "tries", "id": "T1", "again": true });
     assert!(
@@ -132,6 +134,7 @@ async fn answers_are_the_persons_words_and_can_change() {
         "only the person changes it"
     );
     assert!(film.person(ToolVerb::Notes, again).await.ok);
+    assert_eq!(said(&film.state().await)[0], None, "it waits again");
     let own = json!({ "action": "pick", "id": "T1", "pick": "other", "words": "bell ringers" });
     assert!(film.person(ToolVerb::Notes, own).await.ok);
     let heard = film.agent(ToolVerb::Notes, wait).await;

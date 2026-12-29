@@ -70,9 +70,15 @@ pub(super) async fn answer(ctx: &mut CommandCtx<'_>, answer: AnswerWork) {
     let project = answer.target.project_id.clone();
     let said = answer.in_words(ctx.service).await;
     // An agent that waits in a call hears the answer there.
-    let heard = (ctx.service.crew().snapshot().live.iter())
-        .any(|one| one.running > 0 && one.project_id.as_deref() == Some(project.as_str()));
+    let heard = agent_hears(ctx.service, &project);
+    let target = answer.target.clone();
     let flash = answer.run(ctx.service, ctx.rt, ctx.queue, ctx.notify).await;
+    // The chat shows a quick question with its answer, and the agent goes on after the last one.
+    let quick = super::quick_answers::said(ctx.service, &target).await;
+    let (said, heard) = match quick {
+        Some((words, more)) => (Some(words), heard || more),
+        None => (said, heard),
+    };
     keep_share_links(ctx.service, ctx.state);
     ctx.state.mark_storage_dirty();
     if let (LiveEvent::StatusFlash(_), Some(said)) = (&flash, said)
@@ -83,6 +89,12 @@ pub(super) async fn answer(ctx: &mut CommandCtx<'_>, answer: AnswerWork) {
     // After a refusal too: the window already left the question, so it shows what waits.
     ctx.sync().await;
     ctx.tell(flash);
+}
+
+/// An agent waits in a call for this video, and gets the answer there.
+pub(super) fn agent_hears(service: &AgentService, project: &str) -> bool {
+    (service.crew().snapshot().live.iter())
+        .any(|one| one.running > 0 && one.project_id.as_deref() == Some(project))
 }
 
 /// One answer of the person, as `UiCommand::AnswerDecision` brings it.
@@ -310,9 +322,10 @@ pub(super) async fn answer_decision_live(
                 .map_err(|e| failed("Read agent state", &e))?;
             let round = list_tries(&state)
                 .into_iter()
-                .find(|r| {
-                    r.get("id").and_then(Value::as_str) == Some(target.item_id.as_str())
-                        && r.get("status").and_then(Value::as_str) == Some("waiting")
+                .find(|round| {
+                    let drawn = kind == DecisionKind::TryQuestion && round["status"] == "rendering";
+                    round["id"] == target.item_id.as_str()
+                        && (round["status"] == "waiting" || drawn)
                 })
                 .ok_or(AnswerError::Stale)?;
             let (pick, done) = match (choice_index, approved) {

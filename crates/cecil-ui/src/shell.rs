@@ -1099,6 +1099,18 @@ impl CecilWorkspaceView {
         }
     }
 
+    /// Sends the checked answers of a question that takes several.
+    fn use_answers(&mut self) {
+        let checked =
+            |decision: &mut crate::state::DecisionPayload| !decision.quick.picked.is_empty();
+        if let Some(decision) = self.state.decision.take_if(checked) {
+            self.state.stage_mode = StageMode::Live;
+            self.state.status_flash = Some(crate::decision::THANKS.to_string());
+            let (target, picks) = (decision.target, decision.quick.picked);
+            self.send_bridge_cmd(UiCommand::UseAnswers { target, picks });
+        }
+    }
+
     /// Opens a project the person asked for outside the window (a notification).
     pub fn open_project_by_id(&mut self, project_id: String, cx: &mut Context<Self>) {
         if self.state.project.id == project_id
@@ -2926,7 +2938,7 @@ impl CecilWorkspaceView {
             && self.state.filming.is_none()
         {
             // A made version has no moment of the video to point at.
-            let agent_text = match self.state.picks_on_film() {
+            let agent_text = match self.state.picks_on_film() || self.state.asks_quick() {
                 true => agent_text,
                 false => with_frame_tag(&agent_text, frame_time, range),
             };
@@ -3031,6 +3043,7 @@ impl CecilWorkspaceView {
             earlier_steps: 0,
             // A video still to be made has no version yet.
             project_rev: (rev > 0).then_some(rev),
+            answers: None,
         });
     }
 
@@ -3413,6 +3426,10 @@ impl CecilWorkspaceView {
             DrawerEvent::OpenAgentSettings => {
                 self.state.screen = AppScreen::Settings(SettingsSection::Agents);
                 self.sync_ambient_player(cx);
+            }
+            DrawerEvent::ChangeAnswer(id) => {
+                let target = crate::state::DecisionTarget::new(&self.state.project.id, id);
+                self.send_bridge_cmd(UiCommand::AskAgain(target));
             }
             DrawerEvent::OpenRewind(message_id) => {
                 self.open_rewind_picker(Some(message_id));
@@ -4667,6 +4684,16 @@ impl CecilWorkspaceView {
             StageEvent::WatchDecisionOption(idx) => {
                 self.watch_choice(idx);
             }
+            StageEvent::ToggleAnswer(index) => {
+                if let Some(decision) = &mut self.state.decision {
+                    let picked = &mut decision.quick.picked;
+                    match picked.iter().position(|one| *one == index) {
+                        Some(at) => drop(picked.remove(at)),
+                        None => picked.push(index),
+                    }
+                }
+            }
+            StageEvent::UseAnswers => self.use_answers(),
             StageEvent::Film(event) => self.handle_film_event(event, cx),
             StageEvent::PickDecisionOption(idx) => {
                 let picked = self
@@ -8190,6 +8217,7 @@ mod tests {
                 secondary_label: None,
                 reject_label: None,
                 film: None,
+                quick: Default::default(),
             });
             let (view, cx) = cx.add_window_view(|_, cx| {
                 CecilWorkspaceView::with_exact_state(state, BundledFonts::default(), None, cx)

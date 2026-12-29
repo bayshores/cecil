@@ -182,6 +182,10 @@ mod tests {
             "HoverHomeTool",
             "the card only plays its clip, inside its own box",
         ),
+        (
+            "WatchDecisionOption",
+            "an answer's clip plays on the stage; shell_choices checks that no row moves",
+        ),
     ];
 
     /// Calls whose first argument is an id that keeps motion state between frames.

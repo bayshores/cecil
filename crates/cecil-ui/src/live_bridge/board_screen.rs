@@ -323,6 +323,7 @@ fn question(
         secondary_label: None,
         reject_label: None,
         film: None,
+        quick: Default::default(),
     }
 }
 

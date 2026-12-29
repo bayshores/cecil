@@ -142,7 +142,11 @@ pub(crate) fn still_waits(state: &AgentState, round: &Value) -> bool {
 
 /// The round the person answers now: the newest that waits, or the first of those asked with it.
 pub fn open_round(state: &AgentState) -> Option<&Value> {
-    let ready = |round: &&Value| round["status"] == "waiting";
+    let ready = |round: &&Value| {
+        // Its answers can be read while their clips are drawn.
+        let drawn = round["kind"] != "question" && round["status"] == "rendering";
+        crate::ideas_stop::waits(round) && !drawn
+    };
     let newest = rounds(state).iter().rfind(ready)?;
     asked_together(state, newest).into_iter().find(ready)
 }
@@ -436,38 +440,45 @@ pub(crate) fn said(state: &AgentState) -> impl Iterator<Item = String> + '_ {
     answered.filter_map(answer_words)
 }
 
-/// A question the person answered, as the chat shows it.
+/// A quick question and the person's answer to it, as the chat shows both.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub struct Answered {
+pub struct Asked {
     pub id: String,
     pub question: String,
-    pub answer: String,
-    /// When it was answered, as its message in the chat is dated.
-    pub at: String,
-    pub can_change: bool,
+    /// `None` while it waits, and when nobody answered it.
+    pub answer: Option<String>,
 }
 
-/// The quick questions the person answered, in the order they were asked.
-pub fn answered(state: &AgentState, doc: &Document) -> Vec<Answered> {
-    let can_change = can_change(state, doc);
+impl Asked {
+    /// The answer as a message in the chat, which reads well on its own too.
+    pub fn as_said(&self) -> Option<String> {
+        let answer = self.answer.as_ref()?;
+        Some(format!("{} {answer}", self.question))
+    }
+
+    /// Whether `text` is a message that answered this question, now or before it was changed.
+    pub fn is_answered_by(&self, text: &str) -> bool {
+        let rest = text.strip_prefix(self.question.as_str());
+        rest.is_some_and(|rest| rest.starts_with(' '))
+    }
+}
+
+/// The quick questions of this video, in the order they were asked.
+pub fn asked(state: &AgentState) -> Vec<Asked> {
     let text = |value: &Value| value.as_str().unwrap_or("").to_string();
     (rounds(state).iter())
-        .filter(|round| !round["group"].is_null() && round["byPerson"] == true)
-        .filter(|round| !crate::ideas_stop::waits(round))
-        .filter_map(|round| {
-            Some(Answered {
-                id: text(&round["id"]),
-                question: text(&round["question"]),
-                answer: answer_words(round)?,
-                at: text(&round["pickedAt"]),
-                can_change,
-            })
+        .filter(|round| !round["group"].is_null())
+        .map(|round| Asked {
+            id: text(&round["id"]),
+            question: text(&round["question"]),
+            answer: answer_words(round)
+                .filter(|_| round["byPerson"] == true && !crate::ideas_stop::waits(round)),
         })
         .collect()
 }
 
 /// An answer can change until the ideas made from it are on the screen, or the video has begun.
-fn can_change(state: &AgentState, doc: &Document) -> bool {
+pub fn can_change(state: &AgentState, doc: &Document) -> bool {
     crate::ideas_stop::latest(state).is_none() && !crate::ideas_stop::begun(doc)
 }
 

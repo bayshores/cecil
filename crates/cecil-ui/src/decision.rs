@@ -127,6 +127,7 @@ pub fn render_decision(
 /// full width button for every answer.
 pub fn render_panel_question(
     decision: &DecisionPayload,
+    pictures: &crate::quick_ask::Pictures,
     theme: &CecilTheme,
     note_focused: bool,
     on_event: &StageEventHandler,
@@ -157,9 +158,12 @@ pub fn render_panel_question(
         .flex_col()
         .gap(px(8.0))
         .text_color(ink)
+        // Room between it and the answers that stand over it.
+        .when(decision.kind == DecisionKind::TryQuestion, |el| {
+            el.pt(px(18.0))
+        })
         .child(
             div()
-                .px(px(4.0))
                 .pb(px(8.0))
                 .text_size(px(24.0))
                 .line_height(px(30.0))
@@ -169,7 +173,6 @@ pub fn render_panel_question(
     let words = |text: String| {
         div()
             .debug_selector(|| "question-words-line".into())
-            .px(px(4.0))
             .pb(px(6.0))
             .text_size(px(16.0))
             .line_height(px(23.0))
@@ -239,17 +242,8 @@ pub fn render_panel_question(
     }
 
     if decision.kind == DecisionKind::TryQuestion {
-        for (idx, option) in decision.options.iter().enumerate() {
-            column = column.child(answer(
-                SharedString::from(format!("decision-answer-{}", option.id)),
-                option.title.clone(),
-                StageEvent::PickDecisionOption(idx),
-            ));
-            if !option.detail.trim().is_empty() {
-                column = column.child(words(option.detail.clone()).px(px(18.0)));
-            }
-        }
-        return column.child(ways_out(decision, theme, on_event));
+        let answers = crate::quick_ask::render_answers(decision, pictures, theme, on_event);
+        return column.child(answers);
     }
 
     if decision.kind == DecisionKind::Approval {
@@ -387,7 +381,6 @@ pub(crate) fn board_question(
         .text_color(crate::cinema::ink(theme))
         .children(about.map(|about| {
             div()
-                .px(px(4.0))
                 .pb(px(if low { 0.0 } else { 14.0 }))
                 .text_size(px(15.0))
                 .line_height(px(22.0))
@@ -395,7 +388,6 @@ pub(crate) fn board_question(
         }))
         .child(
             div()
-                .px(px(4.0))
                 .pb(px(8.0))
                 .text_size(px(24.0))
                 .line_height(px(30.0))
@@ -936,7 +928,7 @@ mod tests {
         ) -> impl IntoElement {
             let theme = CecilTheme::for_mode(ThemeMode::Dark, false);
             let decision = self.state.decision.as_ref().expect("a question");
-            let question = render_panel_question(decision, &theme, false, &self.on_event);
+            let question = render_panel_question(decision, &[], &theme, false, &self.on_event);
             div()
                 .size_full()
                 .track_focus(&self.focus)
@@ -972,6 +964,7 @@ mod tests {
                 secondary_label: always.then(|| "Always allow".to_string()),
                 reject_label: None,
                 film: None,
+                quick: Default::default(),
             });
             let sent = Arc::new(Mutex::new(Vec::new()));
             let keep = Arc::clone(&sent);

@@ -179,12 +179,18 @@ impl CecilWorkspaceView {
                     .overflow_y_scroll()
                     .track_scroll(&scroll)
                     .px(px(Geometry::PANEL_PAD))
-                    .pb(px(Geometry::PANEL_PAD))
+                    // The answers and the note box are one block.
+                    .pb(px(if self.state.asks_quick() {
+                        4.0
+                    } else {
+                        Geometry::PANEL_PAD
+                    }))
                     // In a column the box is as tall as its words are once they wrap.
                     .flex()
                     .flex_col()
                     .child(render_panel_question(
                         decision,
+                        self.choice_pictures(),
                         theme,
                         self.active_field == ActiveTextField::DecisionNote,
                         &self.stage_event_handler(),
@@ -193,7 +199,9 @@ impl CecilWorkspaceView {
             });
         // A question about the storyboard, or which version to take, stands where the talk ends,
         // over the note box: the note box is one more answer.
-        let by_note_box = self.state.asks_over_note_box() || self.state.picks_on_film();
+        let by_note_box = self.state.asks_over_note_box()
+            || self.state.picks_on_film()
+            || (self.state.asks_quick() && room.controls);
         let (question, status) = if by_note_box {
             let both = div()
                 .id("board-question")

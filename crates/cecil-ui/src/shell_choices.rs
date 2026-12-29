@@ -5,14 +5,14 @@
 use std::sync::Arc;
 use std::time::Duration;
 
-use gpui::{Context, IntoElement, RenderImage, Task, Window};
+use gpui::{Context, IntoElement, RenderImage, Task, Window, div, prelude::*, px};
 
 use super::CecilWorkspaceView;
 use crate::choice_clips::{ChoiceClips, ChoiceFrame};
 use crate::motion::{MotionSpec, SoftValue, now};
 use crate::stage_choices::ChoiceParts;
 use crate::state::DecisionTarget;
-use crate::theme::CecilTheme;
+use crate::theme::{CecilTheme, Geometry};
 
 const DISSOLVE: Duration = Duration::from_millis(400);
 
@@ -51,6 +51,19 @@ impl ChoiceView {
     }
 }
 
+/// The color of a picture's first pixel.
+fn edge_color(picture: &RenderImage) -> Option<gpui::Hsla> {
+    let bgra: [u8; 4] = picture.as_bytes(0)?.get(..4)?.try_into().ok()?;
+    let part = |at: usize| f32::from(bgra[at]) / 255.0;
+    let color = gpui::Rgba {
+        r: part(2),
+        g: part(1),
+        b: part(0),
+        a: 1.0,
+    };
+    Some(color.into())
+}
+
 impl CecilWorkspaceView {
     /// Starts and ends the reading of a round's clips. Called on every draw of the window.
     pub(super) fn aim_choices(
@@ -60,7 +73,8 @@ impl CecilWorkspaceView {
         cx: &mut Context<Self>,
     ) {
         let picking = self.state.picks_on_film() && self.video_on_screen();
-        let decision = self.state.decision.as_ref().filter(|_| picking);
+        let plays = self.state.plays_choices() && self.video_on_screen();
+        let decision = self.state.decision.as_ref().filter(|_| plays);
         let round = decision.map(|decision| decision.target.clone());
         if round != self.choices.round {
             self.choices.clips = None;
@@ -179,7 +193,7 @@ impl CecilWorkspaceView {
                     *place = Some(Some(image.clone()));
                 }
                 let watched = self.state.decision.as_ref().map(|d| d.watched_index);
-                if watched == Some(index) && self.state.picks_on_film() && !self.choices.on_stage {
+                if watched == Some(index) && self.state.plays_choices() && !self.choices.on_stage {
                     self.show_still_choice(image);
                 }
             }
@@ -189,7 +203,7 @@ impl CecilWorkspaceView {
                 image,
             } => {
                 let watched = self.state.decision.as_ref().map(|d| d.watched_index);
-                if watched != Some(index) || !self.state.picks_on_film() {
+                if watched != Some(index) || !self.state.plays_choices() {
                     return;
                 }
                 if first {
@@ -231,6 +245,34 @@ impl CecilWorkspaceView {
             .map(|(old, share)| (old.clone(), share.value_at(now())))
     }
 
+    /// While a question's clips play, the whole place of the film has the color at the edge of
+    /// the clip. It dissolves with the clip.
+    pub(super) fn choice_mat(&self, (w, h): (f32, f32)) -> Option<gpui::Div> {
+        if !self.state.asks_quick() || !self.choice_on_stage() {
+            return None;
+        }
+        let mat = |picture: &Arc<RenderImage>| {
+            let color = edge_color(picture)?;
+            Some(div().absolute().inset_0().rounded(px(8.0)).bg(color))
+        };
+        let new = self.stage_picture().as_ref().and_then(mat);
+        let old = self.leaving_picture();
+        let old = old.and_then(|(old, left)| Some(mat(&old)?.opacity(left)));
+        let (top, side) = (62.0, crate::stage::FILM_SIDE);
+        let place = div()
+            .absolute()
+            .top(px(top))
+            .left(px(side))
+            .w(px((w - 2.0 * side).max(0.0)))
+            .h(px((h - top - Geometry::PANEL_PAD).max(0.0)));
+        Some(place.children(new).children(old))
+    }
+
+    /// The small pictures of the choices, one place each.
+    pub(super) fn choice_pictures(&self) -> &crate::quick_ask::Pictures {
+        &self.choices.pictures
+    }
+
     pub(super) fn choices_shown(&self) -> f32 {
         self.choices.shown.value_at(now())
     }
@@ -243,7 +285,7 @@ impl CecilWorkspaceView {
         (w, h): (f32, f32),
         ask_here: bool,
     ) -> impl IntoElement + use<> {
-        let picking = self.choices.round.is_some();
+        let picking = self.choices.round.is_some() && self.state.picks_on_film();
         let parts = self
             .state
             .decision
@@ -295,6 +337,96 @@ mod tests {
             )
         });
         assert!(left);
+    }
+
+    /// Quick questions: a press answers, "Use these" sends what is checked, typed words are an
+    /// answer too, and "Change" asks again.
+    #[gpui::test]
+    fn quick_questions_are_answered_with_a_press(cx: &mut gpui::TestAppContext) {
+        use crate::UiCommand;
+        for (name, press) in [
+            ("quick-who", &["decision-answer-1"][..]),
+            ("quick-look", &["decision-your-call"][..]),
+            (
+                "quick-several",
+                &[
+                    "decision-answer-0",
+                    "decision-answer-2",
+                    "decision-use-these",
+                ][..],
+            ),
+            ("quick-several", &["chat-answer-change"][..]),
+        ] {
+            let (_engine, bridge, mut commands) = TestEngine::start("cecil-quick");
+            let (view, cx) = cx.add_window_view(|_, cx| {
+                let mut state = crate::fixtures::fixture(name).expect("fixture");
+                state.settings.reduce_motion = true;
+                CecilWorkspaceView::with_exact_state(state, BundledFonts::default(), None, cx)
+            });
+            view.update(cx, |view, _| view.live_bridge = Some(bridge));
+            cx.simulate_resize(gpui::size(gpui::px(1280.0), gpui::px(800.0)));
+            cx.run_until_parked();
+            for button in press {
+                let at = cx
+                    .debug_bounds(button)
+                    .unwrap_or_else(|| panic!("{button}"));
+                cx.simulate_click(at.center(), gpui::Modifiers::default());
+                cx.run_until_parked();
+            }
+            let sent = std::iter::from_fn(|| commands.try_recv().ok()).find_map(|cmd| match cmd {
+                UiCommand::AnswerDecision {
+                    choice_index,
+                    approved,
+                    ..
+                } => Some(format!("{choice_index:?} {approved:?}")),
+                UiCommand::UseAnswers { picks, .. } => Some(format!("{picks:?}")),
+                UiCommand::AskAgain(target) => Some(target.item_id),
+                _ => None,
+            });
+            let expected = match press[0] {
+                "decision-answer-1" => "Some(1) Some(true)",
+                "decision-your-call" => "None None",
+                // The first one was checked, so a press takes its check off.
+                "decision-answer-0" => "[1, 2]",
+                _ => "m-3",
+            };
+            assert_eq!(sent.as_deref(), Some(expected), "{name}");
+        }
+    }
+
+    /// The answer under the pointer plays on the big picture, and no answer moves for it.
+    #[gpui::test]
+    fn an_answer_plays_under_the_pointer_and_nothing_moves(cx: &mut gpui::TestAppContext) {
+        let (view, cx) = cx.add_window_view(|_, cx| {
+            let mut state = crate::fixtures::fixture("quick-look").expect("fixture");
+            state.settings.reduce_motion = true;
+            CecilWorkspaceView::with_exact_state(state, BundledFonts::default(), None, cx)
+        });
+        cx.simulate_resize(gpui::size(gpui::px(1280.0), gpui::px(800.0)));
+        cx.run_until_parked();
+        view.update(cx, |view, cx| {
+            let image = || crate::shell::rgba_to_render_image(2, 2, &[9; 16]).expect("a picture");
+            view.choices.pictures = (0..3).map(|_| Some(Some(image()))).collect();
+            cx.notify();
+        });
+        cx.run_until_parked();
+        let rows = |cx: &mut gpui::VisualTestContext| {
+            [
+                "decision-answer-0",
+                "decision-answer-1",
+                "decision-answer-2",
+            ]
+            .map(|row| cx.debug_bounds(row).expect("a row"))
+        };
+        let before = rows(cx);
+        cx.simulate_mouse_move(before[2].center(), None, gpui::Modifiers::default());
+        cx.run_until_parked();
+        assert_eq!(rows(cx), before);
+        view.read_with(cx, |view, _| {
+            let watched = view.state.decision.as_ref().map(|d| d.watched_index);
+            assert_eq!(watched, Some(2));
+            assert!(view.choice_on_stage() && view.choice_mat((900.0, 800.0)).is_some());
+        });
     }
 
     /// Words typed while the ideas wait are the answer to them, also while the agent works: it

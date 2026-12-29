@@ -206,6 +206,8 @@ pub enum DrawerEvent {
     },
     /// Leave the rewind steps without rolling back.
     RewindCancel,
+    /// "Change" on an answered question (its id).
+    ChangeAnswer(String),
     /// Copy a message (or the words selected in it).
     CopyMessage(String),
     /// Quote a message (or the words selected in it) in the note being written.
@@ -2389,6 +2391,17 @@ where
         .children(left_meta.map(|time| div().flex().child(time)))
         .children(note_line);
 
+    let steps = render_message_steps(msg, open_steps, saved_refs, theme, fonts, on_event.clone());
+    if let Some(asked) = &msg.answers {
+        return div()
+            .id(SharedString::from(format!("chat-said-{}", msg.id)))
+            .w_full()
+            .pb(px(4.0))
+            .child(crate::quick_ask::render_answered(
+                asked, &msg.text, theme, on_event,
+            ))
+            .children(steps.map(|steps| steps.pt(px(4.0))));
+    }
     let column = div()
         .id(SharedString::from(format!("chat-said-{}", msg.id)))
         .role(gpui::Role::Group)
@@ -2398,7 +2411,6 @@ where
         .flex()
         .flex_col()
         .gap(px(2.0));
-    let steps = render_message_steps(msg, open_steps, saved_refs, theme, fonts, on_event);
     if msg.is_user {
         // Yours stand in a bubble at the right; the agent's words stand plain on the light.
         // While rewinding, the note it rolls back to is brighter.
@@ -2410,14 +2422,9 @@ where
             .children(steps.map(|steps| steps.pb(px(14.0))))
     } else {
         column
-            .child(
-                crate::cinema::reply(inner, theme)
-                    .w_full()
-                    .pl(px(4.0))
-                    .pr(px(12.0)),
-            )
+            .child(crate::cinema::reply(inner, theme).w_full().pr(px(12.0)))
             .children(steps.map(|steps| steps.pt(px(4.0))))
-            .children(meta_row.map(|row| row.pl(px(4.0))))
+            .children(meta_row)
     }
 }
 
@@ -2925,7 +2932,10 @@ where
         .unwrap_or_else(|| BrowserView::at_rest(state));
     let any_working = state.voice.working || state.crew.iter().any(|c| c.working);
     // Queue and Steer take the room of the agent's name. A command runs at once: it has one way.
-    let two_ways = any_working && !input.composer_text.trim().is_empty() && input.slash.is_none();
+    let two_ways = any_working
+        && !input.composer_text.trim().is_empty()
+        && input.slash.is_none()
+        && !state.asks_quick();
 
     // The moment the note is about: a stretch, a spot on the picture, or the frame shown.
     let frame_label = match state.pointed_range {
@@ -3105,10 +3115,12 @@ where
     };
     let hint_ink = ink;
     let on_focus = on_event.clone();
+    // Under a question the note is one more answer: one line, and only Send beside it.
+    let answers = state.asks_quick();
     let words = div()
         .id("chat-composer-input")
         .w_full()
-        .min_h(px(54.0))
+        .min_h(px(if answers { 50.0 } else { 54.0 }))
         .max_h(px(150.0))
         .overflow_y_scroll()
         .px(px(16.0))
@@ -3170,14 +3182,15 @@ where
                 .debug_selector(|| "note-box".into())
                 .child(crate::motion::remember_place(NOTE_BOX_PLACE))
                 .w_full()
-                .min_h(px(104.0))
+                .min_h(px(if answers { 52.0 } else { 104.0 }))
                 .flex()
-                .flex_col()
-                .justify_between()
-                .children(head)
+                .when(answers, |el| el.items_end())
+                .when(!answers, |el| {
+                    el.flex_col().justify_between().children(head)
+                })
                 .children(attached)
                 .child(match input.spot {
-                    None => div().w_full().child(words),
+                    None => div().flex_1().min_w(px(0.0)).child(words),
                     Some(spot) => div()
                         .w_full()
                         .pl(px(12.0))
@@ -3190,7 +3203,8 @@ where
                 })
                 .child(
                     div()
-                        .w_full()
+                        .when(!answers, |el| el.w_full())
+                        .when(answers, |el| el.pt(px(8.0)))
                         .px(px(COMPOSER_ROW_PAD))
                         .pb(px(8.0))
                         .flex()
@@ -3198,7 +3212,7 @@ where
                         .items_center()
                         .justify_between()
                         .gap(px(6.0))
-                        .child(left)
+                        .children((!answers).then_some(left))
                         .child(right),
                 ),
         )

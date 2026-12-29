@@ -1142,6 +1142,9 @@ pub struct ChatMessage {
     /// Project revision saved when the user sent this note, for rewind checkpoints.
     #[serde(default)]
     pub project_rev: Option<u64>,
+    /// The question this message answers. `text` is then only the answer.
+    #[serde(default)]
+    pub answers: Option<AnsweredQuestion>,
 }
 
 /// One prompt waiting in the queue to run automatically after the active agent turn finishes.
@@ -1363,6 +1366,26 @@ pub struct DecisionPayload {
     /// The agent wants to film a page or an app.
     #[serde(default)]
     pub film: Option<FilmAsk>,
+    #[serde(default)]
+    pub quick: QuickAsk,
+}
+
+/// How a question with answers to tap is answered (`quick_ask`).
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct QuickAsk {
+    /// More than one answer may be taken: `picked` are the checked ones.
+    pub several: bool,
+    pub picked: Vec<usize>,
+    /// The answers have clips, which play on the big picture.
+    pub clips: bool,
+}
+
+/// A question that a message in the chat answers.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct AnsweredQuestion {
+    pub id: String,
+    pub question: String,
+    pub can_change: bool,
 }
 
 /// Payload rendered by Morphing Stage -> `Reference` mode (waveform + plain words, never a big thumbnail).
@@ -1889,7 +1912,7 @@ impl AppState {
     /// True when the active stage has no visual layers to show yet (either completely empty, or
     /// the agent is actively building and has only added audio tracks or a blank scene so far).
     pub fn stage_awaiting_visuals(&self) -> bool {
-        if self.picks_on_film() || self.board.is_some() {
+        if self.plays_choices() || self.board.is_some() {
             // The choices have pictures of their own, and a storyboard plays its film.
             return false;
         }
@@ -2280,6 +2303,7 @@ impl AppState {
                 work_steps: Vec::new(),
                 earlier_steps: 0,
                 project_rev: Some(1),
+                answers: None,
             },
             ChatMessage {
                 id: "m-2".to_string(),
@@ -2304,6 +2328,7 @@ impl AppState {
                 ],
                 earlier_steps: 0,
                 project_rev: None,
+                answers: None,
             },
             ChatMessage {
                 id: "m-3".to_string(),
@@ -2316,6 +2341,7 @@ impl AppState {
                 work_steps: Vec::new(),
                 earlier_steps: 0,
                 project_rev: Some(2),
+                answers: None,
             },
         ];
         state.activity_turns = vec![ActivityTurn {
@@ -2584,6 +2610,7 @@ impl AppState {
             secondary_label: None,
             reject_label: Some(crate::decision::NONE_OF_THESE.to_string()),
             film: None,
+            quick: Default::default(),
         });
         state
     }

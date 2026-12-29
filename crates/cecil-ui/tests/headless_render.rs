@@ -1136,6 +1136,7 @@ fn main() {
                     secondary_label: Some("Approve with note".to_string()),
                     reject_label: Some("Redo".to_string()),
                     film: None,
+                    quick: Default::default(),
                 });
                 s
             },
@@ -1164,6 +1165,7 @@ fn main() {
                     secondary_label: Some("Always allow".to_string()),
                     reject_label: Some("Deny".to_string()),
                     film: None,
+                    quick: Default::default(),
                 });
                 s
             },
@@ -1207,6 +1209,7 @@ fn main() {
                     secondary_label: Some("Pick 2".to_string()),
                     reject_label: Some("Same".to_string()),
                     film: None,
+                    quick: Default::default(),
                 });
                 s
             },
@@ -1298,6 +1301,7 @@ fn main() {
                         work_steps: Vec::new(),
                         earlier_steps: 0,
                         project_rev: Some(4),
+                        answers: None,
                     },
                     ChatMessage {
                         id: "md-a1".to_string(),
@@ -1327,6 +1331,7 @@ ffmpeg -i out.mp4 -af ebur128 -f null -
                         work_steps: Vec::new(),
                         earlier_steps: 0,
                         project_rev: None,
+                        answers: None,
                     },
                 ];
                 s

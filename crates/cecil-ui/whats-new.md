@@ -26,6 +26,7 @@ Click one in Settings and it shows you a real example.
 
 ![settings-mods 476 110 804](whats-new/2026-12-28-mods.jpg)
 
+- If you type a few words, I ask what you have in mind.
 - There's one big button to save your video now.
 - Undo tells you what it will undo before it does it.
 - Your new videos get short names now.

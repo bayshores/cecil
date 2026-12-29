@@ -47,11 +47,24 @@ pub(super) fn project_chat_messages(
     agent_state: &AgentState,
     calls: &[cecil_agent::crew::CrewCall],
     project_id: &str,
+    can_change: bool,
 ) -> Vec<ChatMessage> {
     let mut out = Vec::new();
+    let questions = cecil_agent::quick_questions::asked(agent_state);
     if let Some(t) = thread {
         for (i, m) in t.messages.iter().enumerate() {
             let is_user = m.role == ChatRole::User;
+            // Agent apps start a reply after a step with empty lines.
+            let words = m.text.trim();
+            let said = match is_user {
+                true => quick_answers::said_as(&questions, words, can_change),
+                false => quick_answers::Said::Typed,
+            };
+            let (text, answers) = match said {
+                quick_answers::Said::Typed => (words.to_string(), None),
+                quick_answers::Said::Answer(answer, asked) => (answer, Some(asked)),
+                quick_answers::Said::Gone => continue,
+            };
             let sender = if is_user {
                 "You".to_string()
             } else {
@@ -79,14 +92,14 @@ pub(super) fn project_chat_messages(
                 id: m.id.clone(),
                 sender,
                 is_user,
-                // Agent apps start a reply after a step with empty lines.
-                text: m.text.trim().to_string(),
+                text,
                 timestamp_label: format_iso_hhmm(&m.at),
                 frame_time_secs: None,
                 is_frame_note: false,
                 earlier_steps: until_ms.map_or(0, |_| m.earlier_calls as usize),
                 work_steps,
                 project_rev: m.project_rev,
+                answers,
             });
         }
         if t.state.is_alive() && !t.streaming_words.trim().is_empty() {
@@ -102,6 +115,7 @@ pub(super) fn project_chat_messages(
                 work_steps: Vec::new(),
                 earlier_steps: 0,
                 project_rev: None,
+                answers: None,
             });
         }
     }
@@ -145,6 +159,7 @@ pub(super) fn project_chat_messages(
             work_steps: Vec::new(),
             earlier_steps: 0,
             project_rev: None,
+            answers: None,
         });
     }
 

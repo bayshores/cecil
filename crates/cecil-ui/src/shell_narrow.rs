@@ -33,6 +33,8 @@ const STRIP_H: f32 = super::SHOT_STRIP_TOTAL_H;
 const PICK_H: f32 = 186.0;
 /// The note box as it stands empty, and the room over it.
 const NOTE_H: f32 = 124.0;
+/// The same while it is one line, one more answer to a question.
+const NOTE_LINE_H: f32 = 72.0;
 const OVER_NOTE_H: f32 = 8.0;
 /// The question under the film with its answers on one line, until it was drawn once.
 const QUESTION_H: f32 = 98.0;
@@ -205,11 +207,12 @@ impl NarrowView {
 }
 
 /// How high the note box is with the room around it, and the question under the film.
-fn drawn_heights() -> (f32, f32) {
+fn drawn_heights(asks_quick: bool) -> (f32, f32) {
+    let least = if asks_quick { NOTE_LINE_H } else { NOTE_H };
     let height = |place| place_on_screen(place).map(|at| f32::from(at.size.height).round());
     let note = height(NOTE_BOX_PLACE).map(|h| h + OVER_NOTE_H + COMPOSER_INSET);
     (
-        note.unwrap_or(NOTE_H).max(NOTE_H),
+        note.unwrap_or(least).max(least),
         height(QUESTION_PLACE).unwrap_or(QUESTION_H),
     )
 }
@@ -308,10 +311,10 @@ impl CecilWorkspaceView {
 
     /// Draws once more when the note box or the question turned out higher or lower than the frame
     /// was laid out for.
-    fn follow_heights(laid_out: (f32, f32), asks: bool) -> impl IntoElement {
+    fn follow_heights(laid_out: (f32, f32), asks: bool, asks_quick: bool) -> impl IntoElement {
         canvas(
             move |_, window, _| {
-                let drawn = drawn_heights();
+                let drawn = drawn_heights(asks_quick);
                 let off = |a: f32, b: f32| (a - b).abs() > 0.5;
                 if off(drawn.0, laid_out.0) || (asks && off(drawn.1, laid_out.1)) {
                     window.request_animation_frame();
@@ -336,7 +339,7 @@ impl CecilWorkspaceView {
         let reduce_motion = self.state.settings.reduce_motion;
         self.stage_origin = (0.0, 0.0);
         let asks = self.asks_under_film();
-        let drawn = drawn_heights();
+        let drawn = drawn_heights(self.state.asks_quick());
         let most_question = viewport_h - AROUND_FILM_H - NOTE_H - PICTURE_LOW;
         let project = &self.state.project;
         let natural_h = (viewport_w - 2.0 * FILM_SIDE) * project.height.max(1) as f32
@@ -436,7 +439,7 @@ impl CecilWorkspaceView {
             })
             .children(self.title_pill(&theme.over_picture(), (viewport_w, viewport_w), shown, cx))
             .children(self.film_overlay(theme, (viewport_w, viewport_h), window, cx))
-            .child(Self::follow_heights((drawn.0, drawn.1), asks))
+            .child(Self::follow_heights(drawn, asks, self.state.asks_quick()))
             .into_any_element()
     }
 
@@ -515,7 +518,7 @@ impl CecilWorkspaceView {
         if !self.state.drawer_open || h < 1.0 {
             return None;
         }
-        let (note_h, _) = drawn_heights();
+        let (note_h, _) = drawn_heights(self.state.asks_quick());
         let low = to.panel_is_low();
         // The conversation keeps its own room over the edge, so the note box stands at the foot.
         // Under a timeline what is read in the panel starts a little lower.
@@ -684,10 +687,8 @@ mod tests {
         let last = cx
             .debug_bounds("decision-your-call")
             .expect("the last answer");
-        assert!(
-            last.bottom() <= send.top() - px(60.0),
-            "{last:?} over {send:?}"
-        );
+        let note = place_on_screen(NOTE_BOX_PLACE).expect("the note box");
+        assert!(last.bottom() <= note.top(), "{last:?} over {note:?}");
     }
 
     /// The window makes room for a note of many lines as it is typed.
