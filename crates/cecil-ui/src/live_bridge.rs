@@ -56,13 +56,13 @@ use crate::notices::{NoticeChange, NoticeSource, NoticeStep, NoticeView, Notices
 use crate::state::{
     ActiveRender, ActivityTurn, AppState, BoardView, CREW_RECENT_SHOWN, ChatMessage, CheckSeverity,
     CrewCallChip, CrewMember, DecisionKind, DecisionOption, DecisionPayload, DecisionTarget,
-    DockLayout, FilmedVideo, FoundRef, InspectedFrame, InstalledStagePack, LayerKind, MediaItem,
-    NeedsItem, NoteFile, NoteRow, NoteStatus, NotesView, OpenVideo, PinnedStageNote, PlanProgress,
-    PlanStepItem, ProjectMeta, QualityCheck, QueuedChatItem, REACTION_MARK_LAG_SECS, ReactionKind,
-    ReactionMark, RenderRecord, SavedRefView, SceneSummary, SettingsState, ShareLinkItem, SideChat,
-    StageBackgroundMode, StageMode, StageMotionMode, StopCheckpoint, StoppedEdit, StoryboardShot,
-    StudyingView, TimelineLayer, ToolCallItem, ViewerComment, VoiceState, WorkStep,
-    approval_mode_name, format_moment, format_short_time,
+    DockLayout, EditState, FilmedVideo, FoundRef, InspectedFrame, InstalledStagePack, LayerKind,
+    MediaItem, NeedsItem, NoteFile, NoteRow, NoteStatus, NotesView, OpenVideo, PinnedStageNote,
+    PlanProgress, PlanStepItem, ProjectMeta, QualityCheck, QueuedChatItem, REACTION_MARK_LAG_SECS,
+    ReactionKind, ReactionMark, RenderRecord, SavedRefView, SceneSummary, SettingsState,
+    ShareLinkItem, SideChat, StageBackgroundMode, StageMode, StageMotionMode, StopCheckpoint,
+    StoppedEdit, StoryboardShot, StudyingView, TimelineLayer, ToolCallItem, ViewerComment,
+    VoiceState, WorkStep, approval_mode_name, format_moment, format_short_time,
 };
 use crate::theme::{ThemeMode, ThemePreference};
 
@@ -4318,6 +4318,7 @@ fn live_work_steps(
             running.push(WorkStep {
                 summary: tool_words(tool),
                 done: false,
+                at_ms: iso_ms(&presence.at),
                 detail: presence.why.clone().unwrap_or_default(),
                 ..Default::default()
             });
@@ -4514,17 +4515,18 @@ fn project_notes_view(agent_state: &AgentState, messages: &[ChatMessage]) -> Not
 }
 
 /// One plain line for a turn: how much it changed, or that it only looked.
-fn turn_summary(changes: u64, saves: usize, reverted: bool) -> String {
-    let line = match (changes, saves) {
-        (0, 0) => "No changes".to_string(),
-        (0, 1) | (1, _) => "1 change".to_string(),
-        (0, n) => format!("{n} changes"),
-        (n, _) => format!("{n} changes"),
-    };
-    if reverted {
-        format!("{line}, undone")
-    } else {
-        line
+/// What a turn's saves were for, in the agent's own words: those of the newest one, and how many
+/// more there are. How much it changed when it gave none.
+fn edit_words(edits: &[Value], changes: u64) -> String {
+    let said = |edit: &Value| edit["summary"].as_str().map(str::to_string);
+    let more = edits.len().saturating_sub(1);
+    match (edits.iter().rev().find_map(said), more) {
+        (Some(words), 0) => words,
+        (Some(words), 1) => format!("{words}, and 1 more"),
+        (Some(words), more) => format!("{words}, and {more} more"),
+        (None, _) if edits.is_empty() => "at the video".to_string(),
+        (None, _) if changes <= 1 => "1 thing".to_string(),
+        (None, _) => format!("{changes} things"),
     }
 }
 
@@ -4601,7 +4603,6 @@ fn turn_layer_ids(turn: &cecil_store::AgentTurn) -> Vec<String> {
 }
 
 fn project_activity_turns(agent_state: &AgentState, doc: &Document) -> Vec<ActivityTurn> {
-    let now = now_epoch_ms() / 1000;
     // Undo takes back the newest turn that changed the video, so only that row offers it.
     let undo_idx = agent_state
         .turns
@@ -4662,11 +4663,16 @@ fn project_activity_turns(agent_state: &AgentState, doc: &Document) -> Vec<Activ
             ActivityTurn {
                 id: turn.id.clone(),
                 number: (idx + 1) as u32,
-                summary: turn_summary(changes, turn.edits.len(), turn.reverted == Some(true)),
-                timestamp_label: friendly_updated_label(&turn.last_call_at, now),
-                // Open only a turn whose saves say what they did; a bare count adds nothing.
-                expanded: idx + 1 == agent_state.turns.len()
-                    && turn.edits.iter().any(|e| e.get("summary").is_some()),
+                summary: edit_words(&turn.edits, changes),
+                state: match (turn.edits.is_empty(), turn.reverted) {
+                    (true, _) => EditState::Looked,
+                    (false, Some(true)) => EditState::Undone,
+                    (false, _) => EditState::Made,
+                },
+                by_person: turn.edits.iter().any(|e| e["source"] == "user_timeline"),
+                at_ms: (turn.edits.last().and_then(|e| e["at"].as_str()))
+                    .or(Some(turn.last_call_at.as_str()))
+                    .and_then(iso_ms),
                 can_undo: undo_idx == Some(idx),
                 calls,
                 can_revert: !turn.edits.is_empty() && turn.reverted != Some(true),
@@ -5479,7 +5485,7 @@ fn truncate_line(raw: &str, max_chars: usize) -> String {
     }
 }
 
-fn now_epoch_ms() -> u64 {
+pub(crate) fn now_epoch_ms() -> u64 {
     SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .map(|d| d.as_millis() as u64)
@@ -6089,9 +6095,19 @@ mod tests {
 
     #[test]
     fn activity_and_check_wording_is_plain() {
-        assert_eq!(turn_summary(0, 0, false), "No changes");
-        assert_eq!(turn_summary(1, 1, false), "1 change");
-        assert_eq!(turn_summary(26, 8, true), "26 changes, undone");
+        let said = |why: &str| json!({ "summary": why });
+        assert_eq!(edit_words(&[json!({})], 1), "1 thing");
+        assert_eq!(edit_words(&[json!({}), json!({})], 26), "26 things");
+        assert_eq!(
+            edit_words(&[said("the title comes in")], 4),
+            "the title comes in"
+        );
+        let edits = [
+            said("cut to the beat"),
+            said("the title comes in"),
+            json!({}),
+        ];
+        assert_eq!(edit_words(&edits, 9), "the title comes in, and 2 more");
         assert_eq!(plain_rule_title("music_hard_stop"), "Music hard stop");
         assert_eq!(plain_rule_title("sfx-restraint"), "SFX restraint");
         let names = vec![("5d2c".to_string(), "toggle-1.ogg".to_string())];

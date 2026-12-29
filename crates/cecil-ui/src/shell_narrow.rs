@@ -6,7 +6,7 @@ use gpui::{AnyElement, Context, Window, canvas, div, prelude::*, px};
 
 use super::side::PanelRoom;
 use super::{CecilWorkspaceView, PanelGlide, PanelResizeKind};
-use crate::drawer::{COMPOSER_INSET, NOTE_AREA_PLACE, edits_history_open};
+use crate::drawer::{COMPOSER_INSET, NOTE_AREA_PLACE};
 use crate::motion::place_on_screen;
 use crate::stage::{
     FILM_SIDE, FILM_TOP, StageOptions, TRANSPORT_BELOW_H, render_stage_with_options,
@@ -242,7 +242,7 @@ impl CecilWorkspaceView {
             || crate::panel_problem::problem_of(state).is_some();
         let rewinds = matches!(state.overlay, OverlayState::Rewind { .. });
         let side = state.side_view.open;
-        if asks || plan || waits || rewinds || side || edits_history_open(state) {
+        if asks || plan || waits || rewinds || side || crate::chat_edits::looks_at_edits(state) {
             PanelHas::Talk
         } else {
             PanelHas::Note

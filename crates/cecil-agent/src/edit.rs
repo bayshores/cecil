@@ -2095,13 +2095,18 @@ pub async fn handle_edit(
                 draft.extra.insert("directionDna".into(), val);
             }
             let turn = current_turn(draft, now_ms);
-            turn.edits.push(json!({
+            let mut edit = json!({
                 "before": entry.revision,
                 "after": new_rev,
                 "ops": engine_ops_applied.len(),
                 "at": Utc::now().to_rfc3339(),
                 "layers": touched_layer_ids(&entry.document, final_doc),
-            }));
+            });
+            // What it was for, in the agent's own words: the chat shows them.
+            if let Some(why) = crate::crew::clean_why(input["why"].as_str()) {
+                edit["summary"] = json!(why);
+            }
+            turn.edits.push(edit);
             crate::references::save_ids(draft, &borrowed_refs);
             let board = settle_board(draft, &entry.document, final_doc, new_rev);
             crate::new_look::remember_film(draft, film);

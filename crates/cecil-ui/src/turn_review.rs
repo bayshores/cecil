@@ -77,13 +77,6 @@ pub fn refresh_marks(state: &mut AppState) {
     }
     state.unread_changes_count = count;
     state.looked_times = looked_times;
-    if let Some(id) = state.reviewed_turn.clone() {
-        for turn in &mut state.activity_turns {
-            if turn.id == id {
-                turn.expanded = true;
-            }
-        }
-    }
 }
 
 /// Marks everything up to the version on screen as seen: the change marks clear.
@@ -196,8 +189,9 @@ mod tests {
             id: id.to_string(),
             number: 1,
             summary: String::new(),
-            timestamp_label: String::new(),
-            expanded: false,
+            state: Default::default(),
+            by_person: false,
+            at_ms: None,
             can_undo: false,
             calls: Vec::new(),
             can_revert,
@@ -248,7 +242,6 @@ mod tests {
         step_review(&mut state, true);
         assert_eq!(state.reviewed_turn.as_deref(), Some("T1"));
         assert_eq!(revertable_review(&state).as_deref(), Some("T1"));
-        assert!(state.activity_turns[2].expanded);
         assert!(state.layers.iter().any(|l| l.id == "l-3d" && l.changed));
         step_review(&mut state, false);
         // The undone turn can be looked at but not reverted again.

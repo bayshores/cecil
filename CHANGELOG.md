@@ -6,6 +6,13 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+### Added
+- The panel shows the work as it goes on: what the agent does now, in its own words and for how long, and over it the last three things it did. Every edit is a row of the chat where it was made, with its Undo; a click opens what it saved. The separate view behind the Edits button is gone (#472).
+
+### Fixed
+- A pick on a question that an agent in a terminal asked no longer starts the app's own agent next to it (#472).
+- Compare stays on when the newest drawing is picked, and a drawing with a marked spot stays on the big picture when the next one is done (#472).
+
 ## [0.2.3] - 2026-12-29
 
 The native Mac app (Rust), signed and notarized for Apple silicon: `cecil-0.2.3-mac-arm64.dmg`, with the zip and `cecil-update.json` that in-app updates read, plus the Linux x86_64 archive built by GitHub Actions.

@@ -43,8 +43,6 @@ pub enum TopbarEvent {
     ToggleRecorderPopover,
     StopRecording,
     OpenNeeds,
-    /// Shows the edit history in the side panel, or the chat again.
-    ToggleEdits,
 }
 
 /// Where the side panel is, seen from this row.
@@ -100,10 +98,8 @@ where
         && !asks
         && crate::drawer::agent_can_pause(state)
         && !state.steers_shoot();
-    // In a low window they have the room of Edits, but an open history can always be closed.
-    let history = crate::drawer::edits_history_open(state);
     if controls {
-        if panel == PanelIs::Low && !history {
+        if panel == PanelIs::Low {
             row = row.child(state_words(state, theme));
         }
         row = row.child(render_agent_controls(
@@ -128,23 +124,6 @@ where
             theme,
             move |_, window, cx| on_rec(TopbarEvent::ToggleRecorderPopover, window, cx),
         ));
-    }
-
-    if panel != PanelIs::Shut && (!controls || history) {
-        let edits = crate::drawer::edits_toggle(state);
-        let (count, open) = edits.unwrap_or_default();
-        let on_edits = on_event.clone();
-        let toggle = button("chat-toggle-edits", format!("Edits {count}"), theme)
-            .lit(if open { 0.62 } else { 0.0 })
-            .spoken(if open {
-                "Close edit history".to_string()
-            } else {
-                format!("Open edit history ({count})")
-            })
-            .on_click(move |_, window, cx| on_edits(TopbarEvent::ToggleEdits, window, cx));
-        row = row.child(presence_w("chat-edits-in", edits.is_some(), move |t| {
-            div().opacity(t).child(toggle)
-        }));
     }
 
     claim_control(ControlRole::ExportVideo, "topbar-render");

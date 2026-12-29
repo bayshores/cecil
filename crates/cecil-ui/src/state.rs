@@ -6,11 +6,13 @@
 //! - No `"A · B"` dot-separated label strings and no connection jargon.
 
 mod board_view;
+mod edits;
 mod film_stage;
 mod on_stage;
 pub mod tries;
 
 pub use board_view::{BoardMoment, BoardVersion, BoardView, OpenVersions};
+pub use edits::{ActivityTurn, EditState, InspectedFrame, ToolCallItem};
 pub use film_stage::{
     AddressChange, FilmAsk, FilmDesk, FilmMoment, FilmScene, ShootOver, film_place, plain_address,
     still_to_film,
@@ -1061,7 +1063,7 @@ pub struct WorkStep {
     pub result: String,
     #[serde(default)]
     pub failed: bool,
-    /// When the call finished, in Unix milliseconds.
+    /// When the call finished, or began while it still runs, in Unix milliseconds.
     #[serde(default)]
     pub at_ms: Option<i64>,
     /// What the call touched: a command, path, pattern, query or URL (secrets masked).
@@ -1118,6 +1120,9 @@ pub struct ChatMessage {
     pub is_user: bool,
     pub text: String,
     pub timestamp_label: String,
+    /// When it was said, in Unix milliseconds. `None` for words still on their way.
+    #[serde(default)]
+    pub at_ms: Option<i64>,
     pub frame_time_secs: Option<f64>,
     pub is_frame_note: bool,
     /// The steps taken after this message, up to the next one.
@@ -1163,62 +1168,6 @@ pub struct EditingQueued {
     pub draft: String,
 }
 
-/// Single tool call inside Drawer -> `Activity`.
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
-pub struct ToolCallItem {
-    pub id: String,
-    pub agent_index: usize,
-    pub summary: String,
-    pub tool_name: String,
-    pub detail: String,
-    pub duration_label: String,
-    pub can_see: bool,
-    pub can_undo: bool,
-    pub inspected_frames: Vec<InspectedFrame>,
-}
-
-/// Inspected frame tile shown inline inside `Activity` when `See` is opened.
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
-pub struct InspectedFrame {
-    pub label: String,
-    pub time_secs: f64,
-    pub note: String,
-    /// The scene the frame was rendered from (the timeline marks frames of the shown scene).
-    #[serde(default)]
-    pub scene_id: String,
-}
-
-/// Chronological edit turn grouping tool calls inside `Activity`.
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
-pub struct ActivityTurn {
-    pub id: String,
-    pub number: u32,
-    pub summary: String,
-    pub timestamp_label: String,
-    pub expanded: bool,
-    pub can_undo: bool,
-    pub calls: Vec<ToolCallItem>,
-    /// The turn changed the video and is not undone: the person may revert it, newest or not.
-    #[serde(default)]
-    pub can_revert: bool,
-    /// Layers the turn's saves added or changed.
-    #[serde(default)]
-    pub changed_layer_ids: Vec<String>,
-    /// The version the turn's last save made (0 when it saved nothing).
-    #[serde(default)]
-    pub after_rev: u64,
-    /// Frames the agent rendered to look at during the turn.
-    #[serde(default)]
-    pub looked: Vec<InspectedFrame>,
-}
-
-impl ActivityTurn {
-    /// The turn saved something. A turn that only looked at the video is not an edit.
-    pub fn edited(&self) -> bool {
-        self.after_rev > 0 || !self.calls.is_empty()
-    }
-}
-
 /// Active agent session. Its card shows for one agent too; the multi-agent controls (watch,
 /// pause, stop) only appear when `crew.len() >= 2`.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -1238,6 +1187,9 @@ pub struct CrewMember {
     /// Optional role label reported by the agent (`CECIL_AGENT_ROLE`).
     #[serde(default)]
     pub role: String,
+    /// Since when its call runs, in Unix milliseconds. `None` between two calls.
+    #[serde(default)]
+    pub since_ms: Option<i64>,
     /// Its recent finished calls, newest first (at most `CREW_RECENT_SHOWN`).
     #[serde(default)]
     pub recent: Vec<CrewCallChip>,
@@ -2329,6 +2281,7 @@ impl AppState {
                 text: "Make an 18-second launch teaser with bold yellow accents and crisp cuts."
                     .to_string(),
                 timestamp_label: "14:10".to_string(),
+                at_ms: None,
                 frame_time_secs: None,
                 is_frame_note: false,
                 work_steps: Vec::new(),
@@ -2343,6 +2296,7 @@ impl AppState {
                 text: "Built the three-beat cut and aligned the opening title to the downbeat."
                     .to_string(),
                 timestamp_label: "14:11".to_string(),
+                at_ms: None,
                 frame_time_secs: None,
                 is_frame_note: false,
                 work_steps: vec![
@@ -2367,6 +2321,7 @@ impl AppState {
                 is_user: true,
                 text: "Bring the title in 4 frames earlier so it hits the snare.".to_string(),
                 timestamp_label: "14:12".to_string(),
+                at_ms: None,
                 frame_time_secs: Some(4.2),
                 is_frame_note: true,
                 work_steps: Vec::new(),
@@ -2378,9 +2333,10 @@ impl AppState {
         state.activity_turns = vec![ActivityTurn {
             id: "turn-3".to_string(),
             number: 3,
-            summary: "Edit 3: tightened opening title cut".to_string(),
-            timestamp_label: "14:12".to_string(),
-            expanded: true,
+            summary: "The opening title comes in earlier".to_string(),
+            state: EditState::Made,
+            by_person: false,
+            at_ms: None,
             can_undo: true,
             calls: vec![
                 ToolCallItem {
@@ -2436,6 +2392,7 @@ impl AppState {
                 app: "Claude Code".to_string(),
                 model: String::new(),
                 role: String::new(),
+                since_ms: None,
                 recent: ["edit", "look", "check"]
                     .iter()
                     .map(|verb| CrewCallChip {
@@ -2455,6 +2412,7 @@ impl AppState {
                 app: "Codex".to_string(),
                 model: String::new(),
                 role: String::new(),
+                since_ms: None,
                 recent: vec![CrewCallChip {
                     verb: "inspect".to_string(),
                     ok: true,

@@ -7,6 +7,7 @@ mod agent_picker;
 mod app_icons;
 mod approval_words;
 mod change_view;
+mod chat_edits;
 mod chat_fold;
 mod choice_clips;
 mod cinema;

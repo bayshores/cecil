@@ -94,6 +94,7 @@ pub(super) fn project_chat_messages(
                 is_user,
                 text,
                 timestamp_label: format_iso_hhmm(&m.at),
+                at_ms: iso_ms(&m.at),
                 frame_time_secs: None,
                 is_frame_note: false,
                 earlier_steps: until_ms.map_or(0, |_| m.earlier_calls as usize),
@@ -109,6 +110,7 @@ pub(super) fn project_chat_messages(
                 is_user: false,
                 text: t.streaming_words.trim().to_string(),
                 timestamp_label: "Now".to_string(),
+                at_ms: None,
                 frame_time_secs: None,
                 is_frame_note: false,
                 // The live step list under the feed shows the running call.
@@ -154,6 +156,7 @@ pub(super) fn project_chat_messages(
             is_user: author.eq_ignore_ascii_case("you"),
             text,
             timestamp_label: format_iso_hhmm(created),
+            at_ms: iso_ms(created),
             frame_time_secs: Some(frame_time),
             is_frame_note: true,
             work_steps: Vec::new(),
