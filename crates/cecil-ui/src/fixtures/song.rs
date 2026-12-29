@@ -17,6 +17,7 @@ pub(super) fn parts(pointed: Option<(f64, f64)>) -> AppState {
         end,
         why: why.into(),
         off,
+        piece: None,
     };
     s.song.marks = vec![
         mark(SongPart::Drums, 17.0, 20.0, "Off until the coast", true),

@@ -17,6 +17,7 @@ pub mod normalize;
 pub mod paint;
 pub mod piece;
 pub mod recording;
+pub mod remix;
 pub mod settings;
 pub mod stage_themes;
 pub mod store;
@@ -77,6 +78,7 @@ pub use paint::{
 };
 pub use piece::{Piece, PieceCanvas, PieceKind, PieceMedia, parse_piece_value};
 pub use recording::{ClickButton, ClickSource, LayerRecording, validate_recording_value};
+pub use remix::{RemixHit, RemixPiece, SongRemix};
 pub use settings::{
     ALWAYS_ASK_KINDS, AUTO_KINDS, AgentTools, AgentsSettings, AppIcon, AppearanceSettings,
     ApprovalMode, ApprovalPolicy, ComputeSettings, DashboardSettings, ExportFormat, ExportSettings,

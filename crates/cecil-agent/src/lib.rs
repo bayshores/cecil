@@ -192,6 +192,7 @@ mod ref_text;
 pub mod references;
 pub mod refs;
 pub mod refusal;
+mod remix_op;
 pub mod render;
 pub mod render_checks;
 mod render_jobs;

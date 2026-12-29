@@ -19,6 +19,7 @@ pub mod music;
 pub mod peak_trim;
 pub mod peaks;
 pub mod phrase_cut;
+pub mod remix_song;
 pub mod sequence;
 pub mod sfx;
 mod song_data;

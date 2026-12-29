@@ -25,6 +25,33 @@ What the cut does not ask for stays as recorded. Two changes a person remembers 
 {"op":"mix_song","from":"bar 7","to":"bar 8","lanes":{"vocals":[0.3,1],"drums":0},"why":"She turns around, before we see what she sees"}
 ```
 
+## Cut the song up: `remix_song`
+
+For a remix the person asks for: pieces of the song, its four parts apart, in a new order on its own
+bars. Its tempo and key stay, so it is still that song.
+
+```json
+{"op":"remix_song"}
+{"op":"remix_song","pieces":[{"from":17,"bars":8,"why":"The hook comes first"},{"from":25,"bars":8,"parts":"drums bass other","why":"The beat alone"},{"from":41,"at":9,"bars":4,"parts":"vocals","why":"The verse over the hook's beat"}]}
+{"op":"remix_song","pieces":[{"from":17,"at":"8:9","steps":8,"parts":"drums bass","hits":[[1,1,2],[4,1,1],[5,9,1,0.6],[7,1,2]],"why":"A stumble before the verse"}]}
+{"op":"remix_song","drop":["p3"]}
+```
+
+1. Without `pieces` it answers the map: bars, sections, the bars where each part plays, the words.
+   A part that is silent there has nothing to give.
+2. Lay whole stretches first: 4 or 8 bars, from start to end. Then change what lies on top.
+3. `from` is a bar of the song, `at` a bar of the remix; `"9:13"` is step 13 of the 16 in bar 9. A
+   later piece takes the place of what its `parts` played there; `off:true` makes them silent.
+4. `hits` chop a piece: `[step it plays at, step it takes, steps long, gain?]`. Bass notes ring until
+   the next hit and hats go on under drum hits, so a chop leaves no hole.
+5. Pieces that follow each other in the song join untouched. `gain` `[1,0]` falls, `echo` rings out
+   in the song's tempo, `speed` 0.5 to 2 bends the pitch too, `reverse` pulls into the next bar,
+   `clean:true` takes out the drums that leaked into a voice that will stand alone.
+
+What people heard as mistakes: two drum fills over each other; one voice used in too many places; a
+short spoken line that was moved, cut or turned up (leave it as it is); a hole where the song has none.
+`fit_music` does not cut a remix: lay the pieces so it ends with the video. After it, `detect_beats`.
+
 ## Let the person pick
 
 ```json

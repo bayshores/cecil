@@ -81,6 +81,7 @@ const OPS: &[(Runner, &[&str])] = &[
             "trace_image",
             "borrow_rhythm",
             "make_sound",
+            "remix_song",
             "credit",
             "shoot",
             "bend_time",

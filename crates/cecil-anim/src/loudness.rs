@@ -29,6 +29,7 @@ fn volume_at_rest(layer: &Layer) -> f64 {
 /// Does the song on `layer` play in its four parts?
 pub fn plays_in_parts(layer: &Layer) -> bool {
     layer.stem_mix.is_some()
+        || layer.remix.is_some()
         || (SongPart::ALL.iter()).any(|part| animates_sound_key(layer, part.name()))
 }
 

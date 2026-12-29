@@ -1,10 +1,12 @@
 //! Splits a song into its drums, its bass, its voices and the rest, on this computer: with a model
 //! when it is here, else roughly. The parts are as long as the song and add up to it.
 
+mod clean;
 mod model;
 mod rough;
 mod stft;
 
+pub use clean::clean_voice;
 pub use model::split as split_song;
 pub use rough::split as split_song_roughly;
 
