@@ -12,8 +12,9 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use cecil_anim::{media_frame_state, media_interpolation_of};
 use cecil_audio::DecodedClipCache;
-use cecil_audio::dsp::{AudioMixer, ExternalStemBuffers, MixerConfig, SceneMix};
+use cecil_audio::dsp::{AudioMixer, MixerConfig, SceneMix};
 use cecil_audio::music::SceneMusic;
+use cecil_audio::song_mix::ExternalStemBuffers;
 use cecil_ml::depth::{DepthBackend, DepthEstimator};
 use cecil_platform::optical_flow::interpolate_rgba_frame;
 use cecil_render_gpu::ffmpeg_pipe::{FfmpegPipeDecoder, PipeDecodeOptions, probe_media};

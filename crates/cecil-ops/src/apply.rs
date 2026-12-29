@@ -66,7 +66,7 @@ pub const ENGINE_OPERATION_TYPES: &[&str] = &[
     "color_filter",
     "add_scene",
     "create_component_from_layers",
-    // Audio/caption/sequence ops (12)
+    // Audio/caption/sequence ops (13)
     "set_cues",
     "add_captions",
     "detect_beats",
@@ -79,6 +79,7 @@ pub const ENGINE_OPERATION_TYPES: &[&str] = &[
     "keep_line",
     "place_sounds",
     "song_move",
+    "mix_song",
     // Scene ops (20)
     "duplicate_scene",
     "bulk_create",

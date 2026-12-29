@@ -9,7 +9,7 @@ use std::sync::Arc;
 
 use cecil_anim::Loudness;
 use cecil_audio::AudioPeaksSidecar;
-use cecil_schema::{Animation, Layer, LayerType, Scene};
+use cecil_schema::{Layer, LayerType, Scene};
 
 /// The most files whose peaks are kept.
 pub const KEPT_FILES: usize = 32;

@@ -9,7 +9,7 @@ use std::sync::Mutex;
 use std::thread::JoinHandle;
 use std::time::Duration;
 
-use cecil_audio::dsp::ExternalStemBuffers;
+use cecil_audio::song_mix::ExternalStemBuffers;
 use cecil_audio::{DecodedClipCache, StereoAudio, WavSampleFormat};
 use cecil_audio_plan::SongPart;
 use cecil_ml::stems::{SONG_RATE, SongParts, Stereo, split_song, split_song_roughly};
@@ -281,15 +281,15 @@ async fn prepare(svc: &AgentService, scenes: &[Scene]) -> Option<String> {
         return None;
     }
     if let Some(why) = songs.iter().find_map(|(_, file)| told_too_long(file)) {
-        return Some(format!("stemMix stops the render: {why}"));
+        return Some(format!("song parts stop the render: {why}"));
     }
     match good_way(svc).await {
         Ok(()) => None,
         Err(NotYet::Fetching(mb)) => Some(format!(
-            "stemMix: cecil is fetching the model that splits songs into their parts ({mb} MB, once). A look or render before it is here, in about a minute, uses a rough split."
+            "song parts: cecil is fetching the model that splits songs into their parts ({mb} MB, once). A look or render before it is here, in about a minute, uses a rough split."
         )),
         Err(NotYet::Off(why) | NotYet::Failed(why)) => {
-            Some(format!("stemMix: {}", rough_words(&why)))
+            Some(format!("song parts: {}", rough_words(&why)))
         }
     }
 }
@@ -481,7 +481,7 @@ mod tests {
         assert!(made.ok, "{}", made.text);
         assert!(
             made.text
-                .contains("stemMix: The song was split the rough way"),
+                .contains("song parts: The song was split the rough way"),
             "{}",
             made.text
         );
@@ -501,6 +501,39 @@ mod tests {
             "said once: {}",
             again.text
         );
+        // One part stops for a stretch: the answer says it, and the sound of the video has it.
+        let sound = async || {
+            let saved = svc.store().get_project_readonly(&pid).await;
+            let scene = saved.expect("read").expect("project").document.scenes[0].clone();
+            let cache = DecodedClipCache::default();
+            let mut heard = crate::stage_media::scene_sound(svc.media(), &scene, &cache);
+            heard.mixer.render_all(2.0).left
+        };
+        let recorded =
+            json!({ "op": "update_layer", "layer": "Song", "properties": { "stemMix": null } });
+        assert!(Box::pin(edit(recorded)).await.ok);
+        let whole = sound().await;
+        let mix = json!({ "op": "mix_song", "layer": "Song", "from": 0.8, "to": 1.3,
+            "lanes": { "drums": 0, "other": 0, "vocals": 0 }, "why": "The screen goes dark here" });
+        let mixed = Box::pin(edit(mix)).await;
+        let line =
+            "drums off, other off, vocals off from 0.8 s to 1.3 s: The screen goes dark here";
+        assert!(mixed.ok && mixed.text.contains(line), "{}", mixed.text);
+        let mixed = sound().await;
+        // How much jumps from one sample to the next is the clicks, over the low tone's own.
+        let clicks = |sound: &[f32], from: usize| -> f32 {
+            let part = &sound[from * 48..(from + 40) * 48];
+            let low_tone = 0.5 * 0.3 * 4.0 * 80.0 * 0.04;
+            part.windows(2).map(|w| (w[1] - w[0]).abs()).sum::<f32>() - low_tone
+        };
+        assert!(
+            clicks(&mixed, 990) < clicks(&whole, 990) * 0.1,
+            "off at 1 s"
+        );
+        for at in [490, 1_490] {
+            let changed = (clicks(&mixed, at) / clicks(&whole, at) - 1.0).abs();
+            assert!(changed < 0.01, "as recorded at {at} ms: {changed}");
+        }
         write_long_song(&song);
         let saved = svc.store().get_project_readonly(&pid).await;
         let scenes = saved
@@ -510,6 +543,6 @@ mod tests {
             .scenes
             .clone();
         let note = prepare(&svc, &scenes).await.expect("a note");
-        assert!(note.starts_with("stemMix stops the render: "), "{note}");
+        assert!(note.starts_with("song parts stop the render: "), "{note}");
     }
 }

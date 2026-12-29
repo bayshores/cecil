@@ -5194,7 +5194,7 @@ fn plays_at(scene: &Scene, layer: &Layer, at: f64) -> bool {
         .is_some_and(|r| at >= r.start - 1e-6 && at <= r.end + 1e-6)
 }
 
-fn song_pieces_for_src<'a>(scene: &'a Scene, src: &str) -> Vec<&'a Layer> {
+pub(crate) fn song_pieces_for_src<'a>(scene: &'a Scene, src: &str) -> Vec<&'a Layer> {
     scene
         .layers
         .iter()
@@ -5221,7 +5221,7 @@ pub fn song_layer_for<'a>(
             .ok_or_else(|| AudioPlanError::Plan(format!("Layer {id} was not found.")))?;
         if named.layer_type != LayerType::Audio || named.src.is_empty() {
             return Err(AudioPlanError::Plan(format!(
-                "song_move edits an audio layer's song; {} is a {} layer.",
+                "only an audio layer's song can be edited; {} is a {} layer.",
                 named.name,
                 named.layer_type.as_str()
             )));

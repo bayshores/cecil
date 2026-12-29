@@ -16,9 +16,9 @@ use crate::decode::{
     probe_audio_source, resample_planar_stereo,
 };
 use crate::dsp::{
-    AudioMixer, BusCompressor, BusCompressorConfig, ExternalStemBuffers, LevelLine, MixerConfig,
-    MixerTrack, SmoothedBiquad, TruePeakLimiter, VoiceCleanupChain, apply_true_peak_guard,
-    db_to_linear, drum_dropout_envelope, linear_to_db, pan_gains,
+    AudioMixer, BusCompressor, BusCompressorConfig, LevelLine, MixerConfig, MixerTrack,
+    SmoothedBiquad, TruePeakLimiter, VoiceCleanupChain, apply_true_peak_guard, db_to_linear,
+    linear_to_db, pan_gains,
 };
 use crate::export::{WavSampleFormat, encode_wav_bytes, stream_mixer_to_wav, write_wav_file};
 use crate::fx::{
@@ -26,6 +26,7 @@ use crate::fx::{
     time_stretch_wsola,
 };
 use crate::live::LiveAudioEngine;
+use crate::song_mix::{ExternalStemBuffers, drum_dropout_envelope};
 use crate::{OUTPUT_SAMPLE_RATE, TRUE_PEAK_TARGET_DBTP};
 
 /// Generates a stereo sine wave buffer (`freq_l` Hz on L, `freq_r` Hz on R, peak `amp`).
