@@ -1481,15 +1481,15 @@ mod tests {
             INSTRUCTIONS_CHAR_LIMIT
         );
         // Catalog hash for the ten cecil tools.
-        assert_eq!(tools_hash(&tools), "7c70ea10e87dd484");
+        assert_eq!(tools_hash(&tools), "06a8126e11cc3b14");
         assert!(
             report.definition_tokens <= 5_400,
             "tool list is {} tokens ({} chars), over 5,400 target",
             report.definition_tokens,
             report.definition_chars
         );
-        assert_eq!(report.definition_chars, 10_726);
-        assert_eq!(report.definition_tokens, 5_108);
+        assert_eq!(report.definition_chars, 10_736);
+        assert_eq!(report.definition_tokens, 5_113);
 
         // No em dashes (U+2014) anywhere in instructions or tool definitions.
         assert!(!AGENT_INSTRUCTIONS.contains('\u{2014}'));

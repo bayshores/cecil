@@ -9,7 +9,7 @@ it needs). The song is placed first (`fit_music`, [sound](sound.md)); the remix 
 1. Look at the cut (`look`), and write down the 2 to 4 moments where something in it really changes:
    a light goes out, someone is alone, a hand lets go, the same room is empty now.
 2. For each, ask what the person should notice in the song. Listen to what it has there:
-   `inspect {targets:["layer:<song>"]}` and its sections; a part that is not playing cannot stop.
+   `inspect {targets:["<song>"]}` and its sections; a part that is not playing cannot stop.
 3. Pick the part that says it, and what it does. The parts are instruments you play, not switches:
    - `drums` carry the walk. Without them time hangs; back alone, before the rest, they announce.
    - `bass` is weight. Taken out, the picture floats; it can come back later than the drums.

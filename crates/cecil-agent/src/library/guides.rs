@@ -33,6 +33,7 @@ pub(super) const GUIDES: &[(&str, &str)] = guides![
     "loops",
     "match-cuts",
     "media",
+    "mixing",
     "motion",
     "moves",
     "needs",

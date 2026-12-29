@@ -39,7 +39,7 @@ Ask the AI a question while it works.
 
 - I cleaned up the chat box. Extras are under the plus.
 - Click a version and you hear it too, not just see it.
-- Pick between your song and a remix I made for the video.
+- Pick between your song and my remix for the video.
 - I can mix the drums, bass and singing of your song.
 - See what I changed in your song, and why.
 - Listen to just the drums, or just the singing.
