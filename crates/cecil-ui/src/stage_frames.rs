@@ -32,6 +32,8 @@ pub struct FrameAsk {
     pub scene_index: usize,
     /// Drawn at the project's own size instead of the nearest sharp step (`o`).
     pub full_quality: bool,
+    /// Nothing is drawn behind the layers, so the window shows there.
+    pub see_through: bool,
     /// The shot card this frame is also a picture for.
     pub shot_picture: Option<FreePicture>,
 }
@@ -265,6 +267,7 @@ fn draw(
         width: Some(width),
         height: Some(height),
         fps,
+        transparent_background: ask.see_through,
         frame_index: (ask.time_secs * fps).round().max(0.0) as u32,
         ..RenderFrameOptions::default()
     };

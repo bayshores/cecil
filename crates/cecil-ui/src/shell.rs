@@ -87,6 +87,8 @@ mod home;
 mod layout;
 #[path = "shell_light.rs"]
 mod light;
+#[path = "shell_making.rs"]
+mod making;
 #[path = "shell_narrow.rs"]
 mod narrow;
 #[path = "shell_note.rs"]
@@ -471,6 +473,7 @@ pub struct CecilWorkspaceView {
     film: film::FilmView,
     /// The versions the agent asks the person to pick from (see `shell_choices.rs`).
     choices: choices::ChoiceView,
+    making: making::MakingView,
     /// cecil films a page or an app for this video (see `shell_shoot.rs`).
     shoot: shoot::ShootView,
     /// How much of the page is there: it leaves while the recorder's page stands in its place.
@@ -653,6 +656,7 @@ impl CecilWorkspaceView {
             viewing_task: None,
             window_active: true,
             choices,
+            making: making::MakingView::new(),
             shoot,
             live_ambient_enabled: false,
             ambient_player: None,
@@ -1630,7 +1634,8 @@ impl CecilWorkspaceView {
         match frame {
             StageFrame::Drawn { image, project_id } => {
                 let shown = self.shown.document.as_ref().map(|doc| doc.id.as_str());
-                if shown == Some(project_id.as_str()) && !self.choice_on_stage() {
+                let taken = self.choice_on_stage() || self.drawings_on_stage();
+                if shown == Some(project_id.as_str()) && !taken {
                     self.film_is_back();
                     self.shown.picture = Some(image);
                 }
@@ -1684,7 +1689,11 @@ impl CecilWorkspaceView {
     /// Asks for the frame at the playhead, at the size the stage shows it, unless it is the one
     /// asked for last. Called on every draw of the window, so nothing else has to remember to.
     fn refresh_preview_frame(&mut self) {
-        if self.active_resize.is_some() || self.choice_on_stage() || self.films_here() {
+        if self.active_resize.is_some()
+            || self.choice_on_stage()
+            || self.films_here()
+            || self.drawings_on_stage()
+        {
             return;
         }
         let Some(document) = self.played_document() else {
@@ -1737,6 +1746,7 @@ impl CecilWorkspaceView {
             shown_height,
             scene_index,
             full_quality,
+            see_through: false,
             shot_picture,
         });
     }
@@ -4656,6 +4666,7 @@ impl CecilWorkspaceView {
             }
             StageEvent::UseAnswers => self.use_answers(),
             StageEvent::Film(event) => self.handle_film_event(event, cx),
+            StageEvent::Drawings(event) => self.handle_drawings_event(&event),
             StageEvent::PickDecisionOption(0)
                 if self.state.stage_mode == StageMode::Decision(DecisionKind::Material) =>
             {
@@ -7002,6 +7013,7 @@ impl Render for CecilWorkspaceView {
             .animate_to(self.zoom_aim(), crate::motion::now(), reduce_motion);
         self.timeline_zoom_anim.sample(window, reduce_motion);
         self.aim_choices(window, reduce_motion, cx);
+        self.aim_making(window, reduce_motion, cx);
         self.aim_board();
         self.aim_shoot(window, reduce_motion, cx);
         self.aim_film(window, reduce_motion, cx);

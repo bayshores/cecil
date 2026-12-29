@@ -11,6 +11,7 @@ This becomes 0.2.3.
 ### Added
 - An agent draws pictures from words with the person's own Codex (`project draw`), changes one try and keeps the rest of it, and goes by the project's own pictures. The person allows it once for each video (#455).
 - An agent numbers the drawings of a movement (`step`) and names a folder it draws into itself (`notes making`), so the app can list every try (#455).
+- The stage shows what an agent draws: an empty sheet while it is under way, then its lines and its paint, the drawings of a movement one after the other, and every try side by side to go on from (#455).
 - cecil films a web page or a Mac app: the agent opens it, clicks through it and records it, and the clips land in the video. It asks before it opens a Mac app. A red frame shows when the camera runs, and the person can pause it, stop it, send it to another address or have a clip filmed again (#243).
 - `mix_song {from, to, lanes, why}` turns a song's drums, bass, singing or the rest down, up or off for a stretch, on bars and beats, with the reason. The timeline opens the song into these four rows: each shows what is heard, each change shows its reason, one part can be heard alone, a stretch of one part can go with a note, and the original can be put back (#454).
 - Found songs are ranked by whether they can be cut cleanly to a drawn video, too: the answer says where the song would start, how it is joined, and how much the picture's speed changes (#323).

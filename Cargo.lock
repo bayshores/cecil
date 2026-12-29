@@ -4014,6 +4014,7 @@ dependencies = [
  "cecil-anim",
  "cecil-audio",
  "cecil-audio-plan",
+ "cecil-ops",
  "cecil-platform",
  "cecil-render-gpu",
  "cecil-schema",

@@ -1927,7 +1927,7 @@ impl AppState {
     /// True when the active stage has no visual layers to show yet (either completely empty, or
     /// the agent is actively building and has only added audio tracks or a blank scene so far).
     pub fn stage_awaiting_visuals(&self) -> bool {
-        if self.plays_choices() || self.board.is_some() {
+        if self.plays_choices() || self.board.is_some() || self.drawings_on_stage().is_some() {
             // The choices have pictures of their own, and a storyboard plays its film.
             return false;
         }

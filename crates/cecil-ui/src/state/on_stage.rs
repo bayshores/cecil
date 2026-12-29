@@ -3,6 +3,8 @@
 use cecil_agent::shoot_screen::ShootNow;
 use serde::{Deserialize, Serialize};
 
+use crate::light_table::TableShows;
+
 use super::{
     AppScreen, AppState, DecisionKind, DecisionPayload, DecisionTarget, NeedsItem, StageMode,
 };
@@ -103,6 +105,27 @@ impl AppState {
     /// True when a video and its controls are showing, not Home or Settings.
     pub fn video_on_screen(&self) -> bool {
         self.screen == AppScreen::YourVideo && self.stage_mode != StageMode::NewVideo
+    }
+
+    /// Nothing that comes first has the big picture: a question with clips, a storyboard, the page
+    /// cecil films, or the video while it plays.
+    pub fn drawings_may_show(&self) -> bool {
+        self.video_on_screen()
+            && self.stage_shows_video()
+            && !self.playing
+            && !self.plays_choices()
+            && !self.films_on_stage()
+            && self.board.is_none()
+    }
+
+    /// The light table, while it has the big picture.
+    pub fn drawings_on_stage(&self) -> Option<&TableShows> {
+        self.table.as_ref().filter(|_| self.drawings_may_show())
+    }
+
+    /// The video has the big picture and there are drawings to go to.
+    pub fn offers_drawings(&self) -> bool {
+        self.table.is_none() && self.making.iter().any(|work| !work.tries.is_empty())
     }
 
     /// What cecil films while the person looks at something else.

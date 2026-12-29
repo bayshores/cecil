@@ -19,6 +19,7 @@ use cecil_agent::chat::{ChatRole, ChatRunState, QueuedClaim, QueuedMessage};
 use cecil_agent::check::handle_check;
 use cecil_agent::connections::{ConnectOutcome, ConnectionManager, Connections};
 use cecil_agent::look::ShotPicturePainter;
+use cecil_agent::making::WatchedFolder;
 use cecil_agent::media_import::import_for_project;
 use cecil_agent::provider_models::{BinaryKey, ModelCache, ask_models, now_secs};
 use cecil_agent::providers::{
@@ -502,6 +503,8 @@ pub struct WorkspaceSyncPayload {
     pub agent_next: Option<crate::state::AgentNext>,
     /// The next stop of a new video, for the line under the agent's work.
     pub shows_next: Option<ShowsNext>,
+    /// What the agent draws for the open video, the newest first.
+    pub making: Vec<cecil_agent::making::Work>,
     /// "Show me first" still changes something for this video.
     pub stops_left: bool,
     pub brief_summary: String,
@@ -700,6 +703,7 @@ impl WorkspaceSyncPayload {
             state.scenes = self.scenes.clone();
             state.agent_next = self.agent_next;
             state.shows_next = self.shows_next;
+            state.making.clone_from(&self.making);
             state.stops_left = self.stops_left;
             state.brief_summary = self.brief_summary.clone();
             state.plan_steps = self.plan_steps.clone();
@@ -1017,6 +1021,8 @@ struct BridgeRuntimeState {
     desk_sound_peaks: DeskSoundPeaksCache,
     /// Non-blocking background peak extractor for desk audio files without a `.peaks` sidecar yet.
     desk_peaks_worker: Option<DeskPeaksWorker>,
+    /// The folder an agent draws into with its own tools.
+    drawing_folder: Option<WatchedFolder>,
     /// Bounded cache of saved reference strips and sound marks under `inspire/` keyed by file mtime.
     studying_cache: StudyingCache,
 }
@@ -1571,6 +1577,7 @@ impl BridgeRuntimeState {
             desk_seen: Default::default(),
             desk_sound_peaks: Default::default(),
             desk_peaks_worker: None,
+            drawing_folder: None,
             studying_cache: Default::default(),
         }
     }
@@ -1759,6 +1766,16 @@ impl LiveDesktopBridge {
                     // Only while macOS asks whether cecil may tell what already waits here.
                     () = tokio::time::sleep(NOTICE_PERMISSION_POLL),
                         if !bridge_state.notice_outbox.post.is_empty() => {}
+                    // Only for a while after an agent named a folder for its drawings.
+                    () = tokio::time::sleep(DRAWING_FOLDER_POLL),
+                        if bridge_state.drawing_folder.is_some() =>
+                    {
+                        let watched = &mut bridge_state.drawing_folder;
+                        watched.take_if(|folder| folder.rests());
+                        if watched.as_ref().is_some_and(WatchedFolder::changed) {
+                            emit_full_sync(&svc_bg, &mut bridge_state, &queue_bg, &notify_bg).await;
+                        }
+                    }
                     maybe_cmd = cmd_rx.recv() => {
                         let Some(cmd) = maybe_cmd else {
                             break;
@@ -2423,6 +2440,9 @@ async fn emit_full_sync(
     );
 }
 
+/// How often the folder an agent draws into is looked at.
+const DRAWING_FOLDER_POLL: Duration = Duration::from_secs(1);
+
 /// Everything that waits for the person as cecil opens, in every project.
 async fn waiting_at_launch(
     service: &AgentService,
@@ -3023,6 +3043,7 @@ async fn build_workspace_snapshot_inner(
     let mut scenes = Vec::new();
     let mut agent_next = None;
     let mut shows_next = None;
+    let mut making = Vec::new();
     let mut stops_left = false;
     let mut brief_summary = String::new();
     let mut plan_steps = Vec::new();
@@ -3224,6 +3245,8 @@ async fn build_workspace_snapshot_inner(
                 service,
             );
         }
+        bridge_state.drawing_folder = WatchedFolder::of(&agent_state);
+        making = cecil_agent::making::works(service.media(), &media_records, &agent_state, &pid);
         media = project_media_items(media_records, &pid);
         // A check that points at a file says the file's name, not its internal address.
         if let Some(checks) = &mut checks
@@ -3418,6 +3441,7 @@ async fn build_workspace_snapshot_inner(
         scenes,
         agent_next,
         shows_next,
+        making,
         stops_left,
         brief_summary,
         plan_steps,
@@ -5507,6 +5531,7 @@ impl WorkspaceSyncPayload {
             scenes: state.scenes.clone(),
             agent_next: state.agent_next,
             shows_next: state.shows_next,
+            making: state.making.clone(),
             stops_left: state.stops_left,
             brief_summary: state.brief_summary.clone(),
             plan_steps: state.plan_steps.clone(),

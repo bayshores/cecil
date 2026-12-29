@@ -11,9 +11,10 @@
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use std::sync::{LazyLock, Mutex, PoisonError};
-use std::time::UNIX_EPOCH;
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
-use cecil_store::{AgentState, MediaLibrary};
+use cecil_store::{AgentState, MediaLibrary, MediaRecord};
+use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
 use crate::AgentService;
@@ -34,7 +35,7 @@ const PLAYS: f64 = 8.0;
 const KEPT: &str = "making";
 
 /// One picture of a work.
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct Try {
     /// Its number: which try, or which step of a movement.
     pub number: u64,
@@ -48,7 +49,7 @@ pub struct Try {
 }
 
 /// One thing the agent makes, with every try of it, oldest first.
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct Work {
     pub name: String,
     pub tries: Vec<Try>,
@@ -113,15 +114,60 @@ impl Drop for UnderWay {
     }
 }
 
+/// How long after the last picture a folder is still looked at.
+const WATCHED_FOR: Duration = Duration::from_secs(30 * 60);
+
+/// The folder an agent draws into with its own tools. Nobody tells cecil about a picture there, and
+/// an agent that draws for minutes calls no tool meanwhile, so the app looks at it.
+#[derive(Clone, Debug)]
+pub struct WatchedFolder {
+    folder: PathBuf,
+    changed: Option<SystemTime>,
+    until: SystemTime,
+}
+
+impl WatchedFolder {
+    /// The one the agent named, while it is in use.
+    pub fn of(state: &AgentState) -> Option<Self> {
+        let folder = folder_of(state)?;
+        let named = state.extra.get(KEPT)?["at"].as_u64().unwrap_or(0);
+        let named = UNIX_EPOCH + Duration::from_millis(named);
+        let changed = changed_at(&folder);
+        let until = changed.map_or(named, |changed| changed.max(named)) + WATCHED_FOR;
+        (SystemTime::now() < until).then_some(Self {
+            folder,
+            changed,
+            until,
+        })
+    }
+
+    pub fn changed(&self) -> bool {
+        changed_at(&self.folder) != self.changed
+    }
+
+    pub fn rests(&self) -> bool {
+        SystemTime::now() >= self.until
+    }
+}
+
+fn changed_at(folder: &Path) -> Option<SystemTime> {
+    folder.metadata().and_then(|meta| meta.modified()).ok()
+}
+
 /// The folder the agent named, if it did.
-pub fn folder_of(state: &AgentState) -> Option<PathBuf> {
+fn folder_of(state: &AgentState) -> Option<PathBuf> {
     let kept = state.extra.get(KEPT)?;
     kept["folder"].as_str().map(PathBuf::from)
 }
 
-/// What the agent makes for `project`, the newest first.
-pub fn works(library: &MediaLibrary, state: &AgentState, project: &str) -> Vec<Work> {
-    let mut works = drawn_works(library, project);
+/// What the agent makes for `project`, the newest first. `records` are the ones of `library`.
+pub fn works(
+    library: &MediaLibrary,
+    records: &[MediaRecord],
+    state: &AgentState,
+    project: &str,
+) -> Vec<Work> {
+    let mut works = drawn_works(library, records, project);
     add_running(&mut works, project);
     works.extend(folder_work(state));
     works.sort_by_key(|work| std::cmp::Reverse(work.at));
@@ -129,8 +175,7 @@ pub fn works(library: &MediaLibrary, state: &AgentState, project: &str) -> Vec<W
     works
 }
 
-fn drawn_works(library: &MediaLibrary, project: &str) -> Vec<Work> {
-    let records = library.read_all_records().unwrap_or_default();
+fn drawn_works(library: &MediaLibrary, records: &[MediaRecord], project: &str) -> Vec<Work> {
     // By name, without regard to capitals: a movement holds the newest try of each step.
     let mut works: BTreeMap<(String, bool), Work> = BTreeMap::new();
     for record in records {
@@ -332,7 +377,7 @@ pub(crate) async fn notes_making(
                 .ok_or_else(|| bad("plays is drawings a second, 1 to 60."))?,
         ),
     };
-    let kept = json!({ "name": name, "folder": folder, "plays": plays });
+    let kept = json!({ "name": name, "folder": folder, "plays": plays, "at": now_ms() });
     let work = {
         let keep = |state: &mut AgentState| {
             state.extra.insert(KEPT.to_string(), kept);
@@ -378,16 +423,21 @@ mod tests {
         name(json!({ "folder": folder, "plays": 12 }))
             .await
             .expect("named");
+        // The agent is silent while it draws: cecil sees by itself that something landed.
+        let state = svc.agent_state().read(&project).await.unwrap();
+        let watched = WatchedFolder::of(&state).expect("a folder in use");
+        assert!(!watched.changed() && !watched.rests());
         for file in ["lean 10.png", "lean 2.png", "my-token.png", ".half.png"] {
             picture(&folder.join(file));
         }
+        assert!(watched.changed());
         std::fs::write(folder.join("notes.txt"), "no picture").unwrap();
         let outside = space.dir.join("outside.png");
         picture(&outside);
         std::os::unix::fs::symlink(&outside, folder.join("lean 3.png")).unwrap();
 
         let state = svc.agent_state().read(&project).await.unwrap();
-        let works = works(svc.media(), &state, &project);
+        let works = works(svc.media(), &[], &state, &project);
         let names: Vec<&str> = works[0].tries.iter().map(|t| t.name.as_str()).collect();
         assert_eq!(names, ["lean 2.png", "lean 10.png"]);
         assert_eq!(

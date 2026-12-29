@@ -143,6 +143,8 @@ impl CecilWorkspaceView {
             film_shows
                 && self.stage_picture().is_some()
                 && !self.stage_picture_away()
+                // The drawings are sheets with shadows of their own.
+                && !self.drawings_on_stage()
                 // The clip of an answer has the whole place, not a frame in it.
                 && !(self.state.asks_quick() && self.choice_on_stage()),
             move |t| {

@@ -31,6 +31,7 @@ pub(crate) fn can_pick(state: &AppState) -> bool {
         && !state.stage_maximized
         && !state.shows_storyboard_film()
         && !state.films_on_stage()
+        && state.drawings_on_stage().is_none()
         && !state.scenes.iter().any(|scene| scene.empty)
 }
 

@@ -267,9 +267,9 @@ impl CecilWorkspaceView {
         let drawer_w = self.side_width(full_drawer_w, window) * keep;
         let side_w = Geometry::SIDE_CHAT_W * aside * keep;
         let left_col_w = (viewport_w - drawer_w - side_w).max(320.0);
-        // The width of what is under the film.
+        // The width of what is under the film. The panel is beside it until there is a timeline.
         let under_w = if across {
-            lerp(viewport_w, left_col_w, left)
+            lerp(left_col_w, lerp(viewport_w, left_col_w, left), row_shown)
         } else {
             left_col_w
         };
