@@ -96,6 +96,49 @@ fn quick(name: &str) -> Option<AppState> {
     Some(s)
 }
 
+/// Three tries of one drawing, the third on the big picture, and a fourth on its way. The pictures
+/// come with `--picture`.
+fn drawings(s: &mut AppState, name: &str) {
+    use crate::state::tries::{TriesShown, TryKey};
+    use cecil_agent::making::{Coming, Try, Work};
+    let changes = [None, Some("calm, mouth closed"), Some("sharper eyes")];
+    let made = |(index, change): (usize, Option<&str>)| Try {
+        number: index as u64 + 1,
+        picture: Default::default(),
+        src: None,
+        name: format!("the rider try {}", index + 1),
+        change: change.map(str::to_string),
+        at: index as u64 + 1,
+    };
+    let now = std::time::UNIX_EPOCH.elapsed().unwrap_or_default();
+    s.making = vec![Work {
+        name: "the rider".into(),
+        tries: changes.into_iter().enumerate().map(made).collect(),
+        plays: None,
+        under_way: vec![Coming {
+            step: None,
+            change: Some("a visor over his face".into()),
+            since: now.as_millis() as u64 - 12_000,
+        }],
+        at: 4,
+    }];
+    let key = |number| TryKey {
+        work: "the rider".into(),
+        moves: false,
+        number,
+    };
+    s.tries = Some(TriesShown {
+        shown: key(3),
+        picked: true,
+        beside: (name == "drawings-compare").then(|| key(1)),
+        split: 0.26,
+        plays: false,
+    });
+    if name == "drawings-spot" {
+        s.pointed_spot = Some((0.24, 0.16));
+    }
+}
+
 pub(super) fn moment(name: &str) -> Option<AppState> {
     if matches!(
         name,
@@ -105,6 +148,7 @@ pub(super) fn moment(name: &str) -> Option<AppState> {
     }
     let mut s = fixture("finished").ok()?;
     match name {
+        "drawings" | "drawings-compare" | "drawings-spot" => drawings(&mut s, name),
         "export" => s.overlay = OverlayState::RenderMenu { others: false },
         "export-others" => s.overlay = OverlayState::RenderMenu { others: true },
         "undo-question" => {

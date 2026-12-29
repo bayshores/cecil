@@ -162,6 +162,7 @@ impl CecilWorkspaceView {
             frame_place: self.stage_frame_place.clone(),
             picture_away: self.stage_picture_away(),
             leaving: self.leaving_picture(),
+            beside: self.drawing_beside(),
             word: self.stage_word,
             on_event: Some(self.stage_event_handler()),
         }
@@ -296,8 +297,7 @@ impl CecilWorkspaceView {
         let head_floats = !show_drawer;
         // The panel and the timeline are gone halfway, so they never stand over the grown film.
         let shown = (keep * 2.0 - 1.0).clamp(0.0, 1.0);
-        let row_gone = self.row_gone();
-        let picture = self.stage_picture();
+        let row_gone = self.timeline_gone();
         let row_options = self.stage_options(viewport_w, redo_popover_t);
         let transport = self
             .state
@@ -311,7 +311,7 @@ impl CecilWorkspaceView {
             &self.fonts,
             left_col_w,
             stage_h,
-            picture,
+            self.stage_picture(),
             StageOptions {
                 compact_under_stage: !wide,
                 row_apart: true,
@@ -455,6 +455,7 @@ impl CecilWorkspaceView {
             }))
             .child(self.film_saving(theme, under_film))
             .child(self.film_choices(theme, under_film, !self.state.drawer_open))
+            .child(self.drawings_row(theme, (under_w, open_timeline_h)))
             .children(self.film_shoot(theme, under_film));
         let head_shown = head_shown * shown;
         if head_shown > 0.01 {

@@ -86,7 +86,8 @@ async fn the_steps_of_a_movement_are_one_work_that_plays() {
     let env = codex(&space.dir.join("codex-home"), "draw; echo done");
     let works = async || {
         let state = svc.agent_state().read(&project).await.expect("state");
-        crate::making::works(svc.media(), &state, &project)
+        let records = svc.media().read_all_records().expect("records");
+        crate::making::works(svc.media(), &records, &state, &project)
     };
     // The second step first, then the first one, drawn twice.
     for (step, words) in [(2, "leans"), (1, "sits"), (1, "sits lower")] {
@@ -98,10 +99,12 @@ async fn the_steps_of_a_movement_are_one_work_that_plays() {
     assert_eq!(names, ["lean step 1 try 2", "lean step 2 try 1"]);
     assert!(lean.plays.is_some());
 
-    let listed = crate::making::under_way(&svc, &project, "Rider", false);
+    let change = Some("A visor. Everything else stays.");
+    let listed = crate::making::under_way(&svc, &project, "Rider", None, change);
     let now = works().await;
     let rider = now.iter().find(|w| w.name == "Rider").expect("under way");
-    assert_eq!((rider.under_way, rider.tries.len()), (1, 0));
+    assert_eq!(rider.under_way[0].change.as_deref(), Some("A visor"));
+    assert_eq!((rider.under_way.len(), rider.tries.len()), (1, 0));
     drop(listed);
     assert_eq!(works().await.len(), 1, "an ended drawing is off the list");
 }

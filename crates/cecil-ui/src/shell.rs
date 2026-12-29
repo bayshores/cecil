@@ -87,6 +87,8 @@ mod home;
 mod layout;
 #[path = "shell_light.rs"]
 mod light;
+#[path = "shell_making.rs"]
+mod making;
 #[path = "shell_narrow.rs"]
 mod narrow;
 #[path = "shell_note.rs"]
@@ -473,6 +475,7 @@ pub struct CecilWorkspaceView {
     film: film::FilmView,
     /// The versions the agent asks the person to pick from (see `shell_choices.rs`).
     choices: choices::ChoiceView,
+    making: making::MakingView,
     /// cecil films a page or an app for this video (see `shell_shoot.rs`).
     shoot: shoot::ShootView,
     /// How much of the page is there: it leaves while the recorder's page stands in its place.
@@ -655,6 +658,7 @@ impl CecilWorkspaceView {
             viewing_task: None,
             window_active: true,
             choices,
+            making: making::MakingView::new(),
             shoot,
             live_ambient_enabled: false,
             ambient_player: None,
@@ -1633,7 +1637,8 @@ impl CecilWorkspaceView {
         match frame {
             StageFrame::Drawn { image, project_id } => {
                 let shown = self.shown.document.as_ref().map(|doc| doc.id.as_str());
-                if shown == Some(project_id.as_str()) && !self.choice_on_stage() {
+                let taken = self.choice_on_stage() || self.drawings_on_stage();
+                if shown == Some(project_id.as_str()) && !taken {
                     self.film_is_back();
                     self.shown.picture = Some(image);
                 }
@@ -1687,7 +1692,11 @@ impl CecilWorkspaceView {
     /// Asks for the frame at the playhead, at the size the stage shows it, unless it is the one
     /// asked for last. Called on every draw of the window, so nothing else has to remember to.
     fn refresh_preview_frame(&mut self) {
-        if self.active_resize.is_some() || self.choice_on_stage() || self.films_here() {
+        if self.active_resize.is_some()
+            || self.choice_on_stage()
+            || self.films_here()
+            || self.drawings_on_stage()
+        {
             return;
         }
         let Some(document) = self.played_document() else {
@@ -2845,17 +2854,22 @@ impl CecilWorkspaceView {
             Some((start, _)) => Some(start),
             None => self.comment_on_frame.then_some(self.state.playhead_secs),
         };
+        // Over a drawing the note is about that drawing, whatever the video shows behind it.
+        let drawing = self.state.about_drawing().filter(|_| range.is_none());
+        let frame_time = frame_time.filter(|_| drawing.is_none());
         // A spot clicked on the frame pins the note there.
         let spot = self
             .comment_on_frame
             .then(|| self.state.pointed_spot.take())
             .flatten()
-            .filter(|_| range.is_none());
+            .filter(|_| range.is_none() && drawing.is_none());
         // Timeline items selected via "Ask Agent" accompany the note so the agent knows which
         // clips/shots to edit, while the user's bubble stays concise.
         let pointed = std::mem::take(&mut self.state.pointed_items);
         let part = self.state.song.pointed.take().filter(|_| range.is_some());
-        let agent_text = if let Some(part) = part {
+        let agent_text = if let Some(about) = &drawing {
+            format!("{about}{text}")
+        } else if let Some(part) = part {
             // The part's name in `mix_song`.
             format!("[Only the {} of the song]\n{text}", part.name())
         } else if pointed.is_empty() {
@@ -4670,6 +4684,7 @@ impl CecilWorkspaceView {
             }
             StageEvent::UseAnswers => self.use_answers(),
             StageEvent::Film(event) => self.handle_film_event(event, cx),
+            StageEvent::Drawings(event) => self.handle_drawings_event(event),
             StageEvent::PickDecisionOption(0)
                 if self.state.stage_mode == StageMode::Decision(DecisionKind::Material) =>
             {
@@ -7018,6 +7033,7 @@ impl Render for CecilWorkspaceView {
         self.timeline_zoom_anim.sample(window, reduce_motion);
         self.aim_choices(window, reduce_motion, cx);
         self.keep_place();
+        self.aim_making(window, reduce_motion, cx);
         self.aim_board();
         self.aim_shoot(window, reduce_motion, cx);
         self.aim_film(window, reduce_motion, cx);

@@ -145,6 +145,12 @@ pub struct OpenVideo {
     pub filming: Option<cecil_agent::shoot_screen::ShootScreen>,
     #[serde(default)]
     pub film_desk: crate::state::FilmDesk,
+    /// What the agent draws for this video, the newest first.
+    #[serde(default)]
+    pub making: Vec<cecil_agent::making::Work>,
+    /// Which drawing the person looks at, while the drawings are open.
+    #[serde(default)]
+    pub tries: Option<crate::state::tries::TriesShown>,
 }
 
 impl OpenVideo {
@@ -164,6 +170,8 @@ impl OpenVideo {
             agent_missing: None,
             agent_next: None,
             shows_next: None,
+            making: Vec::new(),
+            tries: None,
             stops_left: false,
             brief_summary: String::new(),
             plan_steps: Vec::new(),

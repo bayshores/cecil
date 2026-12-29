@@ -8,6 +8,7 @@
 mod board_view;
 mod film_stage;
 mod on_stage;
+pub mod tries;
 
 pub use board_view::{BoardMoment, BoardVersion, BoardView, OpenVersions};
 pub use film_stage::{
@@ -1948,7 +1949,7 @@ impl AppState {
     /// True when the active stage has no visual layers to show yet (either completely empty, or
     /// the agent is actively building and has only added audio tracks or a blank scene so far).
     pub fn stage_awaiting_visuals(&self) -> bool {
-        if self.plays_choices() || self.board.is_some() {
+        if self.plays_choices() || self.board.is_some() || self.drawings_on_stage().is_some() {
             // The choices have pictures of their own, and a storyboard plays its film.
             return false;
         }
@@ -1967,7 +1968,7 @@ impl AppState {
             || !self.lanes.voice.is_empty()
             || !self.lanes.captions.is_empty()
             || !self.lanes.agents.is_empty();
-        if has_timeline_items || self.picks_on_film() {
+        if has_timeline_items || self.picks_on_film() || self.drawings_on_stage().is_some() {
             return true;
         }
         if self.scenes.is_empty() {

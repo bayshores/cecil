@@ -9,6 +9,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 This becomes 0.2.3.
 
 ### Added
+- While an agent draws, every try stands in a row under the big picture with what changed in it. A click shows one large, Compare lays two over each other with a line to drag, a click on a spot starts a note about that spot of that drawing, and "Use this one" sends the agent on from it. The steps of a movement play (#455).
 - A question whose answers all make the same picture ("Yes, like this" or "No, change it") shows that picture once and large, with the answers in rows beside it (#469).
 - One agent is one line in the side panel, also when a script of it starts cecil once per call. A storyboard plays on the big picture while it is drawn. A note under a question goes to the agent that asked, and the question steps back until that agent answers (#468).
 - After an update or a restart cecil opens the video that was on screen, and Home has a button to the video an agent works on (#467).
