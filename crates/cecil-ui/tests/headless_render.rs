@@ -9,9 +9,9 @@ use std::sync::{Arc, Mutex};
 use cecil_ui::{
     AppScreen, AppState, BundledFonts, CecilWorkspaceView, DecisionKind, DecisionOption,
     DecisionPayload, DockLayout, DrawerTab, FONT_CODE_MONO, FONT_DISPLAY, FONT_MONO,
-    FixturePictures, MaterialNeed, NeedOption, NoteRow, NoteStatus, NotesView, OverlayState,
-    SettingsSection, StageMode, StoppedEdit, ThemeMode, ThemePreference, capture_headless_png,
-    capture_workspace_png, capture_workspace_png_with, register_workspace_keybindings,
+    FixturePictures, NoteRow, NoteStatus, NotesView, OverlayState, SettingsSection, StageMode,
+    StoppedEdit, ThemeMode, ThemePreference, capture_headless_png, capture_workspace_png,
+    capture_workspace_png_with, register_workspace_keybindings,
 };
 
 /// A picture this run may delete: several worktrees run this suite at the same time.
@@ -275,25 +275,6 @@ fn main() {
                         summary: "delete Logo".into(),
                         agent: "Claude".into(),
                         note_text: Some("keep the logo".into()),
-                    }],
-                    needs: vec![MaterialNeed {
-                        id: "M1".into(),
-                        ask: "No shot of the product in use".into(),
-                        options: vec![
-                            NeedOption {
-                                number: 2,
-                                label: "Draw the product with shapes".into(),
-                                cost: "about 2 minutes".into(),
-                                recommended: true,
-                            },
-                            NeedOption {
-                                number: 1,
-                                label: "Use the logo instead".into(),
-                                cost: "instant".into(),
-                                recommended: false,
-                            },
-                        ],
-                        answered: None,
                     }],
                 };
                 s

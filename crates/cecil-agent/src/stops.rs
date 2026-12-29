@@ -489,12 +489,7 @@ pub(crate) fn settle_waiting(
     let round = state.stops[index].clone();
     let kind = round["kind"].as_str().unwrap_or("").to_string();
     let (skip_under, allowed, by) = stop_rule(state, settings, &kind);
-    let seconds = doc.map(|doc| {
-        doc.scenes
-            .iter()
-            .map(|scene| scene.duration)
-            .fold(0.0, f64::max)
-    });
+    let seconds = doc.map(|doc| crate::ideas_stop::seconds(state, doc));
     let skipped = match (seconds, skip_under) {
         (Some(seconds), Some(under)) if seconds < under as f64 => Some(format!("under {under} s")),
         _ => None,

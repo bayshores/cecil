@@ -290,7 +290,7 @@
   "crates/cecil-text/src/registry.rs": 1100,
   "crates/cecil-ui/src/cinema.rs": 1200,
   "crates/cecil-ui/src/desk_view.rs": 1500,
-  "crates/cecil-ui/src/drawer.rs": 4000,
+  "crates/cecil-ui/src/drawer.rs": 3900,
   "crates/cecil-ui/src/input.rs": 1800,
   "crates/cecil-ui/src/live_bridge.rs": 5500,
   "crates/cecil-ui/src/markdown.rs": 1400,

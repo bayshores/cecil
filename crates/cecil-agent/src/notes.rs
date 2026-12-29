@@ -1187,7 +1187,7 @@ async fn action_needs(
         let answered = svc
             .agent_state()
             .update(project_id, |state| {
-                let need = crate::needs::answer_need(state, id, answer, &now)?;
+                let need = crate::needs::answer_need(state, id, answer, input, &now)?;
                 let mut entry = inbox_entry("needs", crate::needs::answer_words(&need));
                 entry["needId"] = need.get("id").cloned().unwrap_or(Value::Null);
                 state.inbox.push(entry);
@@ -1288,10 +1288,15 @@ async fn action_needs(
             ids.join(", ")
         )
     };
-    Ok(
-        ToolResponse::ok(json!({ "projectId": project_id, "needs": added }), text)
-            .with_events(vec![event]),
-    )
+    let done = ToolResponse::ok(json!({ "projectId": project_id, "needs": added }), text)
+        .with_events(vec![event]);
+    Ok(match added.first() {
+        Some(first) => done.with_next(format!(
+            "notes {}",
+            json!({ "action": "wait", "id": first["id"] })
+        )),
+        None => done,
+    })
 }
 
 /// `needs {id, status:"made", layers}` or `{id, status:"sent", media|layers}`: marks a need done

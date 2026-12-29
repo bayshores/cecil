@@ -126,6 +126,13 @@ pub fn open_needs(state: &AgentState) -> Vec<Value> {
         .unwrap_or_default()
 }
 
+/// The need `id` (M1), answered or not.
+pub(crate) fn by_id(state: &AgentState, id: &str) -> Option<Value> {
+    let items = state.extra.get("needs")?["items"].as_array()?;
+    let own = |need: &&Value| (need["id"].as_str()).is_some_and(|own| own.eq_ignore_ascii_case(id));
+    items.iter().find(own).cloned()
+}
+
 /// Adds the needs (or records "enough" for `[]`) in place; returns the new items.
 pub fn add_needs(
     state: &mut AgentState,
@@ -207,11 +214,13 @@ fn read_answer(answer: &str, need: &Value) -> Result<(&'static str, Option<usize
     ))
 }
 
-/// The person's answer to a need, in place. Returns the answered need.
+/// The person's answer to a need, in place. Returns the answered need. `with` can bring their own
+/// `words` (`answer:"other"`) or the `media` they give (`answer:"have"`).
 pub fn answer_need(
     state: &mut AgentState,
     id: &str,
     answer: &str,
+    with: &Value,
     at: &str,
 ) -> Result<Value, String> {
     let needs = needs_mut(state);
@@ -237,8 +246,22 @@ pub fn answer_need(
         let status = need.get("status").and_then(Value::as_str).unwrap_or("done");
         return Err(format!("{need_id} is already {status}."));
     }
+    let given = |key: &str| {
+        with[key]
+            .as_str()
+            .map(str::trim)
+            .filter(|text| !text.is_empty())
+    };
+    if answer == "other"
+        && let Some(words) = given("words")
+    {
+        need["status"] = json!("planned");
+        need["answer"] = json!({ "kind": "plan", "plan": words, "by": "you", "at": at });
+        return Ok(need.clone());
+    }
     let (kind, option) = read_answer(answer, need)?;
     need["status"] = json!(match kind {
+        "have" if given("media").is_some() => "sent",
         "have" => "waiting",
         "drop" => "dropped",
         _ => "planned",
@@ -246,6 +269,10 @@ pub fn answer_need(
     let mut said = json!({ "kind": kind, "by": "you", "at": at });
     if let Some(n) = option {
         said["option"] = json!(n);
+    }
+    if let Some(src) = given("media").filter(|_| kind == "have") {
+        need["media"] = json!(src);
+        need["doneAt"] = json!(at);
     }
     need["answer"] = said;
     Ok(need.clone())
@@ -511,20 +538,46 @@ pub fn answer_words(need: &Value) -> String {
     let id = need.get("id").and_then(Value::as_str).unwrap_or("M?");
     let answer = need.get("answer").cloned().unwrap_or(Value::Null);
     match answer.get("kind").and_then(Value::as_str) {
-        Some("have") => format!("{id}: the person has it and will send it"),
+        Some("have") => match need["media"].as_str() {
+            Some(src) => format!("{id}: the person gave it, use it: {src}"),
+            None => format!("{id}: the person has it and will send it"),
+        },
         Some("drop") => format!("{id}: the person said do without it"),
+        Some("plan") => format!("{id}: the person said {}", picked_text(need)),
         _ => {
             let n = answer.get("option").and_then(Value::as_u64).unwrap_or(1);
-            let what = need
-                .get("options")
-                .and_then(Value::as_array)
-                .and_then(|o| o.get(n.saturating_sub(1) as usize))
-                .and_then(|o| o.get("do"))
-                .and_then(Value::as_str)
-                .unwrap_or("");
+            let what = option_words(need, n);
             format!("{id}: the person picked option {n}, make it: {what}")
         }
     }
+}
+
+fn option_words(need: &Value, number: u64) -> &str {
+    let at = number.saturating_sub(1) as usize;
+    need["options"][at]["do"].as_str().unwrap_or("")
+}
+
+/// The first answer to every need: the person has it.
+pub const HAVE_IT: &str = "Yes, I'll add it";
+
+/// The questions about missing material as the chat shows them, with the person's answers.
+pub(crate) fn asked(state: &AgentState) -> impl Iterator<Item = crate::quick_questions::Asked> {
+    let items = state.extra.get("needs").map(|needs| &needs["items"]);
+    let items = items.and_then(Value::as_array).into_iter().flatten();
+    items.map(|need| crate::quick_questions::Asked {
+        id: need["id"].as_str().unwrap_or("").to_string(),
+        question: need["ask"].as_str().unwrap_or("").to_string(),
+        answer: match need["answer"]["kind"].as_str() {
+            None => None,
+            Some("have") => Some(HAVE_IT.to_string()),
+            Some("drop") => Some("Go on without it".to_string()),
+            Some("plan") => need["answer"]["plan"].as_str().map(str::to_string),
+            Some(_) => {
+                let number = need["answer"]["option"].as_u64().unwrap_or(1);
+                Some(option_words(need, number).to_string())
+            }
+        },
+    })
 }
 
 /// A need's why must have this many characters; a shorter tension keeps the placeholder.

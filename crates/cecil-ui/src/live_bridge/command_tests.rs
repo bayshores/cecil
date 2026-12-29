@@ -1040,3 +1040,119 @@ fn a_side_chat_answers_and_leaves_the_main_chat_alone() {
         assert!(state.expect("state").inbox.is_empty());
     });
 }
+
+/// What the video lacks is asked like any other question: each answer reaches the agent, stands in
+/// the chat, and a file the person gives is named for the agent.
+#[tokio::test]
+async fn missing_material_is_asked_with_answers_to_click() {
+    let mut desk = Desk::new("material").await;
+    let chat = desk.service.chat();
+    chat.create_thread(&desk.service, ProviderKind::ClaudeCode, Some(&desk.project))
+        .await
+        .expect("a chat");
+    let item = |ask: &str| {
+        json!({ "what": "a recording of it", "why": "it should show the bell", "ask": ask,
+        "options": [{ "do": "Draw the bell instead", "cost": "no real bell", "recommended": true }] })
+    };
+    let asks = [
+        "Do you have the bell?",
+        "Do you have the rope?",
+        "Do you have the tower?",
+    ];
+    let needs = json!({ "project": desk.project, "action": "needs", "items": asks.map(item) });
+    let asked = desk
+        .service
+        .call(ToolVerb::Notes, needs, desktop_caller(None));
+    assert!(asked.await.expect("an answer").ok);
+
+    let target = |id: &str| DecisionTarget::new(desk.project.clone(), id);
+    let answer = |id: &str, choice_index, note: Option<&str>| UiCommand::AnswerDecision {
+        target: target(id),
+        kind: DecisionKind::Material,
+        choice_index,
+        approved: Some(note.is_none()),
+        always: false,
+        note: note.map(str::to_string),
+    };
+    let file = NoteFile {
+        name: "bell.mp4".into(),
+        src: "/api/media/bell.mp4".into(),
+    };
+    let wait = async |desk: &Desk| {
+        let wait = json!({ "action": "wait", "id": "M1", "seconds": 0, "project": desk.project });
+        let heard = desk
+            .service
+            .call(ToolVerb::Notes, wait, CallerContext::for_channel("mcp"));
+        heard.await.expect("an answer").text
+    };
+    assert!(wait(&desk).await.contains("still waits"));
+    for (command, open, said) in [
+        (UiCommand::RefreshAll, Some("M1"), None),
+        (
+            UiCommand::GiveMaterial(target("M1"), vec![file]),
+            Some("M2"),
+            Some("Yes, I'll add it"),
+        ),
+        (
+            answer("M2", Some(1), None),
+            Some("M3"),
+            Some("Draw the bell instead"),
+        ),
+        (
+            answer("M3", None, Some("only its shadow")),
+            None,
+            Some("only its shadow"),
+        ),
+    ] {
+        let events = desk.run(command).await;
+        assert_eq!(error_of(&events), None);
+        let synced = events.iter().rev().find_map(|event| match event {
+            LiveEvent::WorkspaceSynced { state_patch, .. } => Some(state_patch),
+            _ => None,
+        });
+        let patch = synced.expect("what the window shows");
+        let waits = patch.decision.as_ref();
+        assert_eq!(waits.map(|asked| asked.target.item_id.as_str()), open);
+        if let Some(asked) = waits {
+            assert_eq!(
+                (asked.kind, asked.options.len()),
+                (DecisionKind::Material, 2)
+            );
+        }
+        let last = patch.chat_messages.last();
+        assert_eq!(last.map(|message| message.text.as_str()), said);
+    }
+    let state = desk.service.agent_state().read(&desk.project).await;
+    let heard = json!(state.expect("state").inbox).to_string();
+    assert!(wait(&desk).await.contains("gave it, use it: bell.mp4"));
+    for words in [
+        "bell.mp4 (/api/media/bell.mp4)",
+        "make it: Draw the bell instead",
+        "only its shadow",
+    ] {
+        assert!(heard.contains(words), "{words}: {heard}");
+    }
+}
+
+/// Home's Start with a short request: nobody chose a length, so the agent first asks what the
+/// request leaves open, and nothing of the three stops is skipped.
+#[tokio::test]
+async fn a_short_request_from_home_is_asked_about_first() {
+    let mut desk = Desk::new("home-start").await;
+    let start = UiCommand::CreateProject {
+        prompt: "make me a trailer for the bell tower".to_string(),
+        aspect_label: "16:9 Wide".to_string(),
+        fps: 30,
+        starter: None,
+        attachments: Vec::new(),
+        team: None,
+    };
+    desk.run(start).await;
+    let status = desk.service.call(
+        ToolVerb::Status,
+        json!({}),
+        CallerContext::for_channel("mcp"),
+    );
+    let next = status.await.expect("an answer").next.unwrap_or_default();
+    assert!(next.contains(r#""action":"ask","questions""#), "{next}");
+}

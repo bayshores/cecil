@@ -1,12 +1,17 @@
 //! The step that films the person's app: their message is about an app or a site, and the video
 //! has no footage of it. cecil opens the page or the Mac app and films it (shoot.rs), so an agent
-//! never has to draw a pretend screen or know beforehand that cecil can film.
+//! never has to draw a pretend screen or know beforehand that cecil can film. Ideas come after it
+//! and show the app: a small model otherwise animates the app's name.
 
+use std::path::PathBuf;
 use std::sync::LazyLock;
 
+use cecil_schema::{Layer, LayerType, Scene};
 use cecil_store::{AgentState, FILM_APP, FILM_SITE, MediaRecord};
 use regex_lite::Regex;
 use serde_json::{Value, json};
+
+use crate::{AgentError, ToolResponse};
 
 /// An address on this Mac: nothing but the person's own page is there.
 static LOCAL: LazyLock<Regex> = LazyLock::new(|| {
@@ -32,11 +37,14 @@ static APP: LazyLock<Regex> = LazyLock::new(|| {
     ))
     .unwrap()
 });
-/// They bring footage, or want none.
-static NOT_FILMED: LazyLock<Regex> = LazyLock::new(|| {
+/// They want none of it on screen.
+static NO_FOOTAGE: LazyLock<Regex> = LazyLock::new(|| {
+    Regex::new(r"(?i)\b(?:no|without|avoid|don['\u{2019}]?t|do not|never)\s+(?:[\w-]+\s+){0,2}(?:footage|record\w*|film\w*|screens?|screencasts?)\b").unwrap()
+});
+/// They bring footage.
+static OWN_FOOTAGE: LazyLock<Regex> = LazyLock::new(|| {
     Regex::new(concat!(
-        r"(?i)\b(?:no|without|avoid|don['\u{2019}]?t|do not|never)\s+(?:[\w-]+\s+){0,2}(?:footage|record\w*|film\w*|screens?|screencasts?)\b",
-        r"|\b(?:my|our|these|this|the|attached)\s+(?:[\w-]+\s+){0,2}(?:clips?|footage|recordings?|screencasts?)\b",
+        r"(?i)\b(?:my|our|these|this|the|attached)\s+(?:[\w-]+\s+){0,2}(?:clips?|footage|recordings?|screencasts?)\b",
         r"|\bI(?:['\u{2019}]ve| have)?\s+(?:already\s+)?(?:filmed|recorded)\b",
     ))
     .unwrap()
@@ -48,10 +56,57 @@ enum Shown {
     At(String),
     /// An app with no address given.
     App,
+    /// An app on this Mac, by its name.
+    Named(String),
 }
 
-fn shown(words: &str) -> Option<Shown> {
-    if NOT_FILMED.is_match(words) {
+/// cecil never films itself: a click there could press Allow. The person has to bring that.
+const ITSELF: &str = "cecil";
+
+/// The video words that make an app's name before or after them what the video is about: "a Tide
+/// trailer", "an ad for Tide". A name alone is not enough, as many are everyday words.
+const ABOUT: &str = r"trailers?|teasers?|promos?|ads?|adverts?|commercials?|demos?|walkthroughs?|launch (?:video|film)s?|product (?:video|film)s?";
+
+/// The installed app whose name stands beside a video word.
+fn named(words: &str, installed: &[String]) -> Option<String> {
+    let about = installed.iter().filter(|name| {
+        let name = regex_lite::escape(name);
+        let pattern = format!(
+            r"(?i)\b{name}(?:\s+app)?\s+(?:{ABOUT})\b|\b(?:{ABOUT})\s+(?:video\s+)?(?:for|of|about)\s+(?:the\s+)?{name}\b"
+        );
+        Regex::new(&pattern).is_ok_and(|about| about.is_match(words))
+    });
+    about.max_by_key(|name| name.len()).cloned()
+}
+
+/// The apps a person put on this Mac, by name. Apple's own are left out: "Music", "Notes".
+fn installed_apps() -> Vec<String> {
+    if !cfg!(target_os = "macos") {
+        return Vec::new();
+    }
+    let own = std::env::var_os("HOME").map(|home| PathBuf::from(home).join("Applications"));
+    [Some(PathBuf::from("/Applications")), own]
+        .into_iter()
+        .flatten()
+        .filter_map(|folder| std::fs::read_dir(folder).ok())
+        .flatten()
+        .flatten()
+        .filter_map(|entry| {
+            Some(
+                entry
+                    .file_name()
+                    .to_str()?
+                    .strip_suffix(".app")?
+                    .to_string(),
+            )
+        })
+        .filter(|name| name.chars().count() >= 3)
+        .collect()
+}
+
+/// The app the message asks to show, unless they want no footage.
+fn about_app(words: &str, installed: &[String]) -> Option<Shown> {
+    if NO_FOOTAGE.is_match(words) {
         return None;
     }
     let trimmed = |text: &str| Shown::At(text.trim_end_matches(['.', '!', '?', ':']).to_string());
@@ -59,14 +114,36 @@ fn shown(words: &str) -> Option<Shown> {
         return Some(trimmed(found.as_str()));
     }
     if !APP.is_match(words) {
-        return None;
+        return named(words, installed).map(Shown::Named);
     }
     let own = LINK.find_iter(words).find(|link| {
         let before = &words[..link.start()];
         // The end of a mail address is no site.
         !before.ends_with('@') && !ELSEWHERE.is_match(link.as_str()) && !STYLE_OF.is_match(before)
     });
-    Some(own.map_or(Shown::App, |link| trimmed(link.as_str())))
+    Some(own.map_or_else(
+        || named(words, installed).map_or(Shown::App, Shown::Named),
+        |link| trimmed(link.as_str()),
+    ))
+}
+
+fn asked(state: &AgentState) -> String {
+    let asks = crate::brief::load_brief(state).asks;
+    let words: Vec<&str> = asks.iter().map(|ask| ask.text.as_str()).collect();
+    words.join("\n")
+}
+
+/// What cecil has to film for this message.
+fn shown(words: &str, installed: &[String]) -> Option<Shown> {
+    about_app(words, installed).filter(|_| !OWN_FOOTAGE.is_match(words))
+}
+
+/// The person was asked for a recording, or anything else the video lacks.
+fn asked_for_material(state: &AgentState) -> bool {
+    let items = state.extra.get("needs").map(|needs| &needs["items"]);
+    items
+        .and_then(Value::as_array)
+        .is_some_and(|items| !items.is_empty())
 }
 
 /// The step and its call, or None when the message shows no app or the project cannot or need not
@@ -75,15 +152,29 @@ pub(crate) fn film_step(
     state: &AgentState,
     files: crate::order::Picture,
 ) -> Option<(String, Value)> {
-    let asks = crate::brief::load_brief(state).asks;
-    let words: Vec<&str> = asks.iter().map(|ask| ask.text.as_str()).collect();
-    let app = shown(&words.join("\n"))?;
+    let app = shown(&asked(state), &installed_apps())?;
     // Screenshots can carry a video about "our app". They cannot carry one about an address.
-    let stills_do = app == Shown::App;
+    let stills_do = !matches!(app, Shown::At(_));
     if !files.can_film(stills_do) {
         return None;
     }
+    let clips = json!(["<what the first clip shows>", "<the next>"]);
+    let film = |options: Value| json!({ "tool": "project", "input": { "action": "record", "options": options } });
     let (step, url) = match app {
+        Shown::Named(name) if name.eq_ignore_ascii_case(ITSELF) => {
+            return (!asked_for_material(state)).then(|| {
+                (
+                    "there is no footage of cecil yet, and cecil never films itself: ask the person for a recording".into(),
+                    ask_for_recording(),
+                )
+            });
+        }
+        Shown::Named(name) => {
+            return Some((
+                format!("there is no footage of {name} yet: film it, cecil opens the app itself"),
+                film(json!({ "step": "shoot", "app": name, "clips": clips })),
+            ));
+        }
         Shown::At(url) => (
             "there is no footage of the app yet: film it, cecil opens the page itself",
             url,
@@ -93,10 +184,88 @@ pub(crate) fn film_step(
             "<its address, such as http://localhost:3000. For a Mac app send app with its name, and no url>".to_string(),
         ),
     };
-    let clips = json!(["<what the first clip shows>", "<the next>"]);
-    let options = json!({ "step": "shoot", "url": url, "clips": clips });
-    let input = json!({ "action": "record", "options": options });
-    Some((step.into(), json!({ "tool": "project", "input": input })))
+    Some((
+        step.into(),
+        film(json!({ "step": "shoot", "url": url, "clips": clips })),
+    ))
+}
+
+fn ask_for_recording() -> Value {
+    json!({ "tool": "notes", "input": { "action": "needs", "items": [{
+        "what": "a screen recording of cecil",
+        "why": "The video should show the app itself.",
+        "ask": "Do you have a screen recording of someone using cecil?",
+        "options": [{ "do": "No, use the website cecil.run", "cost": "You won't see the app in the video.", "recommended": true }],
+    }] } })
+}
+
+/// How often an agent is sent to film before its ideas are taken without the app: a Mac where
+/// filming cannot work must not stop the video.
+const SENT_MOST: u64 = 2;
+/// Where the agent state counts it.
+const SENT: &str = "filmFirst";
+pub(crate) const NOT_ON_SCREEN: &str = "does not show the app: put one of its clips in the idea (look {mode:\"source\"} lists them) and let your program work on that clip";
+
+/// The answer an agent gets instead of a sheet of ideas while the app it is about is not filmed.
+pub(crate) async fn before_ideas(
+    svc: &crate::AgentService,
+    project_id: &str,
+    state: &AgentState,
+) -> Result<Option<ToolResponse>, AgentError> {
+    if about_app(&asked(state), &installed_apps()).is_none() {
+        return Ok(None);
+    }
+    if let Some(id) = person_has(svc, project_id, state) {
+        let text = format!(
+            "Ideas for a video about an app start from the app on screen, and the person still has your question about that ({id}) in cecil. Tell them in one line and end your turn: go on when they answered."
+        );
+        return Ok(Some(ToolResponse::error("app_not_filmed", text)));
+    }
+    let sent = state.extra.get(SENT).and_then(Value::as_u64).unwrap_or(0);
+    if sent >= SENT_MOST {
+        return Ok(None);
+    }
+    let files = crate::order::ProjectFiles { svc, project_id };
+    let Some((step, call)) = film_step(state, &files) else {
+        return Ok(None);
+    };
+    (svc.agent_state())
+        .update(project_id, |state| {
+            state.extra.insert(SENT.to_string(), json!(sent + 1));
+        })
+        .await?;
+    let text = format!("Ideas for a video about an app start from the app on screen. {step}.");
+    let answer = ToolResponse::error("app_not_filmed", text);
+    Ok(Some(answer.with_next(crate::brief_save::call_text(&call))))
+}
+
+/// The question about filming, or about a recording they may have, that waits for the person.
+fn person_has(svc: &crate::AgentService, project_id: &str, state: &AgentState) -> Option<String> {
+    let questions = svc.dashboard_state().approvals(Some(project_id));
+    let film = questions
+        .into_iter()
+        .find(|asked| asked.films_by_itself() && asked.status == "pending");
+    film.map(|asked| asked.id).or_else(|| {
+        let open = crate::needs::open_needs(state);
+        let item = open.iter().find(|item| item["status"] != "planned")?;
+        item["id"].as_str().map(str::to_string)
+    })
+}
+
+/// Whether every idea has to show the app: the message is about one, and there is footage.
+pub(crate) fn ideas_show_app(
+    svc: &crate::AgentService,
+    project_id: &str,
+    state: &AgentState,
+) -> bool {
+    about_app(&asked(state), &installed_apps()).is_some()
+        && crate::order::product_picture(svc, project_id).is_some()
+}
+
+/// A clip or a picture is in the idea's scene.
+pub(crate) fn on_screen(scene: &Scene) -> bool {
+    let pictured = |layer: &Layer| matches!(layer.layer_type, LayerType::Video | LayerType::Image);
+    scene.layers.iter().any(pictured)
 }
 
 /// Whether filming can help this project now: no clip in it (with `stills_do`, which also means
@@ -139,6 +308,8 @@ mod tests {
     #[test]
     fn an_app_nobody_filmed_is_filmed_and_other_videos_are_not() {
         let at = |url: &str| Some(Shown::At(url.to_string()));
+        let named = |name: &str| Some(Shown::Named(name.to_string()));
+        let installed = ["Harbor", "Harbor Master"].map(String::from);
         for (words, found) in [
             ("make a demo of localhost:3000", at("localhost:3000")),
             (
@@ -158,8 +329,16 @@ mod tests {
             ("demo of localhost:3000, I recorded it already", None),
             ("a skate edit like https://youtube.com/watch?v=1", None),
             ("explain how tides work", None),
+            ("make me a harbor trailer", named("Harbor")),
+            ("20 s ad for Harbor Master, loud", named("Harbor Master")),
+            ("a launch video for my app Tide", Some(Shown::App)),
+            ("a film about a harbor at dawn", None),
+            ("make me a harbor trailer, no footage", None),
         ] {
-            assert_eq!(shown(words), found, "{words}");
+            assert_eq!(shown(words, &installed), found, "{words}");
         }
+        let own = "a harbor trailer from my recordings";
+        assert_eq!(shown(own, &installed), None);
+        assert_eq!(about_app(own, &installed), named("Harbor"));
     }
 }

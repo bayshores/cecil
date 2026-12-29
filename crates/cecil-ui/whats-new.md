@@ -35,6 +35,7 @@ Ask the AI a question while it works.
 - If you type a few words, I ask what you have in mind.
 - You can edit or reorder messages before I get to them.
 - Pause, stop and undo are small icons now.
+- If I need a file, I ask and you can add it right away.
 - There's one big button to save your video now.
 - Undo tells you what it will undo before it does it.
 - Your new videos get short names now.

@@ -463,7 +463,7 @@ impl Asked {
     }
 }
 
-/// The quick questions of this video, in the order they were asked.
+/// The quick questions of this video in the order they were asked, then those about material.
 pub fn asked(state: &AgentState) -> Vec<Asked> {
     let text = |value: &Value| value.as_str().unwrap_or("").to_string();
     (rounds(state).iter())
@@ -474,6 +474,7 @@ pub fn asked(state: &AgentState) -> Vec<Asked> {
             answer: answer_words(round)
                 .filter(|_| round["byPerson"] == true && !crate::ideas_stop::waits(round)),
         })
+        .chain(crate::needs::asked(state))
         .collect()
 }
 
