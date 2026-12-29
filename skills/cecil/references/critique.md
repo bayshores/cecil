@@ -10,7 +10,8 @@ real ones: [blind-row](blind-row.md).)
 1. After `look {mode:"review"}`: `look {mode:"critique", scene?, from?, to?}`. It writes
    `packet.txt` and the pages (`sheet-01.jpg`, ...) beside the look images, and answers the prompt to give
    the critic. One page comes inline; `page:n` shows another (the saved page of this rev).
-2. Start a fresh subagent with only that prompt (brief below). It never edits.
+2. Start a fresh subagent with only that prompt (brief below), without the project's notes or memory
+   ([viewer](viewer.md), The fresh viewer). It never edits.
 3. `notes {action:"critique", rev, lines:[...]}` with its lines exactly as written.
 4. A line (P0, P1 or P2) whose change cuts, shrinks or flattens a designed moment (one
    continuous take, slower, hold each shot longer, no pop), or something inside a signature
