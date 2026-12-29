@@ -475,6 +475,21 @@ fn filled(value: &Value, values: &BTreeMap<String, Value>) -> Option<Value> {
     })
 }
 
+/// The boxes [x, y, width, height] among a cut-out's spots become its `keep`: thin things a person
+/// holds, such as a pole, are often missed.
+fn keep_boxes(cut_out: &mut serde_json::Map<String, Value>) {
+    let is_box = |v: &Value| v.get("box").is_some() || v.as_array().is_some_and(|b| b.len() == 4);
+    let Some(Value::Array(marks)) = cut_out.remove("points") else {
+        return;
+    };
+    let (boxes, spots): (Vec<Value>, Vec<Value>) = marks.into_iter().partition(is_box);
+    for (field, marks) in [("keep", boxes), ("points", spots)] {
+        if !marks.is_empty() {
+            cut_out.insert(field.into(), json!(marks));
+        }
+    }
+}
+
 /// Puts the effect's own name before the layers its steps make, wherever a step names them, so
 /// two effects in one video never share a layer.
 fn own_names(step: &mut Value, made: &[&str], instance: &str) {
@@ -687,6 +702,7 @@ fn write_out(
         let mut step = filled(&step, &values).unwrap_or_default();
         if let Some(fields) = step.as_object_mut() {
             fields.entry("scene").or_insert_with(|| json!(scene.id));
+            keep_boxes(fields);
             // The second a spot is on belongs to a spot: whoever is found needs none.
             if fields.get("op").is_some_and(|op| op == "cut_out") && !fields.contains_key("points")
             {

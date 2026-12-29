@@ -41,6 +41,14 @@ fn a_step_can_do_sums_and_use_part_of_a_value() {
     );
 }
 
+#[test]
+fn a_box_among_the_spots_is_kept_as_it_is() {
+    let mut step = json!({ "op": "cut_out", "points": [[54, 70], [66, 56, 1, 9]] });
+    keep_boxes(step.as_object_mut().expect("a step"));
+    let split = json!({ "op": "cut_out", "points": [[54, 70]], "keep": [[66, 56, 1, 9]] });
+    assert_eq!(step, split);
+}
+
 async fn manage(svc: &AgentService, project: &str, options: Value) -> ToolResponse {
     let input = json!({ "action": "manage", "id": project, "options": options });
     let caller = CallerContext::for_channel("test");
