@@ -93,6 +93,8 @@ mod swarm;
 mod timeline;
 mod undo_words;
 mod updates;
+mod usage;
+pub use usage::UsageRead;
 mod waiting;
 
 pub use board_screen::{BoardWork, VersionPart};
@@ -436,6 +438,8 @@ pub enum UiCommand {
     InstallCommand,
     /// Look at the mods, and keep looking while one is on its way.
     ReadMods,
+    /// Read what the agents used, and again when there is more; `None` stops that.
+    WatchUsage(Option<cecil_agent::usage_report::Ask>),
     /// The person asked for this mod.
     InstallMod(&'static str),
     /// The person asked to take this mod off the computer.
@@ -821,6 +825,8 @@ pub enum LiveEvent {
     ConnectionsChanged(Connections),
     /// The mods and how far the ones on their way are.
     ModsChanged(Vec<cecil_agent::mods::Mod>),
+    /// What the agents used: the last seven days of all videos, and what was asked about.
+    UsageChanged(UsageRead),
     /// Each installed agent app's own models and effort levels, by app (`claude-code`, `codex`,
     /// `agy`).
     AgentModels(BTreeMap<String, crate::state::AgentModelList>),
@@ -1004,6 +1010,7 @@ struct BridgeRuntimeState {
     links: Option<ConnectionWork>,
     /// Tells the window how far the mods are; a newer look takes its place.
     mods_watch: Option<tokio::task::AbortHandle>,
+    usage_watch: Option<tokio::task::AbortHandle>,
     /// Lets work beside the bridge send a command back to it; `None` for a one-off snapshot. Weak:
     /// it must not keep the bridge running after the window let go of it.
     cmd_tx: Option<mpsc::WeakUnboundedSender<UiCommand>>,
@@ -1586,6 +1593,7 @@ impl BridgeRuntimeState {
             updater: None,
             links: None,
             mods_watch: None,
+            usage_watch: None,
             desk_files: Default::default(),
             desk_seen: Default::default(),
             desk_sound_peaks: Default::default(),
@@ -2947,6 +2955,7 @@ async fn handle_ui_command(
         UiCommand::ConnectAgent(client) => connections::run(&ctx, ConnectionJob::Connect(client)),
         UiCommand::InstallCommand => connections::run(&ctx, ConnectionJob::InstallCommand),
         UiCommand::ReadMods => mods::watch(&mut ctx),
+        UiCommand::WatchUsage(ask) => usage::watch(&mut ctx, ask),
         UiCommand::InstallMod(key) => mods::install(&mut ctx, key),
         UiCommand::RemoveMod(key) => mods::remove(&mut ctx, key).await,
         UiCommand::RefreshAll => {
@@ -3296,7 +3305,8 @@ async fn build_workspace_snapshot_inner(
         active_render = running_render;
 
         // Share grants for this project.
-        share_links = project_share_links(service, &pid, &bridge_state.session_share_urls).await;
+        share_links =
+            shares::project_share_links(service, &pid, &bridge_state.session_share_urls).await;
 
         active_project = Some(meta);
         active_doc = Some(doc);
@@ -4845,33 +4855,6 @@ async fn project_renders(
         records.into_iter().map(|(_, record)| record).collect(),
         active,
     )
-}
-
-async fn project_share_links(
-    service: &AgentService,
-    project_id: &str,
-    session_urls: &HashMap<String, String>,
-) -> Vec<ShareLinkItem> {
-    let Ok(grants) = service.shares().list(project_id).await else {
-        return Vec::new();
-    };
-    grants
-        .into_iter()
-        .filter(|g| g.revoked_at.is_none())
-        .map(|g| ShareLinkItem {
-            id: g.id.clone(),
-            label: if g.label.is_empty() {
-                "Share link".to_string()
-            } else {
-                g.label
-            },
-            role_label: role_display_label(g.role).to_string(),
-            url: session_urls
-                .get(&g.id)
-                .cloned()
-                .unwrap_or_else(|| format!("Share link {}", &g.id[..g.id.len().min(8)])),
-        })
-        .collect()
 }
 
 pub(crate) fn storyboard_from_document(doc: &Document) -> Vec<StoryboardShot> {

@@ -91,6 +91,8 @@ pub enum SettingsSection {
     Storage,
     Icon,
     Updates,
+    /// A page of its own, not a panel.
+    Usage,
 }
 
 impl SettingsSection {
@@ -108,6 +110,7 @@ impl SettingsSection {
             Self::Storage => "Storage",
             Self::Icon => "App icon",
             Self::Updates => "Updates",
+            Self::Usage => "Usage",
         }
     }
 }
@@ -1443,6 +1446,8 @@ pub struct SettingsState {
     pub agent_efforts: std::collections::BTreeMap<String, String>,
     pub channels_enabled: bool,
     pub web_media_search: bool,
+    /// Count what agents started in a terminal use on videos here.
+    pub usage_from_terminal: bool,
     pub freesound_key: String,
     pub external_agent_label: Option<String>,
     pub max_helper_agents: u8,
@@ -1563,6 +1568,7 @@ impl Default for SettingsState {
             agent_efforts: std::collections::BTreeMap::new(),
             channels_enabled: false,
             web_media_search: true,
+            usage_from_terminal: true,
             freesound_key: String::new(),
             external_agent_label: None,
             max_helper_agents: 2,
@@ -1693,6 +1699,9 @@ pub struct AppState {
     /// The extras cecil can add to itself; empty until the first look.
     #[serde(skip)]
     pub mods: Vec<cecil_agent::mods::Mod>,
+    /// What the agents used, and what of it the Usage page shows.
+    #[serde(skip)]
+    pub usage: crate::settings_usage::UsageView,
     pub screen: AppScreen,
     pub stage_mode: StageMode,
     pub drawer_tab: DrawerTab,
@@ -2059,6 +2068,7 @@ impl AppState {
             video: OpenVideo::empty(),
             app_version: env!("CARGO_PKG_VERSION").to_string(),
             connections: None,
+            usage: Default::default(),
             mods: Vec::new(),
             screen: AppScreen::YourVideo,
             stage_mode: StageMode::NewVideo,

@@ -20,6 +20,12 @@ The chat shows what your agent is doing right now.
 
 ![agent-draws 1020 272 420](whats-new/2026-12-29-chat.jpg)
 
+### Check your AI usage
+
+You can now see how much AI each video took and how much of your plan is left.
+
+![usage 162 52 1114](whats-new/2026-12-29-usage.jpg)
+
 - Your agent can chop up a song and remix it.
 - After an update, cecil opens the video you were in.
 - You can watch the storyboard while it is being made.

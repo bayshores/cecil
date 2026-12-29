@@ -24,6 +24,7 @@ cecil-render-gpu = { workspace = true }
 cecil-schema = { workspace = true }
 cecil-platform = { workspace = true }
 cecil-store = { workspace = true }
+chrono = { workspace = true }
 tokio = { workspace = true }
 
 [target.'cfg(target_os = "macos")'.dependencies]

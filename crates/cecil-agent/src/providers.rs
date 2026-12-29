@@ -18,11 +18,11 @@ use tokio::io::{AsyncBufRead, AsyncBufReadExt, AsyncWrite, AsyncWriteExt, BufRea
 use tokio::process::Command;
 use tokio::sync::{mpsc, watch};
 
-use cecil_store::usage::{PlanLimit, Tokens, UsageApp};
+use cecil_store::usage::{PlanLimit, UsageApp};
 
 pub use crate::agent_env::{PARENT_SESSION_ENV_VARS, apply_env_flag, sanitized_agent_env};
 use crate::types::AgentError;
-use crate::usage_told::{acp_tokens, claude_limits, tell_used};
+use crate::usage_told::claude_limits;
 
 /// MCP server name used inside Antigravity ACP sessions (distinct from the user's own "cecil").
 pub const ACP_SERVER_NAME: &str = "cecil_app";
@@ -243,10 +243,6 @@ pub enum ChatStreamEvent {
     },
     Problem {
         text: String,
-    },
-    /// Tokens used since the last one of these. Only Gemini: the others write a log cecil reads.
-    Usage {
-        tokens: Tokens,
     },
     /// How much of the person's plan is used.
     Limits {
@@ -1108,7 +1104,6 @@ where
             .map_err(|e| (None, e))?;
         // Requests still without an answer, each with the live note it carried.
         let mut open: Vec<(u64, Option<String>)> = vec![(id, None)];
-        let mut turn_used = Tokens::default();
         let mut held: Vec<String> = Vec::new();
         let mut one_at_a_time = false;
 
@@ -1193,11 +1188,6 @@ where
                                 held.push(text);
                             }
                         }
-                        if live {
-                            let usage = msg.pointer("/result/usage").unwrap_or(&Value::Null);
-                            tell_used(acp_tokens(usage), &mut turn_used, on_event);
-                            turn_used = Tokens::default();
-                        }
                         if held.is_empty() || cancel_sent {
                             return Ok(msg.get("result").cloned().unwrap_or(Value::Null));
                         }
@@ -1226,11 +1216,6 @@ where
                                                 text: chunk.to_string(),
                                             });
                                         }
-                                    }
-                                    Some("usage_update") => {
-                                        let usage = update.pointer("/_meta/antigravity/turnUsage");
-                                        let usage = acp_tokens(usage.unwrap_or(&Value::Null));
-                                        tell_used(usage, &mut turn_used, on_event);
                                     }
                                     Some("agent_thought_chunk") => {
                                         on_event(ChatStreamEvent::Thinking);
@@ -2464,22 +2449,11 @@ mod tests {
             assert_eq!(ans2["id"], 902);
             assert_eq!(ans2["result"]["outcome"]["optionId"], "opt-reject");
 
-            // The numbers so far, then all of them with the answer.
-            let used = |output: u64| json!({ "inputTokens": 100, "cachedReadTokens": 60, "outputTokens": output });
-            let so_far = json!({ "jsonrpc": "2.0", "method": "session/update", "params": { "update": {
-                "sessionUpdate": "usage_update", "used": 105,
-                "_meta": { "antigravity": { "turnUsage": used(5) } }
-            } } });
-            agent_to_client
-                .write_all(format!("{so_far}\n").as_bytes())
-                .await
-                .unwrap();
-
             // Complete turn
             let done = json!({
                 "jsonrpc": "2.0",
                 "id": prompt_req["id"],
-                "result": { "stopReason": "end_turn", "usage": used(9) }
+                "result": { "stopReason": "end_turn" }
             });
             agent_to_client
                 .write_all(format!("{done}\n").as_bytes())
@@ -2506,14 +2480,6 @@ mod tests {
         assert!(result.ok);
         assert_eq!(result.session.as_deref(), Some("acp-sess-1"));
         assert_eq!(result.text, "Working on your scene.");
-        let mut used = Tokens::default();
-        for event in &seen {
-            if let ChatStreamEvent::Usage { tokens } = event {
-                used += *tokens;
-            }
-        }
-        let numbers = (used.new_input, used.cache_read, used.output);
-        assert_eq!(numbers, (40, 60, 9), "each token is told once");
         assert!(seen.contains(&ChatStreamEvent::Tool {
             name: "run_command".to_string(),
             said: Some("Look for the song".to_string()),

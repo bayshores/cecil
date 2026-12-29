@@ -444,7 +444,7 @@ fn find_line(
 }
 
 /// `image` filling its box, cut to it and rounded.
-fn paint_picture(image: Arc<RenderImage>, radius: f32) -> impl IntoElement {
+pub(crate) fn paint_picture(image: Arc<RenderImage>, radius: f32) -> impl IntoElement {
     canvas(
         |_, _, _| {},
         move |bounds, _, window, _| {

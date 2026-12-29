@@ -43,8 +43,7 @@ one button. You reach the same list with
   with the same table as one line.
 - `history {action:"usage", days:7}` says how many tokens the agents used: by day, agent, model, video
   and step, what it costs at API prices (an estimate) and what is left of the plan. `project` names one
-  video. From an agent in a terminal only the messages that used cecil count; Gemini gives numbers only
-  when cecil started it. cecil reads numbers from the agents' logs, never the words.
+  video. From an agent in a terminal only the messages that used cecil count. cecil reads numbers from the agents' logs, never the words.
 - `notes {action:"set_plan", steps:[…]}` sets your plan (a list, or one line split at commas);
   `set_plan {done:[2]}` marks step 2 done.
 - The brief (`notes {action:"brief"}`) shows read only on the dashboard, its quotes

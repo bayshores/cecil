@@ -255,7 +255,8 @@ The historical editor-era audit (93 rows: 66 PASS, 16 PARTIAL, 11 UI/NATIVE; ful
 - **Paste and the app's look**: PARTIAL. Files and pictures from the clipboard join a new video or
   go to the agent with the note, by name and address (`shell_paste`, `live_bridge` tests);
   `headless_render` draws every screen in both themes. A paste from Finder is not tested.
-- **What agents use**: SUPPORTED for agents, no screen yet. `history {action:"usage"}` counts tokens by
-  day, agent, model, video and step (`usage_watch` tests with made-up logs). Checked with real runs of
-  Claude Code and Codex, with and without the app open: the same numbers as the agents report. Gemini
-  gives numbers only when cecil starts it.
+- **What agents use**: SUPPORTED, for agents and in Settings > Usage (`/usage` for one video;
+  `shell_usage` and `settings_usage` tests, its screens in `ui_rules` and `screen_reader`).
+  `history {action:"usage"}` counts tokens by day, agent, model, video and step (`usage_watch` tests
+  with made-up logs). Checked with real runs of Claude Code, Codex and Antigravity in a terminal: the
+  same numbers as the agents report. Antigravity's need the `sqlite3` command, which macOS has.

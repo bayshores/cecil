@@ -15,6 +15,7 @@ use gpui::{
 use crate::cinema::{self, ButtonSize, SlabTone, ink};
 use crate::motion::lerp;
 use crate::settings_mods_panel::{PANEL_H as MODS_H, PANEL_W as MODS_W};
+use crate::settings_usage::{UsageEvent, usage_button, usage_page};
 use crate::state::{AppScreen, AppState, SettingsSection, ToggleShortcuts, ToggleTheme};
 use crate::theme::{BundledFonts, CecilTheme, Geometry, ThemePreference, hex};
 
@@ -105,6 +106,8 @@ pub enum SettingsEvent {
     ToggleNotifyQuiet,
     ToggleTaps,
     RequestNotifyPermission,
+    Usage(UsageEvent),
+    ToggleUsageFromTerminal,
     // Storage
     OpenStorageFolder,
     CopyStoragePath,
@@ -213,7 +216,7 @@ where
     F: Fn(SettingsEvent, &mut Window, &mut App) + Clone + 'static,
 {
     let open = match state.screen {
-        AppScreen::Settings(SettingsSection::General) => None,
+        AppScreen::Settings(SettingsSection::General | SettingsSection::Usage) => None,
         AppScreen::Settings(section) => Some(section),
         _ => None,
     };
@@ -248,6 +251,21 @@ where
         ));
     }
 
+    let right = (window_w - 2.0 * left).max(0.0) + left;
+    grid = grid.child(
+        div()
+            .absolute()
+            .top_0()
+            .right(px(window_w - right))
+            .h(px(52.0))
+            .flex()
+            .items_center()
+            .child(usage_button(state, theme, &on_event)),
+    );
+
+    let on_usage = state.screen == AppScreen::Settings(SettingsSection::Usage);
+    let size = (window_w, page_h);
+    let usage = on_usage.then(|| usage_page(state, theme, fonts, size, &on_event));
     let reduce_motion = state.settings.reduce_motion;
     let panel = panel_overlay(
         open,
@@ -259,11 +277,17 @@ where
         fonts,
         on_event,
     );
-    let page = div()
+    let tiles = div()
         .id("settings-scroll")
         .size_full()
         .overflow_y_scroll()
         .child(grid);
+    // The Usage page takes the place of the tiles.
+    let page = crate::motion::key_fade("settings-page", on_usage, move |_, _, t| {
+        let shown = usage.unwrap_or_else(|| tiles.into_any_element());
+        div().size_full().opacity(t).child(shown)
+    });
+    let page = div().size_full().child(page);
 
     div()
         .size_full()
@@ -396,7 +420,7 @@ impl Tile {
     /// The tile a panel grows out of.
     fn of_section(section: SettingsSection) -> Option<Self> {
         Some(match section {
-            SettingsSection::General => return None,
+            SettingsSection::General | SettingsSection::Usage => return None,
             SettingsSection::Theme => Self::Theme,
             SettingsSection::Home => Self::Home,
             SettingsSection::Agents => Self::Agents,

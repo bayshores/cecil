@@ -123,6 +123,27 @@ pub struct Part<K> {
     pub share: Share,
 }
 
+/// One video, and the steps its tokens went into, in the order a video is made.
+#[derive(Clone, Debug, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Video {
+    pub of: String,
+    #[serde(flatten)]
+    pub share: Share,
+    pub work: Vec<Part<WorkKind>>,
+}
+
+/// What a report is about.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Ask {
+    /// The last so many days.
+    pub days: i64,
+    /// One video, or all.
+    pub project: Option<String>,
+    /// Add up only this day (`2026-12-29`). `UsageReport::days` stays whole.
+    pub day: Option<String>,
+}
+
 /// One day: `2026-12-29`, and each agent's tokens without cache reads.
 #[derive(Clone, Debug, PartialEq, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -135,12 +156,14 @@ pub struct Day {
 #[derive(Clone, Debug, PartialEq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct UsageReport {
+    /// When it was made (ms since 1970); the last day is that day.
+    pub at: i64,
     pub days: Vec<Day>,
     pub all: Share,
     pub apps: Vec<Part<UsageApp>>,
-    pub models: Vec<Part<String>>,
+    pub models: Vec<Part<(UsageApp, String)>>,
     /// By id. Empty for the calls made before a video was open.
-    pub projects: Vec<Part<String>>,
+    pub projects: Vec<Video>,
     /// In the order a video is made.
     pub work: Vec<Part<WorkKind>>,
     pub limits: BTreeMap<UsageApp, Vec<PlanLimit>>,
@@ -153,9 +176,26 @@ fn largest_first<K>(shares: BTreeMap<K, Share>) -> Vec<Part<K>> {
     parts
 }
 
-/// The last `days` days up to `now`, for one video or all.
-pub fn report(ledger: &UsageLedger, days: i64, project: Option<&str>, now: i64) -> UsageReport {
-    let days = days.clamp(1, MAX_DAYS);
+fn in_order<K>(shares: BTreeMap<K, Share>) -> Vec<Part<K>> {
+    let parts = shares.into_iter().map(|(of, share)| Part { of, share });
+    parts.collect()
+}
+
+/// What `ask` is about, up to `now`.
+pub fn report(ledger: &UsageLedger, ask: &Ask, now: i64) -> UsageReport {
+    let from = now - ask.days.clamp(1, MAX_DAYS) * DAY_MS;
+    add_up(&ledger.since(from), ledger.limits(), ask, now)
+}
+
+/// The same for lines that were already read.
+pub fn add_up(
+    rows: &[UsageRow],
+    mut limits: BTreeMap<UsageApp, Vec<PlanLimit>>,
+    ask: &Ask,
+    now: i64,
+) -> UsageReport {
+    let days = ask.days.clamp(1, MAX_DAYS);
+    let project = ask.project.as_deref();
     let names: Vec<String> = (0..days)
         .rev()
         .map(|ago| day_of(now - ago * DAY_MS))
@@ -167,29 +207,34 @@ pub fn report(ledger: &UsageLedger, days: i64, project: Option<&str>, now: i64) 
     let mut all = Share::default();
     let mut apps: BTreeMap<_, Share> = BTreeMap::new();
     let mut models: BTreeMap<_, Share> = BTreeMap::new();
-    let mut projects: BTreeMap<_, Share> = BTreeMap::new();
+    let mut projects: BTreeMap<_, (Share, BTreeMap<_, Share>)> = BTreeMap::new();
     let mut work: BTreeMap<_, Share> = BTreeMap::new();
-    for row in ledger.since(now - days * DAY_MS) {
+    for row in rows {
         if project.is_some() && row.project.as_deref() != project {
             continue;
         }
-        let Some(day) = by_day.get_mut(day_of(row.at).as_str()) else {
+        let date = day_of(row.at);
+        let Some(day) = by_day.get_mut(date.as_str()) else {
             continue;
         };
         *day.entry(row.app).or_default() += row.tokens.total();
-        all.add(&row);
-        apps.entry(row.app).or_default().add(&row);
+        if ask.day.as_ref().is_some_and(|only| *only != date) {
+            continue;
+        }
+        all.add(row);
+        apps.entry(row.app).or_default().add(row);
         let of = row.project.clone().unwrap_or_default();
-        projects.entry(of).or_default().add(&row);
+        let video = projects.entry(of).or_default();
+        video.0.add(row);
         if !row.unknown {
-            work.entry(row.work).or_default().add(&row);
+            video.1.entry(row.work).or_default().add(row);
+            work.entry(row.work).or_default().add(row);
             if let Some(model) = &row.model {
-                models.entry(model.clone()).or_default().add(&row);
+                models.entry((row.app, model.clone())).or_default().add(row);
             }
         }
     }
     // A limit that started over since is full again, and cecil does not know how much of it is used.
-    let mut limits = ledger.limits();
     for limit in limits.values_mut() {
         limit.retain(|limit| limit.resets_at > now);
     }
@@ -202,13 +247,21 @@ pub fn report(ledger: &UsageLedger, days: i64, project: Option<&str>, now: i64) 
             apps,
         }
     };
+    let videos = projects.into_iter().map(|(of, (share, work))| Video {
+        of,
+        share,
+        work: in_order(work),
+    });
+    let mut projects: Vec<Video> = videos.collect();
+    projects.sort_by_key(|video| std::cmp::Reverse(video.share.total));
     UsageReport {
+        at: now,
         days: names.iter().map(day).collect(),
         all,
         apps: largest_first(apps),
         models: largest_first(models),
-        projects: largest_first(projects),
-        work: (work.into_iter().map(|(of, share)| Part { of, share })).collect(),
+        projects,
+        work: in_order(work),
         limits,
     }
 }
@@ -218,6 +271,7 @@ pub fn short(tokens: u64) -> String {
     match tokens {
         0..1_000 => tokens.to_string(),
         1_000..999_500 => format!("{}K", (tokens as f64 / 1_000.0).round()),
+        999_950_000.. => format!("{:.1}B", tokens as f64 / 1_000_000_000.0),
         _ => format!("{:.1}M", tokens as f64 / 1_000_000.0),
     }
 }
@@ -253,10 +307,14 @@ fn line_of(share: &Share) -> String {
 
 /// `history {action:"usage", days?, project?}`: for one video when `project` names it, else for all.
 pub async fn handle_usage(svc: &AgentService, input: &Value) -> Result<ToolResponse, AgentError> {
-    let days = input["days"].as_i64().unwrap_or(7).clamp(1, MAX_DAYS);
-    let project = input["project"].as_str();
+    let ask = Ask {
+        days: input["days"].as_i64().unwrap_or(7).clamp(1, MAX_DAYS),
+        project: input["project"].as_str().map(str::to_string),
+        day: None,
+    };
+    let (days, project) = (ask.days, ask.project.as_deref());
     let now = chrono::Utc::now().timestamp_millis();
-    let report = report(svc.usage().ledger(), days, project, now);
+    let report = report(svc.usage().ledger(), &ask, now);
     let names: HashMap<String, String> = (svc.store().list_projects().await?.into_iter())
         .map(|project| (project.id, project.name))
         .collect();
@@ -288,7 +346,7 @@ pub async fn handle_usage(svc: &AgentService, input: &Value) -> Result<ToolRespo
         ),
     };
     let apps = report.apps.iter().map(|p| part(word(p.of), &p.share));
-    let models = report.models.iter().map(|p| part(p.of.clone(), &p.share));
+    let models = report.models.iter().map(|p| part(p.of.1.clone(), &p.share));
     let work = report.work.iter().map(|p| part(word(p.of), &p.share));
     let videos = report
         .projects
@@ -348,5 +406,43 @@ mod tests {
         assert_eq!(usd("gpt-6-luna"), Some((0.1 + 0.01 + 0.25) * 2.0 + 0.75));
         assert_eq!(short(6_812_000), "6.8M");
         assert_eq!(short(999_600), "1.0M");
+    }
+
+    #[test]
+    fn a_picked_day_filters_the_numbers_and_leaves_the_days_whole() {
+        const NOW: i64 = 1_798_580_000_000;
+        let row = |days: i64, project: &str, work, output| UsageRow {
+            at: NOW - days * DAY_MS,
+            app: UsageApp::Codex,
+            by: cecil_store::usage::StartedBy::Cecil,
+            project: Some(project.into()),
+            model: None,
+            work,
+            tokens: Tokens {
+                output,
+                ..Tokens::default()
+            },
+            session: None,
+            usd: None,
+            unknown: false,
+        };
+        let rows = [
+            row(0, "a", WorkKind::Edits, 5),
+            row(0, "a", WorkKind::Ideas, 2),
+            row(1, "b", WorkKind::Edits, 9),
+        ];
+        let ask = Ask {
+            days: 7,
+            day: Some(day_of(NOW)),
+            project: None,
+        };
+        let report = add_up(&rows, BTreeMap::new(), &ask, NOW);
+        assert_eq!((report.all.total, report.days.len()), (7, 7));
+        assert_eq!(report.days[5].total, 9);
+        let [video] = &report.projects[..] else {
+            panic!("only the video of that day");
+        };
+        let steps: Vec<_> = video.work.iter().map(|p| (p.of, p.share.total)).collect();
+        assert_eq!(steps, [(WorkKind::Ideas, 2), (WorkKind::Edits, 5)]);
     }
 }

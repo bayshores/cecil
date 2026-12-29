@@ -227,6 +227,18 @@ where
             ),
         ))
         .child(setting_row(
+            "Also count agents you start in Terminal",
+            Some("Only counts work they did on videos in this app.".into()),
+            switch(
+                "settings-usage-terminal",
+                "Also count agents you start in Terminal",
+                s.usage_from_terminal,
+                SettingsEvent::ToggleUsageFromTerminal,
+                theme,
+                on_event,
+            ),
+        ))
+        .child(setting_row(
             "Claude dev channels",
             Some("Your notes reach a running Claude session right away.".into()),
             switch(

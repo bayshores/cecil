@@ -195,6 +195,7 @@ pub(super) fn build_synced_settings(
     s.agent_efforts = dash.agents.efforts.clone();
     s.channels_enabled = dash.channels;
     s.web_media_search = dash.sounds.search;
+    s.usage_from_terminal = dash.agents.usage_from_terminal;
     s.freesound_key = dash.sounds.freesound_key.clone().unwrap_or_default();
 
     let stop_enabled = |key: &str| {
@@ -424,6 +425,7 @@ pub(super) fn apply_ui_settings_to_schema(
     dst.notify.needs_you = ui.notify_needs_you;
     dst.notify.taps = ui.trackpad_taps;
     dst.sounds.search = ui.web_media_search;
+    dst.agents.usage_from_terminal = ui.usage_from_terminal;
     if !ui.freesound_key.trim().is_empty() {
         dst.sounds.freesound_key = Some(ui.freesound_key.trim().to_string());
     }

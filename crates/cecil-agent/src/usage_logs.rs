@@ -67,11 +67,16 @@ impl AgentLog {
         Some(Self { app, by, session })
     }
 
-    /// The same for one tool call: Codex names its conversation in the call's `_meta`.
+    /// The same for one tool call: Codex and Antigravity name their conversation in its `_meta`.
     pub fn of_call(client: Option<&str>, meta: &serde_json::Value) -> Option<Self> {
         let mut log = Self::of_process(client, |name| std::env::var(name).ok())?;
         if let Some(id) = meta["threadId"].as_str().and_then(plain_id) {
             log.app = UsageApp::Codex;
+            log.session = Some(id);
+        }
+        let agy = &meta["antigravity.google/conversation_id"];
+        if let Some(id) = agy.as_str().and_then(plain_id) {
+            log.app = UsageApp::Agy;
             log.session = Some(id);
         }
         Some(log)
@@ -100,6 +105,7 @@ impl AgentLog {
 pub struct LogHomes {
     pub claude: PathBuf,
     pub codex: PathBuf,
+    pub agy: PathBuf,
 }
 
 impl LogHomes {
@@ -112,6 +118,7 @@ impl LogHomes {
         Self {
             claude: own("CLAUDE_CONFIG_DIR", ".claude").join("projects"),
             codex: own("CODEX_HOME", ".codex").join("sessions"),
+            agy: home.join(".gemini/antigravity-cli/conversations"),
         }
     }
 
@@ -139,24 +146,36 @@ impl LogHomes {
                             .find(|path| path.to_string_lossy().ends_with(&end))
                     })
             }
-            UsageApp::Agy | UsageApp::Other => None,
+            UsageApp::Agy => {
+                let log = self.agy.join(format!("{session}.db"));
+                log.is_file().then_some(log)
+            }
+            UsageApp::Other => None,
         }
     }
 
-    /// The logs of the helpers a Claude Code session started, changed since `from`.
+    /// The logs of the helpers a Claude Code session started, by itself or in a workflow, changed
+    /// since `from`.
     pub fn helpers(&self, log: &Path, from: i64) -> Vec<PathBuf> {
-        let folder = std::fs::read_dir(log.with_extension("").join("subagents"));
-        let files = folder.into_iter().flatten().flatten();
+        let inside = |folder: &Path| {
+            let entries = std::fs::read_dir(folder).into_iter().flatten().flatten();
+            entries.map(|entry| entry.path()).collect::<Vec<_>>()
+        };
+        let folder = log.with_extension("").join("subagents");
+        let workflows = inside(&folder.join("workflows"));
         let late = |path: &PathBuf| {
             let modified = path.metadata().and_then(|meta| meta.modified()).ok();
             let modified = modified.and_then(|at| at.duration_since(std::time::UNIX_EPOCH).ok());
             modified.is_some_and(|at| at.as_millis() as i64 >= from)
         };
-        files
-            .map(|file| file.path())
-            .filter(|path| path.extension().is_some_and(|ending| ending == "jsonl"))
-            .filter(late)
-            .collect()
+        // A workflow keeps its own notes beside them.
+        let is_log = |path: &PathBuf| {
+            let name = path.file_name().and_then(|name| name.to_str());
+            name.is_some_and(|name| name.starts_with("agent-") && name.ends_with(".jsonl"))
+        };
+        let folders = std::iter::once(&folder).chain(&workflows);
+        let files = folders.flat_map(|folder| inside(folder));
+        files.filter(is_log).filter(late).collect()
     }
 }
 
@@ -330,7 +349,8 @@ fn ms_of(timestamp: Option<&str>) -> Option<i64> {
 #[derive(Debug)]
 pub struct LogReader {
     app: UsageApp,
-    /// Claude Code writes one answer in several lines: the answer that is still being written.
+    /// Claude Code writes one answer in several lines: the answer that is still being written. One
+    /// of Antigravity stays open until the next begins, for the tools it calls.
     open: Option<(String, Step)>,
     /// The answer closed last, whose lines are done.
     closed: Option<String>,
@@ -369,6 +389,10 @@ impl LogReader {
             self.closed = Some(id);
             out.push(Said::Step(step));
         }
+    }
+
+    pub(crate) fn begin(&mut self, id: String, step: Step) {
+        self.open = Some((id, step));
     }
 
     fn read_claude(&mut self, line: &str, out: &mut Vec<Said>) {
@@ -522,6 +546,9 @@ fn begins(app: UsageApp, line: &[u8]) -> Option<i64> {
 
 /// Where the message that was going on at `at` begins, looked for from the end of the log.
 pub fn start_of_message(path: &Path, app: UsageApp, at: i64) -> std::io::Result<u64> {
+    if app == UsageApp::Agy {
+        return crate::usage_agy::start_of_message(path, at);
+    }
     let mut file = File::open(path)?;
     let mut pos = file.metadata()?.len();
     let stop = pos.saturating_sub(BACK_BYTES);
@@ -553,13 +580,16 @@ pub fn start_of_message(path: &Path, app: UsageApp, at: i64) -> std::io::Result<
 }
 
 /// Reads the whole lines after `offset` and gives the new offset. A line that is still being
-/// written is left for the next time.
+/// written is left for the next time. Antigravity's log has steps in place of lines.
 pub fn read_on(
     path: &Path,
     offset: u64,
     reader: &mut LogReader,
     out: &mut Vec<Said>,
 ) -> std::io::Result<u64> {
+    if reader.app == UsageApp::Agy {
+        return crate::usage_agy::read_on(path, offset, reader, out);
+    }
     let mut file = File::open(path)?;
     file.seek(SeekFrom::Start(offset))?;
     let mut lines = BufReader::with_capacity(256 * 1024, file);

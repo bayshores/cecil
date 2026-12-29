@@ -66,6 +66,7 @@ mod settings_mods_panel;
 mod settings_panels;
 mod settings_rules;
 mod settings_tiles;
+pub mod settings_usage;
 pub mod shell;
 mod shoot_address;
 mod shoot_buttons;
