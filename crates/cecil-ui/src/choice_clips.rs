@@ -34,6 +34,8 @@ enum Ask {
         index: usize,
         still: bool,
         sound: Option<Box<dyn ClipSound>>,
+        /// Only once, from this second on: the person compares by ear.
+        once_from: Option<f64>,
     },
     Stop,
 }
@@ -46,8 +48,12 @@ pub enum ChoiceFrame {
     Large {
         index: usize,
         first: bool,
+        /// Its second in the clip.
+        at: f64,
         image: Arc<RenderImage>,
     },
+    /// The choice that played once is over.
+    Over(usize),
 }
 
 /// The clips of one round. Dropping it ends the thread.
@@ -65,7 +71,7 @@ impl ChoiceClips {
     /// Plays one clip over and over until this is dropped, or only shows a picture of it.
     pub fn watch(clip: PathBuf, still: bool) -> (Self, mpsc::UnboundedReceiver<ChoiceFrame>) {
         let (clips, frames) = Self::spawn(vec![clip], false);
-        clips.play(0, still, None);
+        clips.play(0, still, None, None);
         (clips, frames)
     }
 
@@ -82,11 +88,18 @@ impl ChoiceClips {
         (Self { asks }, rx)
     }
 
-    pub fn play(&self, index: usize, still: bool, sound: Option<Box<dyn ClipSound>>) {
+    pub fn play(
+        &self,
+        index: usize,
+        still: bool,
+        sound: Option<Box<dyn ClipSound>>,
+        once_from: Option<f64>,
+    ) {
         let _ = self.asks.send(Ask::Play {
             index,
             still,
             sound,
+            once_from,
         });
     }
 
@@ -120,18 +133,20 @@ fn read(
             index,
             still,
             sound,
+            once_from,
         } = ask
         else {
             next = inbox.recv().ok();
             continue;
         };
-        let send = |first: bool, (width, height, rgba): Pixels| {
+        let send = |first: bool, at: f64, (width, height, rgba): Pixels| {
             let Some(image) = rgba_to_render_image(width, height, &rgba) else {
                 return true;
             };
             let large = ChoiceFrame::Large {
                 index,
                 first,
+                at,
                 image,
             };
             tx.send(large).is_ok()
@@ -142,7 +157,7 @@ fn read(
         };
         if still {
             if let Some(picture) = middle(&config, clip, LARGE_W)
-                && !send(true, picture)
+                && !send(true, 0.0, picture)
             {
                 return;
             }
@@ -153,7 +168,28 @@ fn read(
             };
             continue;
         }
-        match play_over(|| frames_of(&config, clip), small, inbox, sound, send) {
+        if let Some(from) = once_from {
+            let mut first = true;
+            let played = frames_of(&config, clip, from).map(|frames| {
+                play_once(frames, inbox, sound.as_deref(), from, |at, pixels| {
+                    send(std::mem::take(&mut first), at, pixels)
+                })
+            });
+            next = match played {
+                Some(Played::Asked(ask)) => Some(ask),
+                Some(Played::Gone) => return,
+                _ if tx.send(ChoiceFrame::Over(index)).is_err() => return,
+                _ => inbox.recv().ok(),
+            };
+            continue;
+        }
+        match play_over(
+            || frames_of(&config, clip, 0.0),
+            small,
+            inbox,
+            sound,
+            |f, p| send(f, 0.0, p),
+        ) {
             Played::Asked(ask) => next = Some(ask),
             Played::Gone => return,
             Played::Out(_) => {}
@@ -176,10 +212,12 @@ enum Played {
 fn frames_of(
     config: &FfmpegPipeConfig,
     clip: &Path,
+    from: f64,
 ) -> Option<impl FnMut() -> Option<Pixels> + use<>> {
     let options = PipeDecodeOptions {
         width: Some(LARGE_W),
         fps: Some(FPS),
+        start_secs: (from > 0.0).then_some(from),
         ..PipeDecodeOptions::default()
     };
     let mut frames = FfmpegPipeDecoder::open(config, clip, &options).ok()?;
@@ -201,7 +239,7 @@ fn play_over<F: FnMut() -> Option<Pixels>>(
     let mut first = true;
     while let Some(frames) = open() {
         let heard = sound.take();
-        let played = play_once(frames, inbox, heard.as_deref(), |pixels| {
+        let played = play_once(frames, inbox, heard.as_deref(), 0.0, |_, pixels| {
             (skip_blank && is_blank(&pixels.2)) || send(std::mem::take(&mut first), pixels)
         });
         if !matches!(played, Played::Out(1..)) {
@@ -224,14 +262,14 @@ struct Pace<'a> {
 }
 
 impl<'a> Pace<'a> {
-    fn start(sound: Option<&'a dyn ClipSound>) -> Self {
+    fn start(sound: Option<&'a dyn ClipSound>, from: f64) -> Self {
         if let Some(sound) = sound {
-            sound.play();
+            sound.play(from);
         }
         Self {
             sound,
             began: Instant::now(),
-            before: 0.0,
+            before: from,
         }
     }
 
@@ -255,20 +293,21 @@ impl<'a> Pace<'a> {
     }
 }
 
-/// Plays a clip once at its own pace, unless something newer is asked for. With `sound` it is
+/// Plays a clip once at its own pace, its first frame at the second `from`, unless something newer is asked for. With `sound` it is
 /// heard, and the picture keeps to it: a frame that is late is left out.
 fn play_once(
     mut frames: impl FnMut() -> Option<Pixels>,
     inbox: &Receiver<Ask>,
     sound: Option<&dyn ClipSound>,
-    mut show: impl FnMut(Pixels) -> bool,
+    from: f64,
+    mut show: impl FnMut(f64, Pixels) -> bool,
 ) -> Played {
     let mut count = 0;
     let mut pace = None;
     while let Some(pixels) = frames() {
         // The sound starts with the first picture, not while the clip is still being opened.
-        let pace = pace.get_or_insert_with(|| Pace::start(sound));
-        let due = count as f64 / FPS;
+        let pace = pace.get_or_insert_with(|| Pace::start(sound, from));
+        let due = from + count as f64 / FPS;
         let late = loop {
             let wait = match pace.at() {
                 Some(at) if at >= due => break at - due > 2.0 / FPS,
@@ -287,7 +326,7 @@ fn play_once(
             Err(TryRecvError::Disconnected) => return Played::Gone,
             Err(TryRecvError::Empty) => {}
         }
-        if !(late && pace.sound.is_some()) && !show(pixels) {
+        if !(late && pace.sound.is_some()) && !show(due, pixels) {
             return Played::Gone;
         }
         count += 1;
@@ -300,7 +339,7 @@ fn play_once(
 
 /// Plays the sound alone, over a picture that stands still.
 fn hear_out(sound: &dyn ClipSound, inbox: &Receiver<Ask>) -> Played {
-    sound.play();
+    sound.play(0.0);
     rest_of(sound, inbox).unwrap_or(Played::Out(0))
 }
 
@@ -420,7 +459,7 @@ mod tests {
     struct Fast(std::sync::Mutex<(u32, Vec<&'static str>)>);
 
     impl ClipSound for std::sync::Arc<Fast> {
-        fn play(&self) {
+        fn play(&self, _: f64) {
             self.0.lock().unwrap().1.push("play");
         }
         fn pause(&self) {
@@ -456,6 +495,32 @@ mod tests {
         play_over(open, false, &inbox, Some(Box::new(sound.clone())), send);
         assert_eq!(*seen.borrow(), [0, 4, 5, 6, 7, 8, 9, 0, 1]);
         assert_eq!(sound.0.lock().unwrap().1, ["play", "pause"]);
+    }
+
+    /// A mix goes on where the other one was, for the ear and for the eye.
+    #[test]
+    fn a_mix_starts_at_the_second_it_is_given() {
+        struct From(std::sync::Mutex<Option<f64>>);
+        impl ClipSound for &'static From {
+            fn play(&self, from: f64) {
+                *self.0.lock().unwrap() = Some(from);
+            }
+            fn pause(&self) {}
+            fn clock(&self) -> SoundClock {
+                SoundClock::Ready
+            }
+        }
+        static SOUND: From = From(std::sync::Mutex::new(None));
+        let mut left = 0..3_u8;
+        let (_asks, inbox) = channel();
+        let mut seen = Vec::new();
+        let frames = || left.next().map(|at| (1, 1, vec![at, 0, 0, 255]));
+        play_once(frames, &inbox, Some(&&SOUND), 5.0, |at, _| {
+            seen.push((at * FPS).round() as i32);
+            true
+        });
+        assert_eq!(*SOUND.0.lock().unwrap(), Some(5.0));
+        assert_eq!(seen, [120, 121, 122]);
     }
 
     #[test]

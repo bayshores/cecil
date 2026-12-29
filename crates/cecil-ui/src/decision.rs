@@ -294,6 +294,15 @@ pub fn render_panel_question(
 
 /// The no to all the answers.
 pub(crate) const NONE_OF_THESE: &str = "None of these";
+
+/// The words that turn every version down.
+pub(crate) fn none_of(mixes: &[Vec<crate::state::MixMark>]) -> &'static str {
+    if mixes.is_empty() {
+        NONE_OF_THESE
+    } else {
+        "Neither"
+    }
+}
 /// The answer that leaves the choice to the agent, and how it is saved.
 pub(crate) const YOU_DECIDE: &str = "You decide";
 pub(crate) const YOUR_CALL: &str = "Your call";
@@ -480,6 +489,9 @@ fn agent_pick(decision: &DecisionPayload) -> Option<String> {
         return None;
     }
     let pick = decision.options.iter().find(|option| option.recommended)?;
+    if !decision.mixes.is_empty() {
+        return Some(format!("I'd pick the {}.", pick.title.to_lowercase()));
+    }
     Some(format!("I'd pick {}.", pick.letter))
 }
 
@@ -976,6 +988,7 @@ mod tests {
                 reject_label: None,
                 film: None,
                 quick: Default::default(),
+                mixes: Vec::new(),
             });
             let sent = Arc::new(Mutex::new(Vec::new()));
             let keep = Arc::clone(&sent);

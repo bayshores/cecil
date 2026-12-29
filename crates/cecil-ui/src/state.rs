@@ -1374,6 +1374,17 @@ pub struct DecisionPayload {
     pub film: Option<FilmAsk>,
     #[serde(default)]
     pub quick: QuickAsk,
+    /// The versions are mixes of one song, picked by ear: what each changes (`mix_choices`).
+    /// Empty for every other question.
+    #[serde(default)]
+    pub mixes: Vec<Vec<MixMark>>,
+}
+
+/// What a mix changes at a second of its clip.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct MixMark {
+    pub at: f64,
+    pub words: String,
 }
 
 /// How a question with answers to tap is answered (`quick_ask`).
@@ -2630,6 +2641,7 @@ impl AppState {
             reject_label: Some(crate::decision::NONE_OF_THESE.to_string()),
             film: None,
             quick: Default::default(),
+            mixes: Vec::new(),
         });
         state
     }

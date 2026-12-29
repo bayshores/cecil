@@ -43,3 +43,63 @@ pub(super) fn parts(pointed: Option<(f64, f64)>) -> AppState {
     }
     s
 }
+
+/// Two mixes of the song wait for the person's pick.
+pub(super) fn pick() -> AppState {
+    let mut s = super::pick();
+    let before = s.chat_messages.len().saturating_sub(2);
+    s.chat_messages.truncate(before);
+    super::say(&mut s, true, "make the song hit when the video hits");
+    super::say(
+        &mut s,
+        false,
+        "I made a remix of the song. Click a version to hear it.",
+    );
+    super::ask(
+        &mut s,
+        crate::state::DecisionKind::TrySketch,
+        "Which one sounds better?",
+        &[
+            ("Original", "The song as it was recorded."),
+            (
+                "Remix",
+                "The drums stop until you see the graph. The singing gets quiet while people talk.",
+            ),
+        ],
+    );
+    let decision = s.decision.as_mut().expect("the question");
+    let mark = |at: f64, words: &str| crate::state::MixMark {
+        at,
+        words: words.into(),
+    };
+    decision.mixes = vec![
+        Vec::new(),
+        vec![mark(5.0, "Drums off"), mark(9.0, "Singing quieter")],
+    ];
+    decision.watched_index = 1;
+    for option in &mut decision.options {
+        option.pick_label = format!("Pick {}", option.title.to_lowercase());
+        option.recommended = option.letter == 'B';
+    }
+    decision.reject_label = Some("Neither".into());
+    s
+}
+
+/// The waves of [`pick`]: the second one has the remix in it.
+pub(crate) fn heard() -> crate::mix_choices::Heard {
+    let original = song_wave(24.0);
+    let mut remix = original.clone();
+    let count = remix.len() as f64;
+    for (i, level) in remix.iter_mut().enumerate() {
+        match i as f64 / count * 24.0 {
+            at if (5.0..9.0).contains(&at) => *level *= 0.3,
+            at if (9.0..13.0).contains(&at) => *level *= 0.6,
+            _ => {}
+        }
+    }
+    crate::mix_choices::Heard {
+        seconds: 24.0,
+        waves: vec![original, remix],
+        film: Vec::new(),
+    }
+}

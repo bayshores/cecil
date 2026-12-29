@@ -43,6 +43,7 @@ pub(super) fn question(project_id: &str, state: &AgentState) -> Option<DecisionP
         reject_label: None,
         film: None,
         quick: Default::default(),
+        mixes: Vec::new(),
     })
 }
 

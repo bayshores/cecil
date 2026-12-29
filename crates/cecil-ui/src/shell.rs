@@ -4423,7 +4423,7 @@ impl CecilWorkspaceView {
         match event {
             StageEvent::TogglePlay => {
                 // A media key too: the page that is filmed covers the video.
-                if self.films_here() {
+                if self.films_here() || self.toggle_mix() {
                     return;
                 }
                 if self
@@ -4658,6 +4658,7 @@ impl CecilWorkspaceView {
             StageEvent::WatchDecisionOption(idx) => {
                 self.hear_choice(idx);
             }
+            StageEvent::HearFrom(share) => self.hear_mix_from(share),
             StageEvent::ToggleAnswer(index) => {
                 if let Some(decision) = &mut self.state.decision {
                     let picked = &mut decision.quick.picked;
@@ -6032,7 +6033,8 @@ impl CecilWorkspaceView {
     }
 
     fn on_toggle_play(&mut self, _: &TogglePlay, _: &mut Window, cx: &mut Context<Self>) {
-        if !self.video_on_screen() || self.films_here() {
+        if !self.video_on_screen() || self.films_here() || self.toggle_mix() {
+            cx.notify();
             return;
         }
         self.last_play_action_at = Some(Instant::now());
@@ -8223,6 +8225,7 @@ mod tests {
                 reject_label: None,
                 film: None,
                 quick: Default::default(),
+                mixes: Vec::new(),
             });
             let (view, cx) = cx.add_window_view(|_, cx| {
                 CecilWorkspaceView::with_exact_state(state, BundledFonts::default(), None, cx)

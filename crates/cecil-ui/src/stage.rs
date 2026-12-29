@@ -104,6 +104,8 @@ pub enum StageEvent {
     DismissUnlockBanner,
     PickDecisionOption(usize),
     WatchDecisionOption(usize),
+    /// Hear the mixes from this share of their length on.
+    HearFrom(f32),
     /// Checks one of several answers, or takes the check off.
     ToggleAnswer(usize),
     /// Sends the checked answers.

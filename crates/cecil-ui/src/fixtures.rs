@@ -6,7 +6,7 @@ mod asks;
 mod board;
 mod chat;
 mod pictures;
-mod song;
+pub(crate) mod song;
 mod working;
 
 pub use pictures::{
@@ -42,6 +42,7 @@ pub const DESIGN_FIXTURES: &[&str] = &[
     "note-menu",
     "song-parts",
     "song-point",
+    "song-pick",
     "home-projects",
     "home-news",
     "tools",
@@ -147,6 +148,7 @@ pub fn fixture(name: &str) -> Result<AppState, String> {
         }
         "song-parts" => song::parts(None),
         "song-point" => song::parts(Some((24.0, 28.0))),
+        "song-pick" => song::pick(),
         "note-menu" => AppState {
             note_menu_open: true,
             ..cutting()
@@ -934,6 +936,7 @@ fn ask(s: &mut AppState, kind: DecisionKind, question: &str, options: &[(&str, &
         reject_label: Some(crate::decision::NONE_OF_THESE.into()),
         film: None,
         quick: Default::default(),
+        mixes: Vec::new(),
         target: Default::default(),
     });
 }

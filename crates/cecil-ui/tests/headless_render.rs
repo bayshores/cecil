@@ -1120,6 +1120,7 @@ fn main() {
                     reject_label: Some("Redo".to_string()),
                     film: None,
                     quick: Default::default(),
+                    mixes: Vec::new(),
                 });
                 s
             },
@@ -1149,6 +1150,7 @@ fn main() {
                     reject_label: Some("Deny".to_string()),
                     film: None,
                     quick: Default::default(),
+                    mixes: Vec::new(),
                 });
                 s
             },
@@ -1193,6 +1195,7 @@ fn main() {
                     reject_label: Some("Same".to_string()),
                     film: None,
                     quick: Default::default(),
+                    mixes: Vec::new(),
                 });
                 s
             },

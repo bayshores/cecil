@@ -3557,6 +3557,7 @@ fn project_open_decision(
             reject_label: Some("Deny".to_string()),
             film: film_ask(&approval),
             quick: Default::default(),
+            mixes: Vec::new(),
         });
     }
 
@@ -3581,6 +3582,7 @@ fn project_open_decision(
             reject_label: Some("Redo".to_string()),
             film: None,
             quick: Default::default(),
+            mixes: Vec::new(),
         });
     }
     if let Some(open_stop) = open_notes_stop(agent_state) {
@@ -3604,6 +3606,7 @@ fn project_open_decision(
             reject_label: Some("Redo".to_string()),
             film: None,
             quick: Default::default(),
+            mixes: Vec::new(),
         });
     }
 
@@ -3630,6 +3633,7 @@ fn project_open_decision(
             .unwrap_or("Choose a direction")
             .to_string();
         let recommend = round.get("recommend").and_then(Value::as_str);
+        let mixes = crate::mix_choices::marks_of(round);
         let options: Vec<DecisionOption> = round
             .get("options")
             .and_then(Value::as_array)
@@ -3650,13 +3654,18 @@ fn project_open_decision(
                             .unwrap_or("")
                             .to_string();
                         let is_rec = recommend.is_some_and(|r| r.eq_ignore_ascii_case(letter_str));
+                        let pick_label = if mixes.is_empty() {
+                            format!("Pick {letter}")
+                        } else {
+                            format!("Pick {}", title.to_lowercase())
+                        };
                         DecisionOption {
                             id: format!("opt-{idx}-{letter}"),
                             letter,
                             title,
                             detail,
                             recommended: is_rec,
-                            pick_label: format!("Pick {letter}"),
+                            pick_label,
                         }
                     })
                     .collect()
@@ -3679,7 +3688,7 @@ fn project_open_decision(
             note_text: String::new(),
             primary_label,
             secondary_label: None,
-            reject_label: Some(crate::decision::NONE_OF_THESE.to_string()),
+            reject_label: Some(crate::decision::none_of(&mixes).to_string()),
             film: None,
             quick: crate::state::QuickAsk {
                 several: round["several"] == true,
@@ -3689,6 +3698,7 @@ fn project_open_decision(
                         .any(|option| option["ready"] == true),
                 ..Default::default()
             },
+            mixes,
         });
     }
 
