@@ -124,46 +124,60 @@ where
     let open = state.open_steps.contains(LIVE_STEPS_ID);
     let first = (!state.asks_in_panel() && state.offers_show_first()).then_some(state.three_stops);
     let fixes = things_to_fix(state);
-    let any = did.is_some() || first.is_some() || fixes.is_some();
+    // While it is open its own panel has the way out of it.
+    let side = !state.side_view.open
+        && !state.chat_messages.is_empty()
+        && !state.asks_quick()
+        && !state.films_on_stage();
+    let any = did.is_some() || first.is_some() || fixes.is_some() || side;
     let theme = *theme;
-    let row = any.then_some((did, first, fixes));
-    presence_keep_h("panel-work-buttons", row, move |(did, first, fixes), t| {
-        let send = |event: DrawerEvent| {
-            let on_event = on_event.clone();
-            move |_: &gpui::ClickEvent, window: &mut Window, cx: &mut App| {
-                on_event(PanelEvent::Drawer(event.clone()), window, cx);
-            }
-        };
-        div()
-            .w_full()
-            .px(px(BUTTONS_PAD))
-            .pt(px(10.0))
-            .flex()
-            .flex_row()
-            .flex_wrap()
-            .gap(px(6.0))
-            .opacity(t)
-            .children(did.map(|words| {
-                crate::cinema::button("chat-did", words, &theme)
-                    .size(ButtonSize::Small)
-                    .lit(if open { 0.9 } else { 0.0 })
-                    .on_click(send(DrawerEvent::ToggleWorkSteps(LIVE_STEPS_ID.into())))
-            }))
-            .children(first.map(|stops| {
-                let (switch, event) = crate::show_first::show_first_button(stops, &theme);
-                switch.on_click(send(event))
-            }))
-            .children(fixes.map(|left| {
-                let word = match left {
-                    1 => "Fix 1 thing".to_string(),
-                    n => format!("Fix {n} things"),
-                };
-                crate::cinema::button("panel-fix", word, &theme)
-                    .size(ButtonSize::Small)
-                    .spoken("Ask the agent to fix what the check found")
-                    .on_click(send(DrawerEvent::FixChecks))
-            }))
-    })
+    let row = any.then_some((did, first, fixes, side));
+    presence_keep_h(
+        "panel-work-buttons",
+        row,
+        move |(did, first, fixes, side), t| {
+            let send = |event: DrawerEvent| {
+                let on_event = on_event.clone();
+                move |_: &gpui::ClickEvent, window: &mut Window, cx: &mut App| {
+                    on_event(PanelEvent::Drawer(event.clone()), window, cx);
+                }
+            };
+            div()
+                .w_full()
+                .px(px(BUTTONS_PAD))
+                .pt(px(10.0))
+                .flex()
+                .flex_row()
+                .flex_wrap()
+                .gap(px(6.0))
+                .opacity(t)
+                .children(did.map(|words| {
+                    crate::cinema::button("chat-did", words, &theme)
+                        .size(ButtonSize::Small)
+                        .lit(if open { 0.9 } else { 0.0 })
+                        .on_click(send(DrawerEvent::ToggleWorkSteps(LIVE_STEPS_ID.into())))
+                }))
+                .children(first.map(|stops| {
+                    let (switch, event) = crate::show_first::show_first_button(stops, &theme);
+                    switch.on_click(send(event))
+                }))
+                .children(fixes.map(|left| {
+                    let word = match left {
+                        1 => "Fix 1 thing".to_string(),
+                        n => format!("Fix {n} things"),
+                    };
+                    crate::cinema::button("panel-fix", word, &theme)
+                        .size(ButtonSize::Small)
+                        .spoken("Ask the agent to fix what the check found")
+                        .on_click(send(DrawerEvent::FixChecks))
+                }))
+                .children(side.then(|| {
+                    crate::cinema::button("open-side-chat", "Side chat", &theme)
+                        .size(ButtonSize::Small)
+                        .on_click(send(DrawerEvent::OpenSideChat))
+                }))
+        },
+    )
 }
 
 /// "5 things I did".
@@ -175,7 +189,7 @@ pub(crate) fn did_words(done: usize) -> String {
 }
 
 /// What the agent does now: the step that runs in its own words, else the phase it is in.
-fn work_title(state: &AppState) -> String {
+pub(crate) fn work_title(state: &AppState) -> String {
     let phase = state.voice.work_phase.trim();
     let runs = |step: &&WorkStep| !step.done;
     let step = state.live_steps.iter().rev().find(runs);

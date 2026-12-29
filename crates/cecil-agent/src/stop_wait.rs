@@ -2,9 +2,14 @@
 //! wait in cecil, and goes on as soon as the person answers there. Read-only: it reads
 //! the agent state (one file stat per check; the file is parsed again only when it changed) and
 //! never writes.
+//!
+//! What the person types meanwhile may be the answer or a question back. cecil does not guess: the
+//! agent gets the words (`person_wrote`), the call ends, and the question stays open until the
+//! agent records an answer or the person clicks one.
 
 use std::time::Duration;
 
+use cecil_store::AgentState;
 use serde_json::{Value, json};
 
 use crate::AgentService;
@@ -22,10 +27,62 @@ fn wait_call(id: &str) -> String {
     format!("notes {}", json!({ "action": "wait", "id": id }))
 }
 
+/// The kind of an inbox line with words the person typed while a question waits.
+const WROTE: &str = "reply";
+
+/// What `round` asks and offers, for an agent that no longer has it in mind.
+fn question_words(round: &Value) -> String {
+    let text = |of: &Value, key: &str| of[key].as_str().unwrap_or("").trim().to_string();
+    let options = round["options"].as_array().into_iter().flatten();
+    let options = options.map(|option| {
+        let (letter, name) = (text(option, "letter"), text(option, "name"));
+        format!("\n{letter}: {name}. {}", text(option, "detail"))
+    });
+    let (id, asked) = (text(round, "id"), text(round, "question"));
+    format!("{id} asks: {asked}{}\n\n", options.collect::<String>())
+}
+
+/// What the agent hears about `words`, typed while question `id` waits in cecil.
+pub fn wrote_note(state: &AgentState, id: &str, words: &str) -> String {
+    let tries = state.extra.get("tries").and_then(Value::as_array);
+    let mut rounds = state.stops.iter().chain(tries.into_iter().flatten());
+    let round = rounds.rfind(|round| round["id"] == id);
+    let record = if crate::tries::is_round_id(id) {
+        json!({ "action": "tries", "id": id, "pick": "<A, none, other or yours>", "words": "<their words>" })
+    } else {
+        json!({ "action": "answer", "id": id, "rev": round.map(|round| &round["rev"]),
+            "words": "<their words>", "read_as": "<how you read them>" })
+    };
+    format!(
+        "While {id} waits the person wrote:\n\n{words}\n\n{}{id} is still open. If they ask \
+         something, answer in the chat in one or two sentences, then {}. If it is their answer to \
+         {id}, record it: notes {record}. If you cannot tell, ask them. Never take a question for a yes.",
+        round.map(question_words).unwrap_or_default(),
+        wait_call(id)
+    )
+}
+
+/// Puts `words` in the agent's inbox. A `wait` for `id` ends with them.
+pub async fn person_wrote(
+    svc: &AgentService,
+    project_id: &str,
+    id: &str,
+    words: &str,
+) -> Result<(), AgentError> {
+    let kept = svc.agent_state();
+    kept.update(project_id, |state| {
+        let mut line = crate::notes::inbox_entry(WROTE, wrote_note(state, id, words));
+        line["about"] = json!(id);
+        state.inbox.push(line);
+    })
+    .await?;
+    Ok(())
+}
+
 /// What the agent reads once the stop is answered. The inbox line cecil wrote for this answer
 /// (it says what to do next) is put above this answer by the call itself, so it is not repeated;
 /// when it was read before, the answer says how the stop passed.
-fn answered_text(state: &cecil_store::AgentState, round: &Value, id: &str) -> String {
+fn answered_text(state: &AgentState, round: &Value, id: &str) -> String {
     let unread = state
         .inbox
         .iter()
@@ -109,6 +166,12 @@ pub(crate) async fn notes_wait(
             };
             let data = json!({ "id": id, "status": status, "answer": answer });
             return Ok(ToolResponse::ok(data, text));
+        }
+        let wrote = |line: &Value| line["kind"] == WROTE && line["about"] == id.as_str();
+        if state.inbox.iter().any(wrote) {
+            let data = json!({ "id": id, "status": "waiting", "wrote": true });
+            let text = format!("The person wrote something (above). {id} still waits.");
+            return Ok(ToolResponse::ok(data, text).with_next(wait_call(&id)));
         }
         if tokio::time::Instant::now() >= deadline {
             let text = if shaping {

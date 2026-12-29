@@ -16,7 +16,7 @@ use crate::model_switch::{
 use crate::motion::{MotionSpec, key_fade, mix, tween, tween_on};
 use crate::new_video::{DockPalette, menu_shell, option_words, picked_option};
 use crate::reach::Reach;
-use crate::state::{AgentModelChoice, AppState};
+use crate::state::{AgentModelChoice, AppState, PendingModelSwitch};
 use crate::theme::{CecilTheme, Geometry, hex};
 
 /// The picker's width where there is room: the same for every agent, so a pick never resizes it.
@@ -111,10 +111,38 @@ impl Shown<'_> {
     }
 }
 
-/// What is picked for `kind`: the switch that waits for an answer, or what is saved.
-fn shown_for<'a>(state: &'a AppState, kind: &'static str) -> Shown<'a> {
-    let waiting = (state.model_switch_pending.as_ref())
-        .filter(|p| normalize_provider_key(&p.provider) == kind);
+/// What the picker is opened for.
+#[derive(Clone, Copy)]
+pub(crate) struct Picking<'a> {
+    /// The agent that is picked now.
+    pub(crate) current: &'static str,
+    /// Picked in place of what is saved: a switch that waits for an answer, or a side chat's own.
+    pub(crate) picked: Option<&'a PendingModelSwitch>,
+    /// The agent that is looked at and not on this Mac.
+    pub(crate) browsed: Option<&'a str>,
+    /// A switch asks first when it costs the chat something.
+    pub(crate) asks: bool,
+}
+
+impl<'a> Picking<'a> {
+    /// The main chat's agent, or Home's.
+    pub(crate) fn main(state: &'a AppState, current: &'static str) -> Self {
+        Self {
+            current,
+            picked: state.model_switch_pending.as_ref(),
+            browsed: state.model_switch_provider.as_deref(),
+            asks: true,
+        }
+    }
+}
+
+/// What is picked for `kind`: `picked`, or what is saved.
+fn shown_for<'a>(
+    state: &'a AppState,
+    picked: Option<&'a PendingModelSwitch>,
+    kind: &'static str,
+) -> Shown<'a> {
+    let waiting = picked.filter(|p| normalize_provider_key(&p.provider) == kind);
     let (model, effort) = match waiting {
         Some(p) => (p.model.as_ref(), p.effort.as_ref()),
         None => (
@@ -129,10 +157,10 @@ fn shown_for<'a>(state: &'a AppState, kind: &'static str) -> Shown<'a> {
     }
 }
 
-/// The picker, `width` wide. `current` is the agent that is picked now.
+/// The picker, `width` wide.
 pub(crate) fn render_agent_picker<F>(
     state: &AppState,
-    current: &'static str,
+    picking: Picking<'_>,
     width: f32,
     palette: DockPalette,
     theme: &CecilTheme,
@@ -141,16 +169,15 @@ pub(crate) fn render_agent_picker<F>(
 where
     F: Fn(ModelSwitchEvent, &mut Window, &mut App) + Clone + 'static,
 {
-    let looked_at = (state.model_switch_pending.as_ref().map(|p| &p.provider))
-        .or(state.model_switch_provider.as_ref());
-    let kind = looked_at.map_or(current, |key| normalize_provider_key(key));
+    let looked_at = (picking.picked.map(|p| p.provider.as_str())).or(picking.browsed);
+    let kind = looked_at.map_or(picking.current, normalize_provider_key);
     let inner = width - 2.0 * PAD;
     let agents_w = (inner * 0.43).clamp(118.0, 166.0);
 
     let mut model_layers = Vec::new();
     let mut effort_layers = Vec::new();
     for key in PROVIDER_KEYS {
-        let shown = shown_for(state, key);
+        let shown = shown_for(state, picking.picked, key);
         let (models, effort) = if provider_installed(state, key) {
             (
                 model_column(state, shown, palette, theme, on_event.clone()).into_any_element(),
@@ -196,7 +223,9 @@ where
                 .mt(px(GAP))
                 .child(cross_fade_layers("agent-effort-fade", kind, effort_layers)),
         )
-        .child(crate::model_switch::switch_question(state, theme, on_event))
+        .children(
+            (picking.asks).then(|| crate::model_switch::switch_question(state, theme, on_event)),
+        )
 }
 
 /// The agents, and the way to more of them.

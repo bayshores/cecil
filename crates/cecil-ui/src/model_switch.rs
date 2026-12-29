@@ -356,7 +356,7 @@ where
     let on_close = on_event.clone();
     let picker = crate::agent_picker::render_agent_picker(
         state,
-        active_provider_key(state),
+        crate::agent_picker::Picking::main(state, active_provider_key(state)),
         picker_w,
         palette,
         theme,

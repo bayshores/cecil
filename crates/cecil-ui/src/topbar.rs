@@ -10,6 +10,8 @@
 use gpui::{AnyElement, App, Div, Window, div, prelude::*, px, relative};
 
 use crate::cinema::{ButtonSize, button};
+use crate::icon_button::icon_button;
+use crate::icons::Icon;
 use crate::motion::{presence_keep, presence_w, tween};
 use crate::state::{ActiveRender, AppScreen, AppState, FilmedVideo, OverlayState, StageMode};
 use crate::theme::{CecilTheme, Geometry};
@@ -313,11 +315,11 @@ where
     F: Fn(TopbarEvent, &mut Window, &mut App) + Clone + 'static,
 {
     let AgentControls { held, team } = controls;
-    let (word, spoken) = match (held, team) {
-        (true, false) => ("Resume", "Resume agent"),
-        (true, true) => ("Resume all", "Resume all agents"),
-        (false, true) => ("Pause all", "Pause all agents"),
-        (false, false) => ("Pause", "Pause agent"),
+    let (mark, word, spoken) = match (held, team) {
+        (true, false) => (Icon::Resume, "Resume", "Resume agent"),
+        (true, true) => (Icon::Resume, "Resume all", "Resume all agents"),
+        (false, true) => (Icon::Pause, "Pause all", "Pause all agents"),
+        (false, false) => (Icon::Pause, "Pause", "Pause agent"),
     };
     let (stop_word, stop_spoken) = if team {
         ("Stop all", "Stop all agents")
@@ -325,20 +327,21 @@ where
         ("Stop", "Stop agent")
     };
     let on_stop = on_event.clone();
-    let small = |b: crate::cinema::Button| b.size(ButtonSize::Small);
     div()
         .flex()
         .flex_row()
         .flex_shrink_0()
         .gap(px(6.0))
         .child(
-            small(button("topbar-hold", word, theme))
+            icon_button("topbar-hold", mark, word, theme)
+                .size(ButtonSize::Small)
                 .lit(if held { 0.6 } else { 0.0 })
                 .spoken(spoken)
                 .on_click(move |_, window, cx| on_event(TopbarEvent::ToggleHold, window, cx)),
         )
         .child(
-            small(button("topbar-stop", stop_word, theme))
+            icon_button("topbar-stop", Icon::Stop, stop_word, theme)
+                .size(ButtonSize::Small)
                 .spoken(stop_spoken)
                 .on_click(move |_, window, cx| on_stop(TopbarEvent::StopAgent, window, cx)),
         )

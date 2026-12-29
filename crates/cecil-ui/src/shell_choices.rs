@@ -8,7 +8,9 @@ use std::time::Duration;
 use gpui::{Context, IntoElement, RenderImage, Task, Window, div, prelude::*, px};
 
 use super::CecilWorkspaceView;
+use super::note::Note;
 use crate::choice_clips::{ChoiceClips, ChoiceFrame};
+use crate::live_bridge::{UiCommand, with_frame_tag};
 use crate::motion::{MotionSpec, SoftValue, now};
 use crate::stage_choices::ChoiceParts;
 use crate::state::DecisionTarget;
@@ -65,6 +67,31 @@ fn edge_color(picture: &RenderImage) -> Option<gpui::Hsla> {
 }
 
 impl CecilWorkspaceView {
+    /// The agent waits with a question open: a note goes to it now, whichever button sent it, and
+    /// the agent works out whether it answers the question. False when the note goes the usual way.
+    pub(super) fn write_to_question(&mut self, note: &Note) -> bool {
+        let asked = self.state.decision.as_ref().map(|open| open.target.clone());
+        let takes = self.state.words_go_to_question() && self.state.filming.is_none();
+        let Some(question) = asked.filter(|_| takes) else {
+            return false;
+        };
+        let quick = self.state.asks_quick();
+        // A made version has no moment of the video to point at.
+        let text = match self.state.picks_on_film() || quick {
+            true => note.for_agent.clone(),
+            false => with_frame_tag(&note.for_agent, note.frame_time, note.range),
+        };
+        self.show_as_said(note.text.clone(), None);
+        if quick {
+            // Its own words are one more answer to a quick question.
+            let thanks = crate::decision::THANKS.to_string();
+            self.answer_open_decision(None, Some(false), Some(text), thanks);
+        } else {
+            self.send_bridge_cmd(UiCommand::WriteBack { question, text });
+        }
+        true
+    }
+
     /// Starts and ends the reading of a round's clips. Called on every draw of the window.
     pub(super) fn aim_choices(
         &mut self,
@@ -429,10 +456,10 @@ mod tests {
         });
     }
 
-    /// Words typed while the ideas wait are the answer to them, also while the agent works: it
-    /// waits for that answer, so a note for after its turn would never be read.
+    /// Words typed while the ideas wait go to the agent at once and leave the ideas open: it works
+    /// out whether they pick one or ask something. A note for after its turn would never be read.
     #[gpui::test]
-    fn typed_words_answer_the_ideas(cx: &mut gpui::TestAppContext) {
+    fn typed_words_leave_the_ideas_open(cx: &mut gpui::TestAppContext) {
         let (_engine, bridge, mut commands) = TestEngine::start("cecil-ideas-own");
         let (view, cx) = cx.add_window_view(|_, cx| {
             let mut state = crate::fixtures::fixture("pick").expect("fixture");
@@ -442,15 +469,16 @@ mod tests {
         });
         view.update(cx, |view, cx| {
             view.live_bridge = Some(bridge);
-            view.chat_draft = "Open on the rope".to_string();
+            view.chat_draft = "what is different about B?".to_string();
             view.submit_chat(super::super::ChatSendIntent::Queue, cx);
-            assert!(view.state.decision.is_none() && view.state.queued_messages.is_empty());
+            assert!(view.state.decision.is_some() && view.state.queued_messages.is_empty());
+            assert!(view.state.picks_on_film());
         });
         let note = std::iter::from_fn(|| commands.try_recv().ok()).find_map(|cmd| match cmd {
-            crate::UiCommand::AnswerDecision { note, .. } => note,
+            crate::UiCommand::WriteBack { text, .. } => Some(text),
             _ => None,
         });
-        assert_eq!(note.as_deref(), Some("Open on the rope"));
+        assert_eq!(note.as_deref(), Some("what is different about B?"));
     }
 
     /// The big picture shows an idea from the start, in a window at the back too, and another one

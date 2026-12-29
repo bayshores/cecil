@@ -2,6 +2,20 @@
 
 use super::*;
 
+/// Copies the updater's state into the settings the Updates section shows.
+pub fn apply_update_state(settings: &mut SettingsState, update: &AppUpdaterState) {
+    settings.update_status = update.status;
+    settings.update_progress_pct = update.download_percent.unwrap_or(0);
+    settings.update_ready_version = update.available_version.clone();
+    settings.update_error = match update.status {
+        UpdateStatus::Disabled if update.is_packaged => {
+            Some("Updates are off in this session.".to_string())
+        }
+        UpdateStatus::Disabled => Some("Updates work in the installed app.".to_string()),
+        _ => update.error.clone(),
+    };
+}
+
 /// Asks whether there is a newer cecil.
 pub(super) async fn check(ctx: &mut CommandCtx<'_>) {
     let Some(updater) = ctx.state.updater.clone() else {

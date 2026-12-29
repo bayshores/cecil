@@ -43,7 +43,7 @@ pub(super) fn gliding_drawer_layout(shown_w: f32, full_w: f32) -> (f32, f32) {
 }
 
 /// A panel lower than this has room for the open video only.
-const LOW_PANEL: f32 = 420.0;
+pub(super) const LOW_PANEL: f32 = 420.0;
 
 /// What the side panel holds and how high it is.
 #[derive(Clone, Copy)]
@@ -117,6 +117,9 @@ impl CecilWorkspaceView {
         window: (f32, f32),
         cx: &mut Context<Self>,
     ) -> AnyElement {
+        if self.state.side_view.open && window.0 < Geometry::BREAKPOINT_WIDE {
+            return self.side_chat_in_place(theme, width, room, cx);
+        }
         let entity = cx.entity().clone();
         let on_event = move |event, window: &mut Window, cx: &mut gpui::App| {
             entity.update(cx, |view: &mut Self, cx| {
@@ -483,6 +486,26 @@ mod tests {
         ] {
             let note = shown(name, cx).1.debug_bounds("note-box").expect(name);
             assert!(note.bottom() <= rest.bottom() + px(1.0), "{name}: {note:?}");
+        }
+    }
+
+    /// While an agent works a note can be sent in two ways, and both fit in the box.
+    #[gpui::test]
+    fn both_ways_to_send_stay_in_the_note_box(cx: &mut gpui::TestAppContext) {
+        let (view, cx) = shown("agent-working", cx);
+        for panel_w in [280.0, 340.0, 420.0, 520.0] {
+            view.update(cx, |v, cx| {
+                v.state.panel_sizes.drawer_width = Some(panel_w);
+                v.chat_draft = "make the logo tiny".to_string();
+                cx.notify();
+            });
+            cx.run_until_parked();
+            let note = cx.debug_bounds("note-box").expect("the note box");
+            for id in ["chat-queue", "chat-send"] {
+                let button = cx.debug_bounds(id).expect(id);
+                let inside = button.left() >= note.left() && button.right() <= note.right();
+                assert!(inside, "{id} at {panel_w}: {button:?} in {note:?}");
+            }
         }
     }
 

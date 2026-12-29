@@ -114,6 +114,7 @@ pub use settings::{
 };
 pub use side_chat::SideChatCommand;
 pub(crate) use stop_words::{stop_headline, stop_person_lines};
+pub use updates::apply_update_state;
 use updates::start_updater;
 
 /// Maximum queued `LiveEvent` items buffered before dropping oldest unread events.
@@ -354,6 +355,11 @@ pub enum UiCommand {
     },
     /// Something in a side chat of the open video.
     SideChat(SideChatCommand),
+    /// Words typed while `question` waits: the agent works out whether they answer it.
+    WriteBack {
+        question: DecisionTarget,
+        text: String,
+    },
     /// Starts this team on the open project.
     LaunchSwarm {
         goal: String,
@@ -2246,20 +2252,6 @@ fn read_persisted_auto_check(data_dir: &Path) -> bool {
         .unwrap_or(true)
 }
 
-/// Copies the updater's state into the settings the Updates section shows.
-pub fn apply_update_state(settings: &mut SettingsState, update: &AppUpdaterState) {
-    settings.update_status = update.status;
-    settings.update_progress_pct = update.download_percent.unwrap_or(0);
-    settings.update_ready_version = update.available_version.clone();
-    settings.update_error = match update.status {
-        UpdateStatus::Disabled if update.is_packaged => {
-            Some("Updates are off in this session.".to_string())
-        }
-        UpdateStatus::Disabled => Some("Updates work in the installed app.".to_string()),
-        _ => update.error.clone(),
-    };
-}
-
 /// Tells the window when a shot pictures job is over, however it ended.
 struct JobEnd {
     desk: crate::shot_pictures::PictureDesk,
@@ -2742,6 +2734,9 @@ async fn handle_ui_command(
         }
         UiCommand::StopAgent => chat::stop_agent(&mut ctx).await,
         UiCommand::SideChat(command) => side_chat::run(&mut ctx, command).await,
+        UiCommand::WriteBack { question, text } => {
+            Box::pin(chat::write_back(&mut ctx, &question, &text)).await;
+        }
         UiCommand::SwitchChatModel {
             provider,
             model,

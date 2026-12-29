@@ -458,6 +458,15 @@ impl CecilTheme {
     }
 }
 
+/// What a side chat beside the main chat changes: the main chat's width, the timeline's height,
+/// and whether the timeline goes under both chats.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct SideChatRoom {
+    pub main_w: f32,
+    pub timeline_h: f32,
+    pub across: bool,
+}
+
 /// Shared layout geometry, typography sizes, and responsive formulas
 /// (docs/rust-gpui-ux-spec.md, 2 and 3).
 pub struct Geometry;
@@ -480,6 +489,8 @@ impl Geometry {
     pub const HEAD_MENU_TOP: f32 = 60.0;
     /// Space between the side panel's edges and what is inside it.
     pub const PANEL_PAD: f32 = 12.0;
+    /// The side chat next to the main chat, and the most the main chat has beside it.
+    pub const SIDE_CHAT_W: f32 = 320.0;
 
     // Page frame: every screen keeps the same outer margin, and panels sit one gap apart.
     pub const PAGE_MARGIN: f32 = 20.0;
@@ -582,6 +593,26 @@ impl Geometry {
         (w - column)
             .ceil()
             .clamp(Self::drawer_width_for_inner(w), 440.0)
+    }
+
+    /// The room the side chat takes next to the main chat in a window `w` by `h`. Free room beside
+    /// the film is used first, so a tall or square film keeps its size and the timeline its place.
+    /// A wide film gets as small as its column, and the timeline takes the height it leaves.
+    pub fn side_chat_room((w, h): (f32, f32), now: SideChatRoom, aspect: f32) -> SideChatRoom {
+        let around = crate::stage::FILM_TOP + crate::stage::TRANSPORT_BELOW_H;
+        let main_w = now.main_w.min(Self::SIDE_CHAT_W);
+        let sides = 2.0 * crate::stage::FILM_SIDE;
+        let film_w = |column: f32| (column - sides).max(0.0);
+        let film_now = film_w(w - now.main_w).min((h - around - now.timeline_h) * aspect);
+        let room = film_w(w - main_w - Self::SIDE_CHAT_W);
+        if film_now <= room {
+            return SideChatRoom { main_w, ..now };
+        }
+        SideChatRoom {
+            main_w,
+            timeline_h: (h - around - room / aspect).max(now.timeline_h).floor(),
+            across: false,
+        }
     }
 
     /// The open timeline's height in the editor: what a 16:9 picture in a column `left_w` wide,
@@ -732,6 +763,44 @@ mod tests {
         let lb = relative_luminance(b);
         let (hi, lo) = if la > lb { (la, lb) } else { (lb, la) };
         (hi + 0.05) / (lo + 0.05)
+    }
+
+    /// A wide film shrinks for the side chat; a tall or square one, and the timeline under it,
+    /// stay as they are.
+    #[test]
+    fn a_side_chat_takes_the_room_beside_the_film_first() {
+        let around = crate::stage::FILM_TOP + crate::stage::TRANSPORT_BELOW_H;
+        let sides = 2.0 * crate::stage::FILM_SIDE;
+        for (w, h) in [
+            (1160.0, 700.0),
+            (1280.0, 800.0),
+            (1440.0, 900.0),
+            (1920.0, 1080.0),
+        ] {
+            let main_w = Geometry::drawer_width_beside_film(w, h);
+            let now = SideChatRoom {
+                main_w,
+                timeline_h: Geometry::editor_timeline_height(h, w - main_w),
+                across: true,
+            };
+            let picture = |chats_w: f32, timeline_h: f32, aspect: f32| {
+                (w - chats_w - sides).min((h - around - timeline_h) * aspect)
+            };
+            for aspect in [9.0 / 16.0, 4.0 / 5.0, 1.0, 16.0 / 9.0] {
+                let room = Geometry::side_chat_room((w, h), now, aspect);
+                let before = picture(main_w, now.timeline_h, aspect);
+                let after = picture(room.main_w + 320.0, room.timeline_h, aspect);
+                assert!(room.main_w <= 320.0);
+                if aspect < 1.0 {
+                    assert_eq!((room.across, room.timeline_h), (true, now.timeline_h));
+                    assert_eq!(after, before, "{w} by {h}, {aspect}");
+                } else if aspect > 1.0 {
+                    assert!(!room.across && after < before, "{w} by {h}");
+                    // It fills its column from side to side.
+                    assert!((after - (w - 640.0 - sides)).abs() < 2.0, "{after} in {w}");
+                }
+            }
+        }
     }
 
     #[test]

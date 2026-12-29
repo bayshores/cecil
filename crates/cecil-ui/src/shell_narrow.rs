@@ -246,7 +246,8 @@ impl CecilWorkspaceView {
             || state.needs_beside_question().next().is_some()
             || crate::panel_problem::problem_of(state).is_some();
         let rewinds = matches!(state.overlay, OverlayState::Rewind { .. });
-        if asks || plan || waits || rewinds || edits_history_open(state) {
+        let side = state.side_view.open;
+        if asks || plan || waits || rewinds || side || edits_history_open(state) {
             PanelHas::Talk
         } else {
             PanelHas::Note

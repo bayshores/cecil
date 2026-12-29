@@ -527,7 +527,7 @@ pub enum ButtonSize {
 
 impl ButtonSize {
     /// Height, side padding, words, corner radius.
-    fn numbers(self) -> (f32, f32, f32, f32) {
+    pub(crate) fn numbers(self) -> (f32, f32, f32, f32) {
         match self {
             Self::Small => (34.0, 13.0, 14.0, 17.0),
             Self::Medium => (38.0, 18.0, 14.0, 19.0),
@@ -701,7 +701,7 @@ fn same_but_numbers(a: &str, b: &str) -> bool {
 }
 
 /// How wide `label` is in a button's type.
-fn label_width(label: &SharedString, size: f32, window: &Window) -> f32 {
+pub(crate) fn label_width(label: &SharedString, size: f32, window: &Window) -> f32 {
     let mut font = window.text_style().font();
     font.weight = FontWeight::MEDIUM;
     let run = gpui::TextRun {

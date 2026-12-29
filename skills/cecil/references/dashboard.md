@@ -105,6 +105,9 @@ one button. You reach the same list with
 - `{waiting:"C1"}` means a stop you asked waits for the person: nothing changed; wait with
   `notes {action:"wait", id:"C1"}` (up to 240 s a call, default 50; answers as soon as they click). Only `Q…` ids are approvals. The person's answer in cecil, or a reopen
   of yours, comes in your inbox.
+- `{status:"waiting", wrote:true}`: they typed something while it waits, and it is still open. A
+  question: answer it in the chat in one or two sentences, then wait again with the same id. Their
+  answer: record it as the inbox line says. Unclear: ask. A question is never a yes.
 - `you reverted T3` in the inbox means the person undid that turn. Do not redo it; read
   their note, if any, and `status` again.
 

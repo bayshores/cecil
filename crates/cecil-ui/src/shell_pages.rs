@@ -393,6 +393,7 @@ impl CecilWorkspaceView {
         // The panels take their places at once, so the picture flies to where the stage stays.
         if is_editor(page) {
             self.drawer_glide.arrive(self.state.drawer_open);
+            self.side_chat_glide.arrive(self.state.side_view.open);
             self.timeline_box_glide.arrive(self.state.timeline_open);
             self.narrow.arrive();
         }

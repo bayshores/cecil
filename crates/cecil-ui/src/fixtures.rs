@@ -47,6 +47,9 @@ pub const DESIGN_FIXTURES: &[&str] = &[
     "mixing",
     "pick",
     "waiting",
+    "up-next",
+    "side-chat",
+    "side-chat-past",
     "finished",
     "saving",
     "saved",
@@ -154,6 +157,26 @@ pub fn fixture(name: &str) -> Result<AppState, String> {
         "mixing" => mixing(),
         "pick" => pick(),
         "waiting" => waiting(),
+        "side-chat" => side_chat(false),
+        "side-chat-past" => side_chat(true),
+        "up-next" => {
+            let mut s = AppState::demo_agent_working(false);
+            let wait = |id: &str, text: &str, at| crate::state::QueuedChatItem {
+                id: id.into(),
+                text: text.into(),
+                frame_time_secs: at,
+            };
+            s.queued_messages = vec![
+                wait("q1", "make the logo smaller", None),
+                wait("q2", "use the blue one at the end", Some(12.0)),
+            ];
+            s.editing_queued = Some(crate::state::EditingQueued {
+                id: "q1".into(),
+                picked: String::new(),
+                draft: String::new(),
+            });
+            s
+        }
         "after-change" | "spot" | "long-answer" => crate::fixtures::chat::fixture(name),
         "finished" => {
             let mut s = coastline();
@@ -689,6 +712,63 @@ fn first_minute() -> AppState {
          to it.",
     );
     work(&mut s, "Laying out the shots", 4, 12);
+    s
+}
+
+/// A side chat next to the main one, whose agent cuts the video. `past` lists the older ones.
+fn side_chat(past: bool) -> AppState {
+    let mut s = cutting();
+    let chat = |n: usize, talk: &[&str]| {
+        let mut of = AppState::fresh(crate::state::SettingsState::default());
+        for (at, text) in talk.iter().enumerate() {
+            say(&mut of, at % 2 == 0, text);
+        }
+        let mut messages = std::mem::take(&mut of.chat_messages);
+        for message in &mut messages {
+            message.id = format!("side-{n}-{}", message.id);
+        }
+        crate::state::SideChat {
+            id: format!("side-{n}"),
+            messages,
+            working: false,
+            error: None,
+            agent: cecil_agent::chat::AgentChoice {
+                app: cecil_agent::providers::ProviderKind::ClaudeCode,
+                model: None,
+                effort: None,
+            },
+        }
+    };
+    let song = "It gets louder at 0:12, right when the graph opens.";
+    let title = "Not really. The windows behind it are too bright. Moving it up would fix that.";
+    s.side_chats = vec![
+        chat(
+            1,
+            &[
+                "why this song?",
+                song,
+                "can you read the title at 0:24?",
+                title,
+            ],
+        ),
+        chat(
+            2,
+            &[
+                "does the trailer work without sound?",
+                "Yes, every shot has a title.",
+            ],
+        ),
+        chat(
+            3,
+            &[
+                "which shot is the longest?",
+                "The graph, with five seconds.",
+            ],
+        ),
+    ];
+    s.side_view.open = true;
+    s.side_view.chat = Some("side-1".into());
+    s.side_view.past = past;
     s
 }
 

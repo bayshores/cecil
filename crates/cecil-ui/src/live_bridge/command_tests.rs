@@ -519,6 +519,21 @@ fn an_answer_starts_the_agent_that_had_stopped() {
             .update(&project, asked)
             .await
             .expect("ask");
+        // A question back starts it too, and the ideas go on waiting.
+        let back = UiCommand::WriteBack {
+            question: DecisionTarget::new(project.clone(), "T1"),
+            text: "what is different about B?".to_string(),
+        };
+        assert_eq!(error_of(&desk.run(back).await), None);
+        let heard = starts(2, &desk).await;
+        assert!(heard.contains("what is different about B?"), "{heard}");
+        assert!(heard.contains("T1 is still open"), "{heard}");
+        assert!(heard.contains("B: The street"), "{heard}");
+        let state = desk.service.agent_state().read(&project).await;
+        let state = state.expect("state");
+        assert_eq!(state.extra["tries"][0]["status"], "waiting");
+        let twice = state.inbox.iter().any(|line| line["kind"] == "reply");
+        assert!(!twice, "it has the words already");
         let pick = UiCommand::AnswerDecision {
             target: DecisionTarget::new(project.clone(), "T1"),
             kind: DecisionKind::TrySketch,
@@ -528,7 +543,7 @@ fn an_answer_starts_the_agent_that_had_stopped() {
             note: None,
         };
         assert_eq!(error_of(&desk.run(pick).await), None);
-        let heard = starts(2, &desk).await;
+        let heard = starts(3, &desk).await;
         assert!(heard.contains("B: The street"), "{heard}");
         let chat = desk
             .service
@@ -555,7 +570,7 @@ fn an_answer_starts_the_agent_that_had_stopped() {
             frame_time: None,
         };
         assert_eq!(error_of(&desk.run(next).await), None);
-        let heard = starts(3, &desk).await;
+        let heard = starts(4, &desk).await;
         assert!(heard.contains("Make a bell film"), "{heard}");
         assert_eq!(heard.matches("Make it blue").count(), 1, "{heard}");
     });
@@ -979,6 +994,7 @@ fn a_side_chat_answers_and_leaves_the_main_chat_alone() {
             let ask = UiCommand::SideChat(SideChatCommand::Send {
                 chat: chat.clone(),
                 text: text.to_string(),
+                agent: None,
             });
             assert_eq!(error_of(&desk.run(ask).await), None);
             for _ in 0..200 {

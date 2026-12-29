@@ -14,6 +14,8 @@ use gpui::{
 };
 
 use crate::cinema::{self, ButtonSize, ink};
+use crate::icon_button::icon_button;
+use crate::icons::Icon;
 use crate::motion::{key_fade, lerp, mix, motion_reduced, presence, presence_h, wake_at};
 use crate::overlays::{overlay_glass_sheet, sheet_fill};
 use crate::reach::{Reach, says};
@@ -283,9 +285,8 @@ pub fn render_whats_new_card(
                 .gap(px(6.0))
                 .child(see_all)
                 .child(
-                    cinema::button("whats-new-close", "Close", &theme)
+                    icon_button("whats-new-close", Icon::Close, "Close", &theme)
                         .size(ButtonSize::Small)
-                        .quiet()
                         .spoken("Close What's new")
                         .on_click(on_close),
                 )

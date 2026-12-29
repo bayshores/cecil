@@ -53,6 +53,8 @@ pub enum ActiveTextField {
     ActivityFilter,
     /// Another address to film.
     FilmAddress,
+    /// The question in the side chat.
+    SideChat,
 }
 
 impl ActiveTextField {
@@ -73,6 +75,7 @@ impl ActiveTextField {
         Self::SettingsFreesoundKey,
         Self::ActivityFilter,
         Self::FilmAddress,
+        Self::SideChat,
     ];
 
     /// Exhaustive helper so adding a new `ActiveTextField` variant requires adding it to `ALL`.
@@ -92,7 +95,8 @@ impl ActiveTextField {
             | Self::SettingsExportFolder
             | Self::SettingsFreesoundKey
             | Self::ActivityFilter
-            | Self::FilmAddress => Self::ALL.contains(&self),
+            | Self::FilmAddress
+            | Self::SideChat => Self::ALL.contains(&self),
         }
     }
 

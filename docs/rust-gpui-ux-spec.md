@@ -12,6 +12,7 @@ number here differs from the code, the code is right. What the dashboard is for:
 | Home | The question "what's the edit?", the prompt box, tools to add, and your projects as pictures. The pictures float at the bottom; a click lines them up in one row. | `new_video.rs`, `home_shelf.rs`, `home_tools.rs` |
 | Editor | The video, the timeline across the full width under it, and the side panel beside the video. There is no top bar: the title and the buttons stand on the background. | `shell_layout.rs`, `stage.rs`, `timeline.rs`, `drawer.rs` |
 | Full window video | The video over the whole window, with one play bar. Play never forces it. | `shell_film.rs`, `stage_film.rs` |
+| Side chat | Between the video and the main chat from 1160 wide, in the main chat's place below that, with "Back to main chat" over it. A wide video shrinks for it and the timeline stands under the video; a tall or square one keeps its size. | `side_chat.rs`, `shell_side_chat.rs`, `theme.rs` |
 | Filming | A red frame and the running time while the camera records, one strip per clip in the timeline's place, and buttons to pause, stop, change the address or film a clip again. | `shell_shoot.rs`, `stage_shoot.rs`, `shoot_row.rs` |
 | Settings | One page of tiles. Each tile draws its setting as it is now; a click opens it in place with every option. | `settings.rs`, `settings_tiles.rs`, `settings_panels.rs` |
 
@@ -61,6 +62,11 @@ Facts a person needs, such as the length of the video, are full size and in full
 and cards are cecil's own. No control or panel takes its colors or pictures from the open video.
 
 ## 3) Sizes
+
+**3A Icons.** Only controls everyone knows are round buttons without a word: full screen, pause,
+stop, close, edit, remove and undo (`icon_button.rs`). Under the pointer one glides open over its row
+and shows its word; the buttons beside it stay. The curved undo arrow is the only arrow in a button.
+Every other button has its words.
 
 **3A Parts.** Buttons are 34 high (32 in tight places), rows have 6 between them, panels 12 inside,
 pages 20 at the edge (14 below 900 wide). Corners are 10.
