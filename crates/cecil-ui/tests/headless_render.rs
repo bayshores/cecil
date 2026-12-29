@@ -2037,10 +2037,8 @@ fn a_script_films_the_window_and_answers_the_file_chooser() {
     let written = cecil_ui::drive_live(state, (1280.0, 800.0), &out, &lines, answer, |_, _| {})
         .expect("runs");
     assert!(answers[1].starts_with("no line 1"), "{answers:?}");
-    assert_eq!(
-        answers.iter().filter(|did| did.starts_with("ok")).count(),
-        7
-    );
+    let ok = answers.iter().filter(|did| did.starts_with("ok")).count();
+    assert_eq!(ok, 7, "{answers:?}");
     let film = PathBuf::from(&written[1]);
     let probe = cecil_render_gpu::ffmpeg_pipe::probe_media(&Default::default(), &film);
     // 6 frames of the glide and 6 of the held click.
