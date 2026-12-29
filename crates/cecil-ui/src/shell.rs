@@ -2165,6 +2165,11 @@ impl CecilWorkspaceView {
     }
 
     fn on_key_down(&mut self, event: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) {
+        if self.state.note_menu_open && self.note_menu_key(event, window, cx) {
+            cx.stop_propagation();
+            cx.notify();
+            return;
+        }
         if !self.active_field.is_active() {
             if matches!(self.state.overlay, OverlayState::Rewind { .. }) {
                 let k = event.keystroke.key.as_str();
@@ -3218,6 +3223,7 @@ impl CecilWorkspaceView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        self.note_menu_after(&event);
         match event {
             DrawerEvent::SelectTab(tab) => {
                 self.state.drawer_tab = tab;
@@ -3293,6 +3299,10 @@ impl CecilWorkspaceView {
                 }
             }
             DrawerEvent::CloseTools => self.close_tools(false),
+            // The keys are the list's now, not the button's.
+            DrawerEvent::ToggleNoteMenu => window.focus(&self.focus_handle, cx),
+            DrawerEvent::CloseNoteMenu => {}
+            DrawerEvent::AddFile => self.choose_files(FilesFor::Note, cx),
             DrawerEvent::Slash(event) => self.handle_slash_event(event, cx),
             DrawerEvent::SwitchThreeStops(stops) => self.switch_three_stops(stops),
             DrawerEvent::FocusToolSearch => {
@@ -6370,6 +6380,9 @@ impl CecilWorkspaceView {
             cx.notify();
         } else if self.state.tools_open {
             self.close_tools(true);
+            cx.notify();
+        } else if self.state.note_menu_open {
+            self.state.note_menu_open = false;
             cx.notify();
         } else if self.state.model_switch_open {
             // Only the menu: the agent goes on.

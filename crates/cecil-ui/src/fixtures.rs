@@ -38,6 +38,7 @@ pub const DESIGN_FIXTURES: &[&str] = &[
     "home",
     "home-files",
     "note-files",
+    "note-menu",
     "home-projects",
     "home-news",
     "tools",
@@ -140,6 +141,10 @@ pub fn fixture(name: &str) -> Result<AppState, String> {
                 .to_vec();
             s
         }
+        "note-menu" => AppState {
+            note_menu_open: true,
+            ..cutting()
+        },
         "home-projects" => {
             let mut s = home();
             s.home_vault_open = true;

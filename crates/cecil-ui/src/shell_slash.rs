@@ -50,6 +50,7 @@ impl CecilWorkspaceView {
             SlashBox::Note => {
                 self.video_on_screen()
                     && !self.state.model_switch_open
+                    && !self.state.note_menu_open
                     && !film::film_grown(&self.state)
             }
         };
@@ -89,6 +90,7 @@ impl CecilWorkspaceView {
             return;
         }
         self.state.model_switch_open = false;
+        self.state.note_menu_open = false;
         if self.state.new_video_popover != NewVideoPopover::None {
             self.set_new_video_popover(NewVideoPopover::None);
         }

@@ -1833,6 +1833,12 @@ pub struct AppState {
     /// Short live instruction shown in the header while walking a step.
     #[serde(default)]
     pub permissions_hint: Option<String>,
+    /// The list behind the note box's "+" is open.
+    #[serde(default)]
+    pub note_menu_open: bool,
+    /// The row of it the arrow keys are on.
+    #[serde(default)]
+    pub note_menu_lit: Option<usize>,
     /// The chat's agent picker is open. Home's is `new_video_popover`.
     #[serde(default)]
     pub model_switch_open: bool,
@@ -2137,6 +2143,8 @@ impl AppState {
             permissions_active_step: None,
             permissions_active_folder: None,
             permissions_hint: None,
+            note_menu_open: false,
+            note_menu_lit: None,
             model_switch_open: false,
             model_switch_provider: None,
             model_switch_pending: None,

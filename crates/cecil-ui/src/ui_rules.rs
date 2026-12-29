@@ -507,7 +507,7 @@ mod tests {
             });
             assert!(
                 calls.count() == 0 || ["work_box.rs", "topbar.rs"].contains(&&*source.file),
-                "C3: {} shows Pause and Stop a second time; they stand in the note box \
+                "C3: {} shows Pause and Stop a second time; they stand over the note box \
                  (work_box.rs), or in the top row of a narrow window (topbar.rs).",
                 source.file
             );
