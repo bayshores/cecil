@@ -60,7 +60,8 @@ pub struct SnapshotOptions {
     /// Pictures for the fixture (`--picture <file>`, repeatable): the shots in order, or the
     /// projects in list order where the fixture shows Home.
     pub pictures: Vec<PathBuf>,
-    /// Interaction script to play before saving frames (`--drive <file>`).
+    /// Interaction script to play before saving frames (`--drive <file>`), or `-` for steps that
+    /// come one at a time on the input.
     pub drive: Option<PathBuf>,
     /// With `--drive`: play the script on this workspace folder's real videos, not a fixture.
     pub data_dir: Option<PathBuf>,

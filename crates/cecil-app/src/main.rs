@@ -193,7 +193,11 @@ fn run_drive(opts: &SnapshotOptions, script_path: &std::path::Path) {
         eprintln!("drive failed: {message}");
         std::process::exit(1);
     };
-    let source = fs::read_to_string(script_path).unwrap_or_else(|err| fail(err.to_string()));
+    let live = script_path.as_os_str() == "-";
+    let source = match live {
+        true => String::new(),
+        false => fs::read_to_string(script_path).unwrap_or_else(|err| fail(err.to_string())),
+    };
     let steps = cecil_ui::parse_drive_script(&source).unwrap_or_else(|err| fail(err));
     let theme_mode = opts
         .theme
@@ -201,11 +205,20 @@ fn run_drive(opts: &SnapshotOptions, script_path: &std::path::Path) {
         .into_iter()
         .next()
         .unwrap_or(ThemeMode::Dark);
+    // Steps that come one at a time are for work beside an agent, so agents reach this cecil as
+    // they reach an open one: only one may have the folder.
+    let _instance_lock = live.then(|| match &opts.data_dir {
+        Some(dir) => InstanceLock::acquire(dir).unwrap_or_else(|err| fail(err.to_string())),
+        None => fail("`--drive -` works in a folder: add --data-dir <folder>".into()),
+    });
     // With --data-dir the script plays on that folder's real videos through the engine link.
-    let runtime = opts
-        .data_dir
-        .clone()
-        .map(|dir| DesktopRuntime::start_offscreen(dir).unwrap_or_else(|err| fail(err)));
+    let runtime = opts.data_dir.clone().map(|dir| {
+        let started = match live {
+            true => DesktopRuntime::start(dir),
+            false => DesktopRuntime::start_offscreen(dir),
+        };
+        started.unwrap_or_else(|err| fail(err))
+    });
     let switches = |step: &DriveStep| matches!(step, DriveStep::State(_));
     if runtime.is_some() && (steps.iter().any(switches) || !opts.pictures.is_empty()) {
         fail("`state` and --picture show fixtures, so they cannot go with --data-dir".into());
@@ -231,24 +244,32 @@ fn run_drive(opts: &SnapshotOptions, script_path: &std::path::Path) {
         .as_deref()
         .and_then(crash::newest_since_last_launch);
     let bridge = runtime.as_ref().map(|rt| rt.live_bridge.clone());
-    let played = cecil_ui::drive_workspace_with(
-        state,
-        opts.width,
-        opts.height,
-        &steps,
-        &opts.output,
-        pictures,
-        move |view, cx| {
-            if let Some(doc) = active_doc {
-                view.set_active_document(doc);
-            }
-            // The folder's saved theme syncs in after the first frame; the asked one stays.
-            view.keep_theme(theme_mode);
-            if let Some(bridge) = bridge {
-                view.attach_live_bridge(bridge, cx);
-            }
-        },
-    );
+    let prepare = move |view: &mut CecilWorkspaceView, cx: &mut gpui::Context<_>| {
+        if let Some(doc) = active_doc {
+            view.set_active_document(doc);
+        }
+        // The folder's saved theme syncs in after the first frame; the asked one stays.
+        view.keep_theme(theme_mode);
+        if let Some(bridge) = bridge {
+            view.attach_live_bridge(bridge, cx);
+        }
+    };
+    let out = &opts.output;
+    let played = if live {
+        let lines = lines_of_input();
+        let answer = |did: &str| println!("{did}");
+        cecil_ui::drive_live(
+            state,
+            (opts.width, opts.height),
+            out,
+            &lines,
+            answer,
+            prepare,
+        )
+    } else {
+        let (width, height) = (opts.width, opts.height);
+        cecil_ui::drive_workspace_with(state, width, height, &steps, out, pictures, prepare)
+    };
     match played {
         Ok(files) => println!(
             "drive saved {} frames in {}",
@@ -257,6 +278,19 @@ fn run_drive(opts: &SnapshotOptions, script_path: &std::path::Path) {
         ),
         Err(err) => fail(err),
     }
+}
+
+/// The lines written to this program, as they come. The end of the input ends the list.
+fn lines_of_input() -> std::sync::mpsc::Receiver<String> {
+    let (line, lines) = std::sync::mpsc::channel();
+    std::thread::spawn(move || {
+        for typed in std::io::stdin().lines().map_while(Result::ok) {
+            if line.send(typed).is_err() {
+                break;
+            }
+        }
+    });
+    lines
 }
 
 /// The state and pictures of a `--fixture` run; a wrong name or file ends the run.

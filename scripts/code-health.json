@@ -511,7 +511,6 @@
   "crates/cecil-ui/src/drawer.rs::render_plan_card": 300,
   "crates/cecil-ui/src/drawer.rs::render_single_step_row": 300,
   "crates/cecil-ui/src/drawer.rs::render_step_rows": 300,
-  "crates/cecil-ui/src/drive.rs::drive_workspace_with": 300,
   "crates/cecil-ui/src/input.rs::apply_key_down": 300,
   "crates/cecil-ui/src/input.rs::render_editable_multiline_sized": 300,
   "crates/cecil-ui/src/live_bridge.rs::build_workspace_snapshot_inner": 600,

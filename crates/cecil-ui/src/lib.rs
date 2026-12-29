@@ -107,7 +107,7 @@ use std::sync::Arc;
 use gpui::{App, AppContext, HeadlessAppContext, Render, px, size};
 use thiserror::Error;
 
-pub use drive::{DriveStep, drive_workspace, drive_workspace_with, parse_drive_script};
+pub use drive::{DriveStep, drive_live, drive_workspace, drive_workspace_with, parse_drive_script};
 pub use fixtures::FixturePictures;
 pub use input::{
     ActiveTextField, TextKeyOutcome, apply_key_down, caret_at_end, caret_pos, cut_selected,

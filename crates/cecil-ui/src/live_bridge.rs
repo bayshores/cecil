@@ -6380,13 +6380,14 @@ mod tests {
                 assert!(!patch_redone.layers.is_empty());
                 bridge.send(UiCommand::UndoLastEdit);
                 // It says so in plain words, without turn or version numbers.
+                // The words about the redo can still be on their way.
                 let mut told = None;
                 for _ in 0..400 {
                     told = bridge
                         .drain_events()
                         .into_iter()
                         .find_map(|event| match event {
-                            LiveEvent::StatusFlash(words) => Some(words),
+                            LiveEvent::StatusFlash(words) if !words.contains("put") => Some(words),
                             _ => None,
                         });
                     if told.is_some() {
