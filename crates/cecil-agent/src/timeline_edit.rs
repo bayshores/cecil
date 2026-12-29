@@ -74,6 +74,13 @@ pub enum TimelineEditOp {
         shot_id: String,
         target_index: usize,
     },
+    /// Takes the agent's mix off one part of the song for a stretch.
+    OriginalSong {
+        scene_index: usize,
+        part: cecil_schema::SongPart,
+        from: f64,
+        to: f64,
+    },
 }
 
 /// Result of applying a direct timeline edit to a `Document`.
@@ -681,6 +688,25 @@ pub fn apply_timeline_edit(
             }
         }
 
+        TimelineEditOp::OriginalSong {
+            scene_index,
+            part,
+            from,
+            to,
+        } => {
+            let mut next = doc.clone();
+            let scene = next.scenes.get(*scene_index).ok_or("Scene not found.")?;
+            let op = cecil_audio_plan::mix_song::MixSongOp::original(&scene.id, *part, *from, *to);
+            cecil_audio_plan::mix_song::apply_mix_song(&mut next, &op)
+                .map_err(|e| e.to_string())?;
+            Ok(TimelineEditOutcome {
+                document: next,
+                summary: "Put the original song back.".to_string(),
+                select_layer_ids: Vec::new(),
+                select_shot_ids: Vec::new(),
+            })
+        }
+
         TimelineEditOp::TrimShot {
             shot_id,
             new_duration,
@@ -972,6 +998,31 @@ mod tests {
 
         doc.scenes[0].layers = vec![video, group, title, child, audio];
         doc
+    }
+
+    #[test]
+    fn the_original_song_comes_back_for_one_part_only() {
+        use cecil_audio_plan::mix_song::{apply_mix_song, song_mixes};
+        let mut doc = create_document();
+        doc.scenes[0].duration = 10.0;
+        let mut song = create_layer_with_id(LayerType::Audio, "song");
+        song.src = "/api/media/song.mp3".to_string();
+        song.media_duration = 10.0;
+        doc.scenes[0].layers = vec![song];
+        let mix = serde_json::json!({ "sceneId": doc.scenes[0].id, "from": 2, "to": 6,
+            "lanes": { "drums": 0, "vocals": 0 }, "why": "The screen goes dark" });
+        apply_mix_song(&mut doc, &serde_json::from_value(mix).unwrap()).unwrap();
+        let drums = song_mixes(&doc.scenes[0].layers[0])[0].clone();
+        let op = TimelineEditOp::OriginalSong {
+            scene_index: 0,
+            part: drums.part,
+            from: drums.from(),
+            to: drums.to(),
+        };
+        let edited = apply_timeline_edit(&doc, &op).unwrap().document;
+        let left = song_mixes(&edited.scenes[0].layers[0]);
+        assert_eq!(left.len(), 1);
+        assert_eq!(left[0].part, cecil_schema::SongPart::Vocals);
     }
 
     #[test]

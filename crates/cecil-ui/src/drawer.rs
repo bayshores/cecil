@@ -2854,7 +2854,14 @@ where
 
     // The moment the note is about: a stretch, a spot on the picture, or the frame shown.
     let moment = match state.pointed_range {
-        Some((start, end)) => crate::timeline::range_label(start, end),
+        Some((start, end)) => match state.song.pointed {
+            Some(part) => format!(
+                "{}, {}",
+                crate::timeline::song_rows::part_name(part),
+                crate::timeline::range_label(start, end)
+            ),
+            None => crate::timeline::range_label(start, end),
+        },
         None => format_moment(state.playhead_secs),
     };
     let send = {

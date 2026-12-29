@@ -19,6 +19,7 @@ thiserror = { workspace = true }
 cecil-agent = { workspace = true }
 cecil-anim = { workspace = true }
 cecil-audio = { workspace = true }
+cecil-audio-plan = { workspace = true }
 cecil-render-gpu = { workspace = true }
 cecil-schema = { workspace = true }
 cecil-platform = { workspace = true }

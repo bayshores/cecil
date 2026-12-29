@@ -9,7 +9,7 @@ use std::sync::Arc;
 
 use cecil_anim::Loudness;
 use cecil_audio::AudioPeaksSidecar;
-use cecil_schema::{Layer, LayerType, Scene};
+use cecil_schema::{Layer, LayerType, Scene, SongPart};
 
 /// The most files whose peaks are kept.
 pub const KEPT_FILES: usize = 32;
@@ -127,12 +127,34 @@ pub fn shown_sources(
 /// peaks: each value is the loudest peak the clip plays in that stretch (speed and offset count).
 /// Where the clip is turned down it is lower, next to the loudest it is turned up to.
 pub fn wave_of(layer: &Layer, scene_duration: f64, peaks: &AudioPeaksSidecar) -> Vec<f32> {
+    let volume = Loudness::of_volume(layer);
+    wave(layer, scene_duration, peaks, [Some(volume), None])
+}
+
+/// [`wave_of`] for one part of the song, from that part's own peaks: lower where it is mixed down.
+pub fn part_wave(
+    layer: &Layer,
+    part: SongPart,
+    scene_duration: f64,
+    peaks: &AudioPeaksSidecar,
+) -> Vec<f32> {
+    let levels = [Loudness::of_volume(layer), Loudness::of_part(layer, part)];
+    wave(layer, scene_duration, peaks, levels.map(Some))
+}
+
+fn wave(
+    layer: &Layer,
+    scene_duration: f64,
+    peaks: &AudioPeaksSidecar,
+    levels: [Option<Loudness>; 2],
+) -> Vec<f32> {
     let (start, end) = span_of(layer, scene_duration);
     let count = (((end - start) / WAVE_STEP).ceil() as usize).clamp(1, MAX_WAVE);
     let each = peaks.seconds_per_peak.max(1e-6);
     let step = (end - start) / count as f64;
     let source = |t: f64| cecil_anim::media_sound_time(layer, t) / each;
-    let turned = turned_up(layer, count, |i| start + (i as f64 + 0.5) * step);
+    let middle = |i: usize| start + (i as f64 + 0.5) * step;
+    let turned = levels.map(|level| turned_up(layer, level?, count, middle));
     (0..count)
         .map(|i| {
             let (a, b) = (
@@ -146,15 +168,23 @@ pub fn wave_of(layer: &Layer, scene_duration: f64, peaks: &AudioPeaksSidecar) ->
                 .get(first..last.min(peaks.peaks.len()))
                 .map_or(0.0, |part| part.iter().copied().fold(0.0, f32::max))
                 .clamp(0.0, 1.0)
-                * turned.as_ref().map_or(1.0, |turned| turned[i])
+                * turned
+                    .iter()
+                    .flatten()
+                    .map(|turned| turned[i])
+                    .product::<f32>()
         })
         .collect()
 }
 
 /// How far `layer` is turned up at each of `count` times, 1 where it is loudest, as the mixer has
-/// it. `None` when its volume never moves.
-fn turned_up(layer: &Layer, count: usize, time: impl Fn(usize) -> f64) -> Option<Vec<f32>> {
-    let mut volume = Loudness::of_volume(layer);
+/// it. `None` when that never changes.
+fn turned_up(
+    layer: &Layer,
+    mut volume: Loudness,
+    count: usize,
+    time: impl Fn(usize) -> f64,
+) -> Option<Vec<f32>> {
     if !volume.moves() {
         return None;
     }

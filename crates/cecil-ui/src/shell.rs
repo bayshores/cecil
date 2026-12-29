@@ -64,7 +64,7 @@ use crate::swarm_sheet::team_for;
 use crate::theme::{Breakpoint, BundledFonts, CecilTheme, Geometry, ThemeMode, ThemePreference};
 use crate::timeline::{
     ClipDragKind, TimelineClipDrag, TimelineContextMenu, TimelineEvent, TimelineMarqueeDrag,
-    TimelineMarqueeRect, timeline_items_in_marquee,
+    TimelineMarqueeRect, song_rows, timeline_items_in_marquee,
 };
 use crate::tool_browser::{
     ToolClip, browser_columns, matching_tools, message_with_tools, move_cursor,
@@ -105,6 +105,8 @@ mod side;
 mod side_chat;
 #[path = "shell_slash.rs"]
 mod slash;
+#[path = "shell_song.rs"]
+mod song;
 #[path = "shell_timeline.rs"]
 mod timeline;
 #[path = "shell_tools.rs"]
@@ -1693,11 +1695,12 @@ impl CecilWorkspaceView {
         if !self.video_on_screen() || shown_height < 1.0 || self.state.video_empty() {
             return;
         }
+        let heard = self.heard_document(Arc::clone(&document));
         if let Some(sound) = &mut self.sound
             && self.sound_document != self.document_count
         {
             self.sound_document = self.document_count;
-            sound.set_document(&document, self.state.active_scene_index);
+            sound.set_document(&heard, self.state.active_scene_index);
         }
         let Some(painter) = &self.painter else {
             return;
@@ -1950,6 +1953,7 @@ impl CecilWorkspaceView {
     /// sound; without it, or while it takes long to start, the picture keeps its own time.
     fn next_playhead(&mut self, dt: f64) -> f64 {
         let now = self.state.playhead_secs;
+        self.end_original_song(now);
         let Some(sound) = &self.sound else {
             return now + dt;
         };
@@ -2847,7 +2851,11 @@ impl CecilWorkspaceView {
         // Timeline items selected via "Ask Agent" accompany the note so the agent knows which
         // clips/shots to edit, while the user's bubble stays concise.
         let pointed = std::mem::take(&mut self.state.pointed_items);
-        let agent_text = if pointed.is_empty() {
+        let part = self.state.song.pointed.take().filter(|_| range.is_some());
+        let agent_text = if let Some(part) = part {
+            // The part's name in `mix_song`.
+            format!("[Only the {} of the song]\n{text}", part.name())
+        } else if pointed.is_empty() {
             text.clone()
         } else {
             let refs: Vec<String> = pointed
@@ -3276,6 +3284,7 @@ impl CecilWorkspaceView {
             DrawerEvent::ToggleCommentOnFrame => {
                 self.comment_on_frame = !self.comment_on_frame;
                 if !self.comment_on_frame {
+                    self.forget_song_range();
                     self.state.pointed_spot = None;
                 }
                 self.focus_text_field(ActiveTextField::ChatComposer, window, cx);
@@ -4244,9 +4253,17 @@ impl CecilWorkspaceView {
                 crate::turn_review::mark_seen(&mut self.state);
             }
             TimelineEvent::PointRange(start, end) => {
+                self.state.song.pointed = None;
                 self.state.pointed_range = Some((start, end));
             }
-            TimelineEvent::ClearRange => self.state.pointed_range = None,
+            TimelineEvent::ClearRange => {
+                self.forget_song_range();
+                self.state.pointed_range = None;
+            }
+            TimelineEvent::PointPart { .. }
+            | TimelineEvent::HearAlone(_)
+            | TimelineEvent::HearOriginal
+            | TimelineEvent::PutOriginalBack => self.song_event(event),
             // Only a storyboard has versions (`board_timeline_event`).
             TimelineEvent::WatchVersion(_) => {}
             TimelineEvent::NoteRange => {
@@ -4465,6 +4482,7 @@ impl CecilWorkspaceView {
             }
             StageEvent::MarkGoodFrame => self.mark_reaction(ReactionKind::Good),
             StageEvent::MarkBadFrame => self.mark_reaction(ReactionKind::Bad),
+            StageEvent::ToggleSongParts => self.toggle_song_parts(),
             StageEvent::ToggleLockBeat => {
                 let t = self
                     .state
@@ -6723,6 +6741,9 @@ impl CecilWorkspaceView {
         if let Some(src) = wanted {
             bridge.request_sound_peaks(src);
             self.sound_peaks_job = true;
+        } else if let Some(src) = self.wanted_song_parts(scene) {
+            bridge.request_song_parts(src);
+            self.sound_peaks_job = true;
         }
     }
 
@@ -6802,6 +6823,10 @@ impl CecilWorkspaceView {
             crate::sound_waves::waves_for(scene, &self.state.lanes.voice_ids, &self.sound_peaks);
         self.state.lanes.beats =
             crate::sound_waves::beats_for(scene, &self.state.lanes.music_ids, &self.sound_peaks);
+        let music = &self.state.lanes.music_ids;
+        let parts = song_rows::waves_for(scene, music, &self.sound_peaks);
+        self.state.song.marks = song_rows::marks_for(scene, music);
+        self.state.lanes.waves.extend(parts);
         self.sound_waves_key = key;
     }
 

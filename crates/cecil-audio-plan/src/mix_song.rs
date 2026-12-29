@@ -47,6 +47,23 @@ pub struct MixSongOp {
     pub fps: Option<f64>,
 }
 
+impl MixSongOp {
+    /// `part` as recorded again from `from` to `to`, exactly there.
+    pub fn original(scene: &str, part: SongPart, from: f64, to: f64) -> Self {
+        Self {
+            scene_id: scene.to_string(),
+            layer_id: None,
+            from: json!(from),
+            to: json!(to),
+            lanes: BTreeMap::from([(part.name().to_string(), json!(1))]),
+            why: "The person put the original back".to_string(),
+            fade: None,
+            snap: Some(false),
+            fps: None,
+        }
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct MixSongReceipt {
@@ -174,6 +191,11 @@ pub fn song_mixes(layer: &Layer) -> Vec<PartMix> {
     let place = |mix: &PartMix| SongPart::ALL.iter().position(|part| *part == mix.part);
     mixes.sort_by(|a, b| (place(a).cmp(&place(b))).then(a.from().total_cmp(&b.from())));
     mixes
+}
+
+/// Takes every mix off the song on `layer`.
+pub fn without_mixes(layer: &mut Layer) {
+    layer.animations.retain(|a| PartMix::read(a).is_none());
 }
 
 fn refuse(why: impl std::fmt::Display) -> AudioPlanError {
@@ -367,7 +389,7 @@ pub fn apply_mix_song(
     }
     for layer in &mut document.scenes[scene_at].layers {
         if pieces.contains(&layer.id) {
-            layer.animations.retain(|a| PartMix::read(a).is_none());
+            without_mixes(layer);
             layer
                 .animations
                 .extend(mixes.iter().map(PartMix::animation));

@@ -1927,6 +1927,25 @@ impl LiveDesktopBridge {
         });
     }
 
+    /// The peaks of each part of a song, one `LiveEvent::SoundPeaks` a part.
+    pub fn request_song_parts(&self, src: String) {
+        let service = Arc::clone(&self.service);
+        let queue = Arc::clone(&self.event_rx);
+        let notify = self.notify_tx.clone();
+        self.rt.spawn(async move {
+            let parts = cecil_agent::audio_peaks::song_part_peaks(&service, &src).await;
+            for (index, part) in cecil_schema::SongPart::ALL.into_iter().enumerate() {
+                let peaks = (parts.as_ref())
+                    .map(|parts| parts[index].clone())
+                    .filter(|peaks| peaks.available)
+                    .map(Arc::new);
+                let src = crate::timeline::song_rows::part_source(&src, part);
+                let beats = Vec::new();
+                push_event(&queue, &notify, LiveEvent::SoundPeaks { src, peaks, beats });
+            }
+        });
+    }
+
     /// Makes the small pictures `desk` asks for on one low-priority thread
     /// (`shot_pictures::ShotPictures::plan` starts one job at a time). Each
     /// `LiveEvent::ShotPictures` redraws the window, at most five times a second.
