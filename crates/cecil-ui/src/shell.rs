@@ -1024,10 +1024,6 @@ impl CecilWorkspaceView {
         self.state.status_flash = Some("Opened render in Finder.".to_string());
     }
 
-    fn open_native_project_files_dialog(&mut self, cx: &mut Context<Self>) {
-        self.choose_files(FilesFor::Media, cx);
-    }
-
     /// "Yes, I'll add it": the question goes once they chose the file.
     fn choose_material(&mut self, cx: &mut Context<Self>) {
         if let Some(asked) = &self.state.decision {
@@ -5332,7 +5328,7 @@ impl CecilWorkspaceView {
             OverlayEvent::AllProjects => self.go_projects(cx),
             OverlayEvent::AddFiles => {
                 self.state.overlay = OverlayState::None;
-                self.open_native_project_files_dialog(cx);
+                self.choose_files(FilesFor::Media, cx);
             }
             OverlayEvent::StartExport(choice) => {
                 self.state.overlay = OverlayState::None;

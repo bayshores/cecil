@@ -126,6 +126,13 @@ pub fn open_needs(state: &AgentState) -> Vec<Value> {
         .unwrap_or_default()
 }
 
+/// The need `id` (M1), answered or not.
+pub(crate) fn by_id(state: &AgentState, id: &str) -> Option<Value> {
+    let items = state.extra.get("needs")?["items"].as_array()?;
+    let own = |need: &&Value| (need["id"].as_str()).is_some_and(|own| own.eq_ignore_ascii_case(id));
+    items.iter().find(own).cloned()
+}
+
 /// Adds the needs (or records "enough" for `[]`) in place; returns the new items.
 pub fn add_needs(
     state: &mut AgentState,

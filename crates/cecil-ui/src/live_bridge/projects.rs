@@ -28,7 +28,6 @@ pub(super) async fn create(
             "width": width,
             "height": height,
             "fps": fps.max(12),
-            "duration": 5.0,
         }),
         None,
     )

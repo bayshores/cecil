@@ -6194,7 +6194,7 @@ mod tests {
 
                 // 1. Create a real project from a prompt.
                 bridge.send(UiCommand::CreateProject {
-                    prompt: "Product launch opener".to_string(),
+                    prompt: "5 second product launch opener".to_string(),
                     aspect_label: "9:16 Vertical".to_string(),
                     fps: 30,
                     starter: None,
@@ -6209,7 +6209,7 @@ mod tests {
                 assert_eq!(patch.projects.len(), 1);
                 assert_eq!(doc.scenes[0].width, 1080.0);
                 assert_eq!(doc.scenes[0].height, 1920.0);
-                assert_eq!(patch.brief_summary, "Product launch opener");
+                assert_eq!(patch.brief_summary, "5 second product launch opener");
                 assert_eq!(patch.chat_messages.len(), 1);
                 let pid = doc.id.clone();
 

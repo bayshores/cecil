@@ -1078,6 +1078,14 @@ async fn missing_material_is_asked_with_answers_to_click() {
         name: "bell.mp4".into(),
         src: "/api/media/bell.mp4".into(),
     };
+    let wait = async |desk: &Desk| {
+        let wait = json!({ "action": "wait", "id": "M1", "seconds": 0, "project": desk.project });
+        let heard = desk
+            .service
+            .call(ToolVerb::Notes, wait, CallerContext::for_channel("mcp"));
+        heard.await.expect("an answer").text
+    };
+    assert!(wait(&desk).await.contains("still waits"));
     for (command, open, said) in [
         (UiCommand::RefreshAll, Some("M1"), None),
         (
@@ -1116,6 +1124,7 @@ async fn missing_material_is_asked_with_answers_to_click() {
     }
     let state = desk.service.agent_state().read(&desk.project).await;
     let heard = json!(state.expect("state").inbox).to_string();
+    assert!(wait(&desk).await.contains("gave it, use it: bell.mp4"));
     for words in [
         "bell.mp4 (/api/media/bell.mp4)",
         "make it: Draw the bell instead",
@@ -1123,4 +1132,27 @@ async fn missing_material_is_asked_with_answers_to_click() {
     ] {
         assert!(heard.contains(words), "{words}: {heard}");
     }
+}
+
+/// Home's Start with a short request: nobody chose a length, so the agent first asks what the
+/// request leaves open, and nothing of the three stops is skipped.
+#[tokio::test]
+async fn a_short_request_from_home_is_asked_about_first() {
+    let mut desk = Desk::new("home-start").await;
+    let start = UiCommand::CreateProject {
+        prompt: "make me a trailer for the bell tower".to_string(),
+        aspect_label: "16:9 Wide".to_string(),
+        fps: 30,
+        starter: None,
+        attachments: Vec::new(),
+        team: None,
+    };
+    desk.run(start).await;
+    let status = desk.service.call(
+        ToolVerb::Status,
+        json!({}),
+        CallerContext::for_channel("mcp"),
+    );
+    let next = status.await.expect("an answer").next.unwrap_or_default();
+    assert!(next.contains(r#""action":"ask","questions""#), "{next}");
 }
