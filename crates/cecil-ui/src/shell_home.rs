@@ -39,6 +39,18 @@ pub(super) struct EditorPlace {
 }
 
 impl CecilWorkspaceView {
+    /// A secret phrase in the prompt box unlocks its stage edition, once.
+    pub(super) fn unlock_typed_phrase(&mut self, cx: &mut Context<Self>) {
+        let settings = &self.state.settings;
+        let typed = &self.state.new_video_prompt;
+        if settings.easter_eggs
+            && let Some(secret) = cecil_schema::match_easter_egg_phrase(typed)
+            && !settings.unlocked_stages.iter().any(|u| u == secret)
+        {
+            self.unlock_stage_edition(secret, &format!("Unlocked secret edition: {secret}."), cx);
+        }
+    }
+
     pub(super) fn enter_new_video(&mut self, cx: &mut Context<Self>) {
         self.editor_left = None;
         if self.state.settings.stage_mode == StageBackgroundMode::Rotate {

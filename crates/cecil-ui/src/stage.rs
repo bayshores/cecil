@@ -17,6 +17,8 @@ use crate::components::{
     OpticalMaterial, liquid_glass_sheet, optical_surface_backdrop, voice_banner,
 };
 use crate::decision::render_decision;
+use crate::icon_button::icon_button;
+use crate::icons::Icon;
 use crate::reach::Reach;
 use crate::reference::render_reference;
 use crate::stage_board::{BoardEvent, board_buttons};
@@ -1121,13 +1123,16 @@ fn render_transport_row(
         _ => RowShows::Video,
     };
     let asks = asked.is_some();
+    let round = |id: &'static str, mark: Icon, word: &'static str| {
+        icon_button(id, mark, word, theme).size(if bare {
+            ButtonSize::Small
+        } else {
+            ButtonSize::Medium
+        })
+    };
     let full_screen = || {
-        pill(
-            "stage-full-screen",
-            if tight { "Full" } else { "Full screen" },
-        )
-        .spoken("Full screen")
-        .on_click(send(StageEvent::FullScreen))
+        round("stage-full-screen", Icon::FullScreen, "Full screen")
+            .on_click(send(StageEvent::FullScreen))
     };
     let right = if let Some(question) = &asked {
         crate::undo_ask::undo_row(question, state, width < 800.0, theme, on_event)
@@ -1139,12 +1144,15 @@ fn render_transport_row(
         let locked = state.locked_beat_here().is_some();
         let first = if state.voice.active_render.is_some() {
             // An agent's own render runs beside the work: it can be stopped from here.
+            let stop = pill("voice-cancel-render", "Stop saving");
             Some(
-                pill("voice-cancel-render", "Stop saving").on_click(send(StageEvent::CancelRender)),
+                stop.on_click(send(StageEvent::CancelRender))
+                    .into_any_element(),
             )
         } else {
             (state.voice.can_undo && width >= 560.0 && !film_alone)
-                .then(|| pill("voice-undo", "Undo").on_click(send(StageEvent::Undo)))
+                .then(|| round("voice-undo", Icon::Undo, "Undo").on_click(send(StageEvent::Undo)))
+                .map(IntoElement::into_any_element)
         };
         let ink = crate::cinema::ink(theme);
         let lock = pill(

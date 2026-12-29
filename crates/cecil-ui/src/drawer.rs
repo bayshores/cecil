@@ -164,6 +164,15 @@ pub enum DrawerEvent {
     SendQueuedNow(String),
     /// Remove a waiting prompt from the queue.
     RemoveQueued(String),
+    /// Put a waiting prompt in the note box to change its words.
+    EditQueued(String),
+    /// Leave the prompt being edited as it was.
+    CancelEditQueued,
+    /// Move a waiting prompt to another place in the line, 0 first.
+    MoveQueued {
+        id: String,
+        to: usize,
+    },
     ToggleCommentOnFrame,
     /// Clears timeline items attached for `Ask Agent`.
     ClearPointedItems,
@@ -239,6 +248,7 @@ pub enum DrawerEvent {
     },
     /// Active-project composer model indicator pill and switcher popover events.
     ModelSwitch(crate::model_switch::ModelSwitchEvent),
+    OpenSideChat,
     /// Swarm header chip and inline multi-provider panel events.
     Swarm(crate::swarm_sheet::SwarmEvent),
 }
@@ -2902,6 +2912,11 @@ fn composer_hint(state: &AppState, on_frame: bool, steered: Option<&str>) -> Str
 /// How long the note box takes to make room for a second way to send.
 const COMPOSER_SWAP: std::time::Duration = std::time::Duration::from_millis(480);
 
+/// The least room for the agent's mark, the tools, the moment and both ways to send in one row,
+/// and for all of them but "Send after this". In less, only the moment stays beside the sending.
+const TWO_WAYS_W: f32 = 400.0;
+const ALL_TOOLS_W: f32 = 280.0;
+
 /// Between the edge of the note box and its row of buttons.
 const COMPOSER_ROW_PAD: f32 = 8.0;
 
@@ -2932,7 +2947,9 @@ where
         .unwrap_or_else(|| BrowserView::at_rest(state));
     let any_working = state.voice.working || state.crew.iter().any(|c| c.working);
     // Queue and Steer take the room of the agent's name. A command runs at once: it has one way.
+    let edits = state.editing_queued.is_some();
     let two_ways = any_working
+        && !edits
         && !input.composer_text.trim().is_empty()
         && input.slash.is_none()
         && !state.asks_quick();
@@ -2945,27 +2962,31 @@ where
     let on_model = on_event.clone();
     let on_tools = on_event.clone();
     let on_comment = on_event.clone();
-    // A narrow panel shows only the agent's mark.
+    // A narrow panel shows only the agent's mark, and "Send after this" on a line of its own.
     let room = width - 2.0 * (COMPOSER_INSET + COMPOSER_ROW_PAD);
+    let stacks = room < TWO_WAYS_W;
+    let tight = two_ways && room < ALL_TOOLS_W;
     let left = div()
         .flex()
         .flex_row()
         .items_center()
         .gap(px(6.0))
-        .child(crate::model_switch::render_agent_button(
-            state,
-            theme,
-            two_ways || room < 320.0,
-            move |ev, w, cx| on_model(DrawerEvent::ModelSwitch(ev), w, cx),
-        ))
-        .child(
+        .children((!tight).then(|| {
+            crate::model_switch::render_agent_button(
+                state,
+                theme,
+                two_ways || room < 320.0,
+                move |ev, w, cx| on_model(DrawerEvent::ModelSwitch(ev), w, cx),
+            )
+        }))
+        .children((!tight).then(|| {
             crate::cinema::button("chat-add-tool", "+", theme)
                 .size(ButtonSize::Small)
                 .width(34.0)
                 .spoken("Add a tool")
                 .lit(if state.tools_open { 0.9 } else { 0.0 })
-                .on_click(move |_, window, cx| on_tools(DrawerEvent::ToggleTools, window, cx)),
-        )
+                .on_click(move |_, window, cx| on_tools(DrawerEvent::ToggleTools, window, cx))
+        }))
         .when(!state.films_on_stage(), |el| {
             el.child(
                 crate::cinema::button("chat-comment-frame", frame_label, theme)
@@ -3000,7 +3021,31 @@ where
         "Send when the agent is done with this",
         DrawerEvent::QueueChat,
     );
-    let (label, spoken, event) = if two_ways {
+    let queue_room = {
+        let beside = !stacks;
+        // The same clock as the agent's name, so the row never gets wider than its box.
+        crate::motion::tween_on("chat-queue-room", two_ways, move |t| {
+            let (axis, room) = if beside {
+                (crate::motion::SizeAxis::Width, div().pr(px(6.0)))
+            } else {
+                let line = div().w_full().px(px(COMPOSER_ROW_PAD)).pb(px(6.0));
+                (crate::motion::SizeAxis::Height, line.flex().justify_end())
+            };
+            let room = room.opacity(((t - 0.4) / 0.6).clamp(0.0, 1.0)).child(queue);
+            div().when(t > 0.0, |el| {
+                el.child(crate::motion::ease_size("queue-room", axis, t, room))
+            })
+        })
+        .duration(COMPOSER_SWAP)
+    };
+    let (stacked, queue_room) = if stacks {
+        (Some(queue_room), None)
+    } else {
+        (None, Some(queue_room))
+    };
+    let (label, spoken, event) = if edits {
+        ("Save", "Save the message", DrawerEvent::SendChat)
+    } else if two_ways {
         ("Send right away", "Send right away", DrawerEvent::SteerChat)
     } else {
         ("Send", "Send", DrawerEvent::SendChat)
@@ -3010,24 +3055,13 @@ where
         .flex()
         .flex_row()
         .items_center()
-        .child(
-            // The same clock as the agent's name, so the row never gets wider than its box.
-            crate::motion::tween_on("chat-queue-room", two_ways, move |t| {
-                let room = div()
-                    .pr(px(6.0))
-                    .opacity(((t - 0.4) / 0.6).clamp(0.0, 1.0))
-                    .child(queue);
-                div().when(t > 0.0, |el| {
-                    el.child(crate::motion::ease_size(
-                        "queue-width",
-                        crate::motion::SizeAxis::Width,
-                        t,
-                        room,
-                    ))
-                })
-            })
-            .duration(COMPOSER_SWAP),
-        )
+        .children(queue_room)
+        .children(edits.then(|| {
+            let cancel = DrawerEvent::CancelEditQueued;
+            let spoken = "Leave the message as it was";
+            let cancel = send("chat-cancel-edit", "Cancel", spoken, cancel);
+            div().pr(px(6.0)).child(cancel)
+        }))
         .child(send("chat-send", label, spoken, event).lit(if empty { 0.0 } else { 0.7 }));
 
     // What is attached to the note: who it is for, the picked clips, the tools.
@@ -3155,8 +3189,8 @@ where
             fonts,
             on_event.clone(),
         ))
-        .children(render_queued_strip(
-            &state.queued_messages,
+        .children(crate::waiting_notes::render_waiting(
+            state,
             any_working,
             theme,
             fonts,
@@ -3201,6 +3235,7 @@ where
                         .child(crate::spot_note::render_spot(spot.clone()))
                         .child(div().flex_1().min_w(px(0.0)).mt(px(-10.0)).child(words)),
                 })
+                .children(stacked)
                 .child(
                     div()
                         .when(!answers, |el| el.w_full())
@@ -3216,112 +3251,6 @@ where
                         .child(right),
                 ),
         )
-}
-
-/// Compact tonal strip above the composer showing prompts queued to run after this turn.
-fn render_queued_strip<F>(
-    queued: &[crate::state::QueuedChatItem],
-    any_working: bool,
-    theme: &CecilTheme,
-    fonts: &BundledFonts,
-    on_event: F,
-) -> Option<Div>
-where
-    F: Fn(DrawerEvent, &mut Window, &mut App) + Clone + 'static,
-{
-    if queued.is_empty() {
-        return None;
-    }
-    let heading = if queued.len() == 1 {
-        "Next up".to_string()
-    } else {
-        format!("Next up ({})", queued.len())
-    };
-    let send_label = if any_working {
-        "Send right away"
-    } else {
-        "Send"
-    };
-    let items_list = div()
-        .id("chat-queued-list")
-        .w_full()
-        .max_h(px(210.0))
-        .overflow_y_scroll()
-        .flex()
-        .flex_col()
-        .gap(px(12.0))
-        .children(queued.iter().map(|item| {
-            let send_id = item.id.clone();
-            let remove_id = item.id.clone();
-            let on_send_now = on_event.clone();
-            let on_remove = on_event.clone();
-            let display = match item.frame_time_secs {
-                Some(t) => format!("[{}] {}", format_moment(t), without_addresses(&item.text)),
-                None => without_addresses(&item.text).into_owned(),
-            };
-            div()
-                .w_full()
-                .flex()
-                .flex_col()
-                .gap(px(8.0))
-                .child(
-                    div()
-                        .w_full()
-                        .text_size(px(13.0))
-                        .line_height(px(18.0))
-                        .text_color(theme.fg0)
-                        .line_clamp(2)
-                        .child(display),
-                )
-                .child(
-                    div()
-                        .flex()
-                        .flex_row()
-                        .items_center()
-                        .gap(px(6.0))
-                        .child(
-                            crate::cinema::button(
-                                SharedString::from(format!("queued-send-{}", item.id)),
-                                send_label,
-                                theme,
-                            )
-                            .size(ButtonSize::Small)
-                            .spoken(if any_working {
-                                "Steer agent with this queued prompt now"
-                            } else {
-                                "Send this queued prompt now"
-                            })
-                            .on_click(move |_, window, cx| {
-                                on_send_now(
-                                    DrawerEvent::SendQueuedNow(send_id.clone()),
-                                    window,
-                                    cx,
-                                );
-                            }),
-                        )
-                        .child(
-                            crate::cinema::button(
-                                SharedString::from(format!("queued-remove-{}", item.id)),
-                                "Remove",
-                                theme,
-                            )
-                            .size(ButtonSize::Small)
-                            .spoken("Remove queued prompt")
-                            .on_click(move |_, window, cx| {
-                                on_remove(DrawerEvent::RemoveQueued(remove_id.clone()), window, cx);
-                            }),
-                        ),
-                )
-        }));
-
-    Some(
-        answer_card(theme)
-            .mt(px(4.0))
-            .mb(px(8.0))
-            .gap(px(8.0))
-            .child(card_label(heading, theme, fonts))
-            .child(items_list),
-    )
 }
 
 /// Space at each side of the chat box.

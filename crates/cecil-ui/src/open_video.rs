@@ -3,11 +3,11 @@
 use serde::{Deserialize, Serialize};
 
 use crate::state::{
-    ActivityTurn, AppState, BoardView, ChatMessage, DecisionPayload, MediaItem, NoteFile,
-    NotesView, PinnedStageNote, PlanProgress, PointedTimelineItem, ProjectMeta, QualityCheck,
-    QueuedChatItem, ReactionMark, ReferencePayload, RenderRecord, SceneSummary, SideChat,
-    StopCheckpoint, StoryboardShot, StudyingView, TimelineLayer, ViewerComment, VoiceState,
-    WorkStep,
+    ActivityTurn, AppState, BoardView, ChatMessage, DecisionPayload, EditingQueued, MediaItem,
+    NoteFile, NotesView, PinnedStageNote, PlanProgress, PointedTimelineItem, ProjectMeta,
+    QualityCheck, QueuedChatItem, ReactionMark, ReferencePayload, RenderRecord, SceneSummary,
+    SideChat, StopCheckpoint, StoryboardShot, StudyingView, TimelineLayer, ViewerComment,
+    VoiceState, WorkStep,
 };
 
 /// The open video: its parts, what its agents do and what the person points at in it. Opening
@@ -57,9 +57,14 @@ pub struct OpenVideo {
     pub chat_messages: Vec<ChatMessage>,
     /// The kept side chats, newest first.
     pub side_chats: Vec<SideChat>,
+    #[serde(default)]
+    pub side_view: crate::side_chat::SideView,
     /// Prompts waiting to run automatically after the current agent turn finishes.
     #[serde(default)]
     pub queued_messages: Vec<QueuedChatItem>,
+    /// The waiting message in the note box now.
+    #[serde(default)]
+    pub editing_queued: Option<EditingQueued>,
     pub activity_turns: Vec<ActivityTurn>,
     /// What the agent studies now (found and saved references), shown in the activity view.
     pub studying: StudyingView,
@@ -174,6 +179,8 @@ impl OpenVideo {
             chat_messages: Vec::new(),
             side_chats: Vec::new(),
             queued_messages: Vec::new(),
+            editing_queued: None,
+            side_view: crate::side_chat::SideView::default(),
             activity_turns: Vec::new(),
             studying: StudyingView::default(),
             checks: None,

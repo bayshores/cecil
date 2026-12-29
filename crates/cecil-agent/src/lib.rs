@@ -235,7 +235,7 @@ mod stop_answer;
 mod stop_ask;
 mod stop_lines;
 mod stop_record;
-mod stop_wait;
+pub mod stop_wait;
 pub mod stops;
 mod style_spec;
 pub mod subject_op;

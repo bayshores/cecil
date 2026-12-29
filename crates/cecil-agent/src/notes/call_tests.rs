@@ -108,6 +108,18 @@ async fn notes_wait_goes_on_when_the_person_answers_in_cecil() {
         "{}",
         waiting.text
     );
+    // The person types something meanwhile: the wait ends with it, once, and C1 stays open.
+    let wrote = crate::stop_wait::person_wrote(&svc, &pid, "C1", "why is it so dark?");
+    wrote.await.expect("their words");
+    let slow = json!({ "project": pid, "action": "wait", "id": "C1", "seconds": 60 });
+    let heard = svc.call(ToolVerb::Notes, slow, caller.clone());
+    let heard = tokio::time::timeout(std::time::Duration::from_secs(10), heard);
+    let heard = heard.await.expect("it ends at once").expect("wait");
+    assert_eq!(heard.data["status"], "waiting");
+    assert!(heard.text.contains("why is it so dark?"), "{}", heard.text);
+    let again = svc.call(ToolVerb::Notes, wait.clone(), caller.clone());
+    let again = again.await.expect("wait");
+    assert!(!again.text.contains("why is it so dark?"), "{}", again.text);
     // The person clicks Approve in cecil (the app's own process writes the answer).
     svc.agent_state()
         .update(&pid, |draft| {

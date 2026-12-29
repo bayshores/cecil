@@ -8,8 +8,12 @@ use super::*;
 /// What a person does in a side chat.
 #[derive(Clone, Debug, PartialEq)]
 pub enum SideChatCommand {
-    /// Ask in this side chat, or in a new one (`None`).
-    Send { chat: Option<String>, text: String },
+    /// Ask in this side chat, or in a new one (`None`) that gets this agent.
+    Send {
+        chat: Option<String>,
+        text: String,
+        agent: Option<AgentChoice>,
+    },
     /// Stop the answer.
     Stop { chat: String },
     /// Give the side chat its own agent, model and effort.
@@ -18,15 +22,22 @@ pub enum SideChatCommand {
 
 pub(super) async fn run(ctx: &mut CommandCtx<'_>, command: SideChatCommand) {
     match command {
-        SideChatCommand::Send { chat, text } => Box::pin(send(ctx, chat, &text)).await,
+        SideChatCommand::Send { chat, text, agent } => {
+            Box::pin(send(ctx, chat, &text, agent)).await;
+        }
         SideChatCommand::Stop { chat } => stop(ctx, &chat).await,
         SideChatCommand::SwitchAgent { chat, agent } => switch(ctx, &chat, agent).await,
     }
 }
 
 /// Sends the person's question in the side chat `chat_id`, or in a new one.
-async fn send(ctx: &mut CommandCtx<'_>, chat_id: Option<String>, text: &str) {
-    if let Err(why) = ask(ctx, chat_id, text.trim()).await {
+async fn send(
+    ctx: &mut CommandCtx<'_>,
+    chat_id: Option<String>,
+    text: &str,
+    agent: Option<AgentChoice>,
+) {
+    if let Err(why) = ask(ctx, chat_id, text.trim(), agent).await {
         ctx.sync().await;
         ctx.fail(why);
         return;
@@ -34,7 +45,12 @@ async fn send(ctx: &mut CommandCtx<'_>, chat_id: Option<String>, text: &str) {
     ctx.sync().await;
 }
 
-async fn ask(ctx: &mut CommandCtx<'_>, chat_id: Option<String>, text: &str) -> Result<(), String> {
+async fn ask(
+    ctx: &mut CommandCtx<'_>,
+    chat_id: Option<String>,
+    text: &str,
+    agent: Option<AgentChoice>,
+) -> Result<(), String> {
     if text.is_empty() {
         return Ok(());
     }
@@ -47,9 +63,15 @@ async fn ask(ctx: &mut CommandCtx<'_>, chat_id: Option<String>, text: &str) -> R
         None => {
             let app = service.dashboard_state().settings().agents.app;
             let app = ProviderKind::parse(&app).unwrap_or(ProviderKind::ClaudeCode);
+            let app = agent.as_ref().map_or(app, |agent| agent.app);
             let made = sides.create_side_chat(service, app, &project).await;
+            let made = made.and_then(|chat| {
+                if let Some(agent) = agent {
+                    sides.set_side_agent(service, &chat.id, agent)?;
+                }
+                Ok(chat.id)
+            });
             made.map_err(|e| format!("Could not start a side chat: {e}"))?
-                .id
         }
     };
     // An app that cannot listen while it answers is stopped, and starts again with both questions.

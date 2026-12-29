@@ -237,6 +237,51 @@ pub(super) async fn tell_answer(
     Ok(())
 }
 
+/// Puts words the person typed while `question` waits in the video's chat, and gives them to the
+/// agent. The question stays open: only the agent can tell an answer from a question back.
+pub(super) async fn write_back(ctx: &mut CommandCtx<'_>, question: &DecisionTarget, said: &str) {
+    let sent = give_words(ctx, question, said).await;
+    ctx.sync().await;
+    if let Err(why) = sent {
+        ctx.fail(why);
+    }
+}
+
+async fn give_words(
+    ctx: &mut CommandCtx<'_>,
+    question: &DecisionTarget,
+    said: &str,
+) -> Result<(), String> {
+    let (service, project) = (ctx.service, question.project_id.as_str());
+    let id = question.item_id.as_str();
+    let failed = |e: cecil_agent::AgentError| format!("Could not send that: {e}");
+    let chat = service.chat();
+    let found = chat.thread_for_project(service, project).await;
+    let thread = found.map_err(failed)?;
+    if let Some(thread) = &thread {
+        chat.append_user_message_at_rev(service, &thread.id, said, None)
+            .map_err(failed)?;
+    }
+    let state = service.agent_state().read(project).await;
+    let words = cecil_agent::stop_wait::wrote_note(&state.map_err(|e| failed(e.into()))?, id, said);
+    let waits_in_call = super::decisions::agent_hears(service, project);
+    if let Some(thread) = thread.filter(|_| !waits_in_call) {
+        let alive = thread.state.is_alive() || chat.is_running(&thread.id);
+        if !alive {
+            let started = start_agent_run(service, ctx.rt, &thread, &words, ctx.queue, ctx.notify);
+            let start = Box::pin(started).await?;
+            ctx.state.note_agent_start(project, &start);
+            return Ok(());
+        }
+        if chat.tell_running_agent(&thread.id, &words) {
+            return Ok(());
+        }
+    }
+    // An agent in a call, one from outside, or one that hears nothing before its next call.
+    let told = cecil_agent::stop_wait::person_wrote(service, project, id, said);
+    told.await.map_err(failed)
+}
+
 /// Lets the agents that a restart of the app cut off go on, and opens the video they work on.
 pub(super) async fn carry_on_after_restart(ctx: &mut CommandCtx<'_>) {
     let now = now_epoch_ms() as i64;

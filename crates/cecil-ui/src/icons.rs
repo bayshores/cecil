@@ -1,10 +1,9 @@
-//! The marks of the permission rows, drawn with `PathBuilder` on a 24 x 24 grid.
+//! The marks of the permission rows and of the round buttons, drawn with `PathBuilder` on a 24 x 24 grid.
 
 use std::f32::consts::{PI, TAU};
 
 use gpui::{Div, Hsla, PathBuilder, Pixels, Point, canvas, div, point, prelude::*, px};
 
-/// The marks the permission rows use.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Icon {
     Bell,
@@ -14,6 +13,14 @@ pub enum Icon {
     Cursor,
     Mic,
     Check,
+    FullScreen,
+    Pause,
+    Resume,
+    Stop,
+    Close,
+    Edit,
+    Remove,
+    Undo,
 }
 
 /// `kind` at `size` px in `color`.
@@ -199,6 +206,46 @@ fn draw(kind: Icon, pen: &mut Pen) {
         }
         Icon::Check => {
             pen.line(&[(5.2, 12.4), (9.8, 17.0), (18.8, 7.4)]);
+        }
+        Icon::FullScreen => {
+            for (x, y) in [(-1.0, -1.0), (1.0, -1.0), (1.0, 1.0), (-1.0, 1.0)] {
+                let at = |a: f32, b: f32| (12.0 + a * x, 12.0 + b * y);
+                pen.line(&[at(7.5, 3.0), at(7.5, 7.5), at(3.0, 7.5)]);
+            }
+        }
+        Icon::Pause => {
+            for x in [8.6, 15.4] {
+                pen.line(&[(x, 5.5), (x, 18.5)]);
+            }
+        }
+        Icon::Resume => pen.closed(&[(7.5, 5.0), (18.5, 12.0), (7.5, 19.0)]),
+        Icon::Stop => pen.rounded(6.0, 6.0, 12.0, 12.0, 2.2),
+        Icon::Close => {
+            pen.line(&[(6.0, 6.0), (18.0, 18.0)]);
+            pen.line(&[(18.0, 6.0), (6.0, 18.0)]);
+        }
+        Icon::Edit => {
+            pen.closed(&[
+                (4.5, 19.5),
+                (5.4, 15.2),
+                (15.6, 5.0),
+                (19.0, 8.4),
+                (8.8, 18.6),
+            ]);
+            pen.line(&[(13.4, 7.2), (16.8, 10.6)]);
+        }
+        Icon::Remove => {
+            pen.line(&[(4.5, 6.8), (19.5, 6.8)]);
+            pen.line(&[(9.2, 6.8), (9.8, 4.2), (14.2, 4.2), (14.8, 6.8)]);
+            pen.line(&[(6.4, 6.8), (7.3, 19.6), (16.7, 19.6), (17.6, 6.8)]);
+            pen.line(&[(10.2, 10.4), (10.4, 16.2)]);
+            pen.line(&[(13.8, 10.4), (13.6, 16.2)]);
+        }
+        Icon::Undo => {
+            pen.line(&[(8.6, 4.6), (4.6, 8.8), (8.6, 13.0)]);
+            pen.line(&[(4.6, 8.8), (14.4, 8.8)]);
+            pen.arc(14.4, 13.8, 5.0, -PI / 2.0, PI / 2.0);
+            pen.line(&[(14.4, 18.8), (8.2, 18.8)]);
         }
     }
 }

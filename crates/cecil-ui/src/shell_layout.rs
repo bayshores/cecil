@@ -6,6 +6,7 @@ use gpui::{AnyElement, Context, Window, div, prelude::*, px};
 use super::pages::PANEL_SETTLE_PX;
 use super::side::PanelRoom;
 use super::{ActiveResize, CecilWorkspaceView, PanelResizeDrag, PanelResizeKind};
+use crate::motion::lerp;
 use crate::shoot_strips::UNDER_H;
 use crate::stage::{
     FILM_SIDE, StageOptions, TRANSPORT_BELOW_H, render_stage_with_options, transport_row,
@@ -223,6 +224,19 @@ impl CecilWorkspaceView {
             min_stage_h,
             fits_film,
         );
+        // The side chat stands between the film and the main chat, and is `aside` (0 to 1) of the
+        // way in.
+        let aside = self.side_chat_shown(wide, window);
+        let beside = self.side_chat_room(
+            (viewport_w, viewport_h),
+            (full_drawer_w, open_timeline_h, across),
+        );
+        let full_drawer_w = lerp(full_drawer_w, beside.main_w, aside);
+        let open_timeline_h = lerp(open_timeline_h, beside.timeline_h, aside);
+        // How far the timeline has left the room under the chats, and how far they have grown
+        // into it: the one is done before the other starts, so nothing crosses.
+        let apart = if beside.across { 0.0 } else { aside };
+        let (left, grown) = ((apart / 0.4).min(1.0), ((apart - 0.4) / 0.6).max(0.0));
         let max_timeline_h = Geometry::max_timeline_height(viewport_h, 0.0, min_stage_h);
         let timeline_h = self.timeline_height(open_timeline_h, max_timeline_h, window);
         let timeline_h = self.shoot_height(timeline_h, UNDER_H - TRANSPORT_BELOW_H);
@@ -242,7 +256,8 @@ impl CecilWorkspaceView {
             // The room under the note box lies below the film, so both end on one line. An empty
             // video has no row under it: the panel reaches the window's edge.
             let below = TRANSPORT_BELOW_H - Geometry::PANEL_PAD;
-            (viewport_h - timeline_h - below * row_shown).max(200.0)
+            let ends_with_film = (viewport_h - timeline_h - below * row_shown).max(200.0);
+            lerp(ends_with_film, viewport_h, grown)
         } else {
             viewport_h
         };
@@ -250,9 +265,14 @@ impl CecilWorkspaceView {
         let stage_h = (viewport_h - timeline_h).max(200.0);
 
         let drawer_w = self.side_width(full_drawer_w, window) * keep;
-        let left_col_w = (viewport_w - drawer_w).max(320.0);
+        let side_w = Geometry::SIDE_CHAT_W * aside * keep;
+        let left_col_w = (viewport_w - drawer_w - side_w).max(320.0);
         // The width of what is under the film.
-        let under_w = if across { viewport_w } else { left_col_w };
+        let under_w = if across {
+            lerp(viewport_w, left_col_w, left)
+        } else {
+            left_col_w
+        };
         self.toast_stage_box = Some((
             0.0,
             viewport_w - left_col_w,
@@ -325,10 +345,12 @@ impl CecilWorkspaceView {
 
         if timeline_h >= 1.0 && row_gone <= 0.996 {
             // Its width stays what it is beside the panel, so nothing in it moves as it fades.
+            let chats_w = self.side_width(full_drawer_w, window) + Geometry::SIDE_CHAT_W * aside;
+            let beside_chats = (viewport_w - chats_w).max(320.0);
             let timeline_w = if across {
-                viewport_w
+                lerp(viewport_w, beside_chats, left)
             } else {
-                (viewport_w - self.side_width(full_drawer_w, window)).max(320.0)
+                beside_chats
             };
             let timeline_el =
                 self.render_timeline_interactive(theme, timeline_w, open_timeline_h, window, cx);
@@ -366,6 +388,10 @@ impl CecilWorkspaceView {
             }
         }
 
+        if side_w > 1.0 {
+            let size = (Geometry::SIDE_CHAT_W, panel_h);
+            row = row.child(self.side_chat_beside(theme, size, aside * keep, cx));
+        }
         if drawer_w > 1.0 {
             let drawer_reveal = self.drawer_reveal.sample(window, reduce_motion);
             let drawer = self.render_gliding_drawer(
@@ -396,7 +422,8 @@ impl CecilWorkspaceView {
                     })
                     .child(drawer),
             );
-            if show_drawer && keep >= 0.99 {
+            // Beside a side chat it has its width from there.
+            if show_drawer && keep >= 0.99 && aside <= 0.0 {
                 let splitter = self
                     .render_panel_splitter(
                         "wide-drawer-splitter",

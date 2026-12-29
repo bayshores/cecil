@@ -207,7 +207,7 @@ impl AppState {
         if self.asks_over_note_box() {
             Some("Or tell me what to change")
         } else if self.picks_on_film() {
-            Some("Or type your own idea")
+            Some("Pick one or ask a question")
         } else if self.asks_quick() {
             Some("Or tell me in your own words")
         } else if self.decision.is_some() || self.open_render_failed().is_some() {
@@ -217,12 +217,11 @@ impl AppState {
         }
     }
 
-    /// True while what the person types is their answer to the open question. The agent waits for
-    /// that answer, so words kept for "after this turn" would never reach it.
-    pub fn words_answer_question(&self) -> bool {
-        self.asks_over_note_box()
-            || self.has_pick()
-            || self.stage_mode == StageMode::Decision(DecisionKind::TryQuestion)
+    /// True while what the person types is about the open question. The agent waits there, so words
+    /// kept for "after this turn" would never reach it. A permission is only given by its buttons.
+    pub fn words_go_to_question(&self) -> bool {
+        let asks = [DecisionKind::TryQuestion, DecisionKind::Stop].map(StageMode::Decision);
+        self.asks_over_note_box() || self.has_pick() || asks.contains(&self.stage_mode)
     }
 }
 

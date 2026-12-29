@@ -101,6 +101,8 @@ mod shoot;
 mod shoot_steer;
 #[path = "shell_side.rs"]
 mod side;
+#[path = "shell_side_chat.rs"]
+mod side_chat;
 #[path = "shell_slash.rs"]
 mod slash;
 #[path = "shell_timeline.rs"]
@@ -109,6 +111,8 @@ mod timeline;
 mod tools;
 #[path = "shell_undo.rs"]
 mod undo;
+#[path = "shell_waiting.rs"]
+mod waiting;
 
 use note::Note;
 
@@ -252,6 +256,8 @@ struct ShownVideo {
     /// The timeline opened by itself once there was something in it.
     auto_timeline_applied: bool,
     timeline_user_toggled: bool,
+    /// Where the side chat is scrolled to.
+    side_scroll: gpui::ScrollHandle,
 }
 
 /// What the person's hand does on the timeline.
@@ -453,6 +459,7 @@ pub struct CecilWorkspaceView {
     last_frame_had_theme_wipe: bool,
     drawer_reveal: SurfaceReveal,
     drawer_glide: PanelGlide,
+    side_chat_glide: PanelGlide,
     timeline_box_glide: PanelGlide,
     /// The zoom the timeline is drawn at. It glides to `timeline_zoom`, so a zoom is not a jump.
     timeline_zoom_anim: AnimatedFloat,
@@ -682,6 +689,7 @@ impl CecilWorkspaceView {
             last_frame_had_theme_wipe: false,
             drawer_reveal: SurfaceReveal::tab_switch(),
             drawer_glide: PanelGlide::new(initial_drawer_open, 0.0),
+            side_chat_glide: PanelGlide::new(false, 0.0),
             timeline_box_glide: PanelGlide::new(initial_timeline_open, SHOT_STRIP_TOTAL_H),
             timeline_zoom_anim: AnimatedFloat::settled(1.0, MotionSpec::PANEL_GLIDE),
             stage_max_anim: SoftValue::new(initial_stage_max, film::GROW),
@@ -1507,8 +1515,11 @@ impl CecilWorkspaceView {
                 } => {
                     let prev_theme = self.state.settings.theme_mode;
                     let prev_project_id = self.state.project.id.clone();
+                    let edit = self.state.editing_queued.clone();
                     state_patch
                         .apply_keeping_newer_settings(&mut self.state, self.settings_rev.get());
+                    self.keep_queued_edit(edit, self.state.project.id == prev_project_id);
+                    self.settle_side_chat();
                     if self.state.project.id != prev_project_id {
                         self.start_over_for(&self.state.project.id.clone());
                     }
@@ -1610,6 +1621,7 @@ impl CecilWorkspaceView {
                     outcome,
                 } => self.take_render_end(&project_id, &job_id, outcome, cx),
                 LiveEvent::ErrorFlash(msg) => {
+                    self.give_side_question_back();
                     self.state.status_flash = Some(msg);
                 }
                 LiveEvent::UpdateChanged(update) => {
@@ -2523,6 +2535,13 @@ impl CecilWorkspaceView {
                 clipboard.as_deref(),
             ),
             ActiveTextField::ChatComposer => {
+                let keys = &event.keystroke;
+                let newest = keys.modifiers.alt && keys.key == "up" && self.chat_draft.is_empty();
+                if newest && self.edit_newest_queued() {
+                    cx.stop_propagation();
+                    cx.notify();
+                    return;
+                }
                 let res = apply_key_down(field, &mut self.chat_draft, event, clipboard.as_deref());
                 if matches!(res, TextKeyOutcome::Changed) {
                     self.note_words_changed();
@@ -2615,6 +2634,12 @@ impl CecilWorkspaceView {
                 event,
                 clipboard.as_deref(),
             ),
+            ActiveTextField::SideChat => apply_key_down(
+                field,
+                &mut self.state.side_view.draft,
+                event,
+                clipboard.as_deref(),
+            ),
             ActiveTextField::FilmAddress => match &mut self.state.film_desk.change {
                 Some(change) => {
                     apply_key_down(field, &mut change.typed, event, clipboard.as_deref())
@@ -2660,7 +2685,9 @@ impl CecilWorkspaceView {
                     self.close_tools(true);
                 } else if self.leave_film_desk(cx) {
                     // The address field or the filmed clip is gone, and the agent goes on.
-                } else if field == ActiveTextField::ChatComposer {
+                } else if field == ActiveTextField::SideChat {
+                    self.leave_side_chat();
+                } else if field == ActiveTextField::ChatComposer && !self.cancel_queued_edit() {
                     if self.state.any_agent_working() {
                         self.stop_active_agent();
                         self.last_escape_at = None;
@@ -2680,18 +2707,6 @@ impl CecilWorkspaceView {
                 self.submit_active_field(submitted, true, cx);
                 cx.notify();
             }
-        }
-    }
-
-    /// A secret phrase in the prompt box unlocks its stage edition, once.
-    fn unlock_typed_phrase(&mut self, cx: &mut Context<Self>) {
-        let settings = &self.state.settings;
-        let typed = &self.state.new_video_prompt;
-        if settings.easter_eggs
-            && let Some(secret) = cecil_schema::match_easter_egg_phrase(typed)
-            && !settings.unlocked_stages.iter().any(|u| u == secret)
-        {
-            self.unlock_stage_edition(secret, &format!("Unlocked secret edition: {secret}."), cx);
         }
     }
 
@@ -2751,6 +2766,7 @@ impl CecilWorkspaceView {
                 self.active_field = ActiveTextField::None;
             }
             ActiveTextField::FilmAddress => self.film_other_site(cx),
+            ActiveTextField::SideChat => self.send_side_chat(),
             ActiveTextField::ShareLabel => {
                 let label = std::mem::take(&mut self.share_label_draft);
                 let role = self.share_role_draft.clone();
@@ -2856,14 +2872,14 @@ impl CecilWorkspaceView {
 
     /// A click on Send. With the list of commands open it runs the lit one, as Enter does.
     fn send_from_button(&mut self, intent: ChatSendIntent, cx: &mut Context<Self>) {
-        if !self.run_slash_draft(cx) {
+        if !self.save_queued_edit() && !self.run_slash_draft(cx) {
             self.submit_chat(intent, cx);
         }
     }
 
     fn submit_chat(&mut self, intent: ChatSendIntent, cx: &mut Context<Self>) {
         // Checked on the words as typed: the names of the added tools go in front of them below.
-        if self.run_whole_slash_draft(cx) {
+        if self.save_queued_edit() || self.run_whole_slash_draft(cx) {
             return;
         }
         let goal = typed_swarm(&self.chat_draft);
@@ -2932,22 +2948,6 @@ impl CecilWorkspaceView {
             return;
         }
 
-        // The agent waits for an answer, and these words are it, whichever button sent them.
-        if self.state.words_answer_question()
-            && self.state.decision.is_some()
-            && self.state.filming.is_none()
-        {
-            // A made version has no moment of the video to point at.
-            let agent_text = match self.state.picks_on_film() || self.state.asks_quick() {
-                true => agent_text,
-                false => with_frame_tag(&agent_text, frame_time, range),
-            };
-            self.show_as_said(text, None);
-            let thanks = crate::decision::THANKS.to_string();
-            self.answer_open_decision(None, Some(false), Some(agent_text), thanks);
-            return;
-        }
-
         let note = Note {
             text,
             for_agent: agent_text,
@@ -2956,7 +2956,9 @@ impl CecilWorkspaceView {
             spot: spot_px,
             go_on: None,
         };
-        self.send_note(note, intent);
+        if !self.write_to_question(&note) {
+            self.send_note(note, intent);
+        }
     }
 
     /// Sends `note` to the agent: the one way a note goes, from any button or field. A team at
@@ -3333,6 +3335,11 @@ impl CecilWorkspaceView {
                 self.state.queued_messages.retain(|q| q.id != queued_id);
                 self.send_bridge_cmd(UiCommand::RemoveQueuedChat { queued_id });
             }
+            DrawerEvent::EditQueued(id) => self.edit_queued(&id),
+            DrawerEvent::CancelEditQueued => {
+                self.cancel_queued_edit();
+            }
+            DrawerEvent::MoveQueued { id, to } => self.move_queued(id, to),
             DrawerEvent::ToggleCommentOnFrame => {
                 self.comment_on_frame = !self.comment_on_frame;
                 if !self.comment_on_frame {
@@ -3556,9 +3563,8 @@ impl CecilWorkspaceView {
             DrawerEvent::FocusActivityFilter => {
                 self.focus_text_field(ActiveTextField::ActivityFilter, window, cx);
             }
-            DrawerEvent::ModelSwitch(ev) => {
-                self.handle_model_switch_event(ev, cx);
-            }
+            DrawerEvent::ModelSwitch(ev) => self.handle_model_switch_event(ev, cx),
+            DrawerEvent::OpenSideChat => self.open_side_chat(),
             DrawerEvent::Swarm(ev) => {
                 self.handle_swarm_event(ev, cx);
             }
@@ -5686,6 +5692,7 @@ impl CecilWorkspaceView {
                 self.sync_ambient_player(cx);
             }
             "swarm" => self.type_swarm(None, cx),
+            "side" => self.open_side_chat(),
             "model" => self.open_agent_picker(cx),
             "tools" => {
                 self.open_tools();
@@ -5735,7 +5742,9 @@ impl CecilWorkspaceView {
             "shortcuts" => self.state.overlay = OverlayState::Shortcuts,
             "permissions" => self.open_permissions(cx),
             typed => {
-                if let Some(note) = crate::overlays::hold_note(typed) {
+                if let Some(question) = crate::overlays::side_question(typed) {
+                    self.ask_on_the_side(question);
+                } else if let Some(note) = crate::overlays::hold_note(typed) {
                     // "hold keep the logo": hold agent writes with the person's note for them.
                     self.state.held = true;
                     self.send_bridge_cmd(UiCommand::HoldWithNote { note });
@@ -6106,6 +6115,7 @@ impl CecilWorkspaceView {
             ActiveTextField::SettingsFreesoundKey => &mut self.state.settings.freesound_key,
             ActiveTextField::ActivityFilter => &mut self.state.activity_filter,
             ActiveTextField::FilmAddress => &mut self.state.film_desk.change.as_mut()?.typed,
+            ActiveTextField::SideChat => &mut self.state.side_view.draft,
         })
     }
 
@@ -6414,6 +6424,7 @@ impl CecilWorkspaceView {
                 self.active_field,
                 ActiveTextField::NewVideoPrompt
                     | ActiveTextField::ChatComposer
+                    | ActiveTextField::SideChat
                     | ActiveTextField::StageNote
             );
         if stale_stage_field {
@@ -6431,6 +6442,9 @@ impl CecilWorkspaceView {
         } else if self.state.model_switch_open {
             // Only the menu: the agent goes on.
             self.state.model_switch_open = false;
+            cx.notify();
+        } else if self.state.side_view.picking {
+            self.state.side_view.picking = false;
             cx.notify();
         } else if self.close_slash_menu() {
             // Only the list: the words stay and the agent goes on.
@@ -6450,7 +6464,9 @@ impl CecilWorkspaceView {
             self.active_field = ActiveTextField::None;
             if matches!(self.state.overlay, OverlayState::Palette { .. }) {
                 self.state.overlay = OverlayState::None;
-            } else if field == ActiveTextField::ChatComposer {
+            } else if field == ActiveTextField::SideChat {
+                self.leave_side_chat();
+            } else if field == ActiveTextField::ChatComposer && !self.cancel_queued_edit() {
                 if self.state.any_agent_working() {
                     self.stop_active_agent();
                     self.last_escape_at = None;
@@ -9261,7 +9277,7 @@ mod tests {
         cx.simulate_keystrokes("up");
         view.read_with(cx, |v, _| assert_eq!(lit(v), "boxes"));
         cx.simulate_keystrokes("down down");
-        view.read_with(cx, |v, _| assert_eq!(lit(v), "swarm"));
+        view.read_with(cx, |v, _| assert_eq!(lit(v), "side"));
         // More letters start at the best match.
         cx.simulate_keystrokes("r e n");
         view.read_with(cx, |v, _| assert_eq!(lit(v), "render"));

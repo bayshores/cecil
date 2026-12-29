@@ -1167,6 +1167,16 @@ pub struct QueuedChatItem {
     pub frame_time_secs: Option<f64>,
 }
 
+/// A waiting message while the person edits it in the note box.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct EditingQueued {
+    pub id: String,
+    /// The line about picked clips in front of the words. It goes back there.
+    pub picked: String,
+    /// What was in the note box before, given back after the edit.
+    pub draft: String,
+}
+
 /// Single tool call inside Drawer -> `Activity`.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct ToolCallItem {

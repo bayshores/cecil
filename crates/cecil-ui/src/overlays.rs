@@ -30,6 +30,13 @@ pub struct PaletteCommand {
     pub keys: Option<&'static str>,
 }
 
+const SIDE_CHAT: PaletteCommand = PaletteCommand {
+    id: "side",
+    words: "side chat",
+    hint: "Ask the AI a question while it works",
+    keys: None,
+};
+
 const SWARM: PaletteCommand = PaletteCommand {
     id: "swarm",
     words: "swarm",
@@ -54,6 +61,7 @@ pub fn palette_commands(state: &AppState) -> Vec<PaletteCommand> {
             hint: "Chat with your agent and inline work steps",
             keys: Some("2"),
         },
+        SIDE_CHAT,
         PaletteCommand {
             id: "notes",
             words: "notes",
@@ -263,6 +271,11 @@ pub fn hold_note(typed: &str) -> Option<String> {
 /// What the team is to make in a typed "swarm <words>" command, if the words are one.
 pub fn swarm_goal(typed: &str) -> Option<String> {
     words_after("swarm", typed)
+}
+
+/// The question in a typed "side <words>" or "btw <words>" command, if the words are one.
+pub fn side_question(typed: &str) -> Option<String> {
+    words_after("side", typed).or_else(|| words_after("btw", typed))
 }
 
 /// The words after a command that takes some, over as many lines as they have.

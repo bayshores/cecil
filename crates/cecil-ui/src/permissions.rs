@@ -7,8 +7,8 @@ use gpui::{
 };
 
 use crate::cinema::{self, ButtonSize, SlabTone, ink, slab};
+use crate::icons::{Icon, icon};
 use crate::overlays::{OverlayEvent, overlay_glass_sheet};
-use crate::settings_icons::{Icon, icon};
 use crate::state::AppState;
 use crate::theme::{BundledFonts, CecilTheme};
 

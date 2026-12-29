@@ -26,7 +26,15 @@ Click one in Settings and it shows you a real example.
 
 ![settings-mods 476 110 804](whats-new/2026-12-28-mods.jpg)
 
+### Side chat
+
+Ask the AI a question while it works.
+
+![side-chat 780 398 660](whats-new/2026-12-28-side-chat.jpg)
+
 - If you type a few words, I ask what you have in mind.
+- You can edit or reorder messages before I get to them.
+- Pause, stop and undo are small icons now.
 - There's one big button to save your video now.
 - Undo tells you what it will undo before it does it.
 - Your new videos get short names now.

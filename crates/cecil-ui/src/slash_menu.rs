@@ -12,7 +12,7 @@ use cecil_schema::ApprovalMode;
 use crate::motion::{MotionSpec, lerp, place_on_screen, presence_keep, tween, tween_on};
 use crate::overlays::{
     PALETTE_PICK, PaletteCommand, hold_note, overlay_glass_sheet, palette_commands, picked_fill,
-    sheet_fill, swarm_goal,
+    sheet_fill, side_question, swarm_goal,
 };
 use crate::reach::Reach;
 use crate::state::AppState;
@@ -115,7 +115,11 @@ fn slash_query(draft: &str) -> Option<String> {
 
 /// Every name a command is found by, the one that is typed first. "/export" is a render too.
 fn names(command: &PaletteCommand) -> impl Iterator<Item = &'static str> {
-    let second = (command.id == "render").then_some("export");
+    let second = match command.id {
+        "render" => Some("export"),
+        "side" => Some("btw"),
+        _ => None,
+    };
     [typed_word(command), command.words]
         .into_iter()
         .chain(second)
@@ -149,7 +153,7 @@ fn first_commands(state: &AppState, typed_in: SlashBox) -> Vec<&'static str> {
         ApprovalMode::Auto => "ask",
     };
     vec![
-        "render", "swarm", "model", "draft", other_mode, "hold", "rewind", "tools",
+        "render", "side", "swarm", "model", "draft", other_mode, "hold", "rewind", "tools",
     ]
 }
 
@@ -172,6 +176,17 @@ pub fn slash_rows(state: &AppState, typed_in: SlashBox, draft: &str) -> Vec<Slas
             word: "hold",
             hint: "Pause agent edits and leave this note",
             run: format!("hold {note}"),
+        }];
+    }
+    // "/btw why this song?": the question goes to the side chat.
+    if typed_in == SlashBox::Note
+        && let Some(question) = side_question(&draft[1..])
+    {
+        return vec![SlashRow {
+            id: "side",
+            word: "side",
+            hint: "Ask the AI a question while it works",
+            run: format!("side {question}"),
         }];
     }
     let first = first_commands(state, typed_in);
@@ -227,6 +242,9 @@ pub fn slash_enter(
     if in_note && let Some(note) = hold_note(&draft[1..]) {
         return SlashEnter::Run(format!("hold {note}"));
     }
+    if in_note && let Some(question) = side_question(&draft[1..]) {
+        return SlashEnter::Run(format!("side {question}"));
+    }
     let in_full = commands(state, typed_in)
         .into_iter()
         .find(|command| names(command).any(|name| name == query));
@@ -243,7 +261,7 @@ pub fn slash_enter(
 /// What Tab makes of the words: the row's command in full. One that takes words gets a space.
 pub fn completed(row: &SlashRow) -> String {
     match row.word {
-        "hold" | "swarm" => format!("/{} ", row.word),
+        "hold" | "swarm" | "side" => format!("/{} ", row.word),
         word => format!("/{word}"),
     }
 }
@@ -493,14 +511,14 @@ mod tests {
         let all = slash_rows(&state, Note, "/");
         assert_eq!(all.len(), palette_commands(&state).len() - 1);
         let first = [
-            "render", "swarm", "model", "draft", "auto", "hold", "rewind", "tools",
+            "render", "side", "swarm", "model", "draft", "auto", "hold", "rewind", "tools",
         ];
-        assert_eq!(&words(&state, "/")[..9], [&first[..], &["notes"]].concat());
+        assert_eq!(&words(&state, "/")[..10], [&first[..], &["notes"]].concat());
         assert!(!all.iter().any(|row| row.id == "chat"));
         assert_eq!(words(&state, "/chat")[0], "chat");
         let mut in_auto = state.clone();
         in_auto.approval_mode = ApprovalMode::Auto;
-        assert_eq!(words(&in_auto, "/")[4], "ask");
+        assert_eq!(words(&in_auto, "/")[5], "ask");
         for (at, row) in all.iter().enumerate() {
             assert!(!row.word.contains(' '), "{} is not one word", row.word);
             assert!(!all[..at].iter().any(|other| other.word == row.word));
@@ -523,6 +541,12 @@ mod tests {
         assert_eq!(words(&state, "/safe ar"), ["safe"]);
         assert_eq!(words(&state, "/au")[0], "auto");
         assert_eq!(words(&state, "/ask")[0], "ask");
+        // Two names for the side chat, each with the question after it.
+        for typed in ["/btw why this song?", "/side why this song?"] {
+            let asks = SlashEnter::Run("side why this song?".to_string());
+            assert_eq!(slash_enter(&state, Note, typed, None), asks);
+        }
+        assert_eq!(words(&state, "/btw")[0], "side");
     }
 
     #[test]

@@ -1571,7 +1571,7 @@ fn render_active_popover(
             let width = agent_picker::PICKER_W;
             Some(agent_picker::render_agent_picker(
                 state,
-                current,
+                agent_picker::Picking::main(state, current),
                 width,
                 palette,
                 theme,
