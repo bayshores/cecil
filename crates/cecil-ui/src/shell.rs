@@ -4625,7 +4625,7 @@ impl CecilWorkspaceView {
             }
             StageEvent::Board(event) => self.handle_board_event(event, cx),
             StageEvent::WatchDecisionOption(idx) => {
-                self.watch_choice(idx);
+                self.hear_choice(idx);
             }
             StageEvent::ToggleAnswer(index) => {
                 if let Some(decision) = &mut self.state.decision {
