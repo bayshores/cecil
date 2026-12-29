@@ -110,6 +110,7 @@ Inside `cecil.app/Contents/MacOS/cecil` (built by `cecil-app`), a single dispatc
    how hover, press and transition motion is checked.
    Add `--data-dir <folder>` to play the script on that folder's real videos through the engine
    link (no local server is started, so an open cecil is not disturbed); without it a fixture is used.
+   `--drive -` takes the steps one at a time while an agent works ([testing.md](testing.md)).
 
 ## The app window
 

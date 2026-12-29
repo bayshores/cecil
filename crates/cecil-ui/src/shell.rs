@@ -13,7 +13,6 @@
 //!   compact shot strip on Medium windows (`720..1159px`).
 
 use std::cell::Cell;
-use std::path::PathBuf;
 use std::rc::Rc;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
@@ -25,8 +24,7 @@ use cecil_schema::{ApprovalMode, Document};
 use cecil_store::MediaLibrary;
 use gpui::{
     AnyElement, App, ClipboardItem, Context, ExternalPaths, FocusHandle, Focusable, KeyBinding,
-    KeyDownEvent, PathPromptOptions, Render, RenderImage, ScrollHandle, Task, Window, actions, div,
-    prelude::*, px,
+    KeyDownEvent, Render, RenderImage, ScrollHandle, Task, Window, actions, div, prelude::*, px,
 };
 use image::{Frame, RgbaImage};
 use smallvec::smallvec;
@@ -79,6 +77,8 @@ use crate::topbar::{TopbarEvent, render_page_strip};
 pub(crate) mod board;
 #[path = "shell_choices.rs"]
 mod choices;
+#[path = "shell_files.rs"]
+mod files;
 #[path = "shell_film.rs"]
 mod film;
 #[path = "shell_home.rs"]
@@ -974,36 +974,6 @@ impl CecilWorkspaceView {
         self.sync_ambient_player(cx);
     }
 
-    fn open_native_attach_dialog(&mut self, cx: &mut Context<Self>) {
-        let rx = cx.prompt_for_paths(PathPromptOptions {
-            files: true,
-            directories: false,
-            multiple: true,
-            prompt: Some("Attach footage or files to your video".into()),
-        });
-        cx.spawn(async move |weak, cx| {
-            if let Ok(Ok(Some(paths))) = rx.await {
-                let _ = weak.update(cx, |this, cx| {
-                    for p in paths {
-                        let s = p.display().to_string();
-                        if !this.state.new_video_attachments.contains(&s) {
-                            this.state.new_video_attachments.push(s);
-                        }
-                    }
-                    cx.notify();
-                });
-            }
-        })
-        .detach();
-    }
-
-    fn add_files(&mut self, paths: Vec<PathBuf>, wanted: FilesFor) {
-        if let Some(bridge) = &self.live_bridge {
-            bridge.import_files(paths, wanted);
-            self.state.status_flash = Some("Adding files.".to_string());
-        }
-    }
-
     /// Shows the newest finished render in Finder (the top bar's and the stage's render links).
     fn reveal_newest_render(&mut self) {
         let Some(path) = self
@@ -1022,56 +992,6 @@ impl CecilWorkspaceView {
             let _ = cecil_platform::reveal_in_finder(std::path::Path::new(&path));
         }
         self.state.status_flash = Some("Opened render in Finder.".to_string());
-    }
-
-    /// "Yes, I'll add it": the question goes once they chose the file.
-    fn choose_material(&mut self, cx: &mut Context<Self>) {
-        if let Some(asked) = &self.state.decision {
-            self.choose_files(FilesFor::Question(asked.target.clone()), cx);
-        }
-    }
-
-    fn choose_files(&mut self, wanted: FilesFor, cx: &mut Context<Self>) {
-        let rx = cx.prompt_for_paths(PathPromptOptions {
-            files: true,
-            directories: false,
-            multiple: true,
-            prompt: Some("Add footage, audio, or assets to this video".into()),
-        });
-        cx.spawn(async move |weak, cx| {
-            if let Ok(Ok(Some(paths))) = rx.await
-                && !paths.is_empty()
-            {
-                let _ = weak.update(cx, |this, cx| {
-                    this.add_files(paths, wanted);
-                    cx.notify();
-                });
-            }
-        })
-        .detach();
-    }
-
-    fn open_native_pack_folder_dialog(&mut self, cx: &mut Context<Self>) {
-        let rx = cx.prompt_for_paths(PathPromptOptions {
-            files: false,
-            directories: true,
-            multiple: false,
-            prompt: Some("Choose a Home background folder containing manifest.json".into()),
-        });
-        cx.spawn(async move |weak, cx| {
-            if let Ok(Ok(Some(paths))) = rx.await
-                && let Some(folder) = paths.into_iter().next()
-            {
-                let _ = weak.update(cx, |this, cx| {
-                    let path_str = folder.display().to_string();
-                    this.pack_path_draft = path_str.clone();
-                    this.send_bridge_cmd(UiCommand::InstallStageThemeFolder { path: path_str });
-                    this.state.status_flash = Some("Installing background pack...".to_string());
-                    cx.notify();
-                });
-            }
-        })
-        .detach();
     }
 
     /// Answers the question on the stage and leaves it. The answer names that question, so one

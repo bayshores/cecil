@@ -287,25 +287,18 @@ impl CecilWorkspaceView {
             }
             PanelEvent::SaveAgain => self.save_again(None),
             PanelEvent::SaveElsewhere => {
-                let rx = cx.prompt_for_paths(PathPromptOptions {
+                let wanted = PathPromptOptions {
                     files: false,
                     directories: true,
                     multiple: false,
                     prompt: Some("Save here".into()),
+                };
+                self.choose_paths(wanted, cx, |view, paths| {
+                    // The title names the file; a slash in it would name a folder.
+                    let name = view.state.project.title.replace(['/', ':'], "-");
+                    let folder = paths.into_iter().next();
+                    view.save_again(folder.map(|folder| folder.join(name.trim())));
                 });
-                cx.spawn(async move |weak, cx| {
-                    if let Ok(Ok(Some(paths))) = rx.await
-                        && let Some(folder) = paths.into_iter().next()
-                    {
-                        let _ = weak.update(cx, |view, cx| {
-                            // The title names the file; a slash in it would name a folder.
-                            let name = view.state.project.title.replace(['/', ':'], "-");
-                            view.save_again(Some(folder.join(name.trim())));
-                            cx.notify();
-                        });
-                    }
-                })
-                .detach();
             }
         }
     }

@@ -116,7 +116,7 @@ pub fn render_answers(
 
 fn row_inner() -> Div {
     div()
-        .size_full()
+        .w_full()
         .min_h(px(ROW_H))
         .pr(px(WORDS_PAD))
         .flex()
@@ -144,12 +144,15 @@ fn answer_row(
         .aria_label(spoken)
         .aria_selected(lit)
         .w_full()
+        .flex_none()
         .min_h(px(ROW_H))
         .on_click(move |_, _, _| on_event(event.clone()));
     // Under the strength that throws light on the rows around it.
     let rest = if lit { 0.65 } else { 0.0 };
     let glow = cinema::rest_glow(theme);
-    cinema::lit_box(light, row, RADIUS, glow, rest, theme, inner).glass()
+    cinema::lit_box(light, row, RADIUS, glow, rest, theme, inner)
+        .glass()
+        .grows()
 }
 
 /// The answer, what it means when it says so, and whether it is the agent's own pick.
@@ -158,6 +161,7 @@ fn answer_words(option: &DecisionOption, theme: &CecilTheme) -> Div {
     let words = div()
         .flex_1()
         .min_w(px(0.0))
+        .py(px(10.0))
         .flex()
         .flex_col()
         .child(
