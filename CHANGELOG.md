@@ -9,6 +9,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 This becomes 0.2.3.
 
 ### Added
+- After an update or a restart cecil opens the video that was on screen, and Home has a button to the video an agent works on (#467).
 - Choices sent as text get their pictures too, choices without any are asked in words beside the video, and a question that is too long is refused, not cut off (#465).
 - An agent draws pictures from words with the person's own Codex (`project draw`), changes one try and keeps the rest of it, and goes by the project's own pictures. The person allows it once for each video (#455).
 - An agent numbers the drawings of a movement (`step`) and names a folder it draws into itself (`notes making`), so the app can list every try (#455).

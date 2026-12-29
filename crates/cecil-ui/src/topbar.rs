@@ -21,6 +21,8 @@ use crate::ui_rules::{ControlRole, claim_control};
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum TopbarEvent {
     GoYourVideo,
+    /// Opens the video an agent works on.
+    ShowAgent,
     /// Opens the video cecil films a page or an app for.
     ShowFilming,
     /// Always the Home screen, with its row of projects shut.
@@ -182,6 +184,23 @@ where
             .debug_selector(|| "topbar-filming".into())
             .opacity(t)
             .child(show)
+    })
+    .into_any_element()
+}
+
+/// On Home while an agent works on a video, the way there. An agent in a terminal gives no other
+/// sign on this screen.
+fn agent_button<F>(works: bool, theme: &CecilTheme, on_event: F) -> AnyElement
+where
+    F: Fn(TopbarEvent, &mut Window, &mut App) + Clone + 'static,
+{
+    let theme = *theme;
+    presence_keep("topbar-agent-in", works.then_some(()), move |(), t| {
+        let on_event = on_event.clone();
+        let show = button("topbar-agent", "See what your agent is doing", &theme)
+            .lit(0.62)
+            .on_click(move |_, window, cx| on_event(TopbarEvent::ShowAgent, window, cx));
+        div().opacity(t).child(show)
     })
     .into_any_element()
 }
@@ -387,8 +406,15 @@ where
     }
     right = right.child(filming_button(state, theme, on_event.clone()));
     let filmed = state.films_out_of_sight();
+    let agent = state.agent_works_on.as_ref().filter(|_| on_home);
+    right = right.child(agent_button(
+        agent.is_some() && filmed.is_none(),
+        theme,
+        on_event.clone(),
+    ));
+    let to_agent = agent == Some(&state.project.id);
     let leads_back = filmed.is_some_and(|filmed| filmed.project == state.project.id);
-    if (!on_home || from_video) && !leads_back {
+    if (!on_home || from_video) && !leads_back && !to_agent {
         let on_back = on_event.clone();
         right = right.child(
             button("topbar-your-video", "Back to video", theme)

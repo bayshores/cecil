@@ -475,6 +475,23 @@ pub fn save_panel_sizes(data_dir: &Path, sizes: &crate::state::PanelSizes) -> Re
         .map_err(|e| format!("save ui-prefs failed: {e}"))
 }
 
+/// The video that was on screen when cecil stopped without the person quitting it: an update, or
+/// a restart of the Mac.
+pub fn read_place(data_dir: &Path) -> Option<String> {
+    read_ui_prefs_file(data_dir)?.video_on_screen
+}
+
+/// Keeps the video on screen in `<data_dir>/agent/ui-prefs.json`; the other preferences stay.
+pub fn save_place(data_dir: &Path, video: Option<String>) -> Result<(), String> {
+    let path = data_dir.join("agent").join("ui-prefs.json");
+    let mut prefs = read_ui_prefs_file(data_dir).unwrap_or_default();
+    prefs.video_on_screen = video;
+    let bytes = serde_json::to_vec(&prefs).map_err(|e| format!("encode ui-prefs failed: {e}"))?;
+    write_atomic_fast(&path, &bytes, FILE_MODE)
+        .map(|_| ())
+        .map_err(|e| format!("save ui-prefs failed: {e}"))
+}
+
 /// Reads saved macOS permissions onboarding preferences, if any.
 pub fn read_permissions_prefs(data_dir: &Path) -> PermissionsPrefs {
     read_ui_prefs_file(data_dir)
@@ -558,6 +575,7 @@ pub(super) fn write_persisted_ui_prefs(
         auto_check_updates: auto_check_updates.or(existing.auto_check_updates),
         whats_new_seen: existing.whats_new_seen,
         panel_sizes: existing.panel_sizes,
+        video_on_screen: existing.video_on_screen,
         permissions: existing.permissions,
         dismissed_needs: existing.dismissed_needs,
     };
@@ -616,7 +634,9 @@ mod tests {
             timeline_height: Some(380.0),
             stacked_drawer_height: Some(310.0),
         };
+        save_place(&dir, Some("p1".into())).expect("save the place");
         save_panel_sizes(&dir, &saved).expect("save panel sizes");
+        assert_eq!(read_place(&dir).as_deref(), Some("p1"));
         assert_eq!(read_panel_sizes(&dir), saved);
 
         // Saving theme/settings prefs must never erase panel_sizes.

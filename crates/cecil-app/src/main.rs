@@ -569,7 +569,15 @@ fn run_desktop(opts: DesktopOptions) {
         let fonts = register_bundled_fonts(cx);
         register_workspace_keybindings(cx);
         cx.bind_keys([gpui::KeyBinding::new("cmd-q", QuitApp, None)]);
-        cx.on_action(|_: &QuitApp, cx| cx.quit());
+        cx.on_action(|_: &QuitApp, cx| {
+            // The person is done here, so the next launch starts on Home.
+            if let Some(guard) = cx.try_global::<DesktopSessionGuard>()
+                && let Some(runtime) = &guard.runtime
+            {
+                let _ = cecil_ui::save_place(&runtime.service.config().data_dir, None);
+            }
+            cx.quit();
+        });
         cx.set_menus(build_app_menus());
 
         // Clicks on notifications are answered by the engine, with or without a window; only one
@@ -722,6 +730,16 @@ fn open_workspace_window(
         ),
     };
     initial_state.crash_log = crash::take_notice();
+    // Back to the video that was on screen, unless it may be what cecil crashed on.
+    let place = (runtime.as_ref())
+        .filter(|_| initial_state.crash_log.is_none())
+        .and_then(|rt| cecil_ui::read_place(&rt.service.config().data_dir))
+        .filter(|id| {
+            initial_state
+                .projects
+                .iter()
+                .any(|p| p.id == *id && !p.trashed)
+        });
 
     let needs_count = u32::try_from(initial_state.needs_items.len()).unwrap_or(999);
     set_dock_badge((needs_count > 0).then_some(needs_count));
@@ -764,6 +782,9 @@ fn open_workspace_window(
                     view.turn_on_sound();
                     view.rise_from_dark();
                     view.open_permissions_if_needed(cx);
+                    if let Some(video) = place {
+                        view.open_project_by_id(video, cx);
+                    }
                 }
                 view
             })

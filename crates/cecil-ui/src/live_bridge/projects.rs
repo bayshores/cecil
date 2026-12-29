@@ -281,3 +281,18 @@ pub(super) async fn broken_videos(service: &AgentService) -> Vec<ProjectMeta> {
         })
         .collect()
 }
+
+/// The video the agent that called last is busy with. Calls the app itself makes are no agent's.
+pub(super) fn agent_works_on(
+    live: &[cecil_agent::crew::LivePresence],
+    projects: &[ProjectMeta],
+) -> Option<String> {
+    let busy = (live.iter())
+        .filter(|agent| agent.name != "Desktop")
+        .filter(|agent| agent.running > 0 || agent.phase == "working");
+    let there = |id: &&str| projects.iter().any(|p| p.id == **id && !p.trashed);
+    busy.max_by(|a, b| a.at.cmp(&b.at))
+        .and_then(|agent| agent.project_id.as_deref())
+        .filter(there)
+        .map(str::to_string)
+}

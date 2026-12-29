@@ -12,6 +12,10 @@ newest day's big changes once, one at a time; Settings > Updates has every day.
 - A line is about one thing people can see or do, in 54 characters or fewer.
 - At most 12 pictures in all: turn the oldest day's big changes into lines when there are more.
 
+## 2026-12-29
+
+- After an update, cecil opens the video you were in.
+
 ## 2026-12-28
 
 ### I show you a draft first

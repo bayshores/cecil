@@ -110,8 +110,9 @@ pub use renders::RenderOutcome;
 use renders::{cancel_render, forward_render_event, start_render};
 use settings::build_synced_settings;
 pub use settings::{
-    read_dismissed_needs, read_panel_sizes, read_permissions_prefs, read_whats_new_seen,
-    save_dismissed_need, save_panel_sizes, save_permissions_prefs, save_whats_new_seen,
+    read_dismissed_needs, read_panel_sizes, read_permissions_prefs, read_place,
+    read_whats_new_seen, save_dismissed_need, save_panel_sizes, save_permissions_prefs, save_place,
+    save_whats_new_seen,
 };
 pub use side_chat::SideChatCommand;
 pub(crate) use stop_words::{stop_headline, stop_person_lines};
@@ -137,6 +138,8 @@ pub enum UiCommand {
     MarkWhatsNewSeen(String),
     /// Saves the user's dragged panel sizes in the app's UI preferences.
     SavePanelSizes(crate::state::PanelSizes),
+    /// The video on screen, `None` on Home: where cecil opens after a restart.
+    KeepPlace(Option<String>),
     /// Saves the macOS permissions onboarding dismissal and checked folder list.
     SavePermissionsPrefs(PermissionsPrefs),
     /// Hides a waiting review card from the side panel, dock badge, and notifications.
@@ -520,6 +523,7 @@ pub struct WorkspaceSyncPayload {
     pub checks: Option<Vec<QualityCheck>>,
     pub stops: Vec<StopCheckpoint>,
     pub needs_items: Vec<NeedsItem>,
+    pub agent_works_on: Option<String>,
     pub notes_view: NotesView,
     /// Open notes pinned on a spot of the frame.
     pub stage_notes: Vec<PinnedStageNote>,
@@ -657,6 +661,7 @@ impl WorkspaceSyncPayload {
         }
 
         state.crew = self.crew.clone();
+        state.agent_works_on.clone_from(&self.agent_works_on);
         // Stops waiting in other projects still need the person, unless dismissed.
         state.needs_items = self
             .needs_items
@@ -885,6 +890,9 @@ struct UiPrefsFile {
     /// User-adjusted editor panel sizes (in logical pixels).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     panel_sizes: Option<crate::state::PanelSizes>,
+    /// The video that was on screen last; absent on Home and after the person quit.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    video_on_screen: Option<String>,
     /// macOS permissions onboarding dismissal and previously probed folders.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     permissions: Option<PermissionsPrefs>,
@@ -2877,6 +2885,11 @@ async fn handle_ui_command(
         UiCommand::SaveSettings { settings, rev } => settings::save(&mut ctx, settings, rev).await,
         UiCommand::MarkWhatsNewSeen(id) => settings::mark_whats_new_seen(&mut ctx, id),
         UiCommand::SavePanelSizes(sizes) => settings::keep_panel_sizes(&mut ctx, sizes),
+        UiCommand::KeepPlace(video) => {
+            if let Err(err) = save_place(&ctx.service.config().data_dir, video) {
+                ctx.fail(err);
+            }
+        }
         UiCommand::SavePermissionsPrefs(perms) => settings::keep_permissions_prefs(&mut ctx, perms),
         UiCommand::DismissNeedsItem(target) => settings::dismiss_need(&mut ctx, target).await,
         UiCommand::RefreshAgentModels => settings::refresh_agent_models(&mut ctx).await,
@@ -3275,6 +3288,7 @@ async fn build_workspace_snapshot_inner(
         needs_items.retain(|need| !dismissed.contains(&need.target()));
     }
 
+    let agent_works_on = projects::agent_works_on(&crew_snap.live, &projects);
     // Active crew presence across the workspace.
     let active_pid_ref = active_project.as_ref().map(|p| p.id.as_str());
     let mut crew: Vec<CrewMember> = Vec::new();
@@ -3432,6 +3446,7 @@ async fn build_workspace_snapshot_inner(
         checks,
         stops,
         needs_items,
+        agent_works_on,
         notes_view,
         stage_notes,
         reactions,
@@ -5524,6 +5539,7 @@ impl WorkspaceSyncPayload {
             checks: state.checks.clone(),
             stops: state.stops.clone(),
             needs_items: state.needs_items.clone(),
+            agent_works_on: state.agent_works_on.clone(),
             notes_view: state.notes_view.clone(),
             stage_notes: state.stage_notes.clone(),
             reactions: state.reactions.clone(),
@@ -6800,6 +6816,16 @@ mod tests {
             running_call_line(&snap, "p1").as_deref(),
             Some("Looking at frames: see the cut...")
         );
+
+        // Home leads to that video, unless it is in the trash.
+        let mut videos = vec![ProjectMeta {
+            id: "p1".into(),
+            ..ProjectMeta::default()
+        }];
+        let works = |videos: &[ProjectMeta]| projects::agent_works_on(&snap.live, videos);
+        assert_eq!(works(&videos).as_deref(), Some("p1"));
+        videos[0].trashed = true;
+        assert_eq!(works(&videos), None);
     }
 
     #[test]
