@@ -2164,6 +2164,7 @@ pub async fn handle_edit(
         &new_codes,
         &engine_ops_applied,
     ));
+    block_notes.extend(all_reports.iter().filter_map(crate::music_maps::song_notes));
     if !block_notes.is_empty() {
         summary_parts.push(block_notes.join("; "));
     }

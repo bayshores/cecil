@@ -35,6 +35,7 @@ Ask the AI a question while it works.
 - I cleaned up the chat box. Extras are under the plus.
 - Click a version and you hear it too, not just see it.
 - The sound wave shrinks when the song gets quieter.
+- Drawn videos follow the song to its real last chord.
 - If you type a few words, I ask what you have in mind.
 - You can edit or reorder messages before I get to them.
 - Pause, stop and undo are small icons now.

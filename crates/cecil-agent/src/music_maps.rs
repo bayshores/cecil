@@ -182,6 +182,27 @@ pub(crate) fn song_places(
     Some(SongPlaces { pieces, starts })
 }
 
+/// What a `fit_music` report says about its cut and the other plans, for the answer's text.
+pub(crate) fn song_notes(report: &Value) -> Option<String> {
+    if report["operationType"] != "fit_music" {
+        return None;
+    }
+    let said = &report["report"];
+    let list = |key: &str| {
+        let lines = said[key].as_array().into_iter().flatten();
+        lines.filter_map(Value::as_str).collect::<Vec<_>>()
+    };
+    let (notes, plans) = (list("notes"), list("plans"));
+    let mut text = format!("song plays {}", said["plays"].as_str()?);
+    if !notes.is_empty() {
+        text = format!("{text}: {}", notes.join("; "));
+    }
+    if !plans.is_empty() {
+        text = format!("{text}. Other plans: {}", plans.join("; "));
+    }
+    Some(text)
+}
+
 #[cfg(test)]
 pub(crate) mod tests {
     use super::*;
@@ -227,6 +248,7 @@ pub(crate) mod tests {
             phrase: PhraseGrid { four: 0, eight: 0 },
             voice: Vec::new(),
             vocals_measured: false,
+            chord: None,
             chroma: None,
             sections: sections
                 .iter()
