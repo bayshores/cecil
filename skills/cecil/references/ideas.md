@@ -10,7 +10,12 @@ Contents: Sketch several · Before you build · The story · What to look for ·
 
 ## Sketch several, on real frames
 
-1. **List 12 in words**: `look {mode:"variants", obvious, ideas:[{name, on}, ...]}`, a line each.
+1. **List 12 in words**: `look {mode:"variants", obvious, ideas:[{name, on, start, middle, end}, ...]}`.
+   - A video of 15 s or more is a **story**: `start` is what we see first and what someone wants,
+     `middle` what happens and changes, `end` what they have then. For a product, the end shows what
+     it made or did for someone, on screen. One short sentence each; a list without them is sent
+     back (`no_story`). A shorter video leaves them out.
+   - An effect is never the idea. "Ink wipes from the app to the logo" is how one shot becomes the next.
    - `obvious` is the film ten other agents would make from this brief: its surface, its first
      second, how the words arrive ("a lit phone on a desk; a note types itself; the letters
      scatter"). Leave all three behind, not only the ending.
@@ -23,8 +28,11 @@ Contents: Sketch several · Before you build · The story · What to look for ·
    own copy of the project (an empty one is fine) and saves nothing.
    - A video about an app starts from the app on screen: film it first (`project {action:"record",
      options:{step:"shoot"}}`), then put a clip of it in every idea. `app_not_filmed` names the call.
-   - The moment itself, 2 to 4 s, with the real words and any real footage: words or clip first,
-     then `add_animation {effect:"program", code}`. Leave out logos, captions and the rest.
+   - A story is a rough cut of 10 s: a shot each for its start, middle and end, with real footage or
+     things you draw. cecil makes the scene long enough, and leaves out a sketch that shows fewer
+     than three different pictures.
+   - A short video is the moment itself, 2 to 4 s: words or clip first, then
+     `add_animation {effect:"program", code}`. Leave out logos, captions and the rest.
    - A second word for the program to read is a text layer with `visible:false`.
    - Each row is spread over its own sketch: over `seconds` when the idea (or the call, for all) gives it, else its programs' `duration`,
      else their first 4 s.

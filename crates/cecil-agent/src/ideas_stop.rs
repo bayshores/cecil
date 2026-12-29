@@ -197,7 +197,7 @@ pub(crate) fn step(state: &AgentState) -> Step {
         None => Step::new(
             "sketch ideas for the person to pick from (library {topic:\"guide\", name:\"ideas\"})",
             "look",
-            crate::idea_sheet::sketch_call()["input"].clone(),
+            crate::idea_sheet::sketch_call(crate::idea_story::wanted(state, None))["input"].clone(),
         ),
     }
 }
