@@ -321,6 +321,7 @@ fn question(
         reject_label: None,
         film: None,
         quick: Default::default(),
+        mixes: Vec::new(),
     }
 }
 

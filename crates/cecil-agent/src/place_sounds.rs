@@ -1350,8 +1350,8 @@ pub(crate) async fn resolve(
         if let Some(song) = &song {
             resolved.insert("song".into(), json!(song));
         }
-        // The song pass after the effects, on by default: song:false stops it.
-        if op.get("song") != Some(&Value::Bool(false)) {
+        // The song itself is cut up (gaps, stutters) only when asked with song:true.
+        if op.get("song") == Some(&Value::Bool(true)) {
             let actions: Vec<Value> = all
                 .iter()
                 .map(|a| json!({ "at": a.at, "kind": a.kind }))

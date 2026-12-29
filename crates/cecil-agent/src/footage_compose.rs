@@ -2574,273 +2574,6 @@ fn not_placed_text(mut problems: Vec<String>) -> String {
     format!(" not placed: {}", problems.join("; "))
 }
 
-/// Synthesize 3 contrasting sound-first direction auditions (music energy arc, song moves like
-/// dropout/tape-stop/muffle, and non-game editorial CLAP/foley SFX palette) for
-/// `notes {action:"try", kind:"sound"}`. Also returns whether any has ops, their length and why a
-/// picked sound could not come in, as the end of the answer's text.
-pub(crate) async fn synthesize_sound_auditions(
-    svc: &crate::AgentService,
-    doc: Option<&Document>,
-    state: &cecil_store::AgentState,
-    input: &Value,
-) -> Result<(Vec<Value>, bool, f64, String), crate::types::AgentError> {
-    let project_id = doc.map(|d| d.id.as_str()).unwrap_or("");
-    let ask = input
-        .get("ask")
-        .or_else(|| input.get("prompt"))
-        .and_then(Value::as_str)
-        .map(str::trim)
-        .filter(|s| !s.is_empty())
-        .map(ToString::to_string)
-        .unwrap_or_else(|| brief_ask_summary(state, doc));
-    let rejected_tags = crate::tries::rejected_tags(state);
-    let count = input
-        .get("count")
-        .and_then(Value::as_u64)
-        .map(|n| n as usize)
-        .unwrap_or(3)
-        .clamp(2, 3);
-    let dur = input
-        .get("duration")
-        .and_then(Value::as_f64)
-        .filter(|d| d.is_finite() && (3.0..=15.0).contains(d))
-        .unwrap_or(6.0);
-
-    let presets =
-        crate::treatments::select_sound_auditions(project_id, &ask, &rejected_tags, count);
-    let mut all_media = svc.media().read_all_records().unwrap_or_default();
-    let scene = doc.and_then(|d| d.scenes.first());
-    let scene_id = scene
-        .map(|s| s.id.clone())
-        .unwrap_or_else(|| "scene-1".to_string());
-    let fps = doc.and_then(|d| d.fps).map(|f| f.as_f64()).unwrap_or(30.0);
-
-    // The song plays to the end of a cut longer than the audition, or to its own end.
-    let cut = scene.map_or(dur, |s| s.duration.max(dur));
-    let mut not_placed = Vec::new();
-    let mut any_ops = false;
-    let mut options = Vec::with_capacity(presets.len());
-
-    for preset in presets {
-        let music = build_project_music_plan(svc, &all_media, None, preset.sound_dna.bpm);
-        let sound = &preset.sound_dna;
-        let (mut resolved_sfx, problems) =
-            crate::place_sounds::import_dna_sfx_targets(svc, project_id, sound, &mut all_media)
-                .await;
-        not_placed.extend(problems);
-        resolved_sfx.retain(|t| {
-            !cecil_audio_plan::sfx::is_game_pack_sfx_id(&t.name)
-                && !cecil_audio_plan::sfx::is_game_pack_sfx_source(&t.src)
-                && !t.name.to_ascii_lowercase().contains("kenney")
-                && !t.src.to_ascii_lowercase().contains("kenney")
-        });
-
-        let mut ops: Vec<Value> = Vec::new();
-        if music.src.is_some() || !resolved_sfx.is_empty() {
-            any_ops = true;
-            ops.push(json!({
-                "type": "update_scene",
-                "sceneId": scene_id,
-                "properties": {
-                    "duration": round3(dur),
-                    "colorSpace": "linear-hdr",
-                }
-            }));
-            if let Some(music_src) = music.src.as_deref() {
-                let mut music_anims = Vec::new();
-                let base_vol = 0.80_f64;
-                let turn_t = round3(dur * 0.52);
-                if preset.sound_dna.dropout_before_drop > 0.05 {
-                    let dip = f64::from(preset.sound_dna.dropout_before_drop).clamp(0.2, 0.6);
-                    let dip_start = (turn_t - dip).max(0.4);
-                    music_anims.push(json!({
-                        "id": "sound-audition-music.dropout",
-                        "name": "Pre-drop silence dropout",
-                        "kind": "custom",
-                        "start": round3(dip_start),
-                        "duration": round3(dip * 0.7),
-                        "easing": [0.4, 0.0, 0.2, 1.0],
-                        "from": { "volume": base_vol },
-                        "to": { "volume": 0.10 }
-                    }));
-                    music_anims.push(json!({
-                        "id": "sound-audition-music.swell",
-                        "name": "Post-drop swell",
-                        "kind": "custom",
-                        "start": round3(dip_start + dip * 0.7),
-                        "duration": round3(dip * 0.3 + 0.12),
-                        "easing": [0.22, 1.0, 0.36, 1.0],
-                        "from": { "volume": 0.10 },
-                        "to": { "volume": 0.90 }
-                    }));
-                }
-                if let Some(lp) = preset.muffle_lowpass_hz {
-                    music_anims.push(json!({
-                        "id": "sound-audition-music.muffle-in",
-                        "name": "Lowpass muffle dip",
-                        "kind": "custom",
-                        "start": round3(dur * 0.25),
-                        "duration": 0.45,
-                        "easing": [0.4, 0.0, 0.2, 1.0],
-                        "from": { "lowpass": 18000.0 },
-                        "to": { "lowpass": lp }
-                    }));
-                    music_anims.push(json!({
-                        "id": "sound-audition-music.muffle-open",
-                        "name": "Lowpass open",
-                        "kind": "custom",
-                        "start": round3(dur * 0.56),
-                        "duration": 0.35,
-                        "easing": [0.22, 1.0, 0.36, 1.0],
-                        "from": { "lowpass": lp },
-                        "to": { "lowpass": 18000.0 }
-                    }));
-                }
-                if preset.tape_stop {
-                    music_anims.push(json!({
-                        "id": "sound-audition-music.tape-stop",
-                        "name": "Tape-stop speed ramp",
-                        "kind": "custom",
-                        "start": round3(dur * 0.44),
-                        "duration": 0.32,
-                        "easing": [0.55, 0.0, 0.9, 0.2],
-                        "from": { "mediaSpeed": 1.0 },
-                        "to": { "mediaSpeed": 0.35 }
-                    }));
-                    music_anims.push(json!({
-                        "id": "sound-audition-music.tape-recover",
-                        "name": "Tape-stop recover",
-                        "kind": "custom",
-                        "start": round3(dur * 0.50),
-                        "duration": 0.22,
-                        "easing": [0.22, 1.0, 0.36, 1.0],
-                        "from": { "mediaSpeed": 0.35 },
-                        "to": { "mediaSpeed": 1.0 }
-                    }));
-                }
-                let source_dur = music.duration_s.max(dur);
-                let song_dur = cut.min(source_dur);
-                let fade_len = (dur * 0.16).clamp(0.5, 1.2);
-                music_anims.push(json!({
-                    "id": "sound-audition-music.tail-fade",
-                    "name": "Music tail fade",
-                    "kind": "out",
-                    "start": round3((song_dur - fade_len).max(0.0)),
-                    "duration": round3(fade_len),
-                    "easing": [0.4, 0.0, 0.2, 1.0],
-                    "from": { "volume": base_vol },
-                    "to": { "volume": 0.0 }
-                }));
-                ops.push(json!({
-                    "type": "add_layer",
-                    "sceneId": scene_id,
-                    "layerType": "audio",
-                    "properties": {
-                        "id": "sound-audition-music",
-                        "name": music.name.clone().unwrap_or_else(|| "Audition Bed".to_string()),
-                        "src": music_src,
-                        "mediaStart": 0.0,
-                        "mediaDuration": round3(song_dur),
-                        "mediaOffset": 0.0,
-                        "mediaSourceDuration": round3(source_dur),
-                        "volume": base_vol,
-                        "animations": music_anims,
-                    }
-                }));
-            }
-            for (s_idx, target) in resolved_sfx.iter().take(2).enumerate() {
-                let land_at = if s_idx == 0 {
-                    round3(dur * 0.52)
-                } else {
-                    round3(dur * 0.78)
-                };
-                let spec = cecil_audio_plan::sfx::SfxChoreographySpec {
-                    id_prefix: format!("sound-audition-sfx-{}", s_idx + 1),
-                    land_at,
-                    fps,
-                    transient_src: target.src.clone(),
-                    transient_peak_offset_s: target.peak_offset_s,
-                    transient_duration_s: target.duration_s.clamp(0.18, 1.4),
-                    riser_src: target.riser_src.clone(),
-                    riser_duration_s: 0.40,
-                    riser_reverse: false,
-                    sub_body_src: target.sub_src.clone(),
-                    sub_duration_s: 0.55,
-                    reverb_tail: None,
-                    room_tone_src: None,
-                    room_tone_span: None,
-                    room_tone_volume: 0.08,
-                    base_volume: 0.78,
-                };
-                if let Ok(built) = cecil_audio_plan::sfx::build_layered_sfx_hit(&spec, dur) {
-                    for layer in built.layers {
-                        if let Ok(mut layer_val) = serde_json::to_value(&layer)
-                            && let Some(obj) = layer_val.as_object_mut()
-                        {
-                            obj.remove("type");
-                            ops.push(json!({
-                                "type": "add_layer",
-                                "sceneId": scene_id,
-                                "layerType": "audio",
-                                "properties": Value::Object(obj.clone()),
-                            }));
-                        }
-                    }
-                }
-            }
-        }
-
-        let resolved_summary: Vec<Value> = resolved_sfx
-            .iter()
-            .map(|t| {
-                json!({
-                    "label": t.label,
-                    "name": t.name,
-                    "src": t.src,
-                    "relDb": t.rel_db,
-                })
-            })
-            .collect();
-        let sound_dna_val = serde_json::to_value(&preset.sound_dna).unwrap_or(Value::Null);
-        let sound_direction = json!({
-            "id": preset.id,
-            "name": preset.name,
-            "musicArc": preset.energy_arc,
-            "songMoves": preset.song_moves,
-            "sfxPalette": preset.sfx_palette,
-            "resolvedSfx": resolved_summary,
-            "bpm": preset.sound_dna.bpm,
-            "beatLockRatio": preset.sound_dna.beat_lock_ratio,
-            "dropoutBeforeDrop": preset.sound_dna.dropout_before_drop,
-            "jlLeadMs": preset.sound_dna.jl_lead_ms,
-            "jlTrailMs": preset.sound_dna.jl_trail_ms,
-            "targetLufs": preset.sound_dna.integrated_lufs,
-            "muffleLowpassHz": preset.muffle_lowpass_hz,
-            "tapeStop": preset.tape_stop,
-        });
-
-        let mut opt = json!({
-            "name": preset.name,
-            "detail": preset.detail,
-            "musicArc": preset.energy_arc,
-            "songMoves": preset.song_moves,
-            "sfxPalette": preset.sfx_palette,
-            "resolvedSfx": resolved_summary,
-            "soundDirection": sound_direction,
-            "soundDna": sound_dna_val,
-            "tags": preset.tags,
-            "pacing": format!("{} bpm (lock {:.0}%)", preset.sound_dna.bpm.round(), preset.sound_dna.beat_lock_ratio * 100.0),
-            "move": preset.song_moves.first().copied().unwrap_or("dropout"),
-        });
-        if !ops.is_empty() {
-            opt["ops"] = Value::Array(ops);
-        }
-        options.push(opt);
-    }
-
-    Ok((options, any_ops, dur, not_placed_text(not_placed)))
-}
-
 fn parse_beat_headlines(op: &Map<String, Value>) -> Vec<String> {
     op.get("beats")
         .or_else(|| op.get("chapters"))
@@ -6277,121 +6010,6 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn notes_try_kind_sound_returns_three_contrasting_non_game_auditions() {
-        let dir = TempDir::new("p4-sound-audition");
-        let store = Arc::new(cecil_store::Store::open(dir.path()).expect("store"));
-        let mut cfg = crate::ServiceConfig::new(dir.path());
-        cfg.no_outside = true;
-        let svc = crate::AgentService::new(store.clone(), cfg).expect("svc");
-        let caller = crate::types::CallerContext::for_channel("test");
-        seed_saas_media_pool(&svc).await;
-
-        let mut doc = cecil_schema::create_document();
-        doc.id = "p4-sound-proj".to_string();
-        doc.name = "Sound First Test".to_string();
-        doc.scenes[0].id = "s1".to_string();
-        doc.scenes[0].duration = 14.0;
-        doc.scenes[0].layers.clear();
-        store.create_project(doc, None).await.expect("create proj");
-
-        let resp = svc
-            .call(
-                crate::types::ToolVerb::Notes,
-                json!({ "action": "try", "project": "p4-sound-proj", "kind": "sound" }),
-                caller.clone(),
-            )
-            .await
-            .expect("notes try kind sound");
-        assert!(resp.ok, "sound audition failed: {}", resp.text);
-        assert!(
-            !resp.next.as_deref().unwrap_or("").contains("pick"),
-            "sound audition must never bias to pick:\"A\""
-        );
-
-        let round = &resp.data["round"];
-        assert_eq!(round["kind"], "sound");
-        let options = round["options"].as_array().expect("3 sound options");
-        assert_eq!(options.len(), 3);
-
-        let mut arcs = HashSet::new();
-        let mut move_sets = HashSet::new();
-        let mut bpms = HashSet::new();
-        for (idx, opt) in options.iter().enumerate() {
-            let arc = opt["musicArc"].as_str().expect("musicArc");
-            assert!(arcs.insert(arc.to_string()), "duplicate musicArc: {arc}");
-            let moves: Vec<String> = opt["songMoves"]
-                .as_array()
-                .expect("songMoves")
-                .iter()
-                .filter_map(Value::as_str)
-                .map(ToString::to_string)
-                .collect();
-            assert!(!moves.is_empty());
-            assert!(
-                move_sets.insert(moves.join("|")),
-                "duplicate songMoves on option {idx}"
-            );
-            let bpm = opt["soundDirection"]["bpm"].as_f64().expect("bpm") as i64;
-            bpms.insert(bpm);
-
-            // Must carry non-game editorial SFX and exclude Kenney/laser game packs!
-            let resolved = opt["resolvedSfx"].as_array().expect("resolvedSfx");
-            assert!(
-                !resolved.is_empty(),
-                "option {idx} should resolve editorial SFX"
-            );
-            for item in resolved {
-                let name = item["name"].as_str().unwrap_or("").to_ascii_lowercase();
-                let src = item["src"].as_str().unwrap_or("").to_ascii_lowercase();
-                assert!(
-                    !name.contains("kenney")
-                        && !name.contains("laser")
-                        && !src.contains("66666666-6666-4666-8666-666666666699"),
-                    "Kenney game-pack SFX leaked into sound audition: {item}"
-                );
-            }
-            let ops = opt["ops"].as_array().expect("executable audio ops");
-            assert!(
-                !ops.is_empty(),
-                "option {idx} should include executable audio ops"
-            );
-        }
-        assert_eq!(arcs.len(), 3);
-        assert!(
-            bpms.len() >= 2,
-            "expected contrasting BPMs across auditions: {bpms:?}"
-        );
-
-        // Picking option A locks soundDirection & applies audio layers immediately.
-        let picked = svc
-            .call(
-                crate::types::ToolVerb::Notes,
-                json!({ "action": "pick", "project": "p4-sound-proj", "pick": "A" }),
-                caller,
-            )
-            .await
-            .expect("pick sound A");
-        assert!(picked.ok, "pick sound failed: {}", picked.text);
-        // The audition is 6 s long; the 14 s cut under it keeps its length, and the song plays
-        // through it.
-        let saved = store.get_project_readonly("p4-sound-proj").await;
-        let saved = saved.expect("read").expect("project");
-        let scene = &saved.document.scenes[0];
-        let song = scene.layers.iter().find(|l| l.id == "sound-audition-music");
-        let song = song.expect("song");
-        assert_eq!((scene.duration, song.media_duration), (14.0, 14.0));
-        let state = svc
-            .agent_state()
-            .read("p4-sound-proj")
-            .await
-            .expect("state");
-        assert!(
-            state.extra.contains_key("soundDirection"),
-            "picking sound audition must persist soundDirection in AgentState"
-        );
-    }
-
-    #[tokio::test]
     async fn ten_consecutive_saas_briefs_diverge_across_house_memory_with_zero_hard_defects() {
         use cecil_quality::{CheckContext, CheckOptions, Severity, check_scene};
         use cecil_schema::{ColorSpace, LayerType};
@@ -6982,7 +6600,7 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn compose_sketches_and_auditions_place_sounds_that_are_not_imported_yet() {
+    async fn compose_and_sketches_place_sounds_that_are_not_imported_yet() {
         let dir = TempDir::new("found-sounds");
         let mut cfg = crate::ServiceConfig::new(dir.path());
         cfg.no_outside = true;
@@ -7028,10 +6646,6 @@ mod tests {
                 .expect("sketches");
         let sounds = added_sounds(&options);
         assert!(sounds.iter().all(|n| *n > 0), "sketches: {sounds:?}");
-        let (options, ..) =
-            (synthesize_sound_auditions(&svc, Some(&doc), &state, &input).await).expect("rounds");
-        let sounds = added_sounds(&options);
-        assert!(sounds.iter().all(|n| *n > 0), "auditions: {sounds:?}");
 
         // A long sound effect in the library is never taken for the song: what the import saved
         // says it is one, also after inspire's own record of it is gone. "file" is what imports
@@ -7101,21 +6715,20 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn sketches_and_auditions_say_which_sound_could_not_come_in() {
+    async fn sketches_say_which_sound_could_not_come_in() {
         let (dir, svc, doc) = composed_before("lost-sounds").await;
         crate::place_sounds::tests::keep_found_sound(dir.path(), "zorble00001", EVERY_ACCENT, 0.06);
         let preview = dir.path().join("inspire/sounds/zorble00001.m4a");
         std::fs::write(preview, "not a sound").expect("a broken preview");
-        for ask in [json!({ "kind": "sound" }), json!({ "auto": true })] {
-            let mut input = json!({ "action": "try", "project": doc.id });
-            (input.as_object_mut().unwrap()).extend(ask.as_object().unwrap().clone());
-            let caller = crate::types::CallerContext::for_channel("test");
-            let said = (svc.call(crate::types::ToolVerb::Notes, input, caller).await).expect("try");
-            // Once, however many options wanted it.
-            let named = said.text.matches("not placed: ").count();
-            assert_eq!(named, 1, "{}", said.text);
-            assert!(said.text.contains("could not be read"), "{}", said.text);
-        }
+        let ask = json!({ "auto": true });
+        let mut input = json!({ "action": "try", "project": doc.id });
+        (input.as_object_mut().unwrap()).extend(ask.as_object().unwrap().clone());
+        let caller = crate::types::CallerContext::for_channel("test");
+        let said = (svc.call(crate::types::ToolVerb::Notes, input, caller).await).expect("try");
+        // Once, however many options wanted it.
+        let named = said.text.matches("not placed: ").count();
+        assert_eq!(named, 1, "{}", said.text);
+        assert!(said.text.contains("could not be read"), "{}", said.text);
     }
 
     #[test]

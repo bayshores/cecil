@@ -22,7 +22,7 @@ use cecil_audio::{
     AudioMixer, DecodedClipCache, MixerConfig, MixerTrack, OUTPUT_SAMPLE_RATE, StereoAudio,
     WavSampleFormat, encode_wav_bytes, linear_to_db, time_stretch_wsola, write_wav_file,
 };
-use cecil_audio_plan::sfx::{is_game_pack_sfx_id, is_game_pack_sfx_source};
+use cecil_audio_plan::sfx::is_game_pack_sfx_source;
 use cecil_blocks::{CompiledShotSlot, pacing_curve_from_slots, pearson_correlation};
 use cecil_quality::{CheckContext, CheckOptions, Severity, check_scene};
 use cecil_render_gpu::{GpuCompositor, RenderFrameOptions};
@@ -1315,47 +1315,6 @@ async fn hypothesis_a_rendered_craft_and_cinema_audio_proof() {
         "J-cut audioLead=0.5 must start audio 0.5s before video start: {during_lead_rms:.5}"
     );
 
-    // 2e. Verify 0 Kenney game/sci-fi SFX in automatic sound placement (`notes try kind:sound`
-    //     and `place_sounds` automatic placement against the pool containing the Kenney decoy).
-    let sound_aud = svc
-        .call(
-            ToolVerb::Notes,
-            json!({ "action": "try", "project": pid, "kind": "sound" }),
-            caller.clone(),
-        )
-        .await
-        .expect("notes try kind sound");
-    assert!(sound_aud.ok, "sound audition failed: {}", sound_aud.text);
-    let mut kenney_hits = 0usize;
-    let mut total_auto_sfx = 0usize;
-    if let Some(opts) = sound_aud.data["round"]["options"].as_array() {
-        for opt in opts {
-            if let Some(resolved) = opt["resolvedSfx"].as_array() {
-                for item in resolved {
-                    total_auto_sfx += 1;
-                    let name = item["name"].as_str().unwrap_or("");
-                    let src = item["src"].as_str().unwrap_or("");
-                    if is_game_pack_sfx_id(name)
-                        || is_game_pack_sfx_source(src)
-                        || name.to_ascii_lowercase().contains("kenney")
-                        || name.to_ascii_lowercase().contains("laser")
-                        || src.contains("333333333399")
-                    {
-                        kenney_hits += 1;
-                    }
-                }
-            }
-        }
-    }
-    assert!(
-        total_auto_sfx > 0,
-        "expected automatic SFX placement to resolve editorial SFX"
-    );
-    assert_eq!(
-        kenney_hits, 0,
-        "Kenney game/sci-fi SFX leaked into automatic placement"
-    );
-
     println!("\n=== HYPOTHESIS A: RENDERED CRAFT & CINEMA AUDIO PROOF ===");
     println!("  GPU Adapter            : {}", comp.adapter_name());
     println!("  Color Space            : LinearHdr (AgX pyramidal halation + silver-halide grain)");
@@ -1374,7 +1333,6 @@ async fn hypothesis_a_rendered_craft_and_cinema_audio_proof() {
         "  Sidechain vocal duck   : 2 kHz dip={mid_drop_db:.2} dB, 80 Hz delta={bass_delta_db:.2} dB"
     );
     println!("  J-cut audioLead=0.5s   : pre={pre_lead_rms:.5}, during_lead={during_lead_rms:.4}");
-    println!("  Auto SFX Kenney leaks  : {kenney_hits}/{total_auto_sfx}");
     if let Some(p) = saved_a {
         println!("  Contact sheet PNG      : {}", p.display());
     }

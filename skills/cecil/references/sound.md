@@ -22,7 +22,8 @@ Import a file first: `project {action:"import", file:"/absolute/path.m4a"}` answ
 - Fade out after the last dip: an animation starting inside a dip takes over.
 - `highpass` (Hz; 0 or 20 is off) cuts the bass as `lowpass` cuts the highs and animates the same (bass out before a hit).
 - Mix the song: `mix_song {from, to, lanes, why}` changes its `drums`, `bass`, `vocals` or `other` for a stretch: 0 is off, 1 as recorded, up to 4, or a list spread over the stretch (`vocals:[1,0.2]` sinks). `from`/`to`: seconds, `"bar 9"`, `"beat 33"` (after `detect_beats`) or a cue. `why` is the reason the person reads in the app: what the picture does there. All 1 puts the recording back; a later mix replaces an earlier one where both are.
-- Edit the song: `song_move {layer, move, at}` (gap, stutter, reverse, muffle, tape_stop, echo_out); `move:"auto"` picks up to 4. Later ops in the edit may name its pieces (`song-part-N`).
+- A video cut to music: write a remix, and the person picks between it and the clean song ([mixing](mixing.md)).
+- Only when the person asks for it: `song_move {layer, move, at}` (gap, stutter, reverse, muffle, tape_stop, echo_out). Later ops in the edit may name its pieces (`song-part-N`).
 
 ```json
 {"op":"add_layer","layerType":"audio","name":"music","properties":{"src":"/api/media/<music>.m4a"}}

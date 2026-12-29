@@ -1874,7 +1874,7 @@ pub(crate) fn next_move(
         return (step, Some(call));
     }
     // Minimal-intent briefs avoid the 5-8 line playback gauntlet while still steering through
-    // reference study -> 3-way sound audition (when music is picked/imported) -> A/B/C sketches
+    // reference study -> A/B/C sketches
     // (wait for the person's pick) -> storyboard approval -> build and remaining Stops checkpoints.
     if crate::order::is_minimal_brief(state) {
         // Only references saved before the first build count: they come before the sketches, the
@@ -1891,63 +1891,11 @@ pub(crate) fn next_move(
             return (first.step, Some(call));
         }
         if video.layers() == 0 {
-            let has_music = state
-                .extra
-                .get("soundtrack")
-                .and_then(|s| s.get("candidates"))
-                .and_then(Value::as_array)
-                .is_some_and(|c| c.iter().any(|x| x["picked"] == true))
-                || video.doc.is_some_and(|d| {
-                    d.scenes.iter().any(|s| {
-                        s.layers.iter().any(|l| {
-                            l.layer_type == cecil_schema::LayerType::Audio
-                                && !l.id.starts_with("sfx-")
-                        })
-                    })
-                });
-            let latest_sound = state
-                .extra
-                .get("tries")
-                .and_then(Value::as_array)
-                .and_then(|rounds| rounds.iter().rev().find(|r| r["kind"] == "sound"));
             let latest_sketch = state
                 .extra
                 .get("tries")
                 .and_then(Value::as_array)
                 .and_then(|rounds| rounds.iter().rev().find(|r| r["kind"] == "sketch"));
-            if has_music {
-                match latest_sound {
-                    None => {
-                        if let Some(doc) = video.doc
-                            && let Some(order) =
-                                crate::order::order_steps_with(state, doc, false, video.picture)
-                                    .into_iter()
-                                    .next()
-                        {
-                            let call = json!({ "tool": order.tool, "input": order.input });
-                            return (order.step, Some(call));
-                        }
-                        return (
-                            "run 3 sound auditions so the person can pick the audio direction by ear in cecil".into(),
-                            Some(
-                                json!({ "tool": "notes", "input": { "action": "tries", "kind": "sound" } }),
-                            ),
-                        );
-                    }
-                    Some(round) if round["status"] == "waiting" => {
-                        let round_id = round["id"].as_str().unwrap_or("T1");
-                        return (
-                            format!(
-                                "wait for the person to pick a sound direction in cecil ({round_id})"
-                            ),
-                            Some(
-                                json!({ "tool": "notes", "input": { "action": "wait", "id": round_id } }),
-                            ),
-                        );
-                    }
-                    Some(_) => {}
-                }
-            }
             match latest_sketch {
                 None if !crate::stops::just_start(saved) => {
                     if let Some(doc) = video.doc
@@ -3139,7 +3087,7 @@ mod tests {
     }
 
     #[test]
-    fn minimal_brief_with_picked_soundtrack_steers_to_sound_audition_first() {
+    fn minimal_brief_with_picked_soundtrack_steers_to_its_ideas() {
         let mut state = AgentState::default();
         let input = json!({
             "action": "brief",
@@ -3168,46 +3116,9 @@ mod tests {
             },
             Some("board"),
         );
-        assert!(step.contains("sound audition"), "{step}");
-        let call = call.unwrap();
-        assert_eq!(call["tool"], "notes");
-        assert_eq!(call["input"]["action"], "tries");
-        assert_eq!(call["input"]["kind"], "sound");
-
-        // Waiting sound round pauses for the person's pick in cecil before sketches or building.
-        state.extra.insert(
-            "tries".into(),
-            json!([{ "id": "S1", "kind": "sound", "status": "waiting" }]),
-        );
-        let (wait_step, wait_call) = next_move(
-            &state,
-            &Video {
-                doc: Some(&empty_doc),
-                picture: &crate::order::NoFiles,
-            },
-            Some("board"),
-        );
-        assert!(wait_step.contains("sound direction"), "{wait_step}");
-        let wait_call = wait_call.unwrap();
-        assert_eq!(wait_call["tool"], "notes");
-        assert_eq!(wait_call["input"]["action"], "wait");
-        assert_eq!(wait_call["input"]["id"], "S1");
-
-        // Once sound direction is picked, moves on to its own ideas.
-        state.extra.insert(
-            "tries".into(),
-            json!([{ "id": "S1", "kind": "sound", "status": "picked", "pick": "A" }]),
-        );
-        let (sketch_step, sketch_call) = next_move(
-            &state,
-            &Video {
-                doc: Some(&empty_doc),
-                picture: &crate::order::NoFiles,
-            },
-            Some("board"),
-        );
-        assert!(sketch_step.contains("sketch 4 ideas"), "{sketch_step}");
-        assert_eq!(sketch_call.unwrap()["tool"], "look");
+        // The song is mixed once there is a picture to mix it for.
+        assert!(step.contains("sketch 4 ideas"), "{step}");
+        assert_eq!(call.unwrap()["tool"], "look");
     }
 
     #[test]

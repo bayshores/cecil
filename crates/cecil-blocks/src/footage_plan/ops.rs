@@ -1178,27 +1178,6 @@ pub fn footage_ops(plan: &Value, clips: &Map<String, Value>, scene: Option<&str>
                     }),
                 );
             }
-
-            // Pick the strongest non-opening hit (ignoring hits right at t = 0) for song_move.
-            let opening_guard = start + (beat_sec * 1.5).max(0.5);
-            let peak_hit = strong_hits
-                .iter()
-                .copied()
-                .filter(|&(t, _)| t > opening_guard)
-                .max_by(|a, b| a.1.total_cmp(&b.1).then_with(|| b.0.total_cmp(&a.0)));
-            if plan.get("songMoves").and_then(Value::as_bool) != Some(false)
-                && let Some((peak_at, _)) = peak_hit
-            {
-                push(
-                    &mut ops,
-                    json!({
-                        "op": "song_move",
-                        "layer": "music",
-                        "at": num(round(peak_at)),
-                        "kind": "cut-out",
-                    }),
-                );
-            }
         }
     }
 

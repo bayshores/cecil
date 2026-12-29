@@ -965,7 +965,7 @@ pub fn default_agent_tools() -> Vec<JsonNode> {
             (
                 "description",
                 JsonNode::s(
-                    "brief {ask|fields?}; try {auto:true | kind:\"sound\"} (3 rendered sketches or sound auditions); set_plan {steps|done}; add/reply/resolve/keep; deck {reroll|swap}; checkpoint {id}; answer {id, rev, words, read_as}; ask {question, options}; release; judge; intents; viewer/critique; verdict; needs; publish; making {text, fields:{folder}}.",
+                    "brief {ask|fields?}; try {auto:true (3 rendered sketches) | kind:\"sound\", ops (song clean or remixed)}; set_plan {steps|done}; add/reply/resolve/keep; deck {reroll|swap}; checkpoint {id}; answer {id, rev, words, read_as}; ask {question, options}; release; judge; intents; viewer/critique; verdict; needs; publish; making {text, fields:{folder}}.",
                 ),
             ),
             (
@@ -1481,15 +1481,15 @@ mod tests {
             INSTRUCTIONS_CHAR_LIMIT
         );
         // Catalog hash for the ten cecil tools.
-        assert_eq!(tools_hash(&tools), "7c70ea10e87dd484");
+        assert_eq!(tools_hash(&tools), "06a8126e11cc3b14");
         assert!(
             report.definition_tokens <= 5_400,
             "tool list is {} tokens ({} chars), over 5,400 target",
             report.definition_tokens,
             report.definition_chars
         );
-        assert_eq!(report.definition_chars, 10_726);
-        assert_eq!(report.definition_tokens, 5_108);
+        assert_eq!(report.definition_chars, 10_736);
+        assert_eq!(report.definition_tokens, 5_113);
 
         // No em dashes (U+2014) anywhere in instructions or tool definitions.
         assert!(!AGENT_INSTRUCTIONS.contains('\u{2014}'));

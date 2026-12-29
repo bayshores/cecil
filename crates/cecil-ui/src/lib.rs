@@ -34,6 +34,7 @@ pub mod live_bridge;
 pub mod markdown;
 mod mascot_art;
 mod mascots;
+mod mix_choices;
 mod mod_pictures;
 pub mod model_switch;
 mod motion;

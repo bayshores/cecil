@@ -42,34 +42,6 @@ pub fn clips_dir(data_dir: &Path, project_id: &str) -> PathBuf {
     data_dir.join("agent").join("try").join(project_id)
 }
 
-/// Whether every answer of a round makes the same picture, whatever its layers are called: "Yes,
-/// like this" and "No, change it" about one drawing. There is nothing to pick by eye then.
-pub fn one_picture(round: &Value) -> bool {
-    /// The ops without the names they give: a name that is used again stays the same one.
-    fn unnamed(value: &Value, names: &[&str]) -> Value {
-        match value {
-            Value::Object(fields) => (fields.iter())
-                .map(|(key, value)| (key.clone(), unnamed(value, names)))
-                .collect(),
-            Value::Array(items) => items.iter().map(|item| unnamed(item, names)).collect(),
-            Value::String(text) => match names.iter().position(|name| name == text) {
-                Some(place) => json!({ "named": place }),
-                None => value.clone(),
-            },
-            _ => value.clone(),
-        }
-    }
-    let mut made = (round["options"].as_array().into_iter().flatten()).map(|option| {
-        let ops = option["ops"].as_array()?;
-        let names: Vec<&str> = (ops.iter()).filter_map(|op| op["name"].as_str()).collect();
-        Some(ops.iter().map(|op| unnamed(op, &names)).collect::<Vec<_>>())
-    });
-    let Some(Some(first)) = made.next() else {
-        return false;
-    };
-    made.all(|other| other.as_ref() == Some(&first))
-}
-
 /// True when every op in `ops` is already a canonical Layer-1 `cecil_ops` engine operation
 /// (such as operations emitted by `cecil_blocks::compile_direction_dna`).
 pub(crate) fn is_canonical_engine_ops(ops: &[Value]) -> bool {
@@ -202,6 +174,8 @@ pub(crate) struct PreparedRound {
     pub from: f64,
     pub to: f64,
     pub sound: bool,
+    /// The options differ in sound alone: the picture is drawn once.
+    pub one_picture: bool,
     pub documents: Vec<Arc<Document>>,
     /// The fonts the options name that could not be loaded, as the end of the answer's text.
     pub missing_fonts: String,
@@ -320,6 +294,8 @@ pub(crate) async fn prepare_round(
         from: sec(from),
         to: sec(to),
         sound: sketch || kind == Some("sound"),
+        one_picture: kind == Some("sound")
+            && crate::same_picture::same_picture(&documents, &scene.id),
         documents,
     }))
 }
@@ -382,8 +358,26 @@ pub(crate) fn spawn_render(
             let stretch = (prepared.from, prepared.to);
             let sound = prepared.sound.then(|| refs.clone());
             let measure = asked.is_none();
+            let drawn = (prepared.one_picture && index > 0)
+                .then(|| folder.join(clip_name(&round_id, crate::tries::TRY_LETTERS[0])));
             async move {
                 tokio::task::spawn_blocking(move || {
+                    // The first clip's picture, with this one's sound at the first one's loudness.
+                    if let Some(first) = drawn
+                        && let Some(lufs) = crate::ref_heard::file_lufs(&first)
+                    {
+                        std::fs::copy(&first, &output).map_err(|e| e.to_string())?;
+                        let leveled = level_stretch(
+                            &job_svc,
+                            &document,
+                            &scene_id,
+                            stretch,
+                            &output,
+                            &[],
+                            lufs,
+                        )?;
+                        return Ok((leveled, Some(lufs)));
+                    }
                     let leveled = render_stretch(
                         &job_svc,
                         document,
@@ -781,7 +775,7 @@ pub(crate) async fn look_try(
         let text = format!(
             "try {round_id} ({}, {} s{scene_span}): one row per ready option at 10/35/65/90%: {}. look {{mode:\"try\", option:\"{}\"}} shows 12 frames of one (or t, from/to, times, every).",
             if round["kind"] == "sound" {
-                "sound auditions"
+                "two mixes"
             } else if round["sketch"] == true {
                 "sketches"
             } else {

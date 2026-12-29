@@ -157,6 +157,13 @@ pub async fn sound_peaks_and_beats(
 pub async fn song_part_peaks(svc: &AgentService, src: &str) -> Option<[AudioPeaksSidecar; 4]> {
     let (_, song) = library_file(svc.media(), src)?;
     let (parts, _) = crate::song_parts::get(svc, &song, None).await.ok()?;
+    peaks_of_parts(parts).await
+}
+
+/// The peaks of the parts of a song in `parts`, in the order of `SongPart::ALL`.
+pub(crate) async fn peaks_of_parts(
+    parts: crate::song_parts::PartFiles,
+) -> Option<[AudioPeaksSidecar; 4]> {
     tokio::task::spawn_blocking(move || {
         let ffmpeg = cecil_schema::tools::media_tool("ffmpeg");
         cecil_schema::SongPart::ALL.map(|part| keep_peaks(&ffmpeg, &parts.of(part), true))

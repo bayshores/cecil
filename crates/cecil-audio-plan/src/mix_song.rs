@@ -7,14 +7,17 @@
 use std::collections::BTreeMap;
 
 use cecil_schema::{
-    Animation, AnimationKey, Document, EasingSpec, Layer, SongPart, TimedAnimation,
+    Animation, AnimationKey, Document, EasingSpec, Layer, LayerType, Scene, SongPart,
+    TimedAnimation,
 };
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
 use crate::AudioPlanError;
-use crate::common::{make_timed_animation, new_id, round2, round3};
-use crate::music::{SongGrid, snap_to_song, song_grid, song_layer_for, song_pieces_for_src};
+use crate::common::{is_effect, make_timed_animation, new_id, round2, round3};
+use crate::music::{
+    SongGrid, is_move_layer, snap_to_song, song_grid, song_layer_for, song_pieces_for_src,
+};
 
 /// How long a part takes to change, so it does not click. It is done when the beat comes.
 const FADE: f64 = 0.03;
@@ -191,6 +194,29 @@ pub fn song_mixes(layer: &Layer) -> Vec<PartMix> {
     let place = |mix: &PartMix| SongPart::ALL.iter().position(|part| *part == mix.part);
     mixes.sort_by(|a, b| (place(a).cmp(&place(b))).then(a.from().total_cmp(&b.from())));
     mixes
+}
+
+/// A sound shorter than this is an effect, whatever it is called.
+const SHORTEST_SONG: f64 = 8.0;
+
+/// The song of `scene`: the longest sound that is no effect and none of `spoken` (layer ids), one
+/// of known length first.
+pub fn song_of<'a>(scene: &'a Scene, spoken: &[String]) -> Option<&'a Layer> {
+    let seconds = |layer: &Layer| {
+        cecil_anim::media_playback_range(layer, scene.duration).map_or(0.0, |r| r.duration)
+    };
+    (scene.layers.iter())
+        .filter(|l| l.layer_type == LayerType::Audio && !l.src.is_empty() && l.volume > 0.0)
+        .filter(|l| !is_move_layer(l) && !is_effect(l) && !spoken.contains(&l.id))
+        .filter(|l| seconds(l) >= SHORTEST_SONG)
+        .max_by(|a, b| {
+            (is_measured(a).cmp(&is_measured(b))).then(seconds(a).total_cmp(&seconds(b)))
+        })
+}
+
+/// The length of the sound on `layer` is known; without one it seems to play the whole scene.
+pub fn is_measured(layer: &Layer) -> bool {
+    layer.media_duration > 0.0 || layer.media_source_duration > 0.0
 }
 
 /// Takes every mix off the song on `layer`.

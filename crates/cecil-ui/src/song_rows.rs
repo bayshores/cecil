@@ -30,6 +30,12 @@ pub(super) fn density() -> [(f32, f32, f32, f32, f32); 5] {
     steps
 }
 
+/// The timeline's height with room for the shots and all four parts.
+pub fn room_needed() -> f32 {
+    let (film, _, part, group, between) = density()[4];
+    super::RULER_H + film + group + 4.0 * part + 3.0 * between + super::FOOT_H
+}
+
 /// What the open video's song shows in the timeline.
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 pub struct SongView {

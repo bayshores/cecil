@@ -337,6 +337,20 @@ pub(crate) async fn notes(
     note
 }
 
+/// The part files of the song `src` when they are kept. When not, they are made after this call,
+/// with the model fetched first if it is not here.
+pub(crate) async fn kept_or_later(svc: &AgentService, src: &str) -> Option<PartFiles> {
+    let file = svc.media().media_path(&parse_media_source(src)?.id);
+    let parts = kept(&svc.config().data_dir, &file);
+    if parts.is_none() && file.is_file() && !svc.is_dry_run() {
+        let _ = good_way(svc).await;
+        if !crate::background::ends_with_call() {
+            drop(split_later(svc.media(), vec![file]));
+        }
+    }
+    parts
+}
+
 fn data_dir_of(library: &MediaLibrary) -> PathBuf {
     let folder = library.media_root().parent();
     folder.unwrap_or(Path::new(".")).to_path_buf()
@@ -400,12 +414,12 @@ pub fn split_later(
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
     use crate::test_support::{TempWorkspace, create_sample_project, edit_call};
 
     /// Two seconds of a low tone with a click every half second.
-    fn write_song(file: &Path, seconds: usize) {
+    pub(crate) fn write_song(file: &Path, seconds: usize) {
         let side: Vec<f32> = (0..SONG_RATE as usize * seconds)
             .map(|i| {
                 let low = (i as f32 * 80.0 * std::f32::consts::TAU / SONG_RATE as f32).sin();

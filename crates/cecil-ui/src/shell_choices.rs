@@ -12,6 +12,7 @@ use super::CecilWorkspaceView;
 use super::note::Note;
 use crate::choice_clips::{ChoiceClips, ChoiceFrame};
 use crate::live_bridge::{UiCommand, with_frame_tag};
+use crate::mix_choices::{Heard, MixView};
 use crate::motion::{MotionSpec, SoftValue, now};
 use crate::stage_choices::ChoiceParts;
 use crate::stage_sound::ClipSound;
@@ -41,6 +42,10 @@ pub(super) struct ChoiceView {
     on_stage: bool,
     /// 1 = the choices stand where the row and the timeline were.
     shown: SoftValue,
+    /// The two mixes of a song, once their clips were read.
+    heard: Option<Arc<Heard>>,
+    /// The second of the mixes that is heard, also after a switch.
+    at: f64,
     /// The picture that leaves the stage, over the one that came.
     leaving: Option<(Arc<RenderImage>, SoftValue)>,
     /// Brings a question back that nobody answered (`ask_again_later`).
@@ -61,6 +66,8 @@ impl ChoiceView {
             plays: None,
             on_stage: false,
             shown: SoftValue::fade(if picking { 1.0 } else { 0.0 }, MotionSpec::REVEAL),
+            heard: None,
+            at: 0.0,
             leaving: None,
             note_wait: None,
         }
@@ -143,7 +150,9 @@ impl CecilWorkspaceView {
             let letters: Vec<char> = decision
                 .map(|decision| decision.options.iter().map(|o| o.letter).collect())
                 .unwrap_or_default();
+            let by_ear = decision.is_some_and(|decision| !decision.mixes.is_empty());
             self.silence_choice();
+            (self.choices.heard, self.choices.at) = (None, 0.0);
             self.choices.pictures.clear();
             if let (Some(round), Some(bridge)) = (&round, &self.live_bridge) {
                 let folder = cecil_agent::try_clips::clips_dir(
@@ -161,6 +170,21 @@ impl CecilWorkspaceView {
                     .collect();
                 self.choices.pictures = files.iter().map(|f| f.is_file().then_some(None)).collect();
                 self.choices.files.clone_from(&files);
+                if by_ear {
+                    let clips = files.clone();
+                    let read = cx.background_spawn(async move { Heard::read(&clips) });
+                    let asked = Some(round.clone());
+                    cx.spawn(async move |weak, cx| {
+                        let heard = read.await;
+                        let _ = weak.update(cx, |view, cx| {
+                            if view.choices.round == asked {
+                                view.choices.heard = Some(Arc::new(heard));
+                                cx.notify();
+                            }
+                        });
+                    })
+                    .detach();
+                }
                 let (clips, mut frames) = ChoiceClips::start(files);
                 self.choices.clips = Some(clips);
                 self.choices.task = Some(cx.spawn(async move |weak, cx| {
@@ -175,6 +199,10 @@ impl CecilWorkspaceView {
                     }
                 }));
             } else if round.is_some() {
+                if by_ear {
+                    self.choices.heard = Some(Arc::new(crate::fixtures::song::heard()));
+                    self.choices.at = 7.6;
+                }
                 self.choices.pictures = (0..letters.len())
                     .map(|index| crate::fixtures::fixture_choice_picture(index).map(Some))
                     .collect();
@@ -191,7 +219,9 @@ impl CecilWorkspaceView {
                 // It waits while the window is at the back, and goes on in front, without sound.
                 if let Some(index) = self.choices.plays.take() {
                     clips.stop();
-                    self.choices.wants.get_or_insert(index);
+                    if !self.by_ear() {
+                        self.choices.wants.get_or_insert(index);
+                    }
                     self.silence_choice();
                 }
             } else if let Some(index) = self.choices.wants.take() {
@@ -200,7 +230,9 @@ impl CecilWorkspaceView {
                 let sound = (file.zip(self.sound.as_mut())).map(|(file, out)| out.set_clip(file));
                 let sound = sound.map(|sound| Box::new(sound) as Box<dyn ClipSound>);
                 self.choices.has_sound |= sound.is_some();
-                clips.play(index, reduce_motion, sound);
+                let by_ear = self.by_ear();
+                let once_from = by_ear.then_some(self.choices.at);
+                clips.play(index, reduce_motion && !by_ear, sound, once_from);
                 self.choices.plays = Some(index);
             }
         }
@@ -247,7 +279,38 @@ impl CecilWorkspaceView {
         }
     }
 
-    /// The person pressed a choice: it plays on the big picture, from its start and with its sound.
+    /// The choices are mixes of one song.
+    fn by_ear(&self) -> bool {
+        (self.state.decision.as_ref()).is_some_and(|decision| !decision.mixes.is_empty())
+    }
+
+    /// Play and Pause while two mixes wait for a pick. False when there are none.
+    pub(super) fn toggle_mix(&mut self) -> bool {
+        if !self.by_ear() || !self.state.plays_choices() {
+            return false;
+        }
+        if self.choices.plays.take().is_some() {
+            if let Some(clips) = &self.choices.clips {
+                clips.stop();
+            }
+            self.silence_choice();
+        } else {
+            let watched = self.state.decision.as_ref().map(|d| d.watched_index);
+            self.hear_choice(watched.unwrap_or(0));
+        }
+        true
+    }
+
+    /// The person pressed the film over the mixes: they are heard from there on.
+    pub(super) fn hear_mix_from(&mut self, share: f32) {
+        let seconds = self.choices.heard.as_ref().map_or(0.0, |h| h.seconds);
+        self.choices.at = f64::from(share) * seconds;
+        let watched = self.state.decision.as_ref().map(|d| d.watched_index);
+        self.hear_choice(watched.unwrap_or(0));
+    }
+
+    /// The person pressed a choice: it plays on the big picture with its sound, from its start, or
+    /// from where the other mix was.
     pub(super) fn hear_choice(&mut self, index: usize) {
         self.choices.plays = None;
         self.choices.hears = true;
@@ -263,7 +326,9 @@ impl CecilWorkspaceView {
             return;
         }
         decision.watched_index = index;
-        if self.choices.clips.is_some() && self.choices.plays != Some(index) {
+        // A mix only plays once it is pressed: it is there to be heard.
+        let waits = self.by_ear() && !self.choices.hears;
+        if self.choices.clips.is_some() && self.choices.plays != Some(index) && !waits {
             self.choices.wants = Some(index);
         }
         if let Some(Some(Some(picture))) = self.choices.pictures.get(index) {
@@ -295,18 +360,26 @@ impl CecilWorkspaceView {
             ChoiceFrame::Large {
                 index,
                 first,
+                at,
                 image,
             } => {
                 let watched = self.state.decision.as_ref().map(|d| d.watched_index);
                 if watched != Some(index) || !self.state.plays_choices() {
                     return;
                 }
+                self.choices.at = at;
                 if first {
                     self.dissolve_stage();
                 }
                 self.choices.on_stage = true;
                 self.show_stage_image(Some(image));
             }
+            ChoiceFrame::Over(index) if self.choices.plays == Some(index) => {
+                self.choices.plays = None;
+                self.choices.at = 0.0;
+                self.silence_choice();
+            }
+            ChoiceFrame::Over(_) => {}
         }
     }
 
@@ -389,6 +462,11 @@ impl CecilWorkspaceView {
             .map(|decision| ChoiceParts {
                 decision,
                 pictures: self.choices.pictures.clone(),
+                mix: MixView {
+                    heard: self.choices.heard.clone().unwrap_or_default(),
+                    at: self.choices.at,
+                    playing: self.choices.plays.is_some(),
+                },
                 ask_here,
             });
         let (theme, handler) = (*theme, self.stage_event_handler());
@@ -585,6 +663,31 @@ mod tests {
         assert!(cx.debug_bounds("board-answer-0").is_some());
     }
 
+    /// Two mixes of a song are compared at the same moment: a switch goes on where the other was.
+    #[gpui::test]
+    fn a_switch_between_two_mixes_keeps_the_place(cx: &mut gpui::TestAppContext) {
+        let (view, cx) = cx.add_window_view(|_, cx| {
+            let state = crate::fixtures::fixture("song-pick").expect("fixture");
+            CecilWorkspaceView::with_exact_state(state, BundledFonts::default(), None, cx)
+        });
+        cx.run_until_parked();
+        view.update(cx, |view, _| {
+            assert!(view.choices.wants.is_none(), "nothing plays by itself");
+            view.hear_mix_from(0.5);
+            assert_eq!(view.choices.at, 12.0);
+            view.hear_choice(0);
+            let watched = view.state.decision.as_ref().map(|d| d.watched_index);
+            assert_eq!((watched, view.choices.at), (Some(0), 12.0));
+            // Pause keeps it too, and the end goes back to the start.
+            view.choices.plays = Some(0);
+            assert!(view.toggle_mix() && view.choices.plays.is_none());
+            assert_eq!(view.choices.at, 12.0);
+            view.choices.plays = Some(0);
+            view.take_choice_frame(ChoiceFrame::Over(0));
+            assert_eq!((view.choices.plays, view.choices.at), (None, 0.0));
+        });
+    }
+
     /// The big picture shows an idea from the start, in a window at the back too, and another one
     /// only when it is pressed.
     #[gpui::test]
@@ -645,6 +748,7 @@ mod tests {
             view.update(cx, |view, cx| {
                 view.take_choice_frame(ChoiceFrame::Large {
                     index,
+                    at: 0.0,
                     first: frame == 0,
                     image,
                 });

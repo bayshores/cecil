@@ -173,16 +173,16 @@ impl ClipPlayer {
 
 /// A sound that plays with the pictures of a clip.
 pub trait ClipSound: Send {
-    /// From its start.
-    fn play(&self);
+    /// From this second on.
+    fn play(&self, from: f64);
     fn pause(&self);
     /// Where it is. `Silent` only once it is known that there is none.
     fn clock(&self) -> SoundClock;
 }
 
 impl ClipSound for ClipPlayer {
-    fn play(&self) {
-        self.give(Order::Play(0.0));
+    fn play(&self, from: f64) {
+        self.give(Order::Play(from));
     }
 
     fn pause(&self) {

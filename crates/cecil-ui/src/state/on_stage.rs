@@ -235,7 +235,12 @@ impl AppState {
         } else if self.asks_over_note_box() {
             Some("Or tell me what to change")
         } else if self.picks_on_film() {
-            Some("Pick one or ask a question")
+            let by_ear = (self.decision.as_ref()).is_some_and(|asked| !asked.mixes.is_empty());
+            Some(if by_ear {
+                "Or tell me what you want"
+            } else {
+                "Pick one or ask a question"
+            })
         } else if self.asks_quick() {
             Some("Or tell me in your own words")
         } else if self.decision.is_some() || self.open_render_failed().is_some() {
