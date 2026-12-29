@@ -1384,6 +1384,10 @@ pub struct QuickAsk {
     pub picked: Vec<usize>,
     /// The answers have clips, which play on the big picture.
     pub clips: bool,
+    /// The person wrote to this question and the agent has not answered yet: how many messages of
+    /// the agent there were then.
+    #[serde(default)]
+    pub wrote: Option<usize>,
 }
 
 /// A question that a message in the chat answers.

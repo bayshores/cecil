@@ -357,8 +357,8 @@ impl CecilWorkspaceView {
             return;
         }
         let video = (!self.on_home()).then(|| self.state.project.id.clone());
-        if self.kept_place != video {
-            self.kept_place.clone_from(&video);
+        if self.kept_place.as_ref() != Some(&video) {
+            self.kept_place = Some(video.clone());
             self.send_bridge_cmd(crate::UiCommand::KeepPlace(video));
         }
     }
@@ -559,8 +559,9 @@ mod tests {
     #[gpui::test]
     fn home_leads_to_the_video_an_agent_works_on(cx: &mut gpui::TestAppContext) {
         let (view, cx) = editor(cx);
-        let kept =
-            |cx: &mut gpui::VisualTestContext| view.read_with(cx, |v, _| v.kept_place.clone());
+        let kept = |cx: &mut gpui::VisualTestContext| {
+            view.read_with(cx, |v, _| v.kept_place.clone().flatten())
+        };
         assert_eq!(kept(cx).as_deref(), Some("row-0"));
         view.update_in(cx, |v, _, cx| {
             v.state.settings.reduce_motion = true;

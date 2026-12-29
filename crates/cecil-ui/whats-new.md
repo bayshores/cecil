@@ -15,6 +15,7 @@ newest day's big changes once, one at a time; Settings > Updates has every day.
 ## 2026-12-29
 
 - After an update, cecil opens the video you were in.
+- You can watch the storyboard while it is being made.
 
 ## 2026-12-28
 

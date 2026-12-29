@@ -9,7 +9,7 @@ use crate::drawer::{DrawerEvent, PanelEvent, agent_can_pause, turn_steps};
 use crate::motion::presence_keep_h;
 use crate::reach::Reach;
 use crate::situation::{Situation, Work, just_saved, situation_of};
-use crate::state::{AppState, LIVE_STEPS_ID, WorkStep};
+use crate::state::{AppState, LIVE_STEPS_ID, LayerKind, WorkStep};
 use crate::theme::CecilTheme;
 
 /// Between these lines and the note box.
@@ -182,11 +182,15 @@ struct StatusLine {
 }
 
 /// How many things the check found, at rest. A question or a problem says it already, and what is
-/// wrong with the video is not on the screen while its storyboard is.
+/// wrong with the video is not on the screen while its storyboard is, or before it has a picture.
 fn things_to_fix(state: &AppState) -> Option<usize> {
     let quiet = situation_of(state) == Situation::Ready
         && status_line(state).is_none()
-        && !state.shows_storyboard_film();
+        && !state.shows_storyboard_film()
+        && state
+            .layers
+            .iter()
+            .any(|layer| layer.kind != LayerKind::Audio);
     state.open_check_count().filter(|left| *left > 0 && quiet)
 }
 

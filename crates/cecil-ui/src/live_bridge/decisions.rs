@@ -3,7 +3,9 @@
 use cecil_store::ApprovalResult;
 use serde::Deserialize;
 
+use cecil_agent::chat::ChatThread;
 use cecil_agent::new_look::{LookAnswer, answer_look};
+use cecil_agent::providers::ProviderKind;
 use cecil_schema::ThreeStops;
 
 use super::board_screen::{BoardAnswer, answer_of};
@@ -82,7 +84,7 @@ pub(super) async fn answer(ctx: &mut CommandCtx<'_>, answer: AnswerWork) {
     keep_share_links(ctx.service, ctx.state);
     ctx.state.mark_storage_dirty();
     if let (LiveEvent::StatusFlash(_), Some(said)) = (&flash, said)
-        && let Err(why) = super::chat::tell_answer(ctx, &project, &said, heard).await
+        && let Err(why) = super::chat::tell_answer(ctx, &target, &said, heard).await
     {
         ctx.fail(why);
     }
@@ -95,6 +97,31 @@ pub(super) async fn answer(ctx: &mut CommandCtx<'_>, answer: AnswerWork) {
 pub(super) fn agent_hears(service: &AgentService, project: &str) -> bool {
     (service.crew().snapshot().live.iter())
         .any(|one| one.running > 0 && one.project_id.as_deref() == Some(project))
+}
+
+/// The question `id` was asked by another agent than the app's own (`thread`), such as one in a
+/// terminal: that one gets the person's words, and the app's own is not started next to it.
+pub(super) async fn asked_from_outside(
+    service: &AgentService,
+    thread: &ChatThread,
+    target: &DecisionTarget,
+) -> bool {
+    let (project, id) = (target.project_id.as_str(), target.item_id.as_str());
+    let state = service.agent_state().read(project).await.ok();
+    let round = state.and_then(|state| state.stops.into_iter().rfind(|round| round["id"] == id));
+    let app = round.and_then(|round| round["client"].as_str().and_then(ProviderKind::parse));
+    if app.is_some_and(|app| app != thread.app) {
+        return true;
+    }
+    let swarm = service.swarm().list_recent_summaries(project);
+    let Some(own_done) = super::at_work::own_done(Some(thread), swarm.as_ref()) else {
+        return false;
+    };
+    let now = i64::try_from(now_epoch_ms()).unwrap_or(i64::MAX);
+    let live = service.crew().snapshot().live;
+    let here = super::at_work::agents_on(&live, Some(project), now);
+    here.iter()
+        .any(|agent| super::at_work::works(agent, Some(own_done)))
 }
 
 /// One answer of the person, as `UiCommand::AnswerDecision` brings it.

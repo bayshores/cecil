@@ -138,7 +138,7 @@ impl CecilWorkspaceView {
             let team_h = if asked && room.height < 760.0 {
                 0.0
             } else {
-                (room.height * 0.34).clamp(110.0, 330.0)
+                (room.height * 0.24).clamp(84.0, 190.0)
             };
             let on_event = on_event.clone();
             render_panel_team(&self.state, theme, team_h, on_event).into_any_element()

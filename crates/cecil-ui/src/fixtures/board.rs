@@ -122,7 +122,10 @@ fn storyboard() -> AppState {
         &mut s,
         DecisionKind::Storyboard,
         asked,
-        &answers.map(|answer| (answer, "")),
+        &answers
+            .iter()
+            .map(|answer| (*answer, ""))
+            .collect::<Vec<_>>(),
     );
     say_about(&mut s, about);
     s
@@ -137,7 +140,10 @@ fn rough_cut() -> AppState {
         &mut s,
         DecisionKind::RoughCut,
         asked,
-        &answers.map(|answer| (answer, "")),
+        &answers
+            .iter()
+            .map(|answer| (*answer, ""))
+            .collect::<Vec<_>>(),
     );
     say_about(&mut s, about);
     s

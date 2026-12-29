@@ -432,7 +432,7 @@ pub struct CecilWorkspaceView {
     /// Debounced save timer for `state.panel_sizes`.
     panel_save_task: Option<Task<()>>,
     /// The video on screen as it was kept last (`UiCommand::KeepPlace`).
-    kept_place: Option<String>,
+    kept_place: Option<Option<String>>,
     /// Last rendered open-timeline width for exact label-column drag clamping.
     /// Where everything in the timeline is while it moves.
     timeline_glide: crate::timeline_glide::TimelineGlide,
@@ -2899,7 +2899,9 @@ impl CecilWorkspaceView {
             spot: spot_px,
             go_on: None,
         };
-        if !self.write_to_question(&note) {
+        if self.write_to_question(&note) {
+            self.ask_again_later(cx);
+        } else {
             self.send_note(note, intent);
         }
     }
@@ -8016,7 +8018,12 @@ mod tests {
         view.update_in(cx, |v, window, cx| {
             v.focus_text_field(ActiveTextField::NewVideoPrompt, window, cx);
         });
-        let mut sent = || std::iter::from_fn(|| cmd_rx.try_recv().ok()).collect::<Vec<_>>();
+        let mut sent = || {
+            std::iter::from_fn(|| cmd_rx.try_recv().ok())
+                // Which video is on screen is kept too.
+                .filter(|cmd| !matches!(cmd, UiCommand::KeepPlace(_)))
+                .collect::<Vec<_>>()
+        };
         let check = |team: &[cecil_agent::swarm::SwarmWorkerSpec]| {
             let roles: Vec<_> = team.iter().map(|w| w.role.as_str()).collect();
             assert_eq!(roles, ["director", "motion", "sound"]);

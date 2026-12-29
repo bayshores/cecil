@@ -613,7 +613,7 @@ mod tests {
             ("finished", &["chat-send"]),
             (
                 "storyboard",
-                &["board-answer-0", "board-answer-2", "chat-send"],
+                &["board-answer-0", "board-answer-1", "chat-send"],
             ),
             (
                 "storyboard-new-look",

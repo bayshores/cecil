@@ -72,6 +72,7 @@ fn quick(name: &str) -> Option<AppState> {
         several,
         picked: if several { vec![0, 1] } else { Vec::new() },
         clips: !several,
+        wrote: None,
     };
     for (index, option) in decision.options.iter_mut().enumerate() {
         option.recommended = !several && index == 1;
