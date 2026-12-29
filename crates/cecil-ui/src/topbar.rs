@@ -237,7 +237,8 @@ where
     };
     let busy = running.is_some();
     // A storyboard is not the video yet, and a new video has no picture: nothing to export.
-    let waits = (state.shows_storyboard_film() || state.stage_awaiting_visuals()) && !busy;
+    let nothing = state.video_empty() || state.stage_awaiting_visuals();
+    let waits = (state.shows_storyboard_film() || nothing) && !busy;
     button("topbar-render", "Export", theme)
         .lit(if waits { 0.0 } else { 0.62 })
         .disabled(waits)

@@ -31,6 +31,7 @@ impl AppState {
             work_steps: Vec::new(),
             earlier_steps: 0,
             project_rev: None,
+            answers: None,
         }];
         let readme = "/Users/you/Code/learnharness/README.md";
         let song_search = "mdfind -name \"Scorned\"; ls -la ~/Downloads ~/Music ~/Desktop | grep -iE \"scorn|raw\"";
@@ -58,6 +59,7 @@ impl AppState {
             text: text.into(),
             work_steps,
             project_rev: None,
+            answers: None,
             ..s.chat_messages[0].clone()
         };
         let replies = [

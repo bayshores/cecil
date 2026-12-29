@@ -140,7 +140,11 @@ impl CecilWorkspaceView {
         let cast = film_shadow(theme.mode.is_dark());
         let around = crate::motion::presence(
             "stage-shadow",
-            film_shows && self.stage_picture().is_some() && !self.stage_picture_away(),
+            film_shows
+                && self.stage_picture().is_some()
+                && !self.stage_picture_away()
+                // The clip of an answer has the whole place, not a frame in it.
+                && !(self.state.asks_quick() && self.choice_on_stage()),
             move |t| {
                 div()
                     .absolute()

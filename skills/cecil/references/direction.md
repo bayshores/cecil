@@ -1,6 +1,6 @@
 # Direction: the brief and the stops
 
-Contents: When · Asking · Saving · Playing it back · Sketch rounds · Replies · Stops · Examples
+Contents: When · Quick questions · Asking · Saving · Playing it back · Sketch rounds · Replies · Stops · Examples
 
 ## When
 
@@ -10,7 +10,31 @@ says so), save the brief in one call (`ask:"none"`, the rest `guessed`) with
 `no_playback:"no one can answer"` and go on. The stops still wait for the person: only their
 answer or settings let one pass.
 
+## Quick questions
+
+After a short request (30 words or fewer) `next:` is `notes {action:"ask", questions:[...]}`: at
+most 3 questions, all in one call, which the person answers in cecil one after another with a tap.
+The first belongs on their screen within a minute: one short look at their app or files, then ask.
+
+- `for` is the line of the brief the answer fills: `message` (who it is for), `look_sound` (how it
+  feels) or `key_moment` (what it must show). Leave out what they already said. An answer is saved
+  as their words by itself: never ask it again, and play no brief back.
+- Real answers for this video, 2 to 4 each, 4 words or fewer: "People who build apps", not "Developers/Creators".
+- A feeling is shown, not told: an option with `feel` (`calm`, `loud`, `odd`, `warm`, `sharp`,
+  `playful`) is a clip cecil draws by itself on `word` (one word, up to 14 letters). It only shows
+  the mood: never use it in the video.
+- `several:true` takes more than one answer. `recommend:"B"` marks the one you would pick.
+- Then `notes {action:"wait", id}` with the last id: it returns when all are answered. "You decide"
+  leaves that line to you. `they changed it` in an answer: undo what the first one led to.
+- Nobody can answer, or they wrote "just start": send none.
+
+```json
+{"tool":"notes","action":"ask","questions":[{"for":"message","question":"Who is this video for?","options":["People who build apps","People who post videos"]},{"for":"look_sound","question":"How should the video feel?","word":"Tide","recommend":"B","options":[{"name":"Calm and slow","feel":"calm"},{"name":"Loud and fast","feel":"loud"},{"name":"A bit weird","feel":"odd"}]},{"for":"key_moment","question":"What should the video show?","several":true,"options":["The first swim","The empty beach","The club at night"]}]}
+```
+
 ## Asking
+
+For a longer request that still leaves something open, and where cecil's app is not open.
 
 1. First message, the path: "Up to 3 quick questions, then I play the brief back before I
    build. Say "just start" to skip the questions." Then the open question:

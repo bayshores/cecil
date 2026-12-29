@@ -80,7 +80,16 @@ impl FixturePictures {
             return;
         }
         let state = &view.state;
-        if state.storyboard.is_empty() {
+        let clips = state.decision.as_ref().filter(|asked| asked.quick.clips);
+        if let Some(asked) = clips {
+            // The clips of a question's answers, and the one that plays.
+            let id = |index: usize| format!("choice-{index}");
+            let files = || self.files.iter().enumerate();
+            SHOTS.set((files().map(|(index, (_, image))| (id(index), image.clone()))).collect());
+            FILM.set(files().map(|(index, _)| (1.0, id(index))).collect());
+            let at = asked.watched_index.min(self.files.len() - 1);
+            view.show_stage_image(Some(self.files[at].1.clone()));
+        } else if state.storyboard.is_empty() {
             for (project, (path, _)) in state.projects.iter().zip(self.files.iter().cycle()) {
                 if crate::projects::cached_poster(&project.id).is_none() {
                     crate::projects::store_poster(&project.id, project.rev, Some(path));

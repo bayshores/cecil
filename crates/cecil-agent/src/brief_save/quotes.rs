@@ -118,6 +118,7 @@ pub(crate) fn said_elsewhere(state: &AgentState) -> Vec<String> {
         .map(|note| note.text);
     stops
         .chain(notes)
+        .chain(crate::quick_questions::said(state))
         .filter(|w| !w.trim().is_empty())
         .collect()
 }

@@ -99,6 +99,10 @@ pub enum StageEvent {
     DismissUnlockBanner,
     PickDecisionOption(usize),
     WatchDecisionOption(usize),
+    /// Checks one of several answers, or takes the check off.
+    ToggleAnswer(usize),
+    /// Sends the checked answers.
+    UseAnswers,
     /// A button of the filming screen.
     Film(FilmEvent),
     ApproveDecision {

@@ -873,3 +873,61 @@ async fn a_waiting_storyboard_plays_in_place_of_the_project() {
     let answered = state.stops.last().map(|round| round["status"].clone());
     assert_eq!(answered, Some(json!("approved")));
 }
+
+/// An answered quick question stands in the chat with its answer. "Change" takes it away and asks
+/// again, and the agent is left alone until the last one is answered.
+#[tokio::test]
+async fn an_answered_question_stands_in_the_chat_until_it_is_changed() {
+    let mut desk = Desk::new("quick-chat").await;
+    let chat = desk.service.chat();
+    chat.create_thread(&desk.service, ProviderKind::ClaudeCode, Some(&desk.project))
+        .await
+        .expect("a chat");
+    let questions = json!({ "project": desk.project, "action": "ask", "questions": [
+        { "for": "message", "question": "Who is this for?", "options": ["Climbers", "Ringers"] },
+        { "for": "key_moment", "question": "What does it show?", "several": true,
+            "options": ["The rope", "The street", "The bell"] }] });
+    let asked = desk
+        .service
+        .call(ToolVerb::Notes, questions, desktop_caller(None));
+    assert!(asked.await.expect("an answer").ok);
+
+    let target = |id: &str| DecisionTarget::new(desk.project.clone(), id);
+    let (first, second) = (target("T1"), target("T2"));
+    let tap = UiCommand::AnswerDecision {
+        target: first.clone(),
+        kind: DecisionKind::TryQuestion,
+        choice_index: Some(1),
+        approved: Some(true),
+        always: false,
+        note: None,
+    };
+    let several = UiCommand::UseAnswers {
+        target: second,
+        picks: vec![0, 2],
+    };
+    for (command, open, stands) in [
+        (tap, Some("T2"), vec![("T1", "Ringers")]),
+        (UiCommand::AskAgain(first), Some("T1"), vec![]),
+        (several, Some("T1"), vec![("T2", "The rope, The bell")]),
+    ] {
+        let events = desk.run(command).await;
+        assert_eq!(error_of(&events), None);
+        let synced = events.iter().rev().find_map(|event| match event {
+            LiveEvent::WorkspaceSynced { state_patch, .. } => Some(state_patch),
+            _ => None,
+        });
+        let patch = synced.expect("what the window shows");
+        let waits = patch.decision.as_ref().map(|d| d.target.item_id.as_str());
+        assert_eq!(waits, open);
+        let shown: Vec<_> = (patch.chat_messages.iter())
+            .filter_map(|said| Some((said.answers.as_ref()?.id.as_str(), said.text.as_str())))
+            .collect();
+        assert_eq!(shown, stands);
+        assert_eq!(
+            patch.chat_messages.len(),
+            stands.len(),
+            "no old answer is left"
+        );
+    }
+}

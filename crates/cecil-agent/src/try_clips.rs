@@ -427,7 +427,8 @@ pub(crate) fn spawn_render(
             if round["status"] != "rendering" {
                 return;
             }
-            if made >= 2 {
+            // A question can be answered by its words alone.
+            if made >= 2 || round["kind"] == "question" {
                 round["status"] = json!("waiting");
                 return;
             }

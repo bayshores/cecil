@@ -132,7 +132,11 @@ fn questions_messages_dialogs_and_news_are_read(cx: &mut gpui::TestAppContext) {
     said(&waiting, "Status", "The song ends 2 seconds too early.");
     said(&waiting, "Group", "You");
     said(&waiting, "Label", "The first cut is ready.");
-    said(&waiting, "MultilineTextInput", "Or tell me something else");
+    said(
+        &waiting,
+        "MultilineTextInput",
+        "Or tell me in your own words",
+    );
 
     let export = heard(&tree(fixture("export-others").expect("fixture"), cx));
     said(&export, "Dialog", "Export");

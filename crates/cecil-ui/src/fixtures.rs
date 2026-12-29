@@ -79,6 +79,9 @@ pub const DESIGN_FIXTURES: &[&str] = &[
     "export",
     "export-others",
     "undo-question",
+    "quick-who",
+    "quick-look",
+    "quick-several",
 ];
 
 /// The older general states.
@@ -503,6 +506,7 @@ fn say(s: &mut AppState, is_user: bool, text: &str) {
         work_steps: Vec::new(),
         earlier_steps: 0,
         project_rev: None,
+        answers: None,
     });
 }
 
@@ -837,6 +841,7 @@ fn ask(s: &mut AppState, kind: DecisionKind, question: &str, options: &[(&str, &
         secondary_label: None,
         reject_label: Some(crate::decision::NONE_OF_THESE.into()),
         film: None,
+        quick: Default::default(),
         target: Default::default(),
     });
 }

@@ -235,11 +235,14 @@ impl CecilWorkspaceView {
                 .stage_max_anim
                 .sample(window, reduce_motion)
                 .clamp(0.0, 1.0);
-        let timeline_h = timeline_h * self.timeline_shown(window, reduce_motion);
+        let row_shown = self.timeline_shown(window, reduce_motion);
+        let timeline_h = timeline_h * row_shown;
         // What is in the panel stays where it is while the film grows over it.
         let panel_h = if across {
-            // The room under the note box lies below the film, so both end on one line.
-            (viewport_h - timeline_h - TRANSPORT_BELOW_H).max(200.0) + Geometry::PANEL_PAD
+            // The room under the note box lies below the film, so both end on one line. An empty
+            // video has no row under it: the panel reaches the window's edge.
+            let below = TRANSPORT_BELOW_H - Geometry::PANEL_PAD;
+            (viewport_h - timeline_h - below * row_shown).max(200.0)
         } else {
             viewport_h
         };
@@ -307,6 +310,7 @@ impl CecilWorkspaceView {
             .flex_shrink_0()
             // The growing film reaches past this column, under the panel that fades away.
             .when(keep >= 1.0, |el| el.overflow_hidden())
+            .children(self.choice_mat((left_col_w, stage_h)))
             .child(self.stage_or_page(theme, (left_col_w, stage_h), stage_el));
 
         let mut row = div()

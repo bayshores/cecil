@@ -1849,6 +1849,14 @@ pub(crate) fn next_move(
             Some(brief_call(guess_all(&missing, brief))),
         );
     }
+    // What a short request leaves open is asked before any other work.
+    let ideas_open = stop == Some(crate::ideas_stop::KIND);
+    let most = question_limit(state, video);
+    if crate::order::is_minimal_brief(state)
+        && let Some(asks) = crate::quick_questions::step(state, ideas_open, most)
+    {
+        return asks.into_move();
+    }
     // A video about an app needs that app on screen: filming it comes before any direction.
     if !built && let Some((step, call)) = crate::film_first::film_step(state, video.picture) {
         return (step, Some(call));

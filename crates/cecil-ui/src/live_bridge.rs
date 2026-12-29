@@ -76,6 +76,7 @@ mod needs;
 mod notes;
 mod project_title;
 mod projects;
+mod quick_answers;
 mod recorder;
 mod renders;
 mod settings;
@@ -259,6 +260,13 @@ pub enum UiCommand {
         always: bool,
         note: Option<String>,
     },
+    /// Answers a question that takes several with the options `picks`, counted from 0.
+    UseAnswers {
+        target: DecisionTarget,
+        picks: Vec<usize>,
+    },
+    /// Asks an answered quick question again.
+    AskAgain(DecisionTarget),
     /// A permission was answered beside the bridge or outside the window: keep the address of a
     /// share link it made, and show what changed.
     KeepShareLinks,
@@ -2721,6 +2729,10 @@ async fn handle_ui_command(
         }
 
         UiCommand::ApprovePlan => decisions::approve_plan(&mut ctx).await,
+        UiCommand::UseAnswers { target, picks } => {
+            quick_answers::use_several(&mut ctx, target, picks).await;
+        }
+        UiCommand::AskAgain(target) => quick_answers::ask_again(&mut ctx, target).await,
         UiCommand::AnswerDecision {
             target,
             kind,
@@ -3116,8 +3128,14 @@ async fn build_workspace_snapshot_inner(
         );
         append_soundtrack_steps(&mut live_steps, &agent_state, agent_active_work);
 
-        chat_messages =
-            project_chat_messages(thread.as_ref(), &agent_state, &crew_snap.calls, &pid);
+        let can_change = cecil_agent::quick_questions::can_change(&agent_state, &doc);
+        chat_messages = project_chat_messages(
+            thread.as_ref(),
+            &agent_state,
+            &crew_snap.calls,
+            &pid,
+            can_change,
+        );
         queued_messages = thread
             .as_ref()
             .map(|t| {
@@ -3497,6 +3515,7 @@ fn project_open_decision(
             secondary_label: may_always_allow(&approval).then(|| "Always allow".to_string()),
             reject_label: Some("Deny".to_string()),
             film: film_ask(&approval),
+            quick: Default::default(),
         });
     }
 
@@ -3520,6 +3539,7 @@ fn project_open_decision(
             secondary_label: Some("Approve with note".to_string()),
             reject_label: Some("Redo".to_string()),
             film: None,
+            quick: Default::default(),
         });
     }
     if let Some(open_stop) = open_notes_stop(agent_state) {
@@ -3542,6 +3562,7 @@ fn project_open_decision(
             secondary_label: Some("Approve with note".to_string()),
             reject_label: Some("Redo".to_string()),
             film: None,
+            quick: Default::default(),
         });
     }
 
@@ -3550,11 +3571,7 @@ fn project_open_decision(
     }
 
     // 3. Waiting try / sketch / question round
-    if let Some(round) = list_tries(agent_state)
-        .into_iter()
-        .rev()
-        .find(|r| r.get("status").and_then(Value::as_str) == Some("waiting"))
-    {
+    if let Some(round) = cecil_agent::quick_questions::open_round(agent_state) {
         let kind = match round.get("kind").and_then(Value::as_str).unwrap_or("try") {
             "question" => DecisionKind::TryQuestion,
             "variants" => DecisionKind::Variants,
@@ -3605,7 +3622,7 @@ fn project_open_decision(
 
         return Some(DecisionPayload {
             kind,
-            target: DecisionTarget::new(project_id, value_id(&round)),
+            target: DecisionTarget::new(project_id, value_id(round)),
             question,
             context_detail: None,
             options,
@@ -3618,6 +3635,13 @@ fn project_open_decision(
             secondary_label: None,
             reject_label: Some(crate::decision::NONE_OF_THESE.to_string()),
             film: None,
+            quick: crate::state::QuickAsk {
+                several: round["several"] == true,
+                clips: round["status"] == "waiting"
+                    && (round["options"].as_array().into_iter().flatten())
+                        .any(|option| option["ready"] == true),
+                ..Default::default()
+            },
         });
     }
 
@@ -5706,7 +5730,7 @@ mod tests {
                 { "id": "M3", "ask": "Gone", "status": "dropped", "options": [] },
             ]}),
         );
-        let messages = project_chat_messages(None, &state, &[], "p");
+        let messages = project_chat_messages(None, &state, &[], "p", false);
         let view = project_notes_view(&state, &messages);
         assert_eq!(
             view.notes,
@@ -6929,7 +6953,7 @@ mod tests {
         ];
         thread.updated_at = "2026-12-18T10:04:00Z".into();
         let feed = |thread: &cecil_agent::chat::ChatThread| -> Vec<(String, Vec<String>)> {
-            project_chat_messages(Some(thread), &AgentState::default(), &calls, "p1")
+            project_chat_messages(Some(thread), &AgentState::default(), &calls, "p1", false)
                 .into_iter()
                 .map(|m| {
                     (
