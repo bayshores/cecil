@@ -1,11 +1,12 @@
 # Sound library
 
-cecil ships CC0 sound effects and CC BY music (Kevin MacLeod) as its built-in library: a video never waits for files or a switch. Each pack or track downloads once, on first import, checked against the catalog (SHA-256).
+cecil ships CC0 sound effects and CC BY music (Kevin MacLeod) as its built-in library: a video never waits for files or a switch. Each pack or track downloads once, on first import, checked against the catalog (SHA-256); the real recordings below ship with cecil.
 
 ## Sound effects
 
 - `library {topic:"sounds"}` lists every effect, `search:"whoosh"` the ones that fit, as `sfx:<id> 0.4s: words`; the takes of one sound share a line (`sfx:swish-1 to swish-13 0.1-0.2s`), 40 lines a page (`page:2`). Search the on-screen action, never a mood ("epic whoosh"): whoosh, swish, click, pop, impact, boom, glitch, shutter, riser, door, camera, typing.
 - `project {action:"import", file:"sfx:<id>"}` adds it with its credit (CC0 needs none in the video, but the sound stop names it).
+- Real recordings of things: paper (rip, crumple, rattle), glass, pottery, water, wood, stone, metal, cloth, wings, coin, light switch, steam. Search the material: `search:"paper rip"`. They ship with cecil: no download, also offline.
 - Openverse only with "Find music and clips online" on in Settings (the person's switch): `library {topic:"sounds", name:"openverse", search:"phone vibrate on a table"}` lists `openverse:<id>` sounds of 10 s or less with their license; import one the same way. 20 searches a minute. With a Freesound key in Settings, `freesound:<id>` sounds join the list.
 
 - Real recordings (waves, foghorn, wind) from Wikimedia Commons: `library {topic:"sounds", name:"commons", search:"foghorn"}` lists `commons:<id>` files with length, size, license and author; best match of title and description first; import one the same way (its credit is recorded). One or two plain English words work best.

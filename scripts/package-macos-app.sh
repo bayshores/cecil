@@ -204,8 +204,8 @@ if [[ -d "${THEMES_SRC}" ]]; then
 fi
 
 # The catalogs library and place_sounds read (cecil_platform::discover_asset, AssetCatalogs): the
-# sound library (each sound downloads on first use), fonts, moves and the label and lane vectors.
-for catalog in sound-library.json foundry-fonts.json hero-prompt-vectors.json sound-label-vectors.json move-bank.json music-lane-vectors.json; do
+# sound library (packs download on first use, real-sounds.zip ships), fonts, moves and the label and lane vectors.
+for catalog in sound-library.json foundry-fonts.json hero-prompt-vectors.json sound-label-vectors.json move-bank.json music-lane-vectors.json real-sounds.zip; do
   cp "${REPO_ROOT}/assets/${catalog}" "${RESOURCES_DIR}/${catalog}"
 done
 

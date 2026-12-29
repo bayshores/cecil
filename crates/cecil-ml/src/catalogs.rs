@@ -278,6 +278,10 @@ pub struct SoundSource {
     pub zip: Option<String>,
     #[serde(default)]
     pub file: Option<String>,
+    /// The zip in `assets/` that holds this source's sounds, so nothing is downloaded; `url`,
+    /// `sha256` and `bytes` then name the original recording.
+    #[serde(default)]
+    pub bundled: Option<String>,
     pub license: String,
     #[serde(default)]
     pub license_url: Option<String>,
@@ -548,7 +552,7 @@ mod tests {
         assert_eq!(catalogs.sound_label_vectors.dim, CLAP_DIM);
         assert_eq!(catalogs.sound_label_vectors.len(), 50);
 
-        assert_eq!(catalogs.sound_library.sounds.len(), 154);
+        assert_eq!(catalogs.sound_library.sounds.len(), 202);
         assert_eq!(catalogs.sound_library.music.len(), 36);
         assert!(catalogs.find_sound("back-1").is_some());
         assert!(catalogs.find_music("newer-wave").is_some());
