@@ -934,7 +934,7 @@ pub fn default_agent_tools() -> Vec<JsonNode> {
             (
                 "description",
                 JsonNode::s(
-                    "list; revert, or undo: {turn} (one turn) or {rev} (only that edit); restore {rev} (reverts to rev) or {scene} (a deleted scene).",
+                    "list; revert, or undo: {turn} (one turn) or {rev} (only that edit); restore {rev} (reverts to rev) or {scene} (a deleted scene); usage {days} (tokens the agents used, all videos or {project}).",
                 ),
             ),
             (
@@ -945,12 +945,16 @@ pub fn default_agent_tools() -> Vec<JsonNode> {
                             "action",
                             JsonNode::obj(vec![
                                 ("type", JsonNode::s("string")),
-                                ("enum", JsonNode::str_array(&["list", "revert", "restore"])),
+                                (
+                                    "enum",
+                                    JsonNode::str_array(&["list", "revert", "restore", "usage"]),
+                                ),
                             ]),
                         ),
                         ("turn", str_prop()),
                         ("rev", int_min(1)),
                         ("scene", str_prop()),
+                        ("days", int_min(1)),
                         ("project", str_prop()),
                     ],
                     &[],
@@ -1481,15 +1485,15 @@ mod tests {
             INSTRUCTIONS_CHAR_LIMIT
         );
         // Catalog hash for the ten cecil tools.
-        assert_eq!(tools_hash(&tools), "06a8126e11cc3b14");
+        assert_eq!(tools_hash(&tools), "3faa20baf1b1279c");
         assert!(
             report.definition_tokens <= 5_400,
             "tool list is {} tokens ({} chars), over 5,400 target",
             report.definition_tokens,
             report.definition_chars
         );
-        assert_eq!(report.definition_chars, 10_736);
-        assert_eq!(report.definition_tokens, 5_113);
+        assert_eq!(report.definition_chars, 10_846);
+        assert_eq!(report.definition_tokens, 5_165);
 
         // No em dashes (U+2014) anywhere in instructions or tool definitions.
         assert!(!AGENT_INSTRUCTIONS.contains('\u{2014}'));

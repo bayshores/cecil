@@ -53,6 +53,7 @@ cecil: make motion videos from the command line or an AI agent.
   cecil library op compose              one operation's fields
   cecil notes --help                    one verb's fields (cecil <verb> [action] --help)
   cecil history                         turns; cecil history undo T3 undoes one, undo 12 only the edit of rev 12
+  cecil history usage 30                tokens the agents used in the last 30 days
   cecil notes brief ask=\"30s product launch from my clips\"
   cecil project create id=launch name=\"Launch\" duration=30
   cecil project import /path/to/clip.mp4   (or path=~/clip.mp4)

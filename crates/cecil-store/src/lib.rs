@@ -17,6 +17,7 @@ pub mod pieces;
 pub mod pruner;
 pub mod shares;
 pub mod store;
+pub mod usage;
 
 pub use tokio;
 

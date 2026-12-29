@@ -335,8 +335,15 @@ pub struct AgentsSettings {
     /// the chosen model does not take, leaves it to the app.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub efforts: BTreeMap<String, String>,
+    /// Count what agents started in a terminal use while they work with cecil.
+    #[serde(default = "counts_terminal")]
+    pub usage_from_terminal: bool,
     #[serde(flatten)]
     pub extra: BTreeMap<String, Value>,
+}
+
+fn counts_terminal() -> bool {
+    true
 }
 
 impl Default for AgentsSettings {
@@ -346,6 +353,7 @@ impl Default for AgentsSettings {
             tools: AgentTools::Cecil,
             models: BTreeMap::new(),
             efforts: BTreeMap::new(),
+            usage_from_terminal: counts_terminal(),
             extra: BTreeMap::new(),
         }
     }

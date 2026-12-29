@@ -18,6 +18,7 @@ use std::sync::{LazyLock, Mutex as StdMutex, PoisonError};
 use std::time::{Duration, Instant};
 
 use cecil_schema::Document;
+use cecil_store::usage::{UsageApp, WorkKind};
 use cecil_store::{DRAW_PICTURE, MediaRecord, document_media_ids, parse_media_source};
 use serde_json::{Map, Value, json};
 use tokio::io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt, BufReader};
@@ -29,6 +30,7 @@ use crate::call_target::need_project_tool_project;
 use crate::import_jobs::{LongJob, download_folder, once, tell};
 use crate::providers::{ProviderKind, failure_words, sanitized_agent_env};
 use crate::types::{AgentError, CallerContext, ToolResponse};
+use crate::usage_logs::CodexUsage;
 
 /// The record field of a drawn picture: `{of, try, step?, words, from?, like?, seconds}`.
 pub(crate) const DRAWN: &str = "drawn";
@@ -412,6 +414,14 @@ async fn run(
                     .unwrap_or("")
                     .trim()
                     .to_string();
+            }
+            // This run keeps no log (`--ephemeral`): its numbers are only here.
+            "turn.completed" => {
+                let used: CodexUsage =
+                    serde_json::from_value(event["usage"].clone()).unwrap_or_default();
+                let (app, work) = (UsageApp::Codex, WorkKind::Drawing);
+                let project = Some(drawing.project.as_str());
+                (svc.usage()).used(app, project, None, work, used.tokens());
             }
             "turn.failed" | "error" => {
                 let why = event

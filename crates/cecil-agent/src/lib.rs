@@ -4,6 +4,7 @@
 
 #![recursion_limit = "256"]
 
+mod agent_env;
 mod ahead;
 pub mod approval_mode;
 pub mod approvals;
@@ -267,6 +268,10 @@ mod try_rounds;
 pub mod turn_words;
 mod two_mixes;
 pub mod types;
+pub mod usage_logs;
+pub mod usage_report;
+mod usage_told;
+pub mod usage_watch;
 mod versus_pairs;
 mod viewer;
 mod voice_cache;
@@ -291,6 +296,7 @@ use tokio::sync::{Mutex, RwLock, broadcast};
 
 pub use shoot_screen::{ShootButton, ShootClip, ShootHand, ShootNow, ShootScreen, ShootWish};
 pub use types::{AgentError, CallerContext, ServiceConfig, ToolResponse, ToolVerb};
+pub use usage_logs::AgentLog;
 
 /// Default window (ms) during which a dashboard read counts as an active viewer.
 pub const APP_SEEN_MS: i64 = 15_000;
@@ -362,6 +368,7 @@ pub struct AgentService {
     pieces: Arc<PieceStore>,
     house: Arc<HouseMemory>,
     taste_log: Arc<TasteLog>,
+    usage: usage_watch::UsageWatch,
     crew: Arc<crew::CrewRegistry>,
     chat: Arc<chat::ChatManager>,
     side_chats: Arc<chat::ChatManager>,
@@ -430,6 +437,7 @@ impl AgentService {
         let pieces = Arc::new(PieceStore::new(pieces_dir, media_dir));
         let house = Arc::new(HouseMemory::new(house_dir));
         let taste_log = Arc::new(TasteLog::new(taste_dir));
+        let usage = usage_watch::UsageWatch::new(&agent_dir, usage_logs::LogHomes::from_env());
         let crew_reg = Arc::new(crew::CrewRegistry::open(&agent_dir));
         let chat_mgr = Arc::new(chat::ChatManager::new(data_dir));
         let side_chats = Arc::new(chat::ChatManager::for_side_chats(data_dir));
@@ -451,6 +459,7 @@ impl AgentService {
             pieces,
             house,
             taste_log,
+            usage,
             crew: crew_reg,
             chat: chat_mgr,
             side_chats,
@@ -828,6 +837,11 @@ impl AgentService {
     /// Access the append-only taste choice log.
     pub fn taste_log(&self) -> &Arc<TasteLog> {
         &self.taste_log
+    }
+
+    /// What the agents used: tokens by day, video, model and step.
+    pub fn usage(&self) -> &usage_watch::UsageWatch {
+        &self.usage
     }
 
     /// Access the multi-agent crew registry, presence tracker, and lock manager.

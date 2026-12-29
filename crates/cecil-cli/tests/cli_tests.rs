@@ -153,6 +153,8 @@ fn verb_parser_basic_key_value_positionals_and_json() {
     let parsed = parse_command(&s(&["history", "revert", "T3"])).unwrap();
     assert_eq!(parsed.input, json!({ "action": "revert", "turn": "T3" }));
 
+    let parsed = parse_command(&s(&["history", "usage", "30"])).unwrap();
+    assert_eq!(parsed.input["days"], 30);
     let parsed = parse_command(&s(&["history", "undo", "12"])).unwrap();
     assert_eq!(parsed.input["rev"], json!(12));
 
@@ -430,7 +432,7 @@ fn verb_parser_flag_refusals_and_exact_rewrite_hints() {
         ),
         (
             &["history", "--limit", "5"],
-            r#"Unknown option "--limit". cecil takes fields as key=value, and the fields of history are action, turn and rev. (cecil help)"#,
+            r#"Unknown option "--limit". cecil takes fields as key=value, and the fields of history are action, turn, rev and days. (cecil help)"#,
         ),
         (
             &["inspect", "-logo"],

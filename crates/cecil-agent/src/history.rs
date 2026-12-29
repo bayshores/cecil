@@ -1,4 +1,4 @@
-//! `history` verb: `list`, `undo`/`revert`, `redo`, `restore`, and `diff` backed by
+//! `history` verb: `list`, `undo`/`revert`, `redo`, `restore`, `usage`, and `diff` backed by
 //! `cecil_store`'s 50-revision immutable snapshot archive and 3-way document merge.
 //!
 //! `history { action: "list" }` and `diff` are strictly read-only on `store.json`.
@@ -16,6 +16,7 @@ use crate::board::settle_board;
 use crate::call_target::need_project;
 use crate::refs::{assign_codes, closest, code_of};
 use crate::types::{AgentError, CallerContext, ToolResponse};
+use crate::usage_report::handle_usage;
 
 fn diff_documents(before: &Document, after: &Document, codes: &cecil_store::AgentCodes) -> Value {
     let before_scenes: BTreeMap<&str, &cecil_schema::Scene> =
@@ -252,22 +253,24 @@ pub async fn handle_history(
     input: &Value,
     caller: &CallerContext,
 ) -> Result<ToolResponse, AgentError> {
-    let project_id = need_project(svc, input, caller)?;
     let action = input
         .get("action")
         .and_then(Value::as_str)
         .unwrap_or("list")
         .trim()
         .to_ascii_lowercase();
+    let project = || need_project(svc, input, caller);
 
     match action.as_str() {
-        "list" => handle_list(svc, &project_id).await,
-        "undo" | "revert" => handle_undo(svc, &project_id, input, caller).await,
-        "redo" => handle_redo(svc, &project_id, input, caller).await,
-        "restore" => handle_restore(svc, &project_id, input, caller).await,
-        "diff" => handle_diff(svc, &project_id, input).await,
+        "list" => handle_list(svc, &project()?).await,
+        "undo" | "revert" => handle_undo(svc, &project()?, input, caller).await,
+        "redo" => handle_redo(svc, &project()?, input, caller).await,
+        "restore" => handle_restore(svc, &project()?, input, caller).await,
+        // Without `project` it is about all videos.
+        "usage" => handle_usage(svc, input).await,
+        "diff" => handle_diff(svc, &project()?, input).await,
         other => {
-            let valid = ["list", "undo", "revert", "redo", "restore", "diff"]
+            let valid = ["list", "undo", "revert", "redo", "restore", "diff", "usage"]
                 .iter()
                 .map(|s| (*s).to_string())
                 .collect::<Vec<_>>();

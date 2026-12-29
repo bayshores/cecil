@@ -7,7 +7,9 @@ use std::path::{Path, PathBuf};
 use std::pin::Pin;
 use std::sync::Arc;
 
-use cecil_agent::{AgentError, AgentService, CallerContext, ServiceConfig, ToolResponse, ToolVerb};
+use cecil_agent::{
+    AgentError, AgentLog, AgentService, CallerContext, ServiceConfig, ToolResponse, ToolVerb,
+};
 use cecil_mcp::protocol::ToolBackend;
 use cecil_store::read_runtime_file;
 use serde_json::{Map, Value, json};
@@ -198,6 +200,9 @@ pub async fn call_live_server(
     if cecil_agent::types::env_side_chat() {
         req = req.header("x-cecil-side-chat", "1");
     }
+    if let Some(log) = agent_log() {
+        req = req.header("x-cecil-agent-log", log.to_line());
+    }
 
     let response = req.send().await?;
     let status = response.status();
@@ -257,6 +262,11 @@ pub fn parse_http_tool_response(raw: Value) -> ToolResponse {
     }
 }
 
+/// The agent that runs this command, if one does.
+fn agent_log() -> Option<AgentLog> {
+    AgentLog::of_process(None, |name| std::env::var(name).ok())
+}
+
 /// Builds a `CallerContext` for a CLI verb invocation.
 pub fn build_caller_context(
     project: Option<String>,
@@ -266,6 +276,7 @@ pub fn build_caller_context(
     let mut ctx = CallerContext::for_channel("cli");
     ctx.client = Some("cli".to_string());
     ctx.session_id = Some(session_id);
+    ctx.log = agent_log();
     ctx.project_id = project;
     ctx.cwd = std::env::current_dir()
         .ok()
@@ -412,6 +423,9 @@ pub async fn call_live_mcp_server(
     }
     if let Some(ref c) = caller.client {
         req = req.header("x-cecil-client", c);
+    }
+    if let Some(ref log) = caller.log {
+        req = req.header("x-cecil-agent-log", log.to_line());
     }
     if let Some(ref aid) = caller.agent_id {
         req = req.header("x-cecil-agent", aid);

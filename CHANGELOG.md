@@ -7,6 +7,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 ## [Unreleased]
 
 ### Added
+- cecil counts the tokens agents use: `history {action:"usage"}` (`cecil history usage 30`) gives them by day, agent, model, video and step, with the cost at API prices and what is left of a plan. Of an agent in a terminal only the messages that used cecil count, read from its own log: numbers, never words. Setting `agents.usageFromTerminal` turns that off (#474).
 - The panel shows the work as it goes on: what the agent does now, in its own words and for how long, and over it the last three things it did. Every edit is a row of the chat where it was made, with its Undo; a click opens what it saved. The separate view behind the Edits button is gone (#472).
 
 ### Fixed

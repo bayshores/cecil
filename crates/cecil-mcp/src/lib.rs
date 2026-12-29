@@ -171,7 +171,26 @@ pub async fn run_stdio(
     config: McpServerConfig,
 ) -> Result<(), McpError> {
     let server = McpServer::new(service, config);
-    server.serve(tokio::io::stdin(), tokio::io::stdout()).await
+    let serving = server.serve(tokio::io::stdin(), tokio::io::stdout());
+    until_the_agent_ends(&server, serving).await
+}
+
+/// Serves until the agent closes the connection or ends this process, then counts what the agent
+/// used up to its last answer. Agents end their tool servers with a signal, and give them a moment.
+async fn until_the_agent_ends(
+    server: &McpServer,
+    serving: impl Future<Output = Result<(), McpError>>,
+) -> Result<(), McpError> {
+    use tokio::signal::unix::{SignalKind, signal};
+    let mut stop = signal(SignalKind::terminate())?;
+    let mut interrupt = signal(SignalKind::interrupt())?;
+    let served = tokio::select! {
+        served = serving => served,
+        _ = stop.recv() => Ok(()),
+        _ = interrupt.recv() => Ok(()),
+    };
+    server.service().usage().finish();
+    served
 }
 
 /// Run the MCP server over stdio using a custom [`ToolBackend`].
@@ -181,9 +200,8 @@ pub async fn run_stdio_with_backend(
     config: McpServerConfig,
 ) -> Result<(), McpError> {
     let server = McpServer::new(service, config);
-    server
-        .serve_with_backend(tokio::io::stdin(), tokio::io::stdout(), backend)
-        .await
+    let serving = server.serve_with_backend(tokio::io::stdin(), tokio::io::stdout(), backend);
+    until_the_agent_ends(&server, serving).await
 }
 
 #[cfg(test)]
