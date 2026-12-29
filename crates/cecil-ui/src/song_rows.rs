@@ -4,6 +4,7 @@
 
 use std::collections::BTreeMap;
 
+use cecil_audio_plan::remix_song::{Cut, cuts_of};
 use cecil_schema::{Layer, Scene, SongPart};
 use gpui::{AnyElement, App, MouseButton, SharedString, Window, canvas, div, prelude::*, px};
 use serde::{Deserialize, Serialize};
@@ -59,6 +60,9 @@ pub struct SongMark {
     pub why: String,
     /// Nothing of the part is heard.
     pub off: bool,
+    /// The cut is from a remix: the seconds of the whole piece it belongs to.
+    #[serde(default)]
+    pub piece: Option<(f64, f64)>,
 }
 
 pub fn part_name(part: SongPart) -> &'static str {
@@ -105,15 +109,59 @@ pub fn waves_for(
         .collect()
 }
 
+/// The cuts of the remix `layer` plays, in the scene's seconds. Cuts of one piece that go on in one
+/// another are one.
+fn cuts_for(layer: &Layer, scene_duration: f64) -> Vec<SongMark> {
+    let range = cecil_anim::media_playback_range(layer, scene_duration);
+    let (Some(remix), Some(range)) = (&layer.remix, range.filter(|range| !range.remapped)) else {
+        return Vec::new();
+    };
+    // Only what the layer plays of a span of the remix.
+    let shown = |from: f64, to: f64| {
+        let at = |time: f64| (range.start + time - range.offset).clamp(range.start, range.end);
+        (at(from), at(to))
+    };
+    let mut marks: Vec<SongMark> = Vec::new();
+    for part in SongPart::ALL {
+        let mut last: Option<Cut> = None;
+        for cut in cuts_of(remix, part).into_iter().filter(|cut| !cut.tops) {
+            let (start, end) = shown(cut.at, cut.end());
+            let goes_on = last.is_some_and(|last| last.piece == cut.piece && last.joins(&cut));
+            last = Some(cut);
+            if end - start < 1e-3 {
+                continue;
+            }
+            match marks.last_mut() {
+                Some(mark) if goes_on && mark.part == part => mark.end = end,
+                _ => {
+                    let piece = &remix.pieces[cut.piece];
+                    marks.push(SongMark {
+                        part,
+                        start,
+                        end,
+                        why: piece.why.clone(),
+                        off: false,
+                        piece: Some(shown(piece.at, piece.at + piece.seconds)),
+                    });
+                }
+            }
+        }
+    }
+    marks
+}
+
 /// What the agent changed in the scene's song.
 pub fn marks_for(scene: &Scene, music_ids: &[String]) -> Vec<SongMark> {
     let mixed = |layer: &&Layer| music_ids.contains(&layer.id);
+    let mut marks: Vec<SongMark> = (scene.layers.iter().filter(mixed))
+        .flat_map(|layer| cuts_for(layer, scene.duration))
+        .collect();
     let mixes = (scene.layers.iter().filter(mixed))
         .map(cecil_audio_plan::mix_song::song_mixes)
         .find(|mixes| !mixes.is_empty())
         .unwrap_or_default();
-    (mixes.into_iter())
-        .map(|mix| SongMark {
+    marks.extend((mixes.into_iter()).map(|mix| {
+        SongMark {
             part: mix.part,
             start: mix.from(),
             end: mix.to(),
@@ -121,8 +169,10 @@ pub fn marks_for(scene: &Scene, music_ids: &[String]) -> Vec<SongMark> {
                 .iter()
                 .all(|p| p.1 == 0.0),
             why: mix.why,
-        })
-        .collect()
+            piece: None,
+        }
+    }));
+    marks
 }
 
 /// A press on a row that is still held.
@@ -172,6 +222,7 @@ where
                 let secs = track.start + f64::from(x / track.px_per_sec());
                 x < left
                     || (marks.iter())
+                        .filter(|m| m.piece.is_none())
                         .any(|m| secs >= m.start && secs < m.end && x < words_end(m, track, left))
             };
             wave_marks(
@@ -196,6 +247,8 @@ where
                 continue;
             }
             rows.sheet.add(1.0, plain(place, 6.0, shades.rest));
+            // A cut of a remix shows its wave; a press on it tells the reason.
+            let shown = if mark.piece.is_some() { "" } else { &mark.why };
             let words = Place::new(start, y, words_end(mark, track, left) - start, height);
             let clear = gpui::transparent_black();
             let words_only = Shades {
@@ -203,8 +256,9 @@ where
                 here: clear,
                 ..shades
             };
-            block_marks(&mut rows.sheet, words, &mark.why, 0.0, words_only);
-            let (range, on_press) = ((mark.start, mark.end), on_event.clone());
+            block_marks(&mut rows.sheet, words, shown, 0.0, words_only);
+            let range = mark.piece.unwrap_or((mark.start, mark.end));
+            let on_press = on_event.clone();
             let on_key = on_event.clone();
             let point = move |on: &F, window: &mut Window, cx: &mut App| {
                 let (start, end) = range;
@@ -231,11 +285,15 @@ where
         if let (true, Some((from, to))) = (state.song.pointed == Some(part), state.pointed_range)
             && let Some((x, w)) = track.span(from, to)
         {
-            let place = Place::new(x, y, w - 2.0, height);
+            let start = x.max(left);
+            let place = Place::new(start, y, (x + w - start - 2.0).max(3.0), height);
             rows.sheet.add(1.0, plain(place, 6.0, shades.rest));
             rows.sheet.add(1.0, outline(place, 6.0, 1.0, shades.ink));
-            let changed = marks.iter().any(|m| m.start < to && m.end > from);
-            actions = changed.then_some((x + w * 0.5, y));
+            let mut here = marks.iter().filter(|m| m.start < to && m.end > from);
+            let mixed = here.clone().find(|m| m.piece.is_none());
+            // A stretch the person drew over several pieces has no one reason.
+            let piece = here.find(|m| m.piece == Some((from, to)));
+            actions = (mixed.or(piece)).map(|mark| (x + w * 0.5, y, *mark));
         }
 
         let on_name = on_event.clone();
@@ -278,7 +336,10 @@ where
         y += height + gap;
     }
     rows.hits.extend(names);
-    rows.over = actions.map(|(middle, y)| change_actions(middle, y, frame, on_event));
+    rows.over = actions.map(|(middle, y, mark)| match mark.piece {
+        Some(_) => piece_reason(middle, y, &mark.why, frame),
+        None => change_actions(middle, y, frame, on_event),
+    });
     y
 }
 
@@ -327,6 +388,29 @@ where
             "Put original back",
             TimelineEvent::PutOriginalBack,
         ))
+        .into_any_element()
+}
+
+/// Over a picked piece of a remix: why it is there.
+fn piece_reason(middle: f32, y: f32, why: &str, frame: TimelineFrame<'_>) -> AnyElement {
+    const LETTER: f32 = 7.2;
+    let most = (frame.width - 2.0 * SIDE).max(0.0);
+    let width = (why.chars().count() as f32 * LETTER + 28.0).min(most);
+    let left = (middle - width * 0.5).clamp(SIDE, (frame.width - width - SIDE).max(SIDE));
+    super::liquid_chip(frame.theme)
+        .id("song-piece")
+        .absolute()
+        .left(px(left))
+        .top(px(super::RULER_H + (y - ACTIONS_H - 2.0).max(0.0)))
+        .w(px(width))
+        .h(px(ACTIONS_H))
+        .px(px(14.0))
+        .flex()
+        .items_center()
+        .justify_center()
+        .text_size(px(13.0))
+        .text_color(Shades::of(frame.theme).ink)
+        .child(div().truncate().child(SharedString::from(why.to_string())))
         .into_any_element()
 }
 
@@ -470,5 +554,47 @@ mod tests {
         );
         assert!((at(SongPart::Drums, 6.0) - 0.4).abs() < 1e-3);
         assert_eq!(at(SongPart::Bass, 6.0), 1.0);
+    }
+
+    #[test]
+    fn every_cut_of_a_remix_is_a_box_with_the_reason_of_its_piece() {
+        use cecil_audio_plan::remix_song::{SaidPiece, lay};
+        let mut remix = cecil_schema::SongRemix {
+            song_seconds: 80.0,
+            beat: 0.5,
+            ..Default::default()
+        };
+        let said: Vec<SaidPiece> = serde_json::from_value(serde_json::json!([
+            { "from": 5, "bars": 4, "why": "The hook first" },
+            { "from": 5, "at": 2, "bars": 1, "parts": "drums", "hits": [[1, 1, 2], [9, 1, 2]],
+              "why": "A stumble" }
+        ]))
+        .unwrap();
+        lay(&mut remix, &said).unwrap();
+        let mut layer = cecil_schema::create_layer_with_id(LayerType::Audio, "song");
+        layer.src = "/api/media/remix.flac".into();
+        // The video starts the song at 1 s and is over before its last bar.
+        (layer.media_start, layer.media_duration) = (1.0, 6.0);
+        layer.media_source_duration = 8.0;
+        layer.remix = Some(Box::new(remix));
+        let mut scene = cecil_schema::create_document().scenes.remove(0);
+        (scene.layers, scene.duration) = (vec![layer], 7.0);
+        let marks = marks_for(&scene, &["song".to_string()]);
+        let told = |part| -> Vec<_> {
+            let of = marks.iter().filter(move |m| m.part == part);
+            of.map(|m| (m.start, m.end, m.why.as_str())).collect()
+        };
+        assert_eq!(told(SongPart::Bass), [(1.0, 7.0, "The hook first")]);
+        let (hook, stumble) = ("The hook first", "A stumble");
+        assert_eq!(
+            told(SongPart::Drums),
+            [
+                (1.0, 3.0, hook),
+                (3.0, 3.25, stumble),
+                (4.0, 4.25, stumble),
+                (5.0, 7.0, hook)
+            ]
+        );
+        assert_eq!(marks[1].piece, Some((3.0, 5.0)));
     }
 }

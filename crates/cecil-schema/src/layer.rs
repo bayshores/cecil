@@ -1530,6 +1530,9 @@ pub struct Layer {
     /// Stem-aware music mixing and drum dropout settings (audio/video layers).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub stem_mix: Option<StemMixSpec>,
+    /// The song of this layer, cut up and put in a new order.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub remix: Option<Box<crate::remix::SongRemix>>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub voice_cleanup: Option<bool>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -1734,6 +1737,7 @@ pub fn create_layer_with_id(layer_type: LayerType, id: impl Into<String>) -> Lay
         audio_trail_s: 0.0,
         audio_fx: None,
         stem_mix: None,
+        remix: None,
         voice_cleanup: None,
         voice_level: None,
         voice_lift: None,

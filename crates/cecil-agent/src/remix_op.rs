@@ -1,0 +1,485 @@
+//! `remix_song`: an agent cuts a song of the video into pieces and lays them in a new order.
+//!
+//! What is laid where is in `cecil_audio_plan::remix_song`, the sound is made in
+//! `cecil_audio::remix`. Here the remix becomes a file of the media library that the song's layer
+//! plays, so beats, waves, loudness and renders read it like any other song. The pieces stay on
+//! the layer, and beside the file for its four parts (`song_parts`).
+
+use std::fmt::Write as _;
+use std::path::{Path, PathBuf};
+
+use cecil_audio_plan::common::{is_effect, round3};
+use cecil_audio_plan::mix_song::{song_of, without_mixes};
+use cecil_audio_plan::remix_song::{SaidPiece, SongBars, even_bars, lay};
+use cecil_audio_plan::{SongPart, is_move_layer};
+use cecil_schema::{Document, Layer, LayerType, MediaFreeze, Scene, SongRemix};
+use serde::Deserialize;
+use serde_json::{Map, Value, json};
+
+use crate::AgentService;
+use crate::numbers::{clock, num, round};
+use crate::reach_ops::Reached;
+use crate::types::ToolResponse;
+
+pub(crate) const HELP: &str = "remix_song {layer?, pieces?: [{parts?, from | off:true, bars | steps, at?, hits?, gain?, reverse?, speed?, echo?, clean?, why}], drop?: [\"p3\"], start?: s, original?: true}: cuts a song into pieces and lays them in a new order, in its own tempo. Without pieces it answers a map of the song: its bars, sections, which parts play, the words. parts: drums, bass, vocals, other (default all four). from is a bar of the song (9, or \"9:13\" for step 13 of 16), at a bar of the remix (default: after the last piece). A later piece takes the place of what its parts played there; off:true makes them silent. hits [[step it plays at, step of the piece it takes, steps long, gain?], ...] chop the piece up: bass notes ring until the next hit, hats go on under drum hits. gain: 1 is as recorded, or [start, end]. speed changes the pitch too. echo 0 to 1. clean:true takes out what leaked into the singing. Each edit adds to the remix; drop takes pieces out by id; original:true puts the song back.";
+
+/// Under this share of the song's loudest moment a part is not heard.
+const HEARD: f32 = 0.03;
+const MOST_WORDS: usize = 220;
+
+pub(crate) async fn apply(
+    svc: &AgentService,
+    doc: &Document,
+    op: &Value,
+) -> Result<Reached, String> {
+    let said = |why: &str| format!("remix_song: {why}");
+    let scene_id = op["sceneId"].as_str().unwrap_or_default();
+    let scene = (doc.scenes.iter().find(|s| s.id == scene_id)).ok_or(said("needs a scene."))?;
+    let song = match op["layerId"].as_str() {
+        Some(id) => scene.layers.iter().find(|layer| layer.id == id),
+        None => song_of(scene, &[]),
+    };
+    let song = song
+        .filter(|layer| layer.layer_type == LayerType::Audio && !layer.src.is_empty())
+        .ok_or(said(
+            "found no song of 8 s or more; name its audio layer with layer.",
+        ))?;
+    let given = |key: &str| op.get(key).filter(|value| !value.is_null());
+    if given("original") == Some(&json!(true)) {
+        let mut next = doc.clone();
+        let remix = song.remix.as_ref().ok_or(said("this song is no remix."))?;
+        swap(
+            &mut next,
+            scene_id,
+            std::slice::from_ref(&song.id),
+            remix.before.clone(),
+        );
+        let note = format!("\"{}\" plays as recorded again", song.name);
+        return Ok(reached(next, note));
+    }
+
+    let bed = Bed::of(svc, scene, song).await?;
+    let pieces: Vec<SaidPiece> = match given("pieces") {
+        None => Vec::new(),
+        Some(pieces) => serde_json::from_value(pieces.clone()).map_err(|e| {
+            said(&format!(
+                "pieces is a list of {{parts, from, at, bars, why}}: {e}."
+            ))
+        })?,
+    };
+    let dropped: Vec<String> = match given("drop") {
+        None => Vec::new(),
+        Some(ids) => Vec::deserialize(ids).map_err(|_| said("drop is a list of piece ids."))?,
+    };
+    if only_asks(op) {
+        let map = map_of(svc, doc, &song.name, &bed).await?;
+        return Ok(reached(doc.clone(), map));
+    }
+
+    let mut remix = bed.remix.clone();
+    for id in &dropped {
+        let at = remix.pieces.iter().position(|piece| piece.id == *id);
+        let at = at.ok_or_else(|| said(&format!("there is no piece {id}.")))?;
+        remix.pieces.remove(at);
+    }
+    let made = lay(&mut remix, &pieces).map_err(|e| e.to_string())?;
+    if remix.pieces.is_empty() {
+        return Err(said("no piece is left; original:true puts the song back."));
+    }
+    let start = match given("start") {
+        None => bed.start,
+        Some(start) => (start.as_f64())
+            .filter(|at| (0.0..scene.duration).contains(at))
+            .ok_or(said("start is a second of the scene."))?,
+    };
+    let (parts, rough) = crate::song_parts::get(svc, &bed.file, None).await?;
+    let made_sound = {
+        let remix = remix.clone();
+        let work = move || crate::song_parts::remixed(&parts, &remix);
+        tokio::task::spawn_blocking(work)
+            .await
+            .map_err(|e| said(&format!("stopped: {e}")))??
+    };
+    let seconds = round3(made_sound[0].duration_seconds());
+    let src = if svc.is_dry_run() {
+        song.src.clone()
+    } else {
+        crate::song_parts::keep_remix(svc, doc, song, &remix, made_sound).await?
+    };
+
+    let mut next = doc.clone();
+    let mut layer = song.clone();
+    layer.src = src;
+    layer.media_start = start;
+    layer.media_offset = 0.0;
+    layer.media_duration = round3(seconds.min(scene.duration - start));
+    layer.media_source_duration = seconds;
+    layer.media_freeze = MediaFreeze::None;
+    (layer.media_speed, layer.media_reverse) = (None, None);
+    layer.extra.remove("fitMusic");
+    if song.remix.is_none() {
+        // They were made for the song in its old order.
+        without_mixes(&mut layer);
+        remix.before = bed.layers.clone();
+    }
+    let note = receipt(&layer, &remix, &made, scene.duration - start, rough);
+    layer.remix = Some(Box::new(remix));
+    let old: Vec<String> = bed.layers.iter().map(|layer| layer.id.clone()).collect();
+    let old = if song.remix.is_some() {
+        vec![song.id.clone()]
+    } else {
+        old
+    };
+    swap(&mut next, scene_id, &old, vec![layer]);
+    Ok(reached(next, note))
+}
+
+/// The answer to an edit that only asked for the map of a song: it makes no new revision.
+pub(crate) fn told(
+    ops: &[Value],
+    notes: &[String],
+    project: &str,
+    rev: u64,
+) -> Option<ToolResponse> {
+    (!ops.is_empty() && ops.iter().all(only_asks)).then(|| {
+        ToolResponse::ok(
+            json!({ "project": project, "rev": rev, "notes": notes }),
+            format!("{}\n(still rev {rev})", notes.join("\n")),
+        )
+    })
+}
+
+/// The op changes nothing: it asks for the map of the song.
+fn only_asks(op: &Value) -> bool {
+    let none = |key: &str| match &op[key] {
+        Value::Null | Value::Bool(false) => true,
+        Value::Array(list) => list.is_empty(),
+        _ => false,
+    };
+    op["type"] == "remix_song"
+        && ["pieces", "drop", "start", "original"]
+            .into_iter()
+            .all(none)
+}
+
+fn reached(document: Document, note: String) -> Reached {
+    Reached {
+        document,
+        notes: vec![note],
+    }
+}
+
+/// Puts `new` where the first of the layers `old` is, and takes those out.
+fn swap(doc: &mut Document, scene: &str, old: &[String], new: Vec<Layer>) {
+    let Some(scene) = doc.scenes.iter_mut().find(|s| s.id == scene) else {
+        return;
+    };
+    let is_old = |layer: &Layer| old.contains(&layer.id);
+    let at = scene.layers.iter().position(is_old).unwrap_or(0);
+    scene.layers.retain(|layer| !is_old(layer));
+    scene.layers.splice(at..at, new);
+}
+
+/// The recording under a remix, or under one that starts now.
+struct Bed {
+    file: PathBuf,
+    remix: SongRemix,
+    /// The layers that play it now.
+    layers: Vec<Layer>,
+    start: f64,
+}
+
+impl Bed {
+    async fn of(svc: &AgentService, scene: &Scene, song: &Layer) -> Result<Self, String> {
+        if let Some(remix) = &song.remix {
+            let mut old = song.clone();
+            old.src.clone_from(&remix.song);
+            return Ok(Self {
+                file: crate::audio_measure::library_file_or_refuse(svc, &old)?,
+                remix: remix.as_ref().clone(),
+                layers: vec![song.clone()],
+                start: song.media_start,
+            });
+        }
+        let file = crate::audio_measure::library_file_or_refuse(svc, song)?;
+        let layers: Vec<Layer> = (scene.layers.iter())
+            .filter(|l| l.layer_type == LayerType::Audio && l.src == song.src)
+            .filter(|l| l.id == song.id || is_move_layer(l) || !is_effect(l))
+            .cloned()
+            .collect();
+        let start = layers
+            .iter()
+            .map(|l| l.media_start)
+            .fold(f64::MAX, f64::min);
+        let (analysis, _) = crate::audio_measure::measured(file.clone(), true).await?;
+        let SongBars { first, beat } = even_bars(&analysis).map_err(|e| e.to_string())?;
+        let remix = SongRemix {
+            song: song.src.clone(),
+            song_seconds: round3(analysis.duration),
+            first_bar: first,
+            beat,
+            ..SongRemix::default()
+        };
+        Ok(Self {
+            file,
+            remix,
+            layers,
+            start,
+        })
+    }
+}
+
+fn receipt(
+    layer: &Layer,
+    remix: &SongRemix,
+    made: &[String],
+    room: f64,
+    rough: Option<String>,
+) -> String {
+    let bar = remix.bar();
+    let bars = round(remix.seconds() / bar, 2);
+    let mut note = format!(
+        "remix of \"{}\": {} pieces, {} bars, {}",
+        layer.name,
+        remix.pieces.len(),
+        num(bars),
+        clock(remix.seconds())
+    );
+    let left = |id: &&String| remix.pieces.iter().any(|piece| piece.id == **id);
+    let laid: Vec<&str> = made.iter().filter(left).map(String::as_str).collect();
+    if let [first, .., last] = laid.as_slice() {
+        let _ = write!(note, "; laid {first} to {last}");
+    } else if let [one] = laid.as_slice() {
+        let _ = write!(note, "; laid {one}");
+    }
+    if made.len() > laid.len() {
+        let gone = made.len() - laid.len();
+        let _ = write!(note, "; {gone} more were covered whole by later pieces");
+    }
+    if remix.seconds() > room + 0.05 {
+        let last = round(room / bar + 1.0, 1);
+        let _ = write!(note, "; the video ends at bar {} of it", num(last));
+    }
+    if let Some(rough) = rough {
+        let _ = write!(note, ". {rough}");
+    }
+    note.push_str(". Its beats moved: detect_beats again for cues");
+    note
+}
+
+/// The song in words: what an agent needs to know to cut it.
+async fn map_of(
+    svc: &AgentService,
+    doc: &Document,
+    name: &str,
+    bed: &Bed,
+) -> Result<String, String> {
+    let remix = &bed.remix;
+    let bar = remix.bar();
+    let count = ((remix.song_seconds - remix.first_bar) / bar)
+        .floor()
+        .max(1.0) as usize;
+    let mut map = format!(
+        "\"{name}\" {}: {} bpm, {count} bars of {} s, bar 1 at {} s",
+        clock(remix.song_seconds),
+        num(round(60.0 / remix.beat, 2)),
+        num(round(bar, 3)),
+        num(round(remix.first_bar, 2)),
+    );
+    let bar_of = |time: f64| ((time - remix.first_bar) / bar + 1.0).max(1.0);
+    if let Some(song) = crate::music_maps::saved_map(&bed.file) {
+        let sections = (song.sections.iter())
+            .map(|s| format!("{} {}", s.kind, bar_of(s.from + 0.05).floor()))
+            .collect::<Vec<_>>();
+        let _ = write!(map, "\nsections from bar: {}", sections.join(", "));
+    }
+    let (parts, rough) = crate::song_parts::get(svc, &bed.file, None).await?;
+    let singing = parts.of(SongPart::Vocals);
+    if let Some(peaks) = crate::audio_peaks::peaks_of_parts(parts).await {
+        let loudest = (peaks.iter().flat_map(|p| &p.peaks)).fold(0.0_f32, |a, b| a.max(*b));
+        for (part, peaks) in SongPart::ALL.into_iter().zip(&peaks) {
+            let each = peaks.seconds_per_peak.max(1e-6);
+            let heard = |index: &usize| {
+                let from = remix.first_bar + *index as f64 * bar;
+                let from = (from / each) as usize;
+                let some = peaks.peaks.get(from..(from + (bar / each) as usize));
+                // A quarter of the bar, so what rings over from the bar before does not count.
+                let loud = |some: &[f32]| some.iter().filter(|p| **p > loudest * HEARD).count();
+                some.is_some_and(|some| loud(some) * 4 > some.len())
+            };
+            let bars: Vec<usize> = (0..count).filter(heard).map(|index| index + 1).collect();
+            let _ = write!(map, "\n{} in bars {}", part.name(), runs(&bars));
+        }
+    }
+    match words_of(doc, &singing, &remix.song).await {
+        Ok(words) if words.is_empty() => {}
+        Ok(words) => {
+            let mut line = String::new();
+            let mut last = 0;
+            for (at, word) in words.iter().take(MOST_WORDS) {
+                let bar = bar_of(*at).floor() as usize;
+                if bar != last {
+                    let _ = write!(line, " [{bar}]");
+                    last = bar;
+                }
+                let _ = write!(line, " {word}");
+            }
+            let _ = write!(map, "\nwords as heard, by bar:{line}");
+            if words.len() > MOST_WORDS {
+                let _ = write!(map, " (and {} more)", words.len() - MOST_WORDS);
+            }
+        }
+        Err(why) => {
+            let _ = write!(map, "\nwords: {why}");
+        }
+    }
+    if let Some(rough) = rough {
+        let _ = write!(map, "\n{rough}");
+    }
+    if !remix.pieces.is_empty() {
+        let _ = write!(map, "\nthe remix now:");
+        for piece in &remix.pieces {
+            let parts: Vec<&str> = piece.parts.iter().map(|part| part.name()).collect();
+            let place = |seconds: f64| num(round(seconds / bar + 1.0, 2));
+            let from = piece.from.map_or("off".to_string(), |from| {
+                format!("from {}", place(from - remix.first_bar))
+            });
+            let _ = write!(
+                map,
+                "\n{} {} {from} at {}, {} bars: {}",
+                piece.id,
+                parts.join("+"),
+                place(piece.at),
+                num(round(piece.seconds / bar, 2)),
+                piece.why
+            );
+        }
+    }
+    Ok(map)
+}
+
+/// The words sung and when, heard in the voice alone.
+async fn words_of(doc: &Document, singing: &Path, src: &str) -> Result<Vec<(f64, String)>, String> {
+    let heard = Box::pin(crate::transcripts::get(singing, doc, None, src)).await?;
+    let words = heard.words.into_iter();
+    let sung = |text: &str| text.chars().any(char::is_alphabetic) && !text.starts_with('[');
+    let clear = words.filter(|word| !word.unclear && sung(&word.text));
+    Ok(clear.map(|word| (word.start, word.text)).collect())
+}
+
+/// Bars as "1-4, 9, 13-20".
+fn runs(bars: &[usize]) -> String {
+    let mut runs: Vec<(usize, usize)> = Vec::new();
+    for bar in bars {
+        match runs.last_mut() {
+            Some(last) if last.1 + 1 == *bar => last.1 = *bar,
+            _ => runs.push((*bar, *bar)),
+        }
+    }
+    let said = runs.iter().map(|(from, to)| match from == to {
+        true => from.to_string(),
+        false => format!("{from}-{to}"),
+    });
+    match runs.is_empty() {
+        true => "none".into(),
+        false => said.collect::<Vec<_>>().join(", "),
+    }
+}
+
+/// What the record of a remix's file says besides its name: whose song it is.
+pub(crate) fn record_fields(svc: &AgentService, song: &Layer) -> Map<String, Value> {
+    let source = song.remix.as_ref().map_or(&song.src, |remix| &remix.song);
+    let record = cecil_store::parse_media_source(source)
+        .and_then(|source| svc.media().read_record(&source.id).ok().flatten());
+    let credit = record.and_then(|record| record.extra.get("credit").cloned());
+    credit
+        .map(|credit| Map::from_iter([("credit".to_string(), credit)]))
+        .unwrap_or_default()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::test_support::{TempWorkspace, create_sample_project, edit_call};
+
+    #[tokio::test]
+    async fn an_agent_cuts_a_song_hears_it_changes_it_and_puts_it_back() {
+        let ws = TempWorkspace::new("remix-song");
+        let svc = ws.service();
+        let id = "0123abcd-0000-4000-8000-0000000050a7.wav";
+        let song = svc.media().media_path(id);
+        std::fs::create_dir_all(song.parent().unwrap()).unwrap();
+        crate::song_parts::tests::write_song(&song, 8);
+        let pid = create_sample_project(&svc, "Remix").await;
+        let edit = async |op: Value| {
+            let said = edit_call(&svc, json!({ "project": pid, "ops": [op] })).await;
+            let saved = svc
+                .store()
+                .get_project_readonly(&pid)
+                .await
+                .unwrap()
+                .unwrap();
+            (said, saved.document.scenes[0].clone())
+        };
+        let src = format!("/api/media/{id}");
+        let (made, before) = edit(
+            json!({ "op": "add_layer", "layerType": "audio", "name": "Song",
+            "properties": { "src": src } }),
+        )
+        .await;
+        assert!(made.ok, "{}", made.text);
+
+        let (map, same) = edit(json!({ "op": "remix_song", "layer": "Song" })).await;
+        assert!(
+            map.text.contains("120 bpm") && map.text.contains("bass in bars 1-"),
+            "{}",
+            map.text
+        );
+        assert_eq!(same.layers, before.layers);
+        assert!(map.text.contains("still rev 2"), "{}", map.text);
+
+        let pieces = json!([
+            { "from": 3, "bars": 1, "why": "The hook comes first" },
+            { "from": 1, "bars": 1, "why": "Then the start" },
+            { "at": 2, "bars": 1, "parts": "bass", "off": true, "why": "Room for the voice" }
+        ]);
+        let (laid, scene) =
+            edit(json!({ "op": "remix_song", "layer": "Song", "pieces": pieces })).await;
+        assert!(
+            laid.ok && laid.text.contains("3 pieces, 2 bars"),
+            "{}",
+            laid.text
+        );
+        let layer = &scene.layers[0];
+        let remix = layer.remix.as_ref().unwrap();
+        assert_eq!((remix.song.as_str(), remix.before.len()), (src.as_str(), 1));
+        assert!(layer.src != src && (layer.media_duration - 4.0).abs() < 0.05);
+        // The video plays it: the low tone stops where the bass is off, also when the parts have to
+        // be made again.
+        let low = |scene: &Scene, from: f64| {
+            let cache = cecil_audio::DecodedClipCache::default();
+            let mut heard = crate::stage_media::scene_sound(svc.media(), scene, &cache);
+            assert!(heard.problems.is_empty(), "{:?}", heard.problems);
+            let sound = heard.mixer.render_all(5.0).left;
+            let from = (from * 48_000.0) as usize;
+            let some = &sound[from..from + 14_400];
+            (some.iter().map(|s| s * s).sum::<f32>() / some.len() as f32).sqrt()
+        };
+        let (on, off) = (low(&scene, 0.6), low(&scene, 2.6));
+        assert!(off < on * 0.35, "{off} against {on}");
+        let remix_file = scene.layers[0].src.trim_start_matches("/api/media/");
+        crate::song_parts::tests::forget(&ws.dir, &svc.media().media_path(remix_file));
+        assert!((low(&scene, 2.6) - off).abs() < 0.001);
+
+        let (fit, _) = edit(json!({ "op": "fit_music", "layer": "Song" })).await;
+        assert!(!fit.ok && fit.text.contains("is a remix"), "{}", fit.text);
+        let (less, scene) =
+            edit(json!({ "op": "remix_song", "layer": "Song", "drop": ["p3"] })).await;
+        assert!(less.ok && less.text.contains("2 pieces"), "{}", less.text);
+        assert!(low(&scene, 2.6) > on * 0.9);
+        let (back, scene) =
+            edit(json!({ "op": "remix_song", "layer": "Song", "original": true })).await;
+        assert!(back.ok, "{}", back.text);
+        assert_eq!(scene.layers, before.layers);
+    }
+}

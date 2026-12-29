@@ -20,6 +20,7 @@ The chat shows what your agent is doing right now.
 
 ![agent-draws 1020 272 420](whats-new/2026-12-29-chat.jpg)
 
+- Your agent can chop up a song and remix it.
 - After an update, cecil opens the video you were in.
 - You can watch the storyboard while it is being made.
 - You can see every try of a drawing and compare two.

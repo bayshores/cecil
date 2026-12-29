@@ -18,7 +18,7 @@ const HPSS_FREQ_KERNEL: usize = 17;
 /// Linkwitz-Riley 4th-order bass crossover frequency in Hz.
 const LR4_BASS_CROSSOVER_HZ: f64 = 220.0;
 
-fn stft() -> Stft {
+pub(super) fn stft() -> Stft {
     let hann = |i| 0.5 * (1.0 - (2.0 * PI * i as f64 / STFT_SIZE as f64).cos());
     Stft::new(STFT_HOP, (0..STFT_SIZE).map(|i| hann(i) as f32).collect())
 }

@@ -2018,6 +2018,10 @@ pub async fn handle_edit(
         return Ok(ToolResponse::ok(data, text));
     }
 
+    let rev = entry.revision;
+    if let Some(map) = crate::remix_op::told(&engine_ops_applied, &block_notes, &project_id, rev) {
+        return Ok(map);
+    }
     // A credit belongs to its file, not to the video: only credits make no new revision.
     let credits: Vec<Value> = (engine_ops_applied.iter())
         .filter(|op| op["type"] == "credit")

@@ -29,6 +29,7 @@ fn fields_of(op: &str) -> Option<&'static [&'static str]> {
         "set_cues" => &["cues[].time", "cues[].at"],
         "song_move" => &["at", "moves[].at"],
         "mark_subject" => &["t"],
+        "remix_song" => &["start"],
         "keep_line" | "lip_sync" | "mix_song" => &["from", "to"],
         "split_layer" => &["at", "from", "to"],
         "cut_speech" => &["spans[].from", "spans[].to"],

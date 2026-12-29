@@ -12,10 +12,10 @@ use std::time::Duration;
 use cecil_audio::song_mix::ExternalStemBuffers;
 use cecil_audio::{DecodedClipCache, StereoAudio, WavSampleFormat};
 use cecil_audio_plan::SongPart;
-use cecil_ml::stems::{SONG_RATE, SongParts, Stereo, split_song, split_song_roughly};
+use cecil_ml::stems::{SONG_RATE, SongParts, Stereo, clean_voice, split_song, split_song_roughly};
 use cecil_ml::transcribe::WhisperModelSpec;
 use cecil_platform::{HelperDiscovery, HelperKind};
-use cecil_schema::{Document, Scene};
+use cecil_schema::{Document, Layer, Scene, SongRemix};
 use cecil_store::{CachePruner, MediaLibrary, parse_media_source};
 use serde_json::json;
 
@@ -186,8 +186,15 @@ pub(crate) fn split(
     if files.here() {
         return Ok(files);
     }
+    // A remix is laid again from the parts of its song. When that song is gone, the remix is split
+    // like any other.
+    let laid = kept_remix(song).and_then(|remix| laid_again(data_dir, song, &remix).ok());
     let _one = ONE.lock().unwrap_or_else(|e| e.into_inner());
     if files.here() {
+        return Ok(files);
+    }
+    if let Some(parts) = laid {
+        keep(parts, &files).map_err(|e| format!("the parts could not be saved: {e}"))?;
         return Ok(files);
     }
     let sound = sound_of(song, stretch)?;
@@ -196,6 +203,8 @@ pub(crate) fn split(
         None => split_song_roughly(&sound),
     };
     drop(sound);
+    let sound = |[left, right]: Stereo| StereoAudio::new(left, right, SONG_RATE, SONG_RATE, 2);
+    let parts = [parts.drums, parts.bass, parts.vocals, parts.other].map(sound);
     keep(parts, &files).map_err(|e| format!("the parts could not be saved: {e}"))?;
     let now = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
@@ -205,25 +214,165 @@ pub(crate) fn split(
 }
 
 /// Writes the four files beside their place, then puts them there together.
-fn keep(parts: SongParts, files: &PartFiles) -> Result<(), cecil_audio::AudioError> {
+fn keep(parts: [StereoAudio; 4], files: &PartFiles) -> Result<(), cecil_audio::AudioError> {
     let making = files
         .folder
         .with_extension(format!("{}.part", std::process::id()));
     std::fs::create_dir_all(&making)?;
     let made = PartFiles { folder: making };
-    for (part, [left, right]) in [
-        (SongPart::Drums, parts.drums),
-        (SongPart::Bass, parts.bass),
-        (SongPart::Vocals, parts.vocals),
-        (SongPart::Other, parts.other),
-    ] {
-        let sound = StereoAudio::new(left, right, SONG_RATE, SONG_RATE, 2);
-        cecil_audio::write_wav_file(&made.of(part), &sound, WavSampleFormat::Pcm16)?;
+    for (part, sound) in SongPart::ALL.into_iter().zip(parts) {
+        // A piece of a remix may be louder than a file of whole numbers holds.
+        let over = (sound.left.iter().chain(&sound.right)).any(|sample| sample.abs() > 1.0);
+        let format = if over {
+            WavSampleFormat::Float32
+        } else {
+            WavSampleFormat::Pcm16
+        };
+        cecil_audio::write_wav_file(&made.of(part), &sound, format)?;
     }
     Ok(cecil_store::atomic::replace_folder(
         &made.folder,
         &files.folder,
     )?)
+}
+
+/// Beside a remix's file: the pieces it was laid from.
+const REMIX: &str = ".remix";
+
+fn kept_remix(file: &Path) -> Option<SongRemix> {
+    let text = std::fs::read(crate::audio_measure::sidecar(file, REMIX)).ok()?;
+    serde_json::from_slice(&text).ok()
+}
+
+fn laid_again(data_dir: &Path, file: &Path, remix: &SongRemix) -> Result<[StereoAudio; 4], String> {
+    let song = parse_media_source(&remix.song).ok_or("no song")?;
+    let song = file.with_file_name(song.id);
+    remixed(&split(data_dir, &song, None)?, remix)
+}
+
+/// The four parts of a remix from the parts of its song. Blocking.
+pub(crate) fn remixed(parts: &PartFiles, remix: &SongRemix) -> Result<[StereoAudio; 4], String> {
+    let read = |part| {
+        cecil_audio::decode_file(&parts.of(part), Some(SONG_RATE)).map_err(|e| e.to_string())
+    };
+    let [drums, bass, vocals, other] = SongPart::ALL.map(read);
+    let song = [drums?, bass?, vocals?, other?];
+    // The song a person works on is not the first one the cache lets go.
+    for part in SongPart::ALL {
+        if let Ok(file) = std::fs::File::options().append(true).open(parts.of(part)) {
+            let _ = file.set_modified(std::time::SystemTime::now());
+        }
+    }
+    let clean = clean_singing(remix, &song);
+    cecil_audio::remix::remixed_parts(remix, song.each_ref(), clean.as_ref())
+        .map_err(|e| e.to_string())
+}
+
+/// The singing, cleaned where a piece of `remix` asks for it. `None` when none does.
+fn clean_singing(
+    remix: &SongRemix,
+    [drums, _, vocals, other]: &[StereoAudio; 4],
+) -> Option<StereoAudio> {
+    /// Cleaned beside a cut too, so nothing changes at its edges.
+    const AROUND: f64 = 0.25;
+    let mut clean: Option<StereoAudio> = None;
+    let rate = f64::from(vocals.sample_rate);
+    for cut in cecil_audio_plan::remix_song::cuts_of(remix, SongPart::Vocals) {
+        if !cut.clean {
+            continue;
+        }
+        let at = |time: f64| ((time * rate).max(0.0) as usize).min(vocals.len());
+        let span = at(cut.from - AROUND)..at(cut.from + cut.seconds * cut.speed + AROUND);
+        let part = |sound: &StereoAudio| -> Stereo {
+            let some = |side: &[f32]| side.get(span.clone()).unwrap_or_default().to_vec();
+            let mut both = [some(&sound.left), some(&sound.right)];
+            both.iter_mut()
+                .for_each(|side| side.resize(span.len(), 0.0));
+            both
+        };
+        let [left, right] = clean_voice(&part(vocals), &part(drums), &part(other));
+        let clean = clean.get_or_insert_with(|| vocals.clone());
+        clean.left[span.clone()].copy_from_slice(&left);
+        clean.right[span.clone()].copy_from_slice(&right);
+    }
+    clean
+}
+
+/// Saves a remix as a song of the media library, with its parts, and answers its `src`.
+pub(crate) async fn keep_remix(
+    svc: &AgentService,
+    doc: &Document,
+    song: &Layer,
+    remix: &SongRemix,
+    parts: [StereoAudio; 4],
+) -> Result<String, String> {
+    let folder = std::env::temp_dir().join(format!("cecil-remix-{}", uuid::Uuid::new_v4()));
+    let file = folder.join("remix.flac");
+    let to = file.clone();
+    let made = tokio::task::spawn_blocking(move || {
+        write_flac(&to, &cecil_audio::remix::together(&parts)).map(|()| parts)
+    });
+    let made = made.await.map_err(|e| e.to_string()).and_then(|made| made);
+    let imported = match made {
+        Err(why) => Err(why),
+        Ok(parts) => {
+            let fields = crate::remix_op::record_fields(svc, song);
+            let name = format!("{} (remix).flac", song.name);
+            let project = Some(doc.id.clone());
+            Box::pin(crate::media_import::import_media_file_with(
+                svc.media(),
+                &file,
+                Some(&name),
+                project,
+                fields,
+            ))
+            .await
+            .map(|made| (made.record, parts))
+            .map_err(|e| e.to_string())
+        }
+    };
+    let _ = std::fs::remove_dir_all(&folder);
+    let (record, parts) = imported.map_err(|e| format!("the remix could not be saved: {e}"))?;
+    let file = svc.media().media_path(&record.id);
+    let data_dir = svc.config().data_dir.clone();
+    // The layers it replaced are on the layer; the sound does not need them.
+    let recipe = SongRemix {
+        before: Vec::new(),
+        ..remix.clone()
+    };
+    let kept = tokio::task::spawn_blocking(move || {
+        let text = serde_json::to_vec(&recipe).map_err(|e| e.to_string())?;
+        std::fs::write(crate::audio_measure::sidecar(&file, REMIX), text)
+            .map_err(|e| e.to_string())?;
+        let files = files_of(&data_dir, &file, None, Splitter::here(&data_dir).as_ref());
+        keep(parts, &files).map_err(|e| e.to_string())
+    });
+    kept.await
+        .map_err(|e| e.to_string())
+        .and_then(|kept| kept)
+        .map_err(|e| format!("the parts of the remix could not be saved: {e}"))?;
+    svc.emit_event(json!({ "type": "media_imported", "projectId": doc.id, "media": &record }));
+    Ok(record
+        .src
+        .clone()
+        .unwrap_or_else(|| format!("/api/media/{}", record.id)))
+}
+
+fn write_flac(to: &Path, sound: &StereoAudio) -> Result<(), String> {
+    let folder = to.parent().ok_or("no folder")?;
+    let wav = folder.join("remix.wav");
+    std::fs::create_dir_all(folder).map_err(|e| e.to_string())?;
+    cecil_audio::write_wav_file(&wav, sound, WavSampleFormat::Pcm16).map_err(|e| e.to_string())?;
+    let made = std::process::Command::new(cecil_schema::tools::media_tool("ffmpeg"))
+        .args(["-nostdin", "-loglevel", "error", "-y", "-i"])
+        .arg(&wav)
+        .arg(to)
+        .output()
+        .map_err(|e| e.to_string())?;
+    match made.status.success() {
+        true => Ok(()),
+        false => Err(String::from_utf8_lossy(&made.stderr).trim().to_string()),
+    }
 }
 
 /// What an answer says when the rough way is used, and what helps.
@@ -429,6 +578,11 @@ pub(crate) mod tests {
             .collect();
         let sound = StereoAudio::new(side.clone(), side, SONG_RATE, SONG_RATE, 2);
         cecil_audio::write_wav_file(file, &sound, WavSampleFormat::Pcm16).expect("song");
+    }
+
+    /// The cache lets go of the parts of `song`.
+    pub(crate) fn forget(data_dir: &Path, song: &Path) {
+        std::fs::remove_dir_all(kept(data_dir, song).expect("kept").folder).expect("removed");
     }
 
     #[test]

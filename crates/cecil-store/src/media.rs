@@ -16,13 +16,14 @@ use crate::lock::KeyedSerialQueue;
 use crate::shares::Access;
 
 /// Known static sidecar suffixes stored beside `<mediaRoot>/<uuid>.<ext>`.
-pub const MEDIA_SIDECAR_SUFFIXES: [&str; 10] = [
+pub const MEDIA_SIDECAR_SUFFIXES: [&str; 11] = [
     ".peaks",
     ".lufs",
     ".bands",
     ".beats",
     ".song",
     ".sync",
+    ".remix",
     ".heroes-v1",
     ".people-v1",
     ".subjects-v1",
@@ -256,6 +257,11 @@ pub fn document_media_ids(document: &Document) -> BTreeSet<String> {
             }
             if let Some(parsed) = parse_media_source(&layer.font_source) {
                 ids.insert(parsed.id);
+            }
+            if let Some(ref remix) = layer.remix {
+                let played = remix.before.iter().map(|layer| &layer.src);
+                let sources = played.chain([&remix.song]);
+                ids.extend(sources.filter_map(|src| Some(parse_media_source(src)?.id)));
             }
             if let Some(ref ranges) = layer.text_style_ranges {
                 for r in ranges {

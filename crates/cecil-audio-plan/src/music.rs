@@ -2426,6 +2426,12 @@ pub fn apply_fit_music(
             "layer must be an audio (or video) layer with a sound.",
         ));
     }
+    if layer.remix.is_some() {
+        return Err(fit_fail(format!(
+            "\"{}\" is a remix. Change its pieces with remix_song so it ends with the video, or put the song back with remix_song original:true.",
+            layer.name
+        )));
+    }
 
     for (field, value) in [("payoff", op.payoff), ("turn", op.turn), ("end", op.end)] {
         if let Some(v) = value
