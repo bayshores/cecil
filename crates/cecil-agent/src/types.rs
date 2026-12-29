@@ -118,6 +118,14 @@ pub fn env_watches_video() -> bool {
         .is_some_and(|v| matches!(v.trim(), "1" | "true" | "TRUE" | "yes" | "YES"))
 }
 
+/// Env var set for the agent of a side chat, and for every `cecil` it starts.
+pub const ENV_SIDE_CHAT: &str = "CECIL_SIDE_CHAT";
+
+/// True when this process works for a side chat, which looks at videos and never changes them.
+pub fn env_side_chat() -> bool {
+    std::env::var_os(ENV_SIDE_CHAT).is_some()
+}
+
 /// Metadata identifying who invoked an agent verb and how gating/metering applies.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -133,6 +141,9 @@ pub struct CallerContext {
     pub force_stop: bool,
     #[serde(default)]
     pub watches_video: bool,
+    /// The call comes from a side chat: it may look and never change (`side_call`).
+    #[serde(default)]
+    pub side_chat: bool,
     pub meter_file: Option<PathBuf>,
     /// Set only when the person allowed this call in the app (approvals::run_approved); never read
     /// from the wire.
@@ -153,6 +164,7 @@ impl Default for CallerContext {
             allow_held: false,
             force_stop: false,
             watches_video: false,
+            side_chat: false,
             meter_file: None,
             approved: None,
         }
@@ -171,6 +183,7 @@ impl CallerContext {
         Self {
             channel: channel.into(),
             watches_video: env_watches_video(),
+            side_chat: env_side_chat(),
             ..Self::default()
         }
     }

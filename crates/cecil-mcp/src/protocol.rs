@@ -11,6 +11,7 @@ use std::pin::Pin;
 use std::sync::Arc;
 use std::time::Instant;
 
+use cecil_agent::side_call::SIDE_RULES;
 use cecil_agent::{AgentError, AgentService, CallerContext, ToolResponse, ToolVerb};
 use serde::Serialize;
 use serde_json::value::RawValue;
@@ -28,7 +29,7 @@ use crate::tool_input::{schema_refusal, validate_tool_input};
 use crate::tools::{
     AGENT_INSTRUCTIONS, CHANNEL_INSTRUCTIONS, JsonNode, RECONNECT_LINE, RELOADED_LINE,
     ToolListSnapshot, append_result_line, default_agent_tools, parse_verb, render_preview_tool,
-    tool_result_error, tool_result_from_response, tools_hash, with_home_folders,
+    tool_only_looks, tool_result_error, tool_result_from_response, tools_hash, with_home_folders,
 };
 
 /// Default MCP protocol version advertised when the client omits one.
@@ -143,6 +144,8 @@ pub struct ProtocolOptions {
     pub session: ResolvedSession,
     pub meter: MeterRecorder,
     pub home_override: Option<String>,
+    /// The agent of a side chat connects: it gets only the tools that look.
+    pub side_chat: bool,
 }
 
 #[derive(Serialize)]
@@ -273,6 +276,10 @@ impl ProtocolState {
             Some(live) => live.tools.clone(),
             None => self.own_tools.clone(),
         };
+        if self.options.side_chat {
+            tools.retain(tool_only_looks);
+            return tools;
+        }
         if self.preview_tool_registered {
             tools.push(render_preview_tool());
         }
@@ -404,7 +411,9 @@ impl ProtocolState {
             capabilities.insert("experimental".to_string(), json!({ "claude/channel": {} }));
         }
 
-        let instructions = if self.options.channels {
+        let instructions = if self.options.side_chat {
+            SIDE_RULES.to_string()
+        } else if self.options.channels {
             format!("{AGENT_INSTRUCTIONS}\n\n{CHANNEL_INSTRUCTIONS}")
         } else {
             AGENT_INSTRUCTIONS.to_string()
@@ -782,6 +791,7 @@ impl ProtocolState {
         let mut caller = CallerContext::for_channel("mcp");
         caller.session_id = Some(self.options.session.session_id.clone());
         caller.client = self.client_name.clone();
+        caller.side_chat = self.options.side_chat;
         caller.project_id = input
             .get("project")
             .and_then(Value::as_str)

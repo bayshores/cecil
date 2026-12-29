@@ -1147,6 +1147,17 @@ pub struct ChatMessage {
     pub answers: Option<AnsweredQuestion>,
 }
 
+/// A side chat of the open video, as the window shows it.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct SideChat {
+    pub id: String,
+    pub messages: Vec<ChatMessage>,
+    /// Its agent answers now.
+    pub working: bool,
+    pub error: Option<String>,
+    pub agent: cecil_agent::chat::AgentChoice,
+}
+
 /// One prompt waiting in the queue to run automatically after the active agent turn finishes.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct QueuedChatItem {

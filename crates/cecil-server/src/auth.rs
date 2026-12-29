@@ -19,6 +19,8 @@ pub const HEADER_COMMENT_KEY: &str = "x-cecil-comment-key";
 pub const HEADER_SESSION: &str = "x-cecil-session";
 pub const HEADER_CLIENT: &str = "x-cecil-client";
 pub const HEADER_AGENT: &str = "x-cecil-agent";
+/// Marks a call from a side chat, which looks at the video and never changes it.
+pub const HEADER_SIDE_CHAT: &str = "x-cecil-side-chat";
 
 /// Structured JSON HTTP error returned by server routes and auth guards.
 #[derive(Debug, Clone)]

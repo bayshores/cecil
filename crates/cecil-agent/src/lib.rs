@@ -211,6 +211,7 @@ pub mod shoot_screen;
 mod shoot_store;
 mod shoot_take;
 mod shot_fix_ops;
+pub mod side_call;
 pub mod signal;
 mod skeleton;
 mod snap;
@@ -356,6 +357,7 @@ pub struct AgentService {
     taste_log: Arc<TasteLog>,
     crew: Arc<crew::CrewRegistry>,
     chat: Arc<chat::ChatManager>,
+    side_chats: Arc<chat::ChatManager>,
     swarm: Arc<swarm::SwarmManager>,
     ready_probe: Arc<ready::ReadyProbe>,
     event_tx: broadcast::Sender<Value>,
@@ -423,6 +425,7 @@ impl AgentService {
         let taste_log = Arc::new(TasteLog::new(taste_dir));
         let crew_reg = Arc::new(crew::CrewRegistry::open(&agent_dir));
         let chat_mgr = Arc::new(chat::ChatManager::new(data_dir));
+        let side_chats = Arc::new(chat::ChatManager::for_side_chats(data_dir));
         let swarm_mgr = Arc::new(swarm::SwarmManager::new(data_dir.clone()));
         let ready_probe = Arc::new(ready::ReadyProbe::new(
             data_dir.clone(),
@@ -443,6 +446,7 @@ impl AgentService {
             taste_log,
             crew: crew_reg,
             chat: chat_mgr,
+            side_chats,
             swarm: swarm_mgr,
             ready_probe,
             event_tx,
@@ -822,6 +826,11 @@ impl AgentService {
     /// Access the multi-agent crew registry, presence tracker, and lock manager.
     pub fn crew(&self) -> &Arc<crew::CrewRegistry> {
         &self.crew
+    }
+
+    /// The side chats of all videos, apart from the main chats.
+    pub fn side_chats(&self) -> &Arc<chat::ChatManager> {
+        &self.side_chats
     }
 
     /// Access the per-project chat thread manager.

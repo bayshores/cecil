@@ -17,9 +17,9 @@ until they answer. Ask only what you cannot decide or find out yourself.
 - For work in a browser, use one of your own with its own profile, never their installed Google \
 Chrome: it changes its own files, and macOS then asks them to let cecil change other apps.";
 
-/// The person's words with the chat's rules in front, for an app that takes no system prompt.
-pub fn with_chat_rules(text: &str) -> String {
-    format!("{CHAT_RULES}\n\nWhat this turn is about:\n\n{text}")
+/// The person's words with the chat's `rules` in front, for an app that takes no system prompt.
+pub fn with_chat_rules(rules: &str, text: &str) -> String {
+    format!("{rules}\n\nWhat this turn is about:\n\n{text}")
 }
 
 /// A note for an agent that is in the middle of its job.

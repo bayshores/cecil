@@ -17,20 +17,31 @@ pub fn with_conversation(thread: &ChatThread, prompt: &str) -> Option<String> {
     if thread.session.is_some() {
         return None;
     }
-    let mut said: Vec<&ChatMessage> = thread
-        .messages
+    let mut messages = &thread.messages[..];
+    while let Some((last, earlier)) = messages.split_last()
+        && last.role == ChatRole::User
+        && prompt.contains(last.text.trim())
+    {
+        messages = earlier;
+    }
+    let said = so_far(messages, HANDOVER_BYTES)?;
+    Some(format!(
+        "You take over this chat and have not seen it before. This was said so far, oldest \
+         first:\n\n{said}\n\nCheck the project's current state before you change anything, and do \
+         not ask again what is answered above. Now:\n\n{prompt}"
+    ))
+}
+
+/// The first of `messages` and the newest ones that fit in `most` bytes, oldest first. `None` when
+/// nothing was said.
+pub(super) fn so_far(messages: &[ChatMessage], most: usize) -> Option<String> {
+    let said: Vec<&ChatMessage> = messages
         .iter()
         .filter(|m| m.role != ChatRole::System && !m.text.trim().is_empty())
         .collect();
-    while said
-        .last()
-        .is_some_and(|m| m.role == ChatRole::User && prompt.contains(m.text.trim()))
-    {
-        said.pop();
-    }
     let (first, later) = said.split_first()?;
     let first = line(first);
-    let mut room = HANDOVER_BYTES.saturating_sub(first.len());
+    let mut room = most.saturating_sub(first.len());
     let mut newest: Vec<String> = Vec::new();
     for message in later.iter().rev() {
         let line = line(message);
@@ -46,12 +57,7 @@ pub fn with_conversation(thread: &ChatThread, prompt: &str) -> Option<String> {
         .chain(gap)
         .chain(newest.into_iter().rev())
         .collect();
-    Some(format!(
-        "You take over this chat and have not seen it before. This was said so far, oldest \
-         first:\n\n{}\n\nCheck the project's current state before you change anything, and do not \
-         ask again what is answered above. Now:\n\n{prompt}",
-        lines.join("\n\n")
-    ))
+    Some(lines.join("\n\n"))
 }
 
 fn line(message: &ChatMessage) -> String {

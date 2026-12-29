@@ -717,3 +717,50 @@ async fn perf_30_projects_60_layers_bench() {
         median_ms(edit_ms),
     );
 }
+
+#[tokio::test]
+async fn a_side_chat_looks_and_leaves_no_trace() {
+    let ws = TempWorkspace::new("side-chat");
+    let svc = ws.service();
+    let pid = create_sample_project(&svc, "Side Chat").await;
+    let words = json!({ "id": "inbox-1", "text": "Slower at the end" });
+    let before = svc.agent_state().update(&pid, |state| {
+        state.inbox.push(words);
+        state.clone()
+    });
+    let before = before.await.expect("a message for the main agent");
+    let crew = svc.crew().snapshot().members.len();
+
+    let side = CallerContext {
+        side_chat: true,
+        ..CallerContext::for_channel("mcp")
+    };
+    let ask = async |verb: ToolVerb, mut input: Value| {
+        input["project"] = json!(pid);
+        svc.call(verb, input, side.clone()).await
+    };
+    for (verb, input) in [
+        (ToolVerb::Status, json!({})),
+        (ToolVerb::Inspect, json!({})),
+        (ToolVerb::Look, json!({ "mode": "sheet" })),
+    ] {
+        let answer = ask(verb, input).await.expect("it may look");
+        assert_eq!(answer.next, None, "{verb}");
+        assert!(!answer.text.contains("[inbox]"), "{}", answer.text);
+    }
+    for (verb, input) in [
+        (ToolVerb::Edit, json!({ "ops": [], "dry_run": true })),
+        (ToolVerb::Check, json!({})),
+        (ToolVerb::Notes, json!({ "action": "list" })),
+        (ToolVerb::History, json!({ "action": "undo" })),
+        (ToolVerb::Look, json!({ "mode": "review" })),
+        (ToolVerb::Look, json!({ "mode": "try" })),
+        (ToolVerb::Look, json!({ "mode": 3 })),
+    ] {
+        let refused = ask(verb, input).await.expect_err("it may not change");
+        assert!(refused.to_string().contains("side chat"), "{refused}");
+    }
+    let after = svc.agent_state().read(&pid).await.expect("state");
+    assert_eq!(json!(after), json!(before));
+    assert_eq!(svc.crew().snapshot().members.len(), crew);
+}
