@@ -574,6 +574,29 @@ fn an_answer_starts_the_agent_that_had_stopped() {
         assert!(heard.contains("Make a bell film"), "{heard}");
         assert_eq!(heard.matches("Make it blue").count(), 1, "{heard}");
 
+        // An agent in a terminal asked, in the same app as the chat's own: the pick is that one's,
+        // and the app's own does not start next to it.
+        let round = json!({ "id": "T8", "kind": "try", "status": "waiting", "inApp": false,
+            "question": "Which rider?", "options": [
+                { "letter": "A", "name": "The old one" }, { "letter": "B", "name": "The new one" }] });
+        let asked = move |state: &mut AgentState| {
+            state.extra.insert("tries".to_string(), json!([round]));
+        };
+        let kept = desk.service.agent_state();
+        kept.update(&project, asked).await.expect("ask");
+        let pick = UiCommand::AnswerDecision {
+            target: DecisionTarget::new(project.clone(), "T8"),
+            kind: DecisionKind::TrySketch,
+            choice_index: Some(1),
+            approved: Some(true),
+            always: false,
+            note: None,
+        };
+        assert_eq!(error_of(&desk.run(pick).await), None);
+        starts(4, &desk).await;
+        let heard = fs::read_to_string(&log).expect("what the app's agent heard");
+        assert!(!heard.contains("The new one"), "{heard}");
+
         // An agent in a terminal asked: it gets the words, and the app's own does not start.
         let round = json!({ "id": "C9", "kind": "board", "status": "waiting", "client": "codex",
             "question": "The storyboard is ready", "rev": 1 });

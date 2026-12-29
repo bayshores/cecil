@@ -225,7 +225,9 @@ impl CecilWorkspaceView {
         making.seen = making.seen.max(at);
         let mut shows = shows.unwrap_or_default();
         let before = shows.shown.clone();
-        if (!shows.picked && !shows.plays) || tries::made(works, &shows.shown).is_none() {
+        // The one with a spot on it stays: the note is about that one.
+        let stays = shows.picked || shows.plays || self.state.pointed_spot.is_some();
+        if !stays || tries::made(works, &shows.shown).is_none() {
             (shows.picked, shows.beside) = (false, None);
             shows.shown = last.clone();
             let came = tries::made(works, &last).map_or(0, |made| made.at);
@@ -375,8 +377,6 @@ impl CecilWorkspaceView {
         match event {
             DrawingsEvent::Take(key) => {
                 shows.plays = false;
-                // On the newest one, the next one shows by itself again.
-                shows.picked = tries::newest(works).is_none_or(|newest| newest != key);
                 if key.work != shows.shown.work || key.moves != shows.shown.moves {
                     // Another thing: its tries are the row now, and there is nothing to compare.
                     shows.beside = None;
@@ -384,6 +384,9 @@ impl CecilWorkspaceView {
                     // The two change sides.
                     shows.beside = Some(shows.shown.clone());
                 }
+                // On the newest one, the next one shows by itself again.
+                shows.picked = shows.beside.is_some()
+                    || tries::newest(works).is_none_or(|newest| newest != key);
                 shows.shown = key;
             }
             DrawingsEvent::Compare => {
@@ -523,6 +526,17 @@ mod tests {
         let has_picture = view.read_with(cx, |v, _| v.stage_picture().is_some());
         assert!(has_picture, "the drawing is on the big picture");
 
+        // The one with a spot on it stays when the next one is done, the newest one too.
+        press!("try-3");
+        view.update(cx, |view, cx| {
+            view.handle_stage_event(crate::stage::StageEvent::PinSpot(0.25, 0.1), cx);
+        });
+        let next = work(&folder, 5, false);
+        with!(|view| view.state.making = vec![next.clone()]);
+        assert_eq!(view.read_with(cx, |v, _| shows(v).shown.number), 4);
+        with!(|view| view.state.making = vec![four.clone()]);
+        press!("try-0");
+
         // A note about a spot names the drawing, and no moment of the video.
         view.update(cx, |view, cx| {
             view.handle_stage_event(crate::stage::StageEvent::PinSpot(0.25, 0.1), cx);
@@ -545,6 +559,14 @@ mod tests {
         cx.run_until_parked();
         let split = view.read_with(cx, |v, _| shows(v).split);
         assert!((split - 0.2).abs() < 0.03, "{split}");
+        // Another one takes the place of the one that shows, the newest one too.
+        press!("try-3");
+        with!(|_| ());
+        let two = view.read_with(cx, |v, _| {
+            (shows(v).shown.number, shows(v).beside.map(|key| key.number))
+        });
+        assert_eq!(two, (4, Some(2)));
+        press!("try-0");
         press!("drawings-together");
         press!("drawings-use");
         assert!(said().expect("a note").contains("\"rider try 1\""));

@@ -31,6 +31,8 @@ one button. You reach the same list with
 
 ## History and notes
 
+- The `why` of an `edit` is its line in the person's chat ("Edited **the title comes in on the first
+  beat**"), with Undo beside it: say what changes for them, in a few plain words.
 - Your edits are grouped into turns. `history` lists them; `history {action:"revert", turn}`
   undoes one turn and keeps everything after it; `{action:"restore", rev}` brings back a
   saved revision (the last 50). `{action:"restore", scene:"Outro"}` brings back one deleted scene

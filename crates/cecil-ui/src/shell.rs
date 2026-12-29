@@ -2998,6 +2998,7 @@ impl CecilWorkspaceView {
             is_user: true,
             text,
             timestamp_label: "Just now".to_string(),
+            at_ms: None,
             frame_time_secs: frame_time,
             is_frame_note: frame_time.is_some(),
             work_steps: Vec::new(),
@@ -3204,9 +3205,6 @@ impl CecilWorkspaceView {
                 self.state.drawer_tab = DrawerTab::Activity;
                 self.sync_ambient_player(cx);
             }
-            TopbarEvent::ToggleEdits => {
-                crate::drawer::toggle_edits_history(&mut self.state);
-            }
             TopbarEvent::ToggleRenderMenu => {
                 let was_open = matches!(self.state.overlay, OverlayState::RenderMenu { .. })
                     || matches!(
@@ -3270,9 +3268,7 @@ impl CecilWorkspaceView {
                 crate::drawer::set_chat_notes_only(&mut self.state, notes_only);
             }
             DrawerEvent::ToggleWorkSteps(id) => {
-                if id == "edits" {
-                    crate::drawer::toggle_edits_history(&mut self.state);
-                } else if !self.state.open_steps.remove(&id) {
+                if !self.state.open_steps.remove(&id) {
                     self.state.open_steps.insert(id);
                 }
             }
@@ -8174,8 +8170,8 @@ mod tests {
             assert_eq!(v.state.activity_filter, "title");
             // Every word must be in the turn's summary or one of its calls.
             let turn = &v.state.activity_turns[0];
-            assert!(crate::drawer::turn_matches_filter(turn, "TITLE frames"));
-            assert!(!crate::drawer::turn_matches_filter(turn, "title zebra"));
+            assert!(crate::chat_edits::turn_matches_filter(turn, "TITLE frames"));
+            assert!(!crate::chat_edits::turn_matches_filter(turn, "title zebra"));
         });
 
         // Cmd+W closes the window.
@@ -8210,9 +8206,9 @@ mod tests {
                 keystroke: gpui::Keystroke::parse("enter").expect("enter"),
             });
         };
-        // Tab passes the title and Export, then reaches Use in the panel, and Return presses it;
+        // Tab passes the title, then reaches Use in the panel, and Return presses it;
         // the next Tab reaches No. The buttons under the film come after the panel.
-        press("tab tab tab enter", cx);
+        press("tab tab enter", cx);
         view.read_with(cx, |v, _| assert_eq!(taste(v), Some(true)));
         press("tab enter", cx);
         view.read_with(cx, |v, _| assert_eq!(taste(v), Some(false)));

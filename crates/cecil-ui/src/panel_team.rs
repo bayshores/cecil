@@ -40,6 +40,8 @@ struct TeamRow {
     title: String,
     /// What it does now, in its own words when it gave any.
     words: String,
+    /// Since when it does that, in Unix milliseconds.
+    since: Option<i64>,
     doing: Doing,
     open: bool,
     toggle: DrawerEvent,
@@ -114,6 +116,7 @@ fn worker_row(state: &AppState, worker: &SwarmWorkerState) -> TeamRow {
             .filter(|words| !words.is_empty())
             .unwrap_or(worker_status_word(worker.status))
             .to_string(),
+        since: None,
         doing: match worker.status {
             SwarmWorkerStatus::Running => Doing::Working,
             SwarmWorkerStatus::Done => Doing::Done,
@@ -168,6 +171,7 @@ fn member_row(state: &AppState, member: &CrewMember) -> TeamRow {
             role_words(role)
         },
         words: words.to_string(),
+        since: member.since_ms.filter(|_| member.working && !state.held),
         doing: if state.held {
             Doing::Waiting
         } else if member.working {
@@ -294,6 +298,10 @@ where
                 .text_color(words_ink)
                 .map(|d| if open { d } else { d.truncate() })
                 .child(row.words),
+        )
+        .children(
+            row.since
+                .map(|since| crate::work_box::counts(&format!("{id}-time"), since, 15.0)),
         )
         .on_click(move |_, window, cx| on_toggle(toggle.clone(), window, cx));
 

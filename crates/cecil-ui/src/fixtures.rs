@@ -26,10 +26,10 @@ use cecil_agent::types::ServiceConfig;
 
 use crate::lanes::LaneBlock;
 use crate::state::{
-    ActiveRender, AppScreen, AppState, ChatMessage, CrewMember, DecisionKind, DecisionOption,
-    DecisionPayload, DockLayout, DrawerTab, FoundRef, LayerKind, OverlayState, PlanProgress,
-    ProjectMeta, RecorderTargetMode, RecorderTargetOption, RenderDoneCard, RenderFailedCard,
-    SceneSummary, SettingsSection, StageMode, StoryboardShot, TimelineLayer, VoiceState,
+    AppScreen, AppState, ChatMessage, CrewMember, DecisionKind, DecisionOption, DecisionPayload,
+    DockLayout, DrawerTab, FoundRef, LayerKind, OverlayState, PlanProgress, ProjectMeta,
+    RecorderTargetMode, RecorderTargetOption, RenderDoneCard, RenderFailedCard, SceneSummary,
+    SettingsSection, StageMode, StoryboardShot, TimelineLayer, VoiceState,
 };
 
 pub mod filming;
@@ -103,6 +103,7 @@ pub(crate) const BASE_FIXTURES: &[&str] = &[
     "empty",
     "agent-working",
     "agent-working-file",
+    "agent-draws",
     "new",
     "decision",
     "reference",
@@ -221,9 +222,9 @@ pub fn fixture(name: &str) -> Result<AppState, String> {
             );
             s
         }
-        "saving" => saving(),
+        "saving" => working::saving(),
         "saved" => {
-            let mut s = saving();
+            let mut s = working::saving();
             s.voice = idle();
             s.render_done = Some(RenderDoneCard {
                 picture_label: "1080p".into(),
@@ -291,8 +292,10 @@ fn base(name: &str) -> AppState {
     let mut s = AppState::demo_populated();
     match name {
         "empty" => return AppState::demo_empty_1s(),
-        "agent-working" => return AppState::demo_agent_working(true),
-        "agent-working-file" => return AppState::demo_agent_working(false),
+        "agent-draws" => return AppState::demo_agent_draws(),
+        "agent-working" | "agent-working-file" => {
+            return AppState::demo_agent_working(name == "agent-working");
+        }
         "new" => return AppState::demo_new_video(DockLayout::TahoeGlass),
         "decision" => return AppState::demo_decision_try(),
         "reference" => return AppState::demo_reference_sound(),
@@ -541,6 +544,7 @@ fn say(s: &mut AppState, is_user: bool, text: &str) {
         is_user,
         text: text.into(),
         timestamp_label: format!("10:{:02} PM", 15 + n),
+        at_ms: None,
         frame_time_secs: None,
         is_frame_note: false,
         work_steps: Vec::new(),
@@ -818,31 +822,6 @@ fn mixing() -> AppState {
     );
     work(&mut s, "Mixing sound", 3, 8);
     s.approval_mode = cecil_schema::ApprovalMode::Auto;
-    s
-}
-
-fn saving() -> AppState {
-    let mut s = godspeed();
-    first_cut_talk(&mut s);
-    say(&mut s, true, "looks good, save it");
-    say(
-        &mut s,
-        false,
-        "Saving now. I checked the sound and the cuts first, and found nothing to fix.",
-    );
-    s.voice.working = true;
-    s.voice.headline = "Saving the film".into();
-    s.voice.active_render = Some(ActiveRender {
-        format_label: "MP4".into(),
-        progress_pct: 62,
-        eta_label: "about 20 seconds left".into(),
-        frames_done: 856,
-        frames_total: 1380,
-        project_id: s.project.id.clone(),
-        path: "/Users/you/Movies/godspeed Trailer.mp4".into(),
-        takes_stage: true,
-        ..ActiveRender::default()
-    });
     s
 }
 

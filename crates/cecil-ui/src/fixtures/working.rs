@@ -1,6 +1,33 @@
 //! The screens while an agent works on a new video.
 
+use super::{first_cut_talk, godspeed, say};
 use crate::state::*;
+
+/// The film is being saved.
+pub(super) fn saving() -> AppState {
+    let mut s = godspeed();
+    first_cut_talk(&mut s);
+    say(&mut s, true, "looks good, save it");
+    say(
+        &mut s,
+        false,
+        "Saving now. I checked the sound and the cuts first, and found nothing to fix.",
+    );
+    s.voice.working = true;
+    s.voice.headline = "Saving the film".into();
+    s.voice.active_render = Some(ActiveRender {
+        format_label: "MP4".into(),
+        progress_pct: 62,
+        eta_label: "about 20 seconds left".into(),
+        frames_done: 856,
+        frames_total: 1380,
+        project_id: s.project.id.clone(),
+        path: "/Users/you/Movies/godspeed Trailer.mp4".into(),
+        takes_stage: true,
+        ..ActiveRender::default()
+    });
+    s
+}
 
 impl AppState {
     /// A brand-new video while the agent works on the first prompt and has no picture yet: the
@@ -26,6 +53,7 @@ impl AppState {
             is_user: true,
             text: prompt.into(),
             timestamp_label: "10:15 PM".into(),
+            at_ms: None,
             frame_time_secs: None,
             is_frame_note: false,
             work_steps: Vec::new(),
@@ -155,6 +183,86 @@ impl AppState {
             ));
         }
         s.desk = desk;
+        s
+    }
+
+    /// Two edits stand in the chat, and the agent draws the next thing.
+    pub fn demo_agent_draws() -> Self {
+        let mut s = Self::demo_populated();
+        let now = i64::try_from(crate::live_bridge::now_epoch_ms()).unwrap_or(i64::MAX);
+        let before = |seconds: i64| Some(now - seconds * 1000);
+        s.crew.truncate(1);
+        s.voice.working = true;
+        s.voice.work_phase = "Drawing".into();
+        s.voice.work_started_at_ms = before(160);
+        let words = [
+            (
+                true,
+                "Make a teaser for my bike shop, the title big and early.",
+                900,
+            ),
+            (
+                false,
+                "The first cut is in. The title lands on the second beat.",
+                640,
+            ),
+            (true, "earlier, and draw me a rider with a real helmet", 160),
+        ];
+        s.chat_messages = (words.iter().enumerate())
+            .map(|(index, (is_user, text, ago))| ChatMessage {
+                id: format!("d-{index}"),
+                sender: if *is_user { "You" } else { "Agent" }.into(),
+                is_user: *is_user,
+                text: (*text).into(),
+                timestamp_label: "14:10".into(),
+                at_ms: before(*ago),
+                frame_time_secs: None,
+                is_frame_note: false,
+                work_steps: Vec::new(),
+                earlier_steps: 0,
+                project_rev: None,
+                answers: None,
+            })
+            .collect();
+        let edit = |id: &str, words: &str, ago: i64| ActivityTurn {
+            id: id.into(),
+            summary: words.into(),
+            at_ms: before(ago),
+            after_rev: 3,
+            can_revert: true,
+            ..ActivityTurn::default()
+        };
+        s.activity_turns = vec![
+            edit("T3", "the title comes in on the first beat", 120),
+            edit("T2", "cut the shots to the song, and 3 more", 700),
+            edit("T1", "put the shop's clips in order", 820),
+        ];
+        s.activity_turns[0].can_undo = true;
+        s.activity_turns[0].calls = vec![ToolCallItem {
+            id: "T3-0".into(),
+            summary: "the title comes in on the first beat".into(),
+            tool_name: "edit".into(),
+            ..ToolCallItem::default()
+        }];
+        let step = |summary: &str, why: &str, ago: i64, done: bool| WorkStep {
+            summary: summary.into(),
+            detail: why.into(),
+            at_ms: before(ago),
+            done,
+            ..WorkStep::default()
+        };
+        s.live_steps = vec![
+            step("Editing", "the title comes in on the first beat", 120, true),
+            step(
+                "Looking at frames",
+                "does the title cover the bike",
+                100,
+                true,
+            ),
+            step("Searching library", "how helmets are drawn", 74, true),
+            step("Drawing", "the rider, seen from the front", 48, true),
+            step("Drawing", "the rider with a real helmet", 37, false),
+        ];
         s
     }
 }

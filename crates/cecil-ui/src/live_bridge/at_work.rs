@@ -94,6 +94,7 @@ pub(super) fn crew_on(
                 .map(tool_words)
                 .unwrap_or_else(|| "Thinking".to_string()),
             working: works(presence, own_done),
+            since_ms: iso_ms(&presence.at).filter(|_| busy),
             watched: newest.as_deref() == Some(presence.agent_id.as_str()),
             task_summary: presence
                 .why

@@ -237,7 +237,6 @@ fn main() {
                 older.number = 2;
                 older.summary = "Edit 2: added the badge".into();
                 older.can_undo = false;
-                older.expanded = false;
                 older.changed_layer_ids = vec!["l-rig".into()];
                 older.after_rev = 12;
                 older.looked = vec![cecil_ui::state::InspectedFrame {
@@ -1282,6 +1281,7 @@ fn main() {
                         is_user: true,
                         text: "> Check the final export levels\n\nExport a 1080p draft and summarize the stems.".to_string(),
                         timestamp_label: "02:04".to_string(),
+                        at_ms: None,
                         frame_time_secs: None,
                         is_frame_note: false,
                         work_steps: Vec::new(),
@@ -1312,6 +1312,7 @@ ffmpeg -i out.mp4 -af ebur128 -f null -
 ```"
                         .to_string(),
                         timestamp_label: "02:06".to_string(),
+                        at_ms: None,
                         frame_time_secs: None,
                         is_frame_note: false,
                         work_steps: Vec::new(),

@@ -295,6 +295,7 @@ pub(crate) async fn notes_checkpoint(
         .update(project_id, |state| {
             let before = state.next_stop;
             let stepped = checkpoint_step(state, &settings, kind, &on);
+            crate::who_asked::note(svc, state);
             let created = (state.next_stop != before)
                 .then(|| state.stops.last().cloned())
                 .flatten();

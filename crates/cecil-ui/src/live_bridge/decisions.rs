@@ -108,6 +108,10 @@ pub(super) async fn asked_from_outside(
 ) -> bool {
     let (project, id) = (target.project_id.as_str(), target.item_id.as_str());
     let state = service.agent_state().read(project).await.ok();
+    let known = (state.as_ref()).and_then(|state| cecil_agent::who_asked::asked_in_app(state, id));
+    if let Some(in_app) = known {
+        return !in_app;
+    }
     let round = state.and_then(|state| state.stops.into_iter().rfind(|round| round["id"] == id));
     let app = round.and_then(|round| round["client"].as_str().and_then(ProviderKind::parse));
     if app.is_some_and(|app| app != thread.app) {

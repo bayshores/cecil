@@ -46,6 +46,7 @@ pub(crate) async fn start_round(
                 mark_rendering(&mut round, prepared);
             }
             crate::tries::keep(state, &round);
+            crate::who_asked::note(svc, state);
             Ok::<_, AgentError>((round, passed))
         })
         .await??;
