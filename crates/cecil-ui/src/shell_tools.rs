@@ -4,6 +4,7 @@
 use gpui::{Context, KeyDownEvent, Window};
 
 use super::CecilWorkspaceView;
+use crate::drawer::DrawerEvent;
 use crate::input::ActiveTextField;
 use crate::state::{AppScreen, DrawerTab, NewVideoPopover, OverlayState, StageMode};
 use crate::tool_browser::{CLIP_REST, CLIP_STEP, ToolClip, find_tool, matching_tools};
@@ -76,6 +77,52 @@ impl CecilWorkspaceView {
                 self.fly_tool(id);
             }
         }
+    }
+
+    /// Whatever is picked in the list behind the note box's "+" closes it, but a switch, which
+    /// shows its change there.
+    pub(super) fn note_menu_after(&mut self, event: &DrawerEvent) {
+        match event {
+            DrawerEvent::SwitchThreeStops(_) | DrawerEvent::HoverTool(..) => {}
+            DrawerEvent::ToggleNoteMenu => {
+                self.state.note_menu_open = !self.state.note_menu_open;
+                self.state.note_menu_lit = None;
+                self.state.model_switch_open = false;
+            }
+            _ => self.state.note_menu_open = false,
+        }
+    }
+
+    /// The arrow keys go through the list behind the note box's "+", and Enter does its row.
+    /// `true` when the list took the key.
+    pub(super) fn note_menu_key(
+        &mut self,
+        event: &KeyDownEvent,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        if event.keystroke.modifiers.modified() {
+            return false;
+        }
+        let mut rows = crate::note_menu::menu_rows(&self.state, "");
+        let lit = self.state.note_menu_lit;
+        match event.keystroke.key.as_str() {
+            "down" => {
+                self.state.note_menu_lit = Some(lit.map_or(0, |at| (at + 1) % rows.len()));
+            }
+            "up" => {
+                let last = rows.len() - 1;
+                self.state.note_menu_lit = Some(lit.map_or(last, |at| (at + last) % rows.len()));
+            }
+            "enter" | "return" => {
+                let Some(at) = lit.filter(|at| *at < rows.len()) else {
+                    return false;
+                };
+                self.handle_drawer_event(rows.swap_remove(at).event, window, cx);
+            }
+            _ => return false,
+        }
+        true
     }
 
     /// Tab and Shift+Tab move the keyboard between Home's buttons and tool cards while its prompt

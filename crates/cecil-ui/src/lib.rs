@@ -38,6 +38,7 @@ mod mod_pictures;
 pub mod model_switch;
 mod motion;
 pub mod new_video;
+mod note_menu;
 pub mod notices;
 pub mod open_video;
 pub mod overlays;

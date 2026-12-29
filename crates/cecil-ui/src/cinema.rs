@@ -551,7 +551,6 @@ pub struct Button {
     theme: Rc<CecilTheme>,
     size: ButtonSize,
     mark: Option<AnyElement>,
-    icon: Option<&'static str>,
     glow: Hsla,
     lit: f32,
     wide: bool,
@@ -579,7 +578,6 @@ pub fn button(
         theme: Rc::new(*theme),
         size: ButtonSize::Medium,
         mark: None,
-        icon: None,
         glow: rest_glow(theme),
         lit: 0.0,
         wide: false,
@@ -607,13 +605,7 @@ impl Button {
         self
     }
 
-    /// A filled mark before the words: SVG path data on a 24 x 24 grid.
-    pub fn icon(mut self, path: &'static str) -> Self {
-        self.icon = Some(path);
-        self
-    }
-
-    /// Any element before the words (an app's logo). It wins over `icon`.
+    /// Any element before the words (an app's logo).
     pub fn mark(mut self, mark: impl IntoElement) -> Self {
         self.mark = Some(mark.into_any_element());
         self
@@ -804,10 +796,7 @@ impl RenderOnce for Button {
             })
         });
         let ink = ink(&theme).opacity(0.5 + 0.5 * ready);
-        let mark = self.mark.or_else(|| {
-            self.icon
-                .map(|d| path_mark(d, words + 2.0, ink).into_any_element())
-        });
+        let mark = self.mark;
 
         let el = div()
             .id(self.id.clone())

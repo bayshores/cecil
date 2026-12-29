@@ -494,12 +494,67 @@ mod tests {
             });
             cx.run_until_parked();
             let note = cx.debug_bounds("note-box").expect("the note box");
-            for id in ["chat-queue", "chat-send"] {
+            for id in ["chat-queue", "chat-steer"] {
                 let button = cx.debug_bounds(id).expect(id);
                 let inside = button.left() >= note.left() && button.right() <= note.right();
                 assert!(inside, "{id} at {panel_w}: {button:?} in {note:?}");
             }
         }
+    }
+
+    /// The "+" opens its list and closes it, a pick closes it too, and a picked moment is on the
+    /// note until it is taken off.
+    #[gpui::test]
+    fn the_plus_holds_the_rare_things(cx: &mut gpui::TestAppContext) {
+        cx.update(super::super::register_workspace_keybindings);
+        let (view, cx) = shown("cutting", cx);
+        cx.focus(&view);
+        let click = |id: &'static str, cx: &mut gpui::VisualTestContext| {
+            let at = cx.debug_bounds(id).expect(id).center();
+            cx.simulate_click(at, gpui::Modifiers::default());
+            cx.run_until_parked();
+            cx.update(|window, cx| window.draw(cx).clear(cx));
+        };
+        let open =
+            |cx: &mut gpui::VisualTestContext| view.read_with(cx, |v, _| v.state.note_menu_open);
+        let note = cx.debug_bounds("note-box").expect("the note box");
+        assert!(note.size.height <= px(54.0), "one line: {note:?}");
+        click("note-plus", cx);
+        assert!(open(cx));
+        click("note-plus", cx);
+        assert!(!open(cx));
+        click("note-plus", cx);
+        click("chat-comment-frame", cx);
+        assert!(!open(cx) && view.read_with(cx, |v, _| v.comment_on_frame));
+        click("chat-moment-chip", cx);
+        assert!(!view.read_with(cx, |v, _| v.comment_on_frame));
+        // The keys: down to the first row and back up over the top to the last one.
+        click("note-plus", cx);
+        cx.simulate_keystrokes("down up enter");
+        view.read_with(cx, |v, _| {
+            assert!(!v.state.note_menu_open && v.state.model_switch_open)
+        });
+        cx.simulate_keystrokes("escape");
+        click("note-plus", cx);
+        cx.simulate_keystrokes("escape");
+        assert!(!open(cx) && view.read_with(cx, |v, _| v.state.voice.working));
+        // What the agent does now opens what it did so far.
+        view.update(cx, |v, cx| {
+            v.state.live_steps = vec![crate::state::WorkStep {
+                summary: "Found the beat".into(),
+                done: true,
+                ..Default::default()
+            }];
+            cx.notify();
+        });
+        cx.run_until_parked();
+        click("chat-did", cx);
+        view.read_with(cx, |v, _| {
+            assert!(v.state.open_steps.contains(crate::state::LIVE_STEPS_ID))
+        });
+        click("note-plus", cx);
+        click("open-side-chat", cx);
+        assert!(!open(cx) && view.read_with(cx, |v, _| v.state.side_view.open));
     }
 
     /// A click on the paused picture picks the spot and opens a note about it; the same click

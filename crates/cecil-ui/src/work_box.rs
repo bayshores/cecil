@@ -1,21 +1,22 @@
-//! The top of the note box: what the agent does now with Pause and Stop beside it, what the person
-//! sees next, what it did so far, and "Show me first". They stand in one box with the note, so the
-//! panel has one place to look at while an agent works (docs/clear-screens.md).
+//! The last lines of the chat, right over the note box: what the agent does now with Pause and Stop
+//! beside it, and what the person sees next. The panel has one place to look at while an agent works
+//! (docs/clear-screens.md). A click on what it does shows what it did so far.
 
 use gpui::{App, Div, FontWeight, Window, div, prelude::*, px};
 
 use crate::cinema::ButtonSize;
 use crate::drawer::{DrawerEvent, PanelEvent, agent_can_pause, turn_steps};
 use crate::motion::presence_keep_h;
+use crate::reach::Reach;
 use crate::situation::{Situation, Work, just_saved, situation_of};
 use crate::state::{AppState, LIVE_STEPS_ID, WorkStep};
 use crate::theme::CecilTheme;
 
-/// Between the edge of the box and its words, and its buttons.
-const WORDS_PAD: f32 = 16.0;
-const BUTTONS_PAD: f32 = 10.0;
+/// Between these lines and the note box.
+const OVER_BOX: f32 = 12.0;
 
-/// The head of the note box. Every part eases its room in and out, so an idle box is only the note.
+/// What stands over the note box. Every part eases its room in and out: at rest there is only the
+/// box.
 /// `show_controls` is false while Pause and Stop stand elsewhere.
 pub(crate) fn render_work_head<F>(
     state: &AppState,
@@ -40,6 +41,10 @@ where
     let controls = works.then(|| crate::topbar::AgentControls::of(state));
     let line = status_line(state).filter(|_| show_controls);
     let row = (line.is_some() || controls.is_some()).then_some((line, controls));
+    let done = turn_steps(state).iter().filter(|step| step.done).count();
+    let did =
+        (works && done > 0).then(|| (did_words(done), state.open_steps.contains(LIVE_STEPS_ID)));
+    let any = row.is_some();
     let (on_line, on_controls) = (on_event.clone(), on_event.clone());
     let row = presence_keep_h("panel-state-room", row, move |(line, controls), t| {
         let beside = controls.is_some();
@@ -59,14 +64,12 @@ where
             crate::motion::MotionSpec::HOVER,
             crate::motion::MotionSpec::LEAVE,
         );
-        let words = line.map(|line| render_status_line(line, beside, plan_open, &theme, on_line));
+        let words =
+            line.map(|line| render_status_line(line, beside, plan_open, did, &theme, on_line));
         div()
             .w_full()
             .opacity(t)
-            .pt(px(BUTTONS_PAD))
-            .pl(px(WORDS_PAD))
-            .pr(px(BUTTONS_PAD))
-            .min_h(px(36.0 + BUTTONS_PAD))
+            .min_h(px(36.0))
             .flex()
             .flex_row()
             .items_center()
@@ -90,7 +93,10 @@ where
         .child(row)
         .child(asks_mac)
         .child(next)
-        .child(render_buttons(state, works, &theme, on_event))
+        .child(render_fix(state, &theme, on_event))
+        .child(crate::motion::presence_h("panel-over-box", any, |_| {
+            div().h(px(OVER_BOX))
+        }))
 }
 
 /// A line of words under the title.
@@ -99,8 +105,7 @@ fn render_words(id: &'static str, words: Option<String>, theme: &CecilTheme) -> 
     presence_keep_h(id, words, move |words, t| {
         div()
             .w_full()
-            .px(px(WORDS_PAD))
-            .pt(px(4.0))
+            .pt(px(2.0))
             .opacity(t)
             .text_color(ink)
             .text_size(px(15.0))
@@ -109,75 +114,26 @@ fn render_words(id: &'static str, words: Option<String>, theme: &CecilTheme) -> 
     })
 }
 
-/// What it did so far, "Show me first", and at rest what is left to fix.
-fn render_buttons<F>(
-    state: &AppState,
-    works: bool,
-    theme: &CecilTheme,
-    on_event: F,
-) -> impl IntoElement
+/// At rest: what is left to fix.
+fn render_fix<F>(state: &AppState, theme: &CecilTheme, on_event: F) -> impl IntoElement
 where
     F: Fn(PanelEvent, &mut Window, &mut App) + Clone + 'static,
 {
-    let done = turn_steps(state).iter().filter(|step| step.done).count();
-    let did = (works && done > 0).then(|| did_words(done));
-    let open = state.open_steps.contains(LIVE_STEPS_ID);
-    let first = (!state.asks_in_panel() && state.offers_show_first()).then_some(state.three_stops);
-    let fixes = things_to_fix(state);
-    // While it is open its own panel has the way out of it.
-    let side = !state.side_view.open
-        && !state.chat_messages.is_empty()
-        && !state.asks_quick()
-        && !state.films_on_stage();
-    let any = did.is_some() || first.is_some() || fixes.is_some() || side;
     let theme = *theme;
-    let row = any.then_some((did, first, fixes, side));
-    presence_keep_h(
-        "panel-work-buttons",
-        row,
-        move |(did, first, fixes, side), t| {
-            let send = |event: DrawerEvent| {
-                let on_event = on_event.clone();
-                move |_: &gpui::ClickEvent, window: &mut Window, cx: &mut App| {
-                    on_event(PanelEvent::Drawer(event.clone()), window, cx);
-                }
-            };
-            div()
-                .w_full()
-                .px(px(BUTTONS_PAD))
-                .pt(px(10.0))
-                .flex()
-                .flex_row()
-                .flex_wrap()
-                .gap(px(6.0))
-                .opacity(t)
-                .children(did.map(|words| {
-                    crate::cinema::button("chat-did", words, &theme)
-                        .size(ButtonSize::Small)
-                        .lit(if open { 0.9 } else { 0.0 })
-                        .on_click(send(DrawerEvent::ToggleWorkSteps(LIVE_STEPS_ID.into())))
-                }))
-                .children(first.map(|stops| {
-                    let (switch, event) = crate::show_first::show_first_button(stops, &theme);
-                    switch.on_click(send(event))
-                }))
-                .children(fixes.map(|left| {
-                    let word = match left {
-                        1 => "Fix 1 thing".to_string(),
-                        n => format!("Fix {n} things"),
-                    };
-                    crate::cinema::button("panel-fix", word, &theme)
-                        .size(ButtonSize::Small)
-                        .spoken("Ask the agent to fix what the check found")
-                        .on_click(send(DrawerEvent::FixChecks))
-                }))
-                .children(side.then(|| {
-                    crate::cinema::button("open-side-chat", "Side chat", &theme)
-                        .size(ButtonSize::Small)
-                        .on_click(send(DrawerEvent::OpenSideChat))
-                }))
-        },
-    )
+    presence_keep_h("panel-fix-room", things_to_fix(state), move |left, t| {
+        let word = match left {
+            1 => "Fix 1 thing".to_string(),
+            n => format!("Fix {n} things"),
+        };
+        div().w_full().pb(px(OVER_BOX)).flex().opacity(t).child(
+            crate::cinema::button("panel-fix", word, &theme)
+                .size(ButtonSize::Small)
+                .spoken("Ask the agent to fix what the check found")
+                .on_click(move |_, window, cx| {
+                    on_event(PanelEvent::Drawer(DrawerEvent::FixChecks), window, cx);
+                }),
+        )
+    })
 }
 
 /// "5 things I did".
@@ -302,17 +258,19 @@ fn status_line(state: &AppState) -> Option<StatusLine> {
 }
 
 /// The state in words and how far it is: at the right, or `beside` buttons under the words. The
-/// facts stand under the words.
+/// facts stand under the words. With something in `did` a click on the words shows those steps.
 fn render_status_line<F>(
     line: StatusLine,
     beside: bool,
     plan_open: bool,
+    did: Option<(String, bool)>,
     theme: &CecilTheme,
     on_event: F,
 ) -> Div
 where
     F: Fn(PanelEvent, &mut Window, &mut App) + Clone + 'static,
 {
+    let on_did = on_event.clone();
     let far = line.far.map(|far| {
         let spoken = format!("Step {far}, show the plan");
         let far = div()
@@ -347,12 +305,26 @@ where
             .line_clamp(2)
             .child(crate::motion::text_swap("chat-status-words", line.words).spoken())
     };
+    let words = words.min_w(px(0.0)).id("chat-did").relative();
+    let words = match did {
+        None => words,
+        Some((did, open)) => words
+            .debug_selector(|| "chat-did".into())
+            .control(gpui::Role::Button, format!("Show {did}"), theme)
+            .aria_expanded(open)
+            .cursor_pointer()
+            .child(crate::components::control_wash(6.0, false, theme))
+            .on_click(move |_, window, cx| {
+                let steps = DrawerEvent::ToggleWorkSteps(LIVE_STEPS_ID.into());
+                on_did(PanelEvent::Drawer(steps), window, cx);
+            }),
+    };
     div()
         .w_full()
         .flex()
         .flex_col()
         .text_color(crate::cinema::ink(theme))
-        .text_size(px(16.0))
+        .text_size(px(18.0))
         .line_height(px(21.0))
         .font_weight(FontWeight::MEDIUM)
         .child(
@@ -364,10 +336,16 @@ where
                 .justify_between()
                 .gap(px(8.0))
                 .font_weight(FontWeight::SEMIBOLD)
-                .child(words.min_w(px(0.0)))
+                .child(words)
                 .children(at_right),
         )
-        .children(under.map(|far| div().flex().child(far)))
+        .children(under.map(|far| {
+            div()
+                .flex()
+                .text_size(px(15.0))
+                .font_weight(FontWeight::NORMAL)
+                .child(far)
+        }))
         .children(facts.map(|facts| {
             div()
                 .w_full()

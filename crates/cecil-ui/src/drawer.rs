@@ -180,7 +180,12 @@ pub enum DrawerEvent {
     RemoveNoteFile(usize),
     /// Asks the agent to fix what the check found.
     FixChecks,
-    /// The + button: opens or closes the tool browser.
+    /// The "+" of the note box: opens or closes the list behind it.
+    ToggleNoteMenu,
+    CloseNoteMenu,
+    /// Asks for files that go with the note.
+    AddFile,
+    /// Opens or closes the tool browser.
     ToggleTools,
     CloseTools,
     /// The list behind "/".
@@ -290,7 +295,7 @@ pub fn turn_matches_filter(turn: &ActivityTurn, filter: &str) -> bool {
 pub struct PanelParts {
     /// Between the conversation and the note box: the team, or an open question.
     pub over_note: Option<AnyElement>,
-    /// The top of the note box: what the agent does now (`work_box::render_work_head`).
+    /// Right over the note box: what the agent does now (`work_box::render_work_head`).
     pub note_head: Option<AnyElement>,
     /// The panel is low: only what belongs to this video stands in it.
     pub low: bool,
@@ -949,7 +954,7 @@ where
                 ));
             }
 
-            // "5 things I did" in the note box opens them; a step that failed stays in sight.
+            // A click on what the agent does now opens them; a step that failed stays in sight.
             let shown_live_steps =
                 if any_working && state.open_steps.contains(crate::state::LIVE_STEPS_ID) {
                     turn_steps(state)
@@ -1025,7 +1030,11 @@ where
         {
             div()
                 .w_full()
-                .children(parts.note_head)
+                .children(
+                    parts
+                        .note_head
+                        .map(|head| div().px(px(COMPOSER_INSET)).child(head)),
+                )
                 .child(crate::rewind_inline::render(
                     state,
                     target_message_id.as_deref(),
@@ -2783,19 +2792,27 @@ fn composer_hint(state: &AppState, on_frame: bool, steered: Option<&str>) -> Str
     "What should change?".to_string()
 }
 
-/// How long the note box takes to make room for a second way to send.
+/// How long Send takes to leave the line of the words, and to come back.
 const COMPOSER_SWAP: std::time::Duration = std::time::Duration::from_millis(480);
 
-/// The least room for the agent's mark, the tools, the moment and both ways to send in one row,
-/// and for all of them but "Send after this". In less, only the moment stays beside the sending.
-const TWO_WAYS_W: f32 = 400.0;
-const ALL_TOOLS_W: f32 = 280.0;
+/// A cross, for what a click takes off the note.
+const REMOVE_MARK: &str =
+    "M6.4 5L5 6.4L10.6 12L5 17.6L6.4 19L12 13.4L17.6 19L19 17.6L13.4 12L19 6.4L17.6 5L12 10.6Z";
 
 /// Between the edge of the note box and its row of buttons.
 const COMPOSER_ROW_PAD: f32 = 8.0;
 
-/// The note box: the words on top; under them the agent, the tools, the moment the note is about,
-/// and Send. What is attached to the note stands over its words.
+/// The buttons on a line of their own under the words, when Send alone does not do.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum SendWays {
+    /// An agent works: the note waits for it, or goes at once.
+    WaitOrNow,
+    /// A waiting message is being changed.
+    SaveOrCancel,
+}
+
+/// The note box: one line with "+", the words and Send, which grows with the words. What is
+/// attached to the note stands over it, and what the agent does now (`head`) over the box.
 fn render_chat_composer<F>(
     state: &AppState,
     theme: &CecilTheme,
@@ -2820,123 +2837,95 @@ where
         .cloned()
         .unwrap_or_else(|| BrowserView::at_rest(state));
     let any_working = state.voice.working || state.crew.iter().any(|c| c.working);
-    // Queue and Steer take the room of the agent's name. A command runs at once: it has one way.
+    // Under a question the note is one more answer. A command runs at once: it has one way.
+    let answers = state.asks_quick();
     let edits = state.editing_queued.is_some();
-    let two_ways = any_working
-        && !edits
+    let ways = if edits {
+        Some(SendWays::SaveOrCancel)
+    } else if any_working
+        && !answers
         && !input.composer_text.trim().is_empty()
         && input.slash.is_none()
-        && !state.asks_quick();
+    {
+        Some(SendWays::WaitOrNow)
+    } else {
+        None
+    };
 
     // The moment the note is about: a stretch, a spot on the picture, or the frame shown.
-    let frame_label = match state.pointed_range {
-        Some((start, end)) if input.comment_on_frame => crate::timeline::range_label(start, end),
-        _ => format_moment(state.playhead_secs),
+    let moment = match state.pointed_range {
+        Some((start, end)) => crate::timeline::range_label(start, end),
+        None => format_moment(state.playhead_secs),
     };
-    let on_model = on_event.clone();
-    let on_tools = on_event.clone();
-    let on_comment = on_event.clone();
-    // A narrow panel shows only the agent's mark, and "Send after this" on a line of its own.
-    let room = width - 2.0 * (COMPOSER_INSET + COMPOSER_ROW_PAD);
-    let stacks = room < TWO_WAYS_W;
-    let tight = two_ways && room < ALL_TOOLS_W;
-    let left = div()
-        .flex()
-        .flex_row()
-        .items_center()
-        .gap(px(6.0))
-        .children((!tight).then(|| {
-            crate::model_switch::render_agent_button(
-                state,
-                theme,
-                two_ways || room < 320.0,
-                move |ev, w, cx| on_model(DrawerEvent::ModelSwitch(ev), w, cx),
-            )
-        }))
-        .children((!tight).then(|| {
-            crate::cinema::button("chat-add-tool", "+", theme)
+    let send = {
+        let (theme, on_event) = (*theme, on_event.clone());
+        move |id: &'static str, label: &'static str, spoken: &'static str, event: DrawerEvent| {
+            let on_send = on_event.clone();
+            crate::cinema::button(id, label, &theme)
                 .size(ButtonSize::Small)
-                .width(34.0)
-                .spoken("Add a tool")
-                .lit(if state.tools_open { 0.9 } else { 0.0 })
-                .on_click(move |_, window, cx| on_tools(DrawerEvent::ToggleTools, window, cx))
-        }))
-        .when(!state.films_on_stage(), |el| {
-            el.child(
-                crate::cinema::button("chat-comment-frame", frame_label, theme)
-                    .size(ButtonSize::Small)
-                    .spoken(if input.comment_on_frame {
-                        "The note is about this moment"
-                    } else {
-                        "Make the note about this moment"
-                    })
-                    .lit(if input.comment_on_frame || input.spot.is_some() {
-                        0.9
-                    } else {
-                        0.0
-                    })
-                    .on_click(move |_, window, cx| {
-                        on_comment(DrawerEvent::ToggleCommentOnFrame, window, cx);
-                    }),
-            )
-        });
-    // While an agent works a note can wait or go at once: Queue slides in beside the button that
-    // sends, whose word changes.
-    let send = |id: &'static str, label: &'static str, spoken: &'static str, event: DrawerEvent| {
-        let on_send = on_event.clone();
-        crate::cinema::button(id, label, theme)
-            .size(ButtonSize::Small)
-            .spoken(spoken)
-            .on_click(move |_, window, cx| on_send(event.clone(), window, cx))
-    };
-    let queue = send(
-        "chat-queue",
-        "Send after this",
-        "Send when the agent is done with this",
-        DrawerEvent::QueueChat,
-    );
-    let queue_room = {
-        let beside = !stacks;
-        // The same clock as the agent's name, so the row never gets wider than its box.
-        crate::motion::tween_on("chat-queue-room", two_ways, move |t| {
-            let (axis, room) = if beside {
-                (crate::motion::SizeAxis::Width, div().pr(px(6.0)))
-            } else {
-                let line = div().w_full().px(px(COMPOSER_ROW_PAD)).pb(px(6.0));
-                (crate::motion::SizeAxis::Height, line.flex().justify_end())
-            };
-            let room = room.opacity(((t - 0.4) / 0.6).clamp(0.0, 1.0)).child(queue);
-            div().when(t > 0.0, |el| {
-                el.child(crate::motion::ease_size("queue-room", axis, t, room))
-            })
-        })
-        .duration(COMPOSER_SWAP)
-    };
-    let (stacked, queue_room) = if stacks {
-        (Some(queue_room), None)
-    } else {
-        (None, Some(queue_room))
-    };
-    let (label, spoken, event) = if edits {
-        ("Save", "Save the message", DrawerEvent::SendChat)
-    } else if two_ways {
-        ("Send right away", "Send right away", DrawerEvent::SteerChat)
-    } else {
-        ("Send", "Send", DrawerEvent::SendChat)
+                .spoken(spoken)
+                .on_click(move |_, window, cx| on_send(event.clone(), window, cx))
+        }
     };
     let empty = input.composer_text.trim().is_empty() && state.note_files.is_empty();
-    let right = div()
-        .flex()
-        .flex_row()
-        .items_center()
-        .children(queue_room)
-        .children(edits.then(|| {
-            let cancel = DrawerEvent::CancelEditQueued;
-            let spoken = "Leave the message as it was";
-            let cancel = send("chat-cancel-edit", "Cancel", spoken, cancel);
-            div().pr(px(6.0)).child(cancel)
-        }))
-        .child(send("chat-send", label, spoken, event).lit(if empty { 0.0 } else { 0.7 }));
+    let send_one =
+        send("chat-send", "Send", "Send", DrawerEvent::SendChat).lit(if empty { 0.0 } else { 0.7 });
+    let beside = crate::motion::tween_on("chat-send-room", ways.is_none(), move |t| {
+        div().when(t > 0.0, |el| {
+            el.child(crate::motion::ease_size(
+                "send-room",
+                crate::motion::SizeAxis::Width,
+                t,
+                div().opacity(t).child(send_one),
+            ))
+        })
+    })
+    .duration(COMPOSER_SWAP);
+    let under = crate::motion::presence_keep_h("chat-send-ways", ways, move |ways, t| {
+        let (first, then) = match ways {
+            SendWays::WaitOrNow => (
+                send(
+                    "chat-queue",
+                    "Send after this",
+                    "Send when the agent is done with this",
+                    DrawerEvent::QueueChat,
+                ),
+                send(
+                    "chat-steer",
+                    "Send right away",
+                    "Send right away",
+                    DrawerEvent::SteerChat,
+                ),
+            ),
+            SendWays::SaveOrCancel => (
+                send(
+                    "chat-cancel-edit",
+                    "Cancel",
+                    "Leave the message as it was",
+                    DrawerEvent::CancelEditQueued,
+                ),
+                send(
+                    "chat-save-edit",
+                    "Save",
+                    "Save the message",
+                    DrawerEvent::SendChat,
+                ),
+            ),
+        };
+        div()
+            .w_full()
+            .px(px(COMPOSER_ROW_PAD))
+            .pb(px(COMPOSER_ROW_PAD))
+            .flex()
+            .flex_row()
+            // The narrowest panel has them under each other.
+            .flex_wrap()
+            .justify_end()
+            .gap(px(6.0))
+            .opacity(t)
+            .child(first)
+            .child(then.lit(0.7))
+    });
 
     // What is attached to the note: who it is for, the picked clips, the tools.
     let steered = (crate::swarm_sheet::active_swarm_count(state) > 0)
@@ -2944,8 +2933,13 @@ where
         .flatten();
     let removable = |id: SharedString, label: String, spoken: String, event: DrawerEvent| {
         let on_remove = on_event.clone();
+        let place = id.to_string();
         note_chip(0, theme, fonts)
+            .h(px(34.0))
+            .px(px(14.0))
+            .rounded(px(17.0))
             .id(id)
+            .debug_selector(move || place)
             .role(gpui::Role::Button)
             .aria_label(spoken)
             .tab_index(0)
@@ -2953,10 +2947,10 @@ where
             .max_w_full()
             .cursor_pointer()
             .focus_visible(|s| s.underline())
-            .child(crate::components::control_wash(10.0, false, theme))
+            .child(crate::components::control_wash(17.0, false, theme))
             .on_click(move |_, window, cx| on_remove(event.clone(), window, cx))
             .child(div().min_w(px(0.0)).truncate().child(label))
-            .child("x")
+            .child(crate::path_marks::path_mark(REMOVE_MARK, 16.0, ink))
     };
     let target_chip = steered.as_ref().map(|role| {
         removable(
@@ -2964,6 +2958,14 @@ where
             format!("To {role}"),
             format!("Clear steer target {role}"),
             DrawerEvent::Swarm(crate::swarm_sheet::SwarmEvent::SetSteerTarget(None)),
+        )
+    });
+    let moment_chip = (input.comment_on_frame || input.spot.is_some()).then(|| {
+        removable(
+            "chat-moment-chip".into(),
+            moment.clone(),
+            format!("The note is about {moment}. Take that off"),
+            DrawerEvent::ToggleCommentOnFrame,
         )
     });
     let pointed_chip = (!state.pointed_items.is_empty()).then(|| {
@@ -2995,6 +2997,7 @@ where
         })
         .collect();
     let attached = (target_chip.is_some()
+        || moment_chip.is_some()
         || pointed_chip.is_some()
         || tool_chips.is_some()
         || !file_chips.is_empty())
@@ -3009,6 +3012,7 @@ where
             .items_center()
             .gap(px(6.0))
             .children(target_chip)
+            .children(moment_chip)
             .children(pointed_chip)
             .children(file_chips)
             .children(tool_chips)
@@ -3023,15 +3027,13 @@ where
     };
     let hint_ink = ink;
     let on_focus = on_event.clone();
-    // Under a question the note is one more answer: one line, and only Send beside it.
-    let answers = state.asks_quick();
     let words = div()
         .id("chat-composer-input")
         .w_full()
-        .min_h(px(if answers { 50.0 } else { 54.0 }))
+        .min_h(px(50.0))
         .max_h(px(150.0))
         .overflow_y_scroll()
-        .px(px(16.0))
+        .px(px(12.0))
         .pt(px(14.0))
         .pb(px(6.0))
         .text_size(px(15.0))
@@ -3046,6 +3048,8 @@ where
             theme,
         ));
 
+    let menu = crate::note_menu::render_note_menu(state, &moment, theme, on_event.clone());
+    let plus = crate::note_menu::render_plus(state.note_menu_open, theme, on_event.clone());
     div()
         .relative()
         .w_full()
@@ -3055,14 +3059,6 @@ where
         .pb(px(COMPOSER_INSET))
         .flex()
         .flex_col()
-        .children(model_popover)
-        .child(render_tool_browser(
-            browser,
-            COMPOSER_INSET,
-            theme,
-            fonts,
-            on_event.clone(),
-        ))
         .children(crate::waiting_notes::render_waiting(
             state,
             any_working,
@@ -3070,62 +3066,73 @@ where
             fonts,
             on_event.clone(),
         ))
-        // The commands behind "/" hang over the note box, from where it starts.
         .child(
             div()
                 .relative()
                 .w_full()
-                .h(px(0.0))
-                .child(render_slash_menu(
-                    input.slash.cloned(),
-                    NOTE_BOX_PLACE,
-                    width - 2.0 * COMPOSER_INSET,
-                    theme,
-                    move |event, window, cx| on_event(DrawerEvent::Slash(event), window, cx),
-                )),
-        )
-        .child(
-            crate::cinema::slab(crate::cinema::SlabTone::Shade, theme)
-                .relative()
-                .debug_selector(|| "note-box".into())
-                .child(crate::motion::remember_place(NOTE_BOX_PLACE))
-                .w_full()
-                .min_h(px(if answers { 52.0 } else { 104.0 }))
                 .flex()
-                .when(answers, |el| el.items_end())
-                .when(!answers, |el| {
-                    el.flex_col().justify_between().children(head)
-                })
-                .children(attached)
-                .child(match input.spot {
-                    None => div().flex_1().min_w(px(0.0)).child(words),
-                    Some(spot) => div()
-                        .w_full()
-                        .pl(px(12.0))
-                        .pt(px(12.0))
-                        .pb(px(8.0))
-                        .flex()
-                        .flex_row()
-                        .child(crate::spot_note::render_spot(spot.clone()))
-                        .child(div().flex_1().min_w(px(0.0)).mt(px(-10.0)).child(words)),
-                })
-                .children(stacked)
+                .flex_col()
+                .child(crate::motion::remember_place(NOTE_AREA_PLACE))
+                .children(head.filter(|_| !answers))
+                // What opens from the box hangs over it, from where it starts.
                 .child(
                     div()
-                        .when(!answers, |el| el.w_full())
-                        .when(answers, |el| el.pt(px(8.0)))
-                        .px(px(COMPOSER_ROW_PAD))
-                        .pb(px(8.0))
+                        .relative()
+                        .w_full()
+                        .h(px(0.0))
+                        .children(model_popover)
+                        .child(render_tool_browser(
+                            browser,
+                            0.0,
+                            theme,
+                            fonts,
+                            on_event.clone(),
+                        ))
+                        .child(menu)
+                        .child(render_slash_menu(
+                            input.slash.cloned(),
+                            NOTE_BOX_PLACE,
+                            width - 2.0 * COMPOSER_INSET,
+                            theme,
+                            move |event, window, cx| {
+                                on_event(DrawerEvent::Slash(event), window, cx)
+                            },
+                        )),
+                )
+                .child(
+                    crate::cinema::slab(crate::cinema::SlabTone::Shade, theme)
+                        .relative()
+                        .debug_selector(|| "note-box".into())
+                        .child(crate::motion::remember_place(NOTE_BOX_PLACE))
+                        .w_full()
+                        .rounded(px(26.0))
                         .flex()
-                        .flex_row()
-                        .items_center()
-                        .justify_between()
-                        .gap(px(6.0))
-                        .children((!answers).then_some(left))
-                        .child(right),
+                        .flex_col()
+                        .children(attached)
+                        .children(input.spot.map(|spot| {
+                            div()
+                                .px(px(COMPOSER_ROW_PAD))
+                                .pt(px(COMPOSER_ROW_PAD))
+                                .child(crate::spot_note::render_spot(spot.clone()))
+                        }))
+                        .child(
+                            div()
+                                .w_full()
+                                .px(px(COMPOSER_ROW_PAD))
+                                .flex()
+                                .flex_row()
+                                .items_end()
+                                .child(div().pb(px(COMPOSER_ROW_PAD)).child(plus))
+                                .child(div().flex_1().min_w(px(0.0)).child(words))
+                                .child(div().pb(px(COMPOSER_ROW_PAD)).child(beside)),
+                        )
+                        .child(under),
                 ),
         )
 }
+
+/// Where the note box and what the agent does over it were drawn, for `place_on_screen`.
+pub(crate) const NOTE_AREA_PLACE: &str = "chat-note-area";
 
 /// Space at each side of the chat box.
 pub(crate) const COMPOSER_INSET: f32 = Geometry::PANEL_PAD;

@@ -7,7 +7,7 @@
 use gpui::{App, FontWeight, Window, deferred, div, prelude::*, px};
 
 use crate::agent_picker::effort_label;
-use crate::components::{agent_app_mark, control_wash};
+use crate::components::control_wash;
 use crate::reach::Reach;
 use crate::state::{AppState, PendingModelSwitch};
 use crate::theme::{BundledFonts, CecilTheme, Geometry, ThemeMode, hex, hexa};
@@ -303,39 +303,6 @@ pub fn switch_context_for(state: &AppState, target: &PendingModelSwitch) -> Mode
     }
 }
 
-/// The agent that gets the note, on the composer. A click opens the agents and their models.
-/// `narrow` shows only its app's mark, when the row has two ways to send.
-pub fn render_agent_button<F>(
-    state: &AppState,
-    theme: &CecilTheme,
-    narrow: bool,
-    on_event: F,
-) -> crate::cinema::Button
-where
-    F: Fn(ModelSwitchEvent, &mut Window, &mut App) + Clone + 'static,
-{
-    crate::ui_rules::claim_control(
-        crate::ui_rules::ControlRole::ModelSwitcher,
-        "chat-model-pill",
-    );
-    let key = active_provider_key(state);
-    let provider = provider_label(key);
-    let (words, spoken) = if crate::swarm_sheet::active_swarm_count(state) > 0 {
-        let summary = crate::swarm_sheet::swarm_pill_summary(state);
-        (summary.clone(), summary)
-    } else {
-        let full = format!("Agent: {}", crate::agent_picker::agent_label(state, key));
-        (provider.to_string(), full)
-    };
-    crate::cinema::button("chat-model-pill", words, theme)
-        .size(crate::cinema::ButtonSize::Small)
-        .spoken(spoken)
-        .mark(agent_app_mark(provider, crate::cinema::ink(theme)))
-        .folded(narrow)
-        .lit(if state.model_switch_open { 0.7 } else { 0.0 })
-        .on_click(move |_, window, cx| on_event(ModelSwitchEvent::TogglePopover, window, cx))
-}
-
 /// The chat's agent picker, over the note box. A press beside it closes it.
 pub fn render_model_popover<F>(
     state: &AppState,
@@ -365,9 +332,9 @@ where
     let sheet = div()
         .id("ms-popover")
         .absolute()
-        .left(px(inset))
-        // Over the composer, however many lines the note has.
-        .bottom(gpui::relative(1.0))
+        .left_0()
+        // Over the note box, however many lines the note has.
+        .bottom(px(crate::note_menu::OVER_BOX))
         .font_family(fonts.ui_sans.clone())
         .occlude()
         .on_mouse_down_out(move |press, window, cx| {
