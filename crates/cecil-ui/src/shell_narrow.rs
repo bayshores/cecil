@@ -241,7 +241,6 @@ impl CecilWorkspaceView {
         let plan = (state.plan_progress.as_ref()).is_some_and(|plan| plan.awaiting_approval)
             || state.open_steps.contains(PLAN_STEPS_ID);
         let waits = !state.notes_view.stopped.is_empty()
-            || !state.notes_view.needs.is_empty()
             || !state.queued_messages.is_empty()
             || state.needs_beside_question().next().is_some()
             || crate::panel_problem::problem_of(state).is_some();

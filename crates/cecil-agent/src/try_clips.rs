@@ -256,6 +256,11 @@ pub(crate) async fn prepare_round(
                 sec(effective_duration)
             )));
         }
+        let to = if input["endsWithMoves"] == true {
+            to.min(crate::idea_sheet::first_end(&documents, &scene.id, doc))
+        } else {
+            to
+        };
         (from, from, to)
     } else {
         let at = input

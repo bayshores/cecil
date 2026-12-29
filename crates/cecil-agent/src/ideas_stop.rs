@@ -68,16 +68,18 @@ fn settled(state: &AgentState) -> bool {
     latest(state).is_some_and(|round| !waits(round) && round["status"] != "none")
 }
 
-/// The video's length, or the brief's while the scene still has the length every new one has.
-fn seconds(state: &AgentState, doc: &Document) -> f64 {
+/// The video's length. While the scene still has the length every new one has, it is the brief's;
+/// with none there either, nobody chose one, and no video counts as short by accident.
+pub(crate) fn seconds(state: &AgentState, doc: &Document) -> f64 {
     let scene = crate::order::seconds_of(doc);
+    if Some(scene) != state.default_length {
+        return scene;
+    }
     let asked = state
         .brief
         .as_ref()
         .and_then(|b| b["length"]["seconds"].as_f64());
-    asked
-        .filter(|_| Some(scene) == state.default_length)
-        .unwrap_or(scene)
+    asked.unwrap_or(f64::INFINITY)
 }
 
 /// Work on the video itself began: a storyboard, a designed layer, an animation or a cut.

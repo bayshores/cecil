@@ -74,7 +74,8 @@ impl AppState {
 
     /// True while a question with answers to tap waits: it stands over the note box.
     pub fn asks_quick(&self) -> bool {
-        self.decision.is_some() && self.stage_mode == StageMode::Decision(DecisionKind::TryQuestion)
+        self.decision.is_some()
+            && matches!(self.stage_mode, StageMode::Decision(kind) if kind.taps_answers())
     }
 
     /// True while the made versions of a choice, or the clips of a question, play on the big
@@ -117,6 +118,7 @@ impl AppState {
             self.stage_mode,
             StageMode::Decision(
                 DecisionKind::TryQuestion
+                    | DecisionKind::Material
                     | DecisionKind::Stop
                     | DecisionKind::Storyboard
                     | DecisionKind::RoughCut
@@ -220,8 +222,10 @@ impl AppState {
     /// True while what the person types is about the open question. The agent waits there, so words
     /// kept for "after this turn" would never reach it. A permission is only given by its buttons.
     pub fn words_go_to_question(&self) -> bool {
-        let asks = [DecisionKind::TryQuestion, DecisionKind::Stop].map(StageMode::Decision);
-        self.asks_over_note_box() || self.has_pick() || asks.contains(&self.stage_mode)
+        let asks = |kind: DecisionKind| kind.taps_answers() || kind == DecisionKind::Stop;
+        self.asks_over_note_box()
+            || self.has_pick()
+            || matches!(self.stage_mode, StageMode::Decision(kind) if asks(kind))
     }
 }
 

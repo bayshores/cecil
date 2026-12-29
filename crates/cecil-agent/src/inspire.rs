@@ -1001,11 +1001,11 @@ pub fn keep_for_compare(state: &mut cecil_store::AgentState, input: &Value, data
         return;
     }
     let n = crate::inspire_sounds::next_search(state);
-    let ids: Vec<Value> = data["refs"]
-        .as_array()
-        .into_iter()
-        .flatten()
-        .filter_map(|r| r["id"].as_str().map(|id| json!(id)))
+    let found = || data["refs"].as_array().into_iter().flatten();
+    let ids: Vec<&str> = found().filter_map(|r| r["id"].as_str()).collect();
+    let doubted: Vec<&str> = found()
+        .filter(|r| r["doubt"].as_array().is_some_and(|why| !why.is_empty()))
+        .filter_map(|r| r["id"].as_str())
         .collect();
     let searches = state
         .extra
@@ -1015,7 +1015,7 @@ pub fn keep_for_compare(state: &mut cecil_store::AgentState, input: &Value, data
         *searches = json!([]);
     }
     if let Some(list) = searches.as_array_mut() {
-        list.push(json!({ "n": n, "query": query, "kind": kind, "ids": ids }));
+        list.push(json!({ "n": n, "query": query, "kind": kind, "ids": ids, "doubted": doubted }));
         let over = list.len().saturating_sub(SEARCHES_KEPT);
         list.drain(..over);
     }

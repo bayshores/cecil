@@ -306,33 +306,11 @@ pub struct StoppedEdit {
     pub note_text: Option<String>,
 }
 
-/// One ready answer to a material need.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-pub struct NeedOption {
-    /// 1-based, as the agent numbered it.
-    pub number: usize,
-    pub label: String,
-    pub cost: String,
-    pub recommended: bool,
-}
-
-/// What the material cannot give the video: a question with ready answers.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-pub struct MaterialNeed {
-    pub id: String,
-    pub ask: String,
-    /// The recommended option first.
-    pub options: Vec<NeedOption>,
-    /// `None` while open; otherwise the chip for the answer ("you have it", the picked option).
-    pub answered: Option<String>,
-}
-
-/// The notes lifecycle shown in the chat view: note states, stopped edits and material needs.
+/// The notes lifecycle shown in the chat view: note states and stopped edits.
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 pub struct NotesView {
     pub notes: Vec<NoteRow>,
     pub stopped: Vec<StoppedEdit>,
-    pub needs: Vec<MaterialNeed>,
 }
 
 impl NotesView {
@@ -402,12 +380,19 @@ pub enum DecisionKind {
     Approval,
     TrySketch,
     TryQuestion,
+    /// Something the video lacks: they add it, or say what to do without it.
+    Material,
     Variants,
     Judge,
     Pick,
 }
 
 impl DecisionKind {
+    /// Its answers stand over the note box, one row each (`quick_ask`).
+    pub fn taps_answers(self) -> bool {
+        matches!(self, Self::TryQuestion | Self::Material)
+    }
+
     /// The question puts options side by side; a checkpoint or a permission has none to compare.
     pub fn compares_options(self) -> bool {
         !matches!(
@@ -1944,9 +1929,8 @@ impl AppState {
         !has_visual_layer && (self.voice.working || self.crew.iter().any(|c| c.working))
     }
 
-    /// True when the open video has timeline content ready to show, or the agent has started
-    /// editing the project (non-default duration, storyboard, audio/visual layers, plan, or an
-    /// active editing call). Stays false only for a brand-new idle empty scene before editing.
+    /// True when the open video has something for the timeline to show, or gets it right now from an
+    /// edit. An agent that only reads, asks or plans leaves an empty video without one.
     pub fn timeline_ready(&self) -> bool {
         let has_timeline_items = !self.layers.is_empty()
             || !self.storyboard.is_empty()
@@ -1960,16 +1944,8 @@ impl AppState {
             return false;
         }
         let working = self.voice.working || self.crew.iter().any(|c| c.working);
-        let agent_editing = working
-            && (self.plan_progress.is_some()
-                || self
-                    .scenes
-                    .iter()
-                    .any(|s| (s.duration_secs - 5.0).abs() > 0.1)
-                || self.live_steps.iter().any(|step| {
-                    let s = step.summary.as_str();
-                    s == "Editing" || s == "Setting up the project"
-                }));
+        let agent_editing =
+            working && (self.live_steps.iter()).any(|step| step.summary.as_str() == "Editing");
         if agent_editing {
             return true;
         }
@@ -2779,7 +2755,7 @@ mod tests {
         s.scenes.clear();
         assert!(!s.timeline_ready());
 
-        // Scene duration changed while agent is actively editing opens the timeline early.
+        // A scene with something in it.
         s.scenes = vec![SceneSummary {
             id: "s1".into(),
             name: "Scene 1".into(),
@@ -2816,8 +2792,12 @@ mod tests {
         });
         assert!(s.timeline_ready());
 
-        // Active Editing call opens the timeline even on an empty 5s scene.
+        // An agent that asks or reads opens none for an empty video, however long it will be.
         s.storyboard.clear();
+        s.scenes[0].duration_secs = 45.0;
+        assert!(!s.timeline_ready());
+
+        // Active Editing call opens the timeline even on an empty 5s scene.
         s.scenes[0].duration_secs = 5.0;
         s.live_steps.push(WorkStep {
             summary: "Editing".into(),

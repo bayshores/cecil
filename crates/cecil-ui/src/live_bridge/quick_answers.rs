@@ -30,6 +30,11 @@ pub(super) async fn use_several(
         .collect();
     let input = json!({ "action": "pick", "project": target.project_id, "id": target.item_id,
         "pick": letters });
+    send_and_tell(ctx, target, input).await;
+}
+
+/// Saves an answer, shows it in the chat, and the agent goes on after the last one.
+pub(super) async fn send_and_tell(ctx: &mut CommandCtx<'_>, target: DecisionTarget, input: Value) {
     let heard = super::decisions::agent_hears(ctx.service, &target.project_id);
     let sent = send(ctx, &target, input).await;
     if sent.is_ok()
@@ -85,7 +90,7 @@ pub(super) fn said_as(
             AnsweredQuestion {
                 id: one.id.clone(),
                 question: one.question.clone(),
-                can_change,
+                can_change: can_change && cecil_agent::tries::is_round_id(&one.id),
             },
         ),
         _ => Said::Gone,

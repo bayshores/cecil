@@ -373,6 +373,7 @@ mod tests {
         use crate::UiCommand;
         for (name, press) in [
             ("quick-who", &["decision-answer-1"][..]),
+            ("quick-material", &["decision-answer-1"][..]),
             ("quick-look", &["decision-your-call"][..]),
             (
                 "quick-several",

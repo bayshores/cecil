@@ -61,6 +61,7 @@ const DRAW_KEPT: &str = "idea_draw";
 const LINE_KEPT: usize = 200;
 /// The longest stretch an idea shown to the person plays.
 const CLIP_SECONDS: f64 = 6.0;
+const CLIP_SHORTEST: f64 = 2.0;
 
 // ---- angles --------------------------------------------------------------------------------
 
@@ -440,29 +441,49 @@ fn scene_of<'a>(doc: &'a Document, id: &str) -> Option<&'a Scene> {
     doc.scenes.iter().find(|s| s.id == id)
 }
 
-/// Five moments over the time the idea plays: `seconds` when it says so, else from its first new
-/// effect to the end of its last. A program that says no length runs to the end of the scene, so
-/// it is seen over its first seconds, unless its code spreads itself over that time (`progress`).
-fn moments(doc: &Document, scene: &Scene, before: &Document, seconds: Option<f64>) -> Vec<f64> {
+/// When each new program of an idea starts and ends, and whether it says no length of its own.
+fn plays(doc: &Document, scene: &Scene, before: &Document) -> Vec<(f64, f64, bool)> {
     let known: Vec<String> = program_prints::used_in(before)
         .iter()
         .map(|used| used.effect.id.clone())
         .collect();
-    let spans = program_prints::used_in(doc)
+    program_prints::used_in(doc)
         .into_iter()
         .filter(|used| used.scene == scene.id && !known.contains(&used.effect.id))
         .map(|used| {
             let (from, to) = (used.effect.start, used.effect.start + used.effect.duration);
             let spread = (used.effect.code.as_deref()).is_some_and(|c| c.contains("progress"));
-            let open = to >= scene.duration - 0.05 && !spread;
-            (
-                from,
-                if open {
-                    to.min(from + SKETCH_SECONDS)
-                } else {
-                    to
-                },
-            )
+            (from, to, to >= scene.duration - 0.05 && !spread)
+        })
+        .collect()
+}
+
+/// When the first of the ideas has no program left to draw: the clips end there, before the bare
+/// layer under a program shows.
+pub(crate) fn first_end(ideas: &[Arc<Document>], scene_id: &str, before: &Document) -> f64 {
+    ideas
+        .iter()
+        .filter_map(|doc| {
+            let ends = plays(doc, scene_of(doc, scene_id)?, before);
+            ends.into_iter().map(|(_, to, _)| to).reduce(f64::max)
+        })
+        .fold(f64::MAX, f64::min)
+        .max(CLIP_SHORTEST)
+}
+
+/// Five moments over the time the idea plays: `seconds` when it says so, else from its first new
+/// effect to the end of its last. A program that says no length runs to the end of the scene, so
+/// it is seen over its first seconds, unless its code spreads itself over that time (`progress`).
+fn moments(doc: &Document, scene: &Scene, before: &Document, seconds: Option<f64>) -> Vec<f64> {
+    let spans = plays(doc, scene, before)
+        .into_iter()
+        .map(|(from, to, open)| {
+            let seen = if open {
+                to.min(from + SKETCH_SECONDS)
+            } else {
+                to
+            };
+            (from, seen)
         });
     let (from, to) = spans.fold((f64::MAX, 0.0_f64), |(a, b), (from, to)| {
         (a.min(from), b.max(to))
@@ -490,6 +511,12 @@ pub(crate) async fn look_ideas(
     state: &cecil_store::AgentState,
     input: &Value,
 ) -> Result<ToolResponse, AgentError> {
+    let by_agent = !crate::order::by_person(caller);
+    if by_agent && let Some(first) = crate::film_first::before_ideas(svc, project_id, state).await?
+    {
+        return Ok(first);
+    }
+    let shows_app = by_agent && crate::film_first::ideas_show_app(svc, project_id, state);
     let asked = asked_words(state, &doc.name);
     let listed = input["ideas"].as_array().filter(|l| l.len() > 1);
     if let Some(list) = listed.filter(|l| l.iter().all(|one| one["ops"].is_null())) {
@@ -527,6 +554,10 @@ pub(crate) async fn look_ideas(
                     refused.push((name, "deletes the scene".to_string()));
                     continue;
                 };
+                if shows_app && !crate::film_first::on_screen(drawn) {
+                    refused.push((name, crate::film_first::NOT_ON_SCREEN.to_string()));
+                    continue;
+                }
                 let seconds = [one, input]
                     .iter()
                     .find_map(|from| from["seconds"].as_f64().filter(|s| *s > 0.0));
@@ -906,6 +937,9 @@ pub(crate) fn as_sketches(
     map.remove("sheet");
     map.insert("kind".to_string(), json!("sketch"));
     map.insert("options".to_string(), Value::Array(options));
+    if map.get("to").is_none_or(Value::is_null) {
+        map.insert("endsWithMoves".to_string(), json!(true));
+    }
     for (key, value) in [
         ("question", json!("Which idea should I make?")),
         ("from", json!(0.0)),

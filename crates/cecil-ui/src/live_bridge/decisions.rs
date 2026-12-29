@@ -366,6 +366,18 @@ pub(super) async fn answer_decision_live(
             Ok(done)
         }
 
+        DecisionKind::Material => {
+            let state = (service.agent_state().read(pid).await)
+                .map_err(|e| failed("Read agent state", &e))?;
+            let words = (approved == Some(false)).then_some(note_str.as_str());
+            let input = super::material::answer(&state, &target.item_id, choice_index, words)
+                .ok_or(AnswerError::Stale)?;
+            ask_engine(service, ToolVerb::Notes, input, Some(pid.to_string()))
+                .await
+                .map_err(|e| failed("Send answer", &e))?;
+            Ok(crate::decision::THANKS.to_string())
+        }
+
         DecisionKind::Judge => {
             let (winner, done) = match (choice_index, approved) {
                 (Some(0), Some(true)) => ("a", "Picked take A."),

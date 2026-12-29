@@ -71,9 +71,7 @@ pub fn situation_of(state: &AppState) -> Situation {
     if plan.is_some_and(|plan| plan.total > 0 && plan.awaiting_approval) {
         return Situation::PlanReady;
     }
-    if state.needs_items.iter().any(|need| !need.elsewhere)
-        || (state.notes_view.needs.iter()).any(|need| need.answered.is_none())
-    {
+    if state.needs_items.iter().any(|need| !need.elsewhere) {
         return Situation::NeedsSomething;
     }
     if let Some(work) = work_of(state) {
@@ -218,7 +216,8 @@ pub fn mood_of(state: &AppState) -> Mood {
             | DecisionKind::RoughCut
             | DecisionKind::NewLook
             | DecisionKind::Approval
-            | DecisionKind::TryQuestion,
+            | DecisionKind::TryQuestion
+            | DecisionKind::Material,
         )
         | Situation::Paused
         | Situation::PlanReady

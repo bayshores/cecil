@@ -83,6 +83,7 @@ pub const DESIGN_FIXTURES: &[&str] = &[
     "export-others",
     "undo-question",
     "quick-who",
+    "quick-material",
     "quick-look",
     "quick-several",
 ];

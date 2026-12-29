@@ -251,6 +251,11 @@ async fn action_new(svc: &AgentService, input: &Value) -> Result<ToolResponse, A
     let created = svc.store().create_project(doc, folder_id).await?;
     svc.current_project()
         .set(Some(created.document.id.clone()))?;
+    if input.get("duration").and_then(Value::as_f64).is_none() {
+        // Nobody chose this length: no rule about short videos goes by it.
+        let own = |state: &mut cecil_store::AgentState| state.default_length = Some(duration);
+        svc.agent_state().update(&created.document.id, own).await?;
+    }
 
     let event = json!({
         "type": "project_created",

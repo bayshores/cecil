@@ -1,5 +1,5 @@
-//! `notes {action:"wait", id}`: the agent waits in the call while a stop, or ideas to pick from,
-//! wait in cecil, and goes on as soon as the person answers there. Read-only: it reads
+//! `notes {action:"wait", id}`: the agent waits in the call while a stop, ideas to pick from or a
+//! question about missing material wait in cecil, and goes on as soon as the person answers there. Read-only: it reads
 //! the agent state (one file stat per check; the file is parsed again only when it changed) and
 //! never writes.
 //!
@@ -138,6 +138,27 @@ pub(crate) async fn notes_wait(
                     .is_some_and(|own| own.eq_ignore_ascii_case(id)),
                 None => crate::ideas_stop::waits(round),
             });
+        // What the video lacks is asked too (M1); its answer says all the agent needs.
+        let need = match asked_id {
+            Some(id) => crate::needs::by_id(&state, id),
+            None => crate::needs::open_needs(&state)
+                .into_iter()
+                .find(|need| need["status"] == "open"),
+        };
+        if let Some(need) = need.filter(|_| round.is_none() && picks.is_none()) {
+            let id = need["id"].as_str().unwrap_or("").to_string();
+            if need["status"] != "open" {
+                let data = json!({ "id": id, "status": need["status"], "answer": need["answer"] });
+                return Ok(ToolResponse::ok(data, crate::needs::answer_words(&need)));
+            }
+            if tokio::time::Instant::now() >= deadline {
+                let text = format!("{id} still waits for the person in cecil.");
+                let data = json!({ "id": id, "status": "waiting" });
+                return Ok(ToolResponse::ok(data, text).with_next(wait_call(&id)));
+            }
+            tokio::time::sleep(CHECK_EVERY.min(deadline - tokio::time::Instant::now())).await;
+            continue;
+        }
         let round = round.or(picks);
         let Some(round) = round else {
             return Ok(match asked_id {

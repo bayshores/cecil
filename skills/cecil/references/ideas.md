@@ -21,6 +21,8 @@ Contents: Sketch several · Before you build · The story · What to look for ·
    everyone's favorite: four agents once listed four different dozens and all built the same row.
 3. **Sketch them**: the same call with `ops` in each (1 to 8 ideas) draws five moments of each on its
    own copy of the project (an empty one is fine) and saves nothing.
+   - A video about an app starts from the app on screen: film it first (`project {action:"record",
+     options:{step:"shoot"}}`), then put a clip of it in every idea. `app_not_filmed` names the call.
    - The moment itself, 2 to 4 s, with the real words and any real footage: words or clip first,
      then `add_animation {effect:"program", code}`. Leave out logos, captions and the rest.
    - A second word for the program to read is a text layer with `visible:false`.

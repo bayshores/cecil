@@ -762,7 +762,7 @@ pub(crate) fn mark_applied(state: &mut AgentState, id: &Value) {
 }
 
 /// "T3", as a round is named.
-pub(crate) fn is_round_id(id: &str) -> bool {
+pub fn is_round_id(id: &str) -> bool {
     id.strip_prefix(['T', 't'])
         .is_some_and(|n| !n.is_empty() && n.chars().all(|c| c.is_ascii_digit()))
 }
