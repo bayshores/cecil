@@ -3550,11 +3550,7 @@ fn project_open_decision(
     }
 
     // 3. Waiting try / sketch / question round
-    if let Some(round) = list_tries(agent_state)
-        .into_iter()
-        .rev()
-        .find(|r| r.get("status").and_then(Value::as_str) == Some("waiting"))
-    {
+    if let Some(round) = cecil_agent::quick_questions::open_round(agent_state) {
         let kind = match round.get("kind").and_then(Value::as_str).unwrap_or("try") {
             "question" => DecisionKind::TryQuestion,
             "variants" => DecisionKind::Variants,

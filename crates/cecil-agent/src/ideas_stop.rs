@@ -81,7 +81,7 @@ fn seconds(state: &AgentState, doc: &Document) -> f64 {
 }
 
 /// Work on the video itself began: a storyboard, a designed layer, an animation or a cut.
-fn begun(doc: &Document) -> bool {
+pub(crate) fn begun(doc: &Document) -> bool {
     doc.board.is_some() || !crate::order::built_ids(doc).is_empty() || crate::order::cuts_video(doc)
 }
 

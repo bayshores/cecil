@@ -98,9 +98,12 @@ pub(crate) async fn notes_wait(
         let status = round["status"].as_str().unwrap_or("").to_string();
         // Answered, but cecil still gives the scene the shape they chose: not theirs to edit yet.
         let shaping = takes_shape(round);
-        if !crate::ideas_stop::waits(round) && !shaping {
+        if !crate::quick_questions::still_waits(&state, round) && !shaping {
             let (answer, text) = if crate::tries::is_round_id(&id) {
-                (&round["pick"], crate::tries::outcome_words(round))
+                (
+                    &round["pick"],
+                    crate::quick_questions::outcomes(&state, round),
+                )
             } else {
                 (&round["answer"], answered_text(&state, round, &id))
             };

@@ -130,7 +130,8 @@ End every turn with one of: `Done: <file>`, `Done, with open questions: …` or
 
 A question with 2 to 4 answers (a length, a song, a wording) goes in the app and in the chat:
 `notes {action:"ask", question, options:[{name, detail}], recommend:"A", context}`, or
-`questions:[…]` (up to 4, shown one after another). Write it with its lettered answers in the chat
+`questions:[…]` (up to 4 of these, shown one after another; `several:true` on one that takes more
+than one answer; after a short request: quick questions, direction reference). Write it with its lettered answers in the chat
 too (they may not have cecil open), then `notes {action:"ask", id:"T1"}` waits (about a minute a
 call; a shell: `cecil notes ask id=T1`, in the background if your app can). Answers: a letter, their own
 words (`other`) or `yours` (your call: decide). An answer given in the chat: `notes {action:"ask",

@@ -399,6 +399,9 @@ pub fn create_try_round(state: &mut AgentState, input: &Value) -> Result<Value, 
         "createdAt": Utc::now().to_rfc3339(),
     });
     if let Some(map) = round.as_object_mut() {
+        if kind == "question" && input["several"] == true {
+            map.insert("several".to_string(), json!(true));
+        }
         if let Some(rec) = recommend {
             map.insert("recommend".to_string(), json!(rec));
         }
@@ -493,12 +496,15 @@ pub async fn pick_try_option(
             .unwrap_or(rounds.len() - 1)
     };
 
-    let raw_pick = input
-        .get("pick")
-        .or_else(|| input.get("choice"))
-        .or_else(|| input.get("winner"))
-        .or_else(|| input.get("letter"))
-        .and_then(Value::as_str)
+    let sent_pick = ["pick", "choice", "winner", "letter"]
+        .iter()
+        .find_map(|key| input.get(*key));
+    // Several answers at once read as one pick: "A, C".
+    let several =
+        sent_pick.and_then(|pick| crate::quick_questions::picked_letters(&rounds[idx], pick));
+    let raw_pick = several
+        .as_deref()
+        .or_else(|| sent_pick.and_then(Value::as_str))
         .map(str::trim)
         .filter(|s| !s.is_empty())
         .ok_or_else(|| {
@@ -518,7 +524,9 @@ pub async fn pick_try_option(
         .map(|s| clean_words(s, MAX_NOTE_LEN))
         .unwrap_or_default();
 
-    let (pick_norm, status, chosen_option) = if TRY_ANSWERS.contains(&lower.as_str()) {
+    let (pick_norm, status, chosen_option) = if several.is_some() {
+        (raw_pick.to_string(), "picked".to_string(), None)
+    } else if TRY_ANSWERS.contains(&lower.as_str()) {
         (lower.clone(), lower.clone(), None)
     } else if QUESTION_ANSWERS.contains(&lower.as_str()) {
         if lower == "other" && words.is_empty() {
@@ -577,6 +585,9 @@ pub async fn pick_try_option(
         map.insert("status".to_string(), json!(status));
         map.insert("pick".to_string(), json!(pick_norm));
         map.insert("pickedAt".to_string(), json!(now_iso));
+        if !own {
+            map.insert("byPerson".to_string(), json!(true));
+        }
         if !words.is_empty() {
             map.insert("words".to_string(), json!(words));
         }
@@ -781,7 +792,13 @@ pub(crate) fn outcome_words(round: &Value) -> String {
             "{id}: they took none of these as it is and wrote {}. Answer them in the chat. If it says what to make, make that. If it asks for other ideas, show new ones; if it only asks something, show the same ones again after your answer.",
             question_answer(round)
         ),
-        _ => format!("{id}: the answer is {}{said}.", question_answer(round)),
+        _ => {
+            let was = round["was"].as_str();
+            let was = was.map_or_else(String::new, |was| {
+                format!(" (they changed it: it was {was})")
+            });
+            format!("{id}: the answer is {}{said}{was}.", question_answer(round))
+        }
     }
 }
 
@@ -821,7 +838,7 @@ pub(crate) async fn answer(
 }
 
 /// How a question was answered (the original's questionAnswer).
-fn question_answer(round: &Value) -> String {
+pub(crate) fn question_answer(round: &Value) -> String {
     let pick = round["pick"].as_str().unwrap_or("");
     if pick == "yours" {
         return "your call".to_string();
@@ -829,13 +846,24 @@ fn question_answer(round: &Value) -> String {
     if pick == "other" {
         return format!("\"{}\"", round["words"].as_str().unwrap_or(""));
     }
-    round["options"]
-        .as_array()
-        .and_then(|options| options.iter().find(|option| option["letter"] == pick))
-        .map_or_else(
-            || pick.to_string(),
-            |option| format!("{pick} ({})", option["name"].as_str().unwrap_or("")),
-        )
+    let letters: Vec<&str> = pick.split(", ").collect();
+    let options = round["options"].as_array().into_iter().flatten();
+    let named: Vec<String> = options
+        .filter(|option| {
+            option["letter"]
+                .as_str()
+                .is_some_and(|l| letters.contains(&l))
+        })
+        .map(|option| {
+            let text = |key: &str| option[key].as_str().unwrap_or("");
+            format!("{} ({})", text("letter"), text("name"))
+        })
+        .collect();
+    if named.is_empty() {
+        pick.to_string()
+    } else {
+        named.join(" and ")
+    }
 }
 
 /// Takes back question `id` while it waits (the original's tries.withdraw): the app stops showing

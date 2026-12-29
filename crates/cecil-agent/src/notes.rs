@@ -1763,6 +1763,13 @@ async fn action_tries(
     {
         return Box::pin(action_pick(svc, project_id, input, caller)).await;
     }
+    if let Some(questions) = input["questions"].as_array() {
+        return Box::pin(crate::quick_questions::ask(svc, project_id, questions)).await;
+    }
+    if input["again"] == true {
+        let id = input["id"].as_str().unwrap_or("");
+        return crate::quick_questions::ask_again(svc, project_id, id, by_person(caller)).await;
+    }
 
     // Ideas of the newest sheet (`look {mode:"variants", ideas}`), shown to the person as clips.
     let from_ideas;
@@ -2006,7 +2013,7 @@ async fn action_pick(
         if let Some(ops) = chosen
             .get("ops")
             .and_then(Value::as_array)
-            .filter(|ops| !ops.is_empty())
+            .filter(|ops| !ops.is_empty() && outcome["round"]["kind"] != "question")
             && let Some(entry) = &entry
         {
             let scene_id = outcome
@@ -2092,6 +2099,9 @@ async fn action_pick(
                 st.extra.insert("soundDirection".to_string(), sd);
             }
             st.inbox = inbox_val;
+            if !own {
+                crate::quick_questions::save_answer(st, &outcome["round"]["id"]);
+            }
         })
         .await?;
 
