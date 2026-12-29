@@ -304,7 +304,8 @@ async fn draw(
     };
     tell("drawing", 0, 0);
     let (project, name) = (&drawing.project, &drawing.name);
-    let _listed = crate::making::under_way(svc, project, name, drawing.step.is_some());
+    let change = drawing.from.as_ref().map(|_| drawing.words.as_str());
+    let _listed = crate::making::under_way(svc, project, name, drawing.step, change);
     let folder = download_folder("draw");
     std::fs::create_dir_all(&folder)?;
     let begun = Instant::now();

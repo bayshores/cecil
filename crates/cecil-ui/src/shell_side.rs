@@ -378,8 +378,13 @@ impl CecilWorkspaceView {
     ) -> AnyElement {
         let entity = cx.entity().clone();
         let project = &self.state.project;
-        let aspect = project.width.max(1) as f32 / project.height.max(1) as f32;
+        let mut aspect = project.width.max(1) as f32 / project.height.max(1) as f32;
         let picture = self.shown.picture.clone();
+        // A drawing may have another shape than the video.
+        if let Some(drawing) = picture.as_ref().filter(|_| self.drawings_on_stage()) {
+            let size = drawing.size(0);
+            aspect = size.width.0.max(1) as f32 / size.height.0.max(1) as f32;
+        }
         let spot =
             (picture.zip(self.state.pointed_spot)).map(|(picture, at)| crate::spot_note::Spot {
                 picture,

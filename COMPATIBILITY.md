@@ -204,7 +204,9 @@ How to read it:
 - **Pictures drawn from words**: Verified with a stand-in Codex, and drawn for real with Codex 0.180. `project draw`
   puts each try in the project with its words, `from` changes one try, `like` goes by pictures of this project only.
   Nothing is sent before the person allows it once for the video; Stop ends the drawing (`draw_picture_tests.rs`).
-- **What the agent makes, try by try**: Partly verified: the list is tested, no screen shows it yet. Tries, the steps
+- **What the agent makes, try by try**: Verified by tests and by hand in the app. A row under the big picture holds every
+  try with what changed in it; one shows large, two can be compared, a spot can be written about, one can be taken
+  (`shell_making.rs`, `stage_drawings.rs`). Tries, the steps
   of one movement (`step`), drawings under way, and one folder the agent names (`notes making`); links, hidden files
   and names that look secret in it are skipped (`making.rs`).
 - **Point at anything in a clip**: Verified by hand on filmed clips. `cut_out {points}` cuts out the whole person or thing under a spot, or with `part` only a piece of it, for every output, so one friend in a group can vanish while the others stay. A spot at another second corrects it forward and back. EdgeTAM follows it (Core ML, 55 MB, macOS 15, a mod in Settings), however small it is; without it Apple Vision's own objects are picked, people who touch one by one. Evidence: `cutout_follow` tests, `a_followed_thing_is_kept_however_small_it_is`, `footage_follows_and_steadies`.

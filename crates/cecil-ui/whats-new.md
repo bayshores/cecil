@@ -16,6 +16,8 @@ newest day's big changes once, one at a time; Settings > Updates has every day.
 
 - After an update, cecil opens the video you were in.
 - You can watch the storyboard while it is being made.
+- You can see every try of a drawing and compare two.
+- Click a spot in a drawing and say what to change.
 
 ## 2026-12-28
 

@@ -254,6 +254,7 @@ impl CecilWorkspaceView {
         if state.films_on_stage() {
             Under::Held(crate::shoot_strips::UNDER_H - TRANSPORT_BELOW_H)
         } else if state.picks_on_film()
+            || self.drawings_on_stage()
             || self.saving_render().is_some()
             || (state.timeline_open && self.versions_open())
         {
@@ -453,7 +454,7 @@ impl CecilWorkspaceView {
         if h < 1.0 {
             return None;
         }
-        let row_gone = self.row_gone();
+        let row_gone = self.timeline_gone();
         // Where only the shots fit, the lanes and the whole film under them are cut off.
         let open_h = if to.timeline < Geometry::TIMELINE_MIN_H {
             SHOTS_H + crate::timeline::FOOT_H
@@ -496,6 +497,7 @@ impl CecilWorkspaceView {
                 .children(splitter)
                 .child(self.film_saving(theme, under_film))
                 .child(self.film_choices(theme, under_film, ask_here))
+                .child(self.drawings_row(theme, (w, h)))
                 .children(self.film_shoot(theme, under_film)),
         )
     }

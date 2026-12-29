@@ -27,6 +27,7 @@ impl CecilWorkspaceView {
         let open = self.state.timeline_open
             || self.saving_render().is_some()
             || self.state.picks_on_film()
+            || self.drawings_on_stage()
             || self.state.films_on_stage();
         let target_h = if open { open_h } else { SHOT_STRIP_TOTAL_H };
         let held = self
@@ -51,7 +52,10 @@ impl CecilWorkspaceView {
 
     /// Whether the edge over the timeline can be dragged: only while the timeline itself is there.
     pub(super) fn timeline_resizes(&self) -> bool {
-        self.state.timeline_open && self.state.timeline_ready() && !self.state.films_on_stage()
+        self.state.timeline_open
+            && self.state.timeline_ready()
+            && !self.state.films_on_stage()
+            && !self.drawings_on_stage()
     }
 
     /// How much of the timeline to show (0 to 1). A new video with nothing built yet has none;

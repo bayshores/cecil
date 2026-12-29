@@ -2783,7 +2783,7 @@ fn composer_hint(state: &AppState, on_frame: bool, steered: Option<&str>) -> Str
     if state.pointed_spot.is_some() {
         return "What should I change right here?".to_string();
     }
-    if on_frame {
+    if on_frame && state.drawings_on_stage().is_none() {
         return format!(
             "What should change at {}?",
             format_moment(state.playhead_secs)
@@ -2967,6 +2967,11 @@ where
             DrawerEvent::Swarm(crate::swarm_sheet::SwarmEvent::SetSteerTarget(None)),
         )
     });
+    // Over a drawing the note is about that drawing, not about a moment of the video.
+    let moment = match state.drawings_on_stage() {
+        Some(shows) => format!("Drawing {}", shows.shown.number),
+        None => moment,
+    };
     let moment_chip = (input.comment_on_frame || input.spot.is_some()).then(|| {
         removable(
             "chat-moment-chip".into(),

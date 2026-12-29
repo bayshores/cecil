@@ -91,6 +91,9 @@ pub const DESIGN_FIXTURES: &[&str] = &[
     "quick-material",
     "quick-look",
     "quick-one",
+    "drawings",
+    "drawings-compare",
+    "drawings-spot",
     "quick-several",
 ];
 

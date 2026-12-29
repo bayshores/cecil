@@ -30,6 +30,10 @@ The person sees every try as it is done.
 ```
 
 - `step` numbers the drawings of one movement (1 to 60). The newest try of each step is the one used.
+- The person sees every try in a row with the first sentence of its `words` under it, so say there what
+  changes ("A visor over his eyes."). They click a spot and write: the note starts with
+  `[About the drawing "rider try 2", at the spot 25% from its left and 10% from its top]`. Draw the next
+  try from that one.
 - `making` is for pictures you make with tools of your own: name their folder once, before the first
   one. `plays` is drawings a second and makes them one movement, in the order of their file names.
   Only picture files right in that folder are read. Without `fields` cecil stops looking there.

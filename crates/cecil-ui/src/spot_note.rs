@@ -25,6 +25,10 @@ pub struct Spot {
 /// Whether a click on the picture picks a spot: the video stands still and nothing else has the
 /// stage. A film that plays large keeps its clicks.
 pub(crate) fn can_pick(state: &AppState) -> bool {
+    if let Some(shows) = state.drawings_on_stage() {
+        // A press moves the line while two are compared.
+        return shows.beside.is_none() && !state.stage_maximized;
+    }
     !state.playing
         && state.stage_mode == StageMode::Live
         && state.video_on_screen()

@@ -80,6 +80,7 @@ mod spot_note;
 mod stage;
 mod stage_board;
 mod stage_choices;
+mod stage_drawings;
 mod stage_film;
 pub mod stage_frames;
 mod stage_shoot;
