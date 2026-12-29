@@ -947,4 +947,32 @@ mod tests {
         assert_eq!(kind(Value::Null), DecisionKind::TryQuestion);
         assert_eq!(kind(json!(2.0)), DecisionKind::TrySketch);
     }
+
+    /// "Yes, like this" and "No, change it" about one drawing: the drawing is shown once, and
+    /// there is nothing to pick by eye.
+    #[test]
+    fn a_yes_and_a_no_about_one_picture_show_it_once() {
+        let temp = TempDir::new("one-picture");
+        let mut cfg = ServiceConfig::new(&temp.path);
+        cfg.no_outside = true;
+        let service = AgentService::open(cfg).expect("open AgentService");
+        let asked = |second: &str| {
+            let made = |name: &str, picture: &str| {
+                json!([{ "op": "add_layer", "layerType": "image", "name": name,
+                    "properties": { "src": picture } },
+                    { "op": "add_animation", "layer": name, "preset": "preset-fade" }])
+            };
+            let round = json!({ "id": "T1", "kind": "try", "status": "waiting", "to": 2.0,
+                "question": "Should it all look like this?", "options": [
+                { "letter": "A", "name": "Yes", "ready": true, "ops": made("rider", "/a.png") },
+                { "letter": "B", "name": "No", "ready": true, "ops": made("old", second) }] });
+            let mut state = AgentState::default();
+            state.extra.insert("tries".into(), json!([round]));
+            project_open_decision(&service, "p1", &state).expect("asked")
+        };
+        let one = asked("/a.png");
+        assert_eq!(one.kind, DecisionKind::TryQuestion);
+        assert!(one.quick.one_picture && one.quick.clips);
+        assert_eq!(asked("/b.png").kind, DecisionKind::TrySketch);
+    }
 }

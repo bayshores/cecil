@@ -89,6 +89,7 @@ pub const DESIGN_FIXTURES: &[&str] = &[
     "quick-who",
     "quick-material",
     "quick-look",
+    "quick-one",
     "quick-several",
 ];
 

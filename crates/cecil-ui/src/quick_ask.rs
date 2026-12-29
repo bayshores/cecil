@@ -34,6 +34,11 @@ pub fn render_answers(
     on_event: &StageEventHandler,
 ) -> Div {
     let several = decision.quick.several;
+    let pictures = if decision.quick.one_picture {
+        &[]
+    } else {
+        pictures
+    };
     let rows = decision.options.iter().enumerate().map(|(index, option)| {
         let picture = pictures.get(index).cloned().flatten();
         // Only a checked answer is lit at rest: one press answers, so nothing is chosen before it.
@@ -77,7 +82,7 @@ pub fn render_answers(
     });
     let help = match (several, decision.quick.clips) {
         (true, _) => Some("Pick as many as you want."),
-        (_, true) => Some("Mouse over to watch, click to pick one."),
+        (_, true) if !decision.quick.one_picture => Some("Mouse over to watch, click to pick one."),
         _ => None,
     };
     let end = if several {
@@ -176,7 +181,7 @@ fn answer_words(option: &DecisionOption, theme: &CecilTheme) -> Div {
             div()
                 .text_size(px(15.0))
                 .line_height(px(20.0))
-                .line_clamp(1)
+                .line_clamp(2)
                 .child(about.to_string())
         }));
     div()

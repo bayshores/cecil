@@ -9,6 +9,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 This becomes 0.2.3.
 
 ### Added
+- A question whose answers all make the same picture ("Yes, like this" or "No, change it") shows that picture once and large, with the answers in rows beside it (#469).
 - One agent is one line in the side panel, also when a script of it starts cecil once per call. A storyboard plays on the big picture while it is drawn. A note under a question goes to the agent that asked, and the question steps back until that agent answers (#468).
 - After an update or a restart cecil opens the video that was on screen, and Home has a button to the video an agent works on (#467).
 - Choices sent as text get their pictures too, choices without any are asked in words beside the video, and a question that is too long is refused, not cut off (#465).

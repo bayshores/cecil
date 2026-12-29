@@ -3613,13 +3613,15 @@ fn project_open_decision(
 
     // 3. Waiting try / sketch / question round
     if let Some(round) = cecil_agent::quick_questions::open_round(agent_state) {
+        let one_picture = cecil_agent::try_clips::one_picture(round);
         let kind = match round.get("kind").and_then(Value::as_str).unwrap_or("try") {
             "question" => DecisionKind::TryQuestion,
             "variants" => DecisionKind::Variants,
             "pick" => DecisionKind::Pick,
             // Only a round whose clips are made has the stretch of time they show. One without
             // is a question in words, and there is nothing to look at on the stage.
-            _ if round["to"].is_null() => DecisionKind::TryQuestion,
+            // One picture for all the answers is a question about that picture.
+            _ if round["to"].is_null() || one_picture => DecisionKind::TryQuestion,
             _ => DecisionKind::TrySketch,
         };
         let question = round
@@ -3681,6 +3683,7 @@ fn project_open_decision(
             film: None,
             quick: crate::state::QuickAsk {
                 several: round["several"] == true,
+                one_picture,
                 clips: round["status"] == "waiting"
                     && (round["options"].as_array().into_iter().flatten())
                         .any(|option| option["ready"] == true),

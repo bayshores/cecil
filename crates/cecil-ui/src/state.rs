@@ -1384,6 +1384,9 @@ pub struct QuickAsk {
     pub picked: Vec<usize>,
     /// The answers have clips, which play on the big picture.
     pub clips: bool,
+    /// The answers are about one picture, which is on the big picture and not in their rows.
+    #[serde(default)]
+    pub one_picture: bool,
     /// The person wrote to this question and the agent has not answered yet: how many messages of
     /// the agent there were then.
     #[serde(default)]
