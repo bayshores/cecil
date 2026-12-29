@@ -72,6 +72,15 @@ fn a_sketch_is_seen_while_it_plays_and_a_favorite_stands_beside_the_obvious() {
     let ten = last(&sketch(20.0, "x"), Some(10.0));
     assert!((9.0..10.0).contains(&ten), "{ten}");
 
+    // The clips end with the first idea's program, never on the bare layer under it.
+    let ends = |docs: Vec<Document>| {
+        let docs: Vec<Arc<Document>> = docs.into_iter().map(Arc::new).collect();
+        first_end(&docs, &before.scenes[0].id, &before)
+    };
+    assert_eq!(ends(vec![sketch(5.0, "x"), sketch(4.0, "x")]), 4.0);
+    assert_eq!(ends(vec![sketch(0.5, "x")]), CLIP_SHORTEST);
+    assert!(ends(vec![before.clone()]) > 1000.0, "nothing ends");
+
     let draw = json!({ "rows": ["a moth's appetite eats the note", "a queue of coats", "salt on a road"], "drawn": [2, 3] });
     let row = |code: &str, name: &str| (code.to_string(), name.to_string());
     let obvious = "a moth flies to a lamp";

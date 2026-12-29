@@ -57,6 +57,82 @@ fn title() -> Value {
         "properties": { "text": "Dawn", "x": 80, "y": 80, "width": 600, "height": 120 } }])
 }
 
+/// Ideas about an app start from the app on screen: a small model animates its name otherwise.
+#[cfg(target_os = "macos")]
+#[tokio::test]
+async fn ideas_about_an_app_wait_for_its_picture() {
+    let film = Film::briefed("app-ideas", 20.0, json!({})).await;
+    let ask = json!({ "action": "brief", "ask": "a demo of localhost:3000" });
+    assert!(film.agent(ToolVerb::Notes, ask).await.ok);
+    let one = |i: usize| json!({ "name": format!("idea {i}"), "on": format!("thing{i}") });
+    let list = json!({ "mode": "variants", "obvious": "paper",
+        "ideas": (0..12).map(one).collect::<Vec<_>>() });
+    let first = film.agent(ToolVerb::Look, list.clone()).await;
+    assert_eq!(
+        first.error_code.as_deref(),
+        Some("app_not_filmed"),
+        "{}",
+        first.text
+    );
+    let next = first.next.unwrap_or_default();
+    assert!(
+        next.contains("shoot") && next.contains("localhost:3000"),
+        "{next}"
+    );
+
+    // While they are asked for a recording, nothing goes on without it.
+    let need = json!({ "action": "needs", "items": [{ "what": "a recording of the app",
+        "why": "it should show the app", "ask": "Do you have a recording of it?",
+        "options": [{ "do": "film the page instead", "cost": "no real data", "recommended": true }] }] });
+    assert!(film.agent(ToolVerb::Notes, need).await.ok);
+    for _ in 0..3 {
+        let waits = film.agent(ToolVerb::Look, list.clone()).await;
+        assert!(waits.text.contains("(M1)"), "{}", waits.text);
+    }
+    let answer = json!({ "action": "needs", "id": "M1", "answer": "option 1" });
+    assert!(film.person(ToolVerb::Notes, answer).await.ok);
+
+    // Where filming cannot work, the ideas go on after the second time.
+    let again = film.agent(ToolVerb::Look, list.clone()).await;
+    assert_eq!(again.error_code.as_deref(), Some("app_not_filmed"));
+    assert!(film.agent(ToolVerb::Look, list).await.ok);
+
+    // With the app in the project, an idea that leaves it out is not shown.
+    if cecil_render_gpu::GpuCompositor::new().is_err() {
+        eprintln!("skipped: no GPU adapter here");
+        return;
+    }
+    let file = std::env::temp_dir().join(format!("app-{}.png", uuid::Uuid::new_v4()));
+    let screen = image::RgbaImage::from_fn(64, 36, |x, _| image::Rgba([x as u8 * 4, 90, 60, 255]));
+    screen.save(&file).expect("a picture");
+    let import = json!({ "action": "import", "file": file });
+    let imported = film.agent(ToolVerb::Project, import).await;
+    std::fs::remove_file(&file).ok();
+    let src = imported.data["media"]["src"]
+        .as_str()
+        .unwrap_or_default()
+        .to_string();
+    assert!(!src.is_empty(), "{}", imported.data);
+    let shape = |kind: &str, more: Value| {
+        let mut look = json!({ "x": 0, "y": 0, "width": 1600, "height": 900 });
+        look.as_object_mut()
+            .expect("fields")
+            .extend(more.as_object().expect("fields").clone());
+        json!({ "op": "add_layer", "layerType": kind, "name": "it", "properties": look })
+    };
+    let sheet = json!({ "mode": "variants", "obvious": "paper", "inline": false, "ideas": [
+        { "name": "only a name", "ops": [shape("text", json!({ "text": "Tide", "fontSize": 300 }))] },
+        { "name": "the app", "ops": [shape("image", json!({ "src": src }))] }] });
+    let sheet = film.agent(ToolVerb::Look, sheet).await;
+    let shown = sheet.data["variants"].as_array().map(Vec::len);
+    assert_eq!(shown, Some(1), "{}", sheet.text);
+    assert!(
+        sheet.text.contains("only a name: does not show the app"),
+        "{}",
+        sheet.text
+    );
+}
+
 /// Auto mode covers permissions. The ideas, the storyboard and the rough cut of a new video wait
 /// for the person all the same, and a storyboard's yes never approves a plan without steps.
 #[tokio::test]

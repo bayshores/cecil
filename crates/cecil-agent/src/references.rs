@@ -1462,17 +1462,26 @@ fn not_downloaded(
         let why = read_record(data_dir, id).and_then(|record| record.no_strips);
         why.is_some_and(|why| why != crate::ref_fetch::BOT_CHECK)
     };
-    let another = (state.extra.get("refSearches").and_then(Value::as_array))
-        .into_iter()
-        .flatten()
-        .rev()
-        .filter(|search| search["kind"] != "sounds")
+    let searches = || {
+        (state.extra.get("refSearches").and_then(Value::as_array))
+            .into_iter()
+            .flatten()
+            .rev()
+            .filter(|search| search["kind"] != "sounds")
+    };
+    let doubted = |id: &str| {
+        searches()
+            .filter_map(|search| search["doubted"].as_array())
+            .any(|ids| ids.iter().any(|one| one == id))
+    };
+    let another = searches()
         .flat_map(|search| search["ids"].as_array().into_iter().flatten())
         .filter_map(Value::as_str)
         .find(|one| {
             *one != id
                 && !others.iter().any(|other| other == one)
                 && !saved.iter().any(|have| have == one)
+                && !doubted(one)
                 && !failed(one)
         });
     let input = match another {
@@ -3251,6 +3260,22 @@ pub(crate) async fn reference_gate(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The search said that the second result is no edit, so the third is the one to save.
+    #[test]
+    fn a_result_with_a_doubt_is_not_named_next() {
+        let mut state = AgentState::default();
+        let refs = json!([{ "id": "yt:sample00001" },
+            { "id": "yt:sample00002", "doubt": ["too long"] }, { "id": "yt:sample00003" }]);
+        crate::inspire::keep_for_compare(
+            &mut state,
+            &json!({ "search": "bells" }),
+            &json!({ "topic": "inspire", "refs": refs }),
+        );
+        let dir = std::env::temp_dir();
+        let gone = not_downloaded(&dir, &state, "yt:sample00001", "it is private", None, &[]);
+        assert!(gone.next.expect("a call").contains("yt:sample00003"));
+    }
 
     /// Another YouTube result is no way on while every YouTube download waits.
     #[test]
