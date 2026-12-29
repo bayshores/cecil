@@ -1765,6 +1765,7 @@ async fn action_tries(
     input: &Value,
     caller: &CallerContext,
 ) -> Result<ToolResponse, AgentError> {
+    let input = &crate::tries::lists_from_text(input);
     if input.get("pick").is_some()
         && input.get("options").is_none()
         && input.get("variants").is_none()
@@ -1970,7 +1971,9 @@ async fn action_tries(
                     "Created try round {id}: {q} Its clips render one after another; look {{mode:\"try\"}} shows them once ready.{missing_fonts}"
                 )
             } else {
-                format!("Created try round {id}: {q}")
+                format!(
+                    "Created try round {id}: {q} It has no pictures, so the person picks from the words alone. To show each choice, ask again with kind:\"try\" and in each option the ops that make it: the new round takes its place."
+                )
             },
         )
         .with_events(vec![event]));
