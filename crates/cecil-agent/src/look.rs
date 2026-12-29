@@ -37,6 +37,7 @@ use sha2::{Digest, Sha256};
 
 use crate::AgentService;
 use crate::call_target::{call_scene, need_project, worked_on_scene};
+use crate::change_pictures::{ChangePictures, draw_change};
 use crate::look_frames::{FRAME_MODES, LookAt, Looked, SEEN_KEY, earlier_look};
 use crate::refs::{RefKind, RefResolver, assign_codes};
 use crate::stage_media::StageMedia;
@@ -520,11 +521,23 @@ struct ShotPictureJob {
     made: PictureMade,
 }
 
+/// Two versions of a video, and who gets the pictures of what changed between them.
+struct ChangeJob {
+    before: Arc<Document>,
+    after: Arc<Document>,
+    made: Box<dyn FnOnce(Option<ChangePictures>) + Send>,
+}
+
+enum PictureJob {
+    Shots(ShotPictureJob),
+    Change(ChangeJob),
+}
+
 /// Makes the small pictures of a video's shots, one after another on one low-priority thread of
 /// its own. The thread waits without work between jobs and ends with the last handle.
 #[derive(Clone)]
 pub struct ShotPicturePainter {
-    jobs: mpsc::Sender<ShotPictureJob>,
+    jobs: mpsc::Sender<PictureJob>,
 }
 
 /// How long the renderer stays in memory with nothing to draw.
@@ -552,15 +565,30 @@ impl ShotPicturePainter {
         made: impl FnMut(ShotPictureAsk, ShotPictureAnswer) + Send + 'static,
     ) {
         // A thread that did not start drops the job, which tells the caller it is over.
-        let _ = self.jobs.send(ShotPictureJob {
+        let _ = self.jobs.send(PictureJob::Shots(ShotPictureJob {
             doc,
             next: Box::new(next),
             made: Box::new(made),
-        });
+        }));
+    }
+
+    /// Makes the pictures of what changed from `before` to `after` (at most six small frames).
+    /// `made` gets `None` when the change cannot be seen, and nothing when drawing broke.
+    pub fn paint_change(
+        &self,
+        before: Arc<Document>,
+        after: Arc<Document>,
+        made: impl FnOnce(Option<ChangePictures>) + Send + 'static,
+    ) {
+        let _ = self.jobs.send(PictureJob::Change(ChangeJob {
+            before,
+            after,
+            made: Box::new(made),
+        }));
     }
 }
 
-fn paint_shot_pictures(library: &MediaLibrary, asked: &mpsc::Receiver<ShotPictureJob>) {
+fn paint_shot_pictures(library: &MediaLibrary, asked: &mpsc::Receiver<PictureJob>) {
     crate::background::lower_thread_priority();
     // Making a renderer compiles every shader, most of the cost of a short job: it starts with
     // the first picture that needs it and stays for the next jobs.
@@ -582,7 +610,14 @@ fn paint_shot_pictures(library: &MediaLibrary, asked: &mpsc::Receiver<ShotPictur
         };
         // One broken picture ends its job, not the thread; its renderer goes too.
         let kept = compositor.take();
-        let painted = AssertUnwindSafe(|| paint_shot_picture_job(library, job, kept));
+        let painted = AssertUnwindSafe(|| match job {
+            PictureJob::Shots(job) => paint_shot_picture_job(library, job, kept),
+            PictureJob::Change(job) => {
+                let mut kept = kept;
+                (job.made)(draw_change(library, &job.before, &job.after, &mut kept));
+                kept
+            }
+        });
         compositor = catch_unwind(painted).ok().flatten();
     }
 }
@@ -608,7 +643,13 @@ fn paint_shot_picture_job(
             Some(key) if ask.held_key.as_ref() == Some(&key) => ShotPictureAnswer::Unchanged,
             Some(key) => {
                 let frame = kept_shot_picture(library, &key).or_else(|| {
-                    let frame = draw_shot_picture(&media, &mut compositor, &doc, &ask)?;
+                    let frame = draw_small(
+                        &media,
+                        &mut compositor,
+                        &doc,
+                        (ask.scene_index, ask.time_secs),
+                        SHOT_PICTURE_EDGE,
+                    )?;
                     store_shot_picture(library, &key, &frame);
                     Some(frame)
                 });
@@ -623,31 +664,26 @@ fn paint_shot_picture_job(
     compositor
 }
 
-fn draw_shot_picture(
+/// One small frame: the moment `time_secs` of scene `scene_index`.
+pub(crate) fn draw_small(
     media: &StageMedia,
     compositor: &mut Option<GpuCompositor>,
     doc: &Document,
-    ask: &ShotPictureAsk,
+    (scene_index, time_secs): (usize, f64),
+    edge: u32,
 ) -> Option<RgbaFrameBuffer> {
     if compositor.is_none() {
         *compositor = Some(media.compositor(doc).ok()?);
     }
     let compositor = compositor.as_mut()?;
-    let scene = doc.scenes.get(ask.scene_index)?;
+    let scene = doc.scenes.get(scene_index)?;
     let options = RenderFrameOptions {
         fps: doc.fps.map_or(30.0, |fps| fps.as_f64()),
         ..RenderFrameOptions::default()
     };
     let mut renderer =
         CompositorFrameRenderer::new(compositor, doc, scene.id.clone(), options, Some(media));
-    render_single_frame(
-        &mut renderer,
-        ask.time_secs,
-        scene.width,
-        scene.height,
-        SHOT_PICTURE_EDGE,
-    )
-    .ok()
+    render_single_frame(&mut renderer, time_secs, scene.width, scene.height, edge).ok()
 }
 
 /// High enough that small text stays readable; keeps sheets of footage from growing like PNG.

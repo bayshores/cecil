@@ -18,7 +18,7 @@ pub(super) async fn create(
     let mut full_prompt = combine_prompt(&prompt, starter.as_deref());
     // The line with the picked tools is not part of the name.
     let words = full_prompt.split("\n\nUse: ").next().unwrap_or_default();
-    let title = derive_project_title(words, starter.as_deref());
+    let title = project_title::short_title(words, starter.as_deref());
     let res = ask_engine(
         ctx.service,
         ToolVerb::Project,
@@ -265,45 +265,6 @@ fn combine_prompt(prompt: &str, starter: Option<&str>) -> String {
     }
 }
 
-fn derive_project_title(prompt: &str, starter: Option<&str>) -> String {
-    let candidate = if !prompt.trim().is_empty() {
-        prompt.trim()
-    } else if let Some(s) = starter.map(str::trim).filter(|s| !s.is_empty()) {
-        s
-    } else {
-        return "New video".to_string();
-    };
-    let normalized = candidate.split_whitespace().collect::<Vec<_>>().join(" ");
-    if normalized.is_empty() {
-        return "New video".to_string();
-    }
-    let first_sentence = normalized
-        .split(['.', '!', '?', '\n'])
-        .next()
-        .map(str::trim)
-        .filter(|s| s.chars().count() >= 10)
-        .unwrap_or(&normalized);
-    if first_sentence.chars().count() <= 48 {
-        return first_sentence.to_string();
-    }
-    let mut out = String::new();
-    for word in first_sentence.split_whitespace() {
-        let next_len = out.chars().count() + usize::from(!out.is_empty()) + word.chars().count();
-        if next_len > 48 {
-            break;
-        }
-        if !out.is_empty() {
-            out.push(' ');
-        }
-        out.push_str(word);
-    }
-    if out.is_empty() {
-        first_sentence.chars().take(48).collect()
-    } else {
-        out
-    }
-}
-
 /// The projects cecil could not read, after the others. Their ids are made up here: the ones in the
 /// file may be missing or belong to another project too. When the whole file does not read, one
 /// card stands for all of them, so Home never looks as if there were none.
@@ -320,19 +281,4 @@ pub(super) async fn broken_videos(service: &AgentService) -> Vec<ProjectMeta> {
             ..ProjectMeta::default()
         })
         .collect()
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn a_title_made_from_the_request_ends_on_a_whole_word() {
-        let title = derive_project_title(
-            "make me a trailer for my app godspeed which is found in ~/Code/learnharness. should be 40-50 seconds long.",
-            None,
-        );
-        assert_eq!(title, "make me a trailer for my app godspeed which is");
-        assert!(!title.ends_with(" f"));
-    }
 }

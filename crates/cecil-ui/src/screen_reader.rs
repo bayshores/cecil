@@ -134,6 +134,14 @@ fn questions_messages_dialogs_and_news_are_read(cx: &mut gpui::TestAppContext) {
     said(&waiting, "Label", "The first cut is ready.");
     said(&waiting, "MultilineTextInput", "Or tell me something else");
 
+    let export = heard(&tree(fixture("export-others").expect("fixture"), cx));
+    said(&export, "Dialog", "Export");
+    said(&export, "Button", "Save video. Full quality MP4");
+    said(&export, "Button", "GIF that loops. For chats");
+    let undo = heard(&tree(fixture("undo-question").expect("fixture"), cx));
+    said(&undo, "Label", "Should I undo the bigger title?");
+    said(&undo, "Button", "Go back further");
+
     let mut state = fixture("populated").expect("fixture");
     state.overlay = OverlayState::Confirm {
         title: "Delete this video?".into(),

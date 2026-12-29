@@ -15,7 +15,7 @@ const GAP: f32 = 16.0;
 const RADIUS: f32 = 8.0;
 /// Over and under the row of choices.
 const PAD: (f32, f32) = (14.0, 16.0);
-/// The question's line, while the side panel that asks it is shut.
+/// The question's line, while the side panel does not ask it.
 const ASK_H: f32 = 48.0;
 const NAME_LINE: f32 = 21.0;
 /// A choice this wide has its button beside its name, not under it.
@@ -28,7 +28,7 @@ pub struct ChoiceParts {
     pub decision: DecisionPayload,
     /// One place per choice. The outer `None` is a choice that has no clip at all.
     pub pictures: Vec<Option<Option<Arc<RenderImage>>>>,
-    /// The side panel is shut, so the question is asked here.
+    /// The side panel is shut or too low, so the question is asked here.
     pub ask_here: bool,
 }
 

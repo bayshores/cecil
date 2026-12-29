@@ -16,12 +16,12 @@ use crate::lettering::{Ink, Word};
 use crate::live_bridge::{NoteActionKind, without_addresses};
 use crate::motion::presence_keep_h;
 use crate::reach::Reach;
-use crate::situation::{Mood, Situation, Work, just_saved, shown_mood, situation_of};
+use crate::situation::{Mood, just_saved, shown_mood};
 use crate::slash_menu::{NOTE_BOX_PLACE, SlashEvent, SlashView, render_slash_menu};
 use crate::state::{
     ActivityTurn, AppState, ChatMessage, DecisionKind, DrawerTab, FoundRef, InspectedFrame,
     MaterialNeed, NeedsItem, NoteRow, NoteStatus, OverlayState, StoppedEdit, StudyingView,
-    ToolCallItem, WorkStep, approval_mode_name, format_moment, format_short_time,
+    ToolCallItem, WorkStep, format_moment, format_short_time,
 };
 use crate::theme::{BundledFonts, CecilTheme, Geometry, ThemeMode, hex, hexa};
 use crate::tool_browser::{BrowserView, render_tool_browser, render_tool_chips};
@@ -34,6 +34,8 @@ pub struct DrawerInputState<'a> {
     pub composer_text: &'a str,
     pub composer_focused: bool,
     pub comment_on_frame: bool,
+    /// The spot of the picture the note is about.
+    pub spot: Option<&'a crate::spot_note::Spot>,
     /// The tool browser over the chat box. `None` shows it at rest, as the state says.
     pub tools: Option<&'a BrowserView>,
     /// The open list of commands behind "/".
@@ -174,8 +176,6 @@ pub enum DrawerEvent {
     CloseTools,
     /// The list behind "/".
     Slash(SlashEvent),
-    /// Ask or Auto: whether cecil goes on without asking.
-    SwitchApprovalMode(cecil_schema::ApprovalMode),
     /// Whether the agent shows its ideas, the storyboard and the rough cut first.
     SwitchThreeStops(cecil_schema::ThreeStops),
     FocusToolSearch,
@@ -226,6 +226,8 @@ pub enum DrawerEvent {
     SeeCall(String),
     CrewWatch(String),
     SeekToTime(f64),
+    /// Plays the moment the last change is seen best at.
+    WatchChange(cecil_agent::change_pictures::ChangedMoment),
     /// The Activity log's filter line was clicked.
     FocusActivityFilter,
     /// A found sound effect marked use (true) or no (false).
@@ -271,8 +273,19 @@ pub fn turn_matches_filter(turn: &ActivityTurn, filter: &str) -> bool {
     words.iter().all(|word| text.contains(word.as_str()))
 }
 
+/// What the panel puts around the conversation.
+#[derive(Default)]
+pub struct PanelParts {
+    /// Between the conversation and the note box: the team, or an open question.
+    pub over_note: Option<AnyElement>,
+    /// The top of the note box: what the agent does now (`work_box::render_work_head`).
+    pub note_head: Option<AnyElement>,
+    /// The panel is low: only what belongs to this video stands in it.
+    pub low: bool,
+}
+
 /// Renders the consolidated chat + live activity drawer,
-/// routing every click through `on_event`. `status` stands between the stream and the note box. No tab bar is shown because chat and activity share one
+/// routing every click through `on_event`. No tab bar is shown because chat and activity share one
 /// unified stream.
 pub fn render_drawer_with<F>(
     state: &AppState,
@@ -280,13 +293,14 @@ pub fn render_drawer_with<F>(
     fonts: &BundledFonts,
     width: f32,
     input: DrawerInputState<'_>,
-    status: Option<AnyElement>,
+    parts: PanelParts,
     on_event: F,
 ) -> AnyElement
 where
     F: Fn(DrawerEvent, &mut Window, &mut App) + Clone + 'static,
 {
-    let body = render_chat_view(state, theme, fonts, width, input, status, on_event.clone());
+    let low = parts.low;
+    let body = render_chat_view(state, theme, fonts, width, input, parts, on_event.clone());
 
     // No box of its own: the panel's column (`shell_side.rs`) stands on the light.
     let mut shell = div()
@@ -299,18 +313,15 @@ where
 
     // The card fades and rises in when a new item needs the person, and its height eases open
     // and shut, so the panel below slides instead of jumping.
-    let first_need = (state.needs_beside_question().next())
-        // An open question stands above the chat already.
-        .filter(|_| !state.asks_in_panel())
-        .map(|item| (item.clone(), state.needs_beside_question().count()));
+    let first_need = card_need(state, low).cloned();
     let need_theme = *theme;
     shell = shell.child(presence_keep_h(
         "needs-you-room",
         first_need,
-        move |(item, count), t| {
+        move |item, t| {
             crate::motion::entrance(
                 SharedString::from(format!("needs-you-{}", item.id)),
-                render_needs_you_card(&item, count, &need_theme, on_event).opacity(t),
+                render_needs_you_card(&item, &need_theme, on_event).opacity(t),
             )
             .duration(crate::motion::MotionSpec::ITEM_ENTER)
             .rise(crate::motion::MotionSpec::ITEM_RISE_PX)
@@ -333,23 +344,32 @@ where
         .into_any_element()
 }
 
-/// The first thing another part of cecil needs from the person, with how many more wait.
-fn render_needs_you_card<F>(
-    item: &NeedsItem,
-    total_count: usize,
-    theme: &CecilTheme,
-    on_event: F,
-) -> Div
+/// What the card over the conversation says. An open question is the only one on the screen, and a
+/// `low` panel has no room for another video.
+pub(crate) fn card_need(state: &AppState, low: bool) -> Option<&NeedsItem> {
+    let mut needs = state.needs_beside_question();
+    needs.find(|need| !state.asks_in_panel() && !(low && need.elsewhere))
+}
+
+/// The first thing another part of cecil needs from the person: one line and two buttons. The next
+/// one comes when this one is answered or dismissed.
+fn render_needs_you_card<F>(item: &NeedsItem, theme: &CecilTheme, on_event: F) -> Div
 where
     F: Fn(DrawerEvent, &mut Window, &mut App) + Clone + 'static,
 {
     let id = item.id.clone();
     let target = item.target();
     let on_dismiss = on_event.clone();
-    let open = if total_count > 1 {
-        format!("Open, {} more", total_count - 1)
+    // The words of another video's question are read there, beside what they are about.
+    let (words, about) = if item.elsewhere {
+        let video = item.detail.trim();
+        (
+            format!("I have a question on your {video} video. I'll wait."),
+            None,
+        )
     } else {
-        "Open".to_string()
+        let detail = Some(item.detail.clone()).filter(|words| !words.trim().is_empty());
+        (item.label.clone(), detail)
     };
     div()
         .w_full()
@@ -363,16 +383,15 @@ where
                     div()
                         .text_size(px(15.0))
                         .font_weight(FontWeight::SEMIBOLD)
-                        .child(item.label.clone()),
+                        .line_clamp(2)
+                        .child(crate::reach::says(words)),
                 )
-                .when(!item.detail.trim().is_empty(), |d| {
-                    d.child(
-                        div()
-                            .text_size(px(14.0))
-                            .line_clamp(2)
-                            .child(item.detail.clone()),
-                    )
-                })
+                .children(about.map(|about| {
+                    div()
+                        .text_size(px(15.0))
+                        .line_clamp(2)
+                        .child(crate::reach::says(about))
+                }))
                 .child(
                     div()
                         .pt(px(4.0))
@@ -382,7 +401,7 @@ where
                         .gap(px(8.0))
                         .child(
                             div().flex_1().min_w(px(0.0)).child(
-                                crate::cinema::button("drawer-needs-open", open, theme)
+                                crate::cinema::button("drawer-needs-open", "Answer now", theme)
                                     .lit(0.5)
                                     .wide()
                                     .on_click(move |_, window, cx| {
@@ -469,115 +488,6 @@ pub fn agent_can_pause(state: &AppState) -> bool {
     state.held || state.voice.working || state.just_worked || state.crew.iter().any(|c| c.working)
 }
 
-/// The step the plan is at and how many there are, while it is being carried out.
-fn plan_place(state: &AppState) -> Option<(usize, usize)> {
-    state
-        .plan_progress
-        .as_ref()
-        .filter(|plan| plan.total > 0 && !plan.awaiting_approval)
-        .filter(|plan| agent_can_pause(state) || plan.done < plan.total)
-        .map(|plan| ((plan.done + 1).min(plan.total), plan.total))
-}
-
-/// What the state line says: the words, and at its right how far it is.
-#[derive(Clone, Debug, Default, PartialEq)]
-struct StatusLine {
-    words: String,
-    far: Option<String>,
-    /// `far` is the plan's place: a click opens its steps.
-    opens_plan: bool,
-    /// A second, lighter line of facts.
-    facts: Option<String>,
-    /// The words may take a second line.
-    wraps: bool,
-}
-
-/// What stands over the note box: words on what goes on, or a button for what is left to fix.
-#[derive(Clone, Debug, PartialEq)]
-enum PanelState {
-    Words(StatusLine),
-    Fixes(usize),
-}
-
-/// What is left at rest. The length is under the video and the agent's last words are in the
-/// chat, so nothing here repeats them.
-fn panel_state(state: &AppState) -> Option<PanelState> {
-    if let Some(line) = status_line(state) {
-        return Some(PanelState::Words(line));
-    }
-    // A question or a problem says it already, and what is wrong with the video is not on the
-    // screen while its storyboard is.
-    let busy = situation_of(state) != Situation::Ready || state.shows_storyboard_film();
-    let left = state.open_check_count().filter(|left| *left > 0 && !busy);
-    left.map(PanelState::Fixes)
-}
-
-/// The film being saved has the stage, with its own words and its own "Stop saving".
-fn saves_on_stage(state: &AppState) -> bool {
-    let render = state.voice.active_render.as_ref();
-    render.is_some_and(|render| render.takes_stage) && state.stage_shows_video()
-}
-
-/// The film that is being saved, or was just saved, has the stage and its words.
-pub(crate) fn film_has_stage(state: &AppState) -> bool {
-    saves_on_stage(state) || just_saved(state)
-}
-
-/// The state in words, or `None` at rest and while a question or a problem says it.
-fn status_line(state: &AppState) -> Option<StatusLine> {
-    let place = plan_place(state);
-    let plain = |words: &str| StatusLine {
-        words: words.to_string(),
-        far: place.map(|(step, total)| format!("{step} of {total}")),
-        opens_plan: place.is_some(),
-        ..StatusLine::default()
-    };
-    let works = || {
-        let mut line = plain(&live_header_phase(state));
-        if line.far.is_none() {
-            line.far = format_live_elapsed(state.voice.work_started_at_ms);
-        }
-        line
-    };
-    let next = state.agent_next_words();
-    let while_it_saves = "You can keep editing while it saves.".to_string();
-    Some(match situation_of(state) {
-        Situation::Asks(_) | Situation::Problem => return None,
-        Situation::Paused => plain("Paused"),
-        // The words under the film say how far it is, and the panel on its way out keeps the
-        // words it had.
-        Situation::Saving | Situation::Saved if film_has_stage(state) => StatusLine {
-            words: while_it_saves,
-            wraps: true,
-            ..StatusLine::default()
-        },
-        Situation::Saving | Situation::Saved => {
-            let render = state.voice.active_render.as_ref()?;
-            StatusLine {
-                words: format!("Saving {}", render.format_label),
-                far: Some(format!("{}%", render.progress_pct.min(100))),
-                facts: Some(while_it_saves),
-                ..StatusLine::default()
-            }
-        }
-        Situation::PlanReady => plain("The plan is ready to read"),
-        Situation::NeedsSomething => plain("The agent needs something"),
-        Situation::Working(Work::Team(team)) => StatusLine {
-            words: format!("{team} agents working"),
-            ..StatusLine::default()
-        },
-        Situation::Working(_) => works(),
-        // Between two steps of an agent the line stays.
-        _ if state.just_worked => works(),
-        Situation::TeamFailed(1) => plain("1 agent did not finish"),
-        Situation::TeamFailed(failed) => plain(&format!("{failed} agents did not finish")),
-        Situation::Empty => plain(next.unwrap_or("Nothing in this video yet")),
-        // The draft is on the stage, and the agent works from it.
-        Situation::Ready if state.shows_storyboard_film() => plain(next?),
-        Situation::Ready => return None,
-    })
-}
-
 thread_local! {
     /// Where the team's list is scrolled to.
     static TEAM_SCROLL: gpui::ScrollHandle = gpui::ScrollHandle::new();
@@ -605,46 +515,22 @@ where
     })
 }
 
-/// What goes on, right over the note box: the team, then the state in words with Pause and Stop
-/// while an agent works. `team_h` is the most the team takes (0 hides it); `show_controls` is false while
-/// Pause and Stop stand elsewhere.
-pub fn render_panel_status<F>(
-    state: &AppState,
-    theme: &CecilTheme,
-    team_h: f32,
-    show_controls: bool,
-    on_event: F,
-) -> Div
+/// The agents of a team, over the note box. `team_h` is the most they take (0 hides them).
+pub fn render_panel_team<F>(state: &AppState, theme: &CecilTheme, team_h: f32, on_event: F) -> Div
 where
     F: Fn(PanelEvent, &mut Window, &mut App) + Clone + 'static,
 {
-    // While the panel folds away the stage's caption takes over.
-    if show_controls {
-        crate::ui_rules::claim_control(
-            crate::ui_rules::ControlRole::AgentActivityStatus,
-            "drawer-status-meter",
-        );
-    }
     let theme = *theme;
-    let plan_open = state.open_steps.contains(crate::state::PLAN_STEPS_ID);
-    // Every part keeps its last words while it leaves, and eases its room in and out.
-    let part = |t: f32| div().w_full().pt(px(PART_GAP)).opacity(t);
-    // An open question takes the place of Pause and Stop.
-    // The filming screen has its own Pause and Stop.
-    let asks_or_saves = state.asks_in_panel() || film_has_stage(state) || state.steers_shoot();
-    let controls = (show_controls && agent_can_pause(state) && !asks_or_saves)
-        .then(|| crate::topbar::AgentControls::of(state));
     let team = crate::panel_team::team_view(state).filter(|_| team_h > 0.0);
-    let on_team = on_event.clone();
     let team = presence_keep_h("panel-team-room", team, move |team, t| {
         let rows = crate::panel_team::render_team(team, &theme, move |event, window, cx| {
-            on_team(PanelEvent::Drawer(event), window, cx);
+            on_event(PanelEvent::Drawer(event), window, cx);
         });
         // A long team scrolls; rows that go on past the edge fade into the light.
         let scroll = TEAM_SCROLL.with(Clone::clone);
         let below = f32::from(scroll.max_offset().y + scroll.offset().y);
         let more = (below / 24.0).clamp(0.0, 1.0);
-        part(t).child(
+        div().w_full().pt(px(PART_GAP)).opacity(t).child(
             div()
                 .relative()
                 .child(
@@ -663,175 +549,36 @@ where
                 )),
         )
     });
-    let line = panel_state(state);
-    let row = (line.is_some() || controls.is_some()).then_some((line, controls));
-    let row = presence_keep_h("panel-state-room", row, move |(line, controls), t| {
-        let (on_line, on_controls) = (on_event.clone(), on_event);
-        let beside = controls.is_some();
-        let controls = crate::motion::presence_keep("panel-controls", controls, move |held, t| {
-            let buttons =
-                crate::topbar::render_agent_controls(held, &theme, move |event, window, cx| {
-                    on_controls(PanelEvent::Topbar(event), window, cx);
-                });
-            crate::motion::ease_size(
-                "panel-controls-room",
-                crate::motion::SizeAxis::Width,
-                t,
-                div().pl(px(10.0)).opacity(t).child(buttons),
-            )
-        })
-        .durations(
-            crate::motion::MotionSpec::HOVER,
-            crate::motion::MotionSpec::LEAVE,
-        );
-        let words = line.map(|line| match line {
-            PanelState::Words(line) => {
-                render_status_line(line, beside, plan_open, &theme, on_line).into_any_element()
-            }
-            PanelState::Fixes(left) => {
-                let word = match left {
-                    1 => "Fix 1 thing".to_string(),
-                    n => format!("Fix {n} things"),
-                };
-                let fix = crate::cinema::button("panel-fix", word, &theme)
-                    .size(crate::cinema::ButtonSize::Small)
-                    .spoken("Ask the agent to fix what the check found")
-                    .on_click(move |_, window, cx| {
-                        on_line(PanelEvent::Drawer(DrawerEvent::FixChecks), window, cx);
-                    });
-                div().flex().child(fix).into_any_element()
-            }
-        });
-        part(t)
-            .min_h(px(40.0 + PART_GAP))
-            .flex()
-            .flex_row()
-            .items_center()
-            .child(div().flex_1().min_w(px(0.0)).children(words))
-            .child(controls)
-    });
-    let next = state.next_to_see().filter(|_| agent_can_pause(state));
     div()
         .w_full()
         .flex_shrink_0()
         .px(px(Geometry::PANEL_PAD))
-        .flex()
-        .flex_col()
         .child(team)
-        .child(row)
-        .child(crate::show_first::render_next(next, &theme))
 }
 
 /// Room between the parts of the panel.
 const PART_GAP: f32 = 12.0;
 
-/// The state in words and how far it is: at the right, or `beside` buttons under the words. The
-/// facts stand under the words.
-fn render_status_line<F>(
-    line: StatusLine,
-    beside: bool,
-    plan_open: bool,
-    theme: &CecilTheme,
-    on_event: F,
-) -> Div
-where
-    F: Fn(PanelEvent, &mut Window, &mut App) + Clone + 'static,
-{
-    let far = line.far.map(|far| {
-        let spoken = format!("Step {far}, show the plan");
-        let far = div()
-            .id("chat-status-far")
-            .relative()
-            .flex_shrink_0()
-            .child(far);
-        if !line.opens_plan {
-            return far;
-        }
-        far.role(gpui::Role::Button)
-            .aria_label(spoken)
-            .aria_expanded(plan_open)
-            .tab_index(0)
-            .cursor_pointer()
-            .focus_visible(|s| s.underline())
-            .child(crate::components::control_wash(6.0, false, theme))
-            .on_click(move |_, window, cx| {
-                let plan = crate::state::PLAN_STEPS_ID.to_string();
-                let event = DrawerEvent::ToggleWorkSteps(plan);
-                on_event(PanelEvent::Drawer(event), window, cx);
-            })
-    });
-    let (at_right, under) = if beside { (None, far) } else { (far, None) };
-    let facts = line.facts.filter(|_| !beside);
-    let words = if line.wraps {
-        div().child(crate::reach::words("chat-status-words", line.words))
-    } else {
-        div()
-            .truncate()
-            .child(crate::motion::text_swap("chat-status-words", line.words).spoken())
-    };
-    div()
-        .w_full()
-        .pl(px(4.0))
-        .flex()
-        .flex_col()
-        .text_color(crate::cinema::ink(theme))
-        .text_size(px(16.0))
-        .line_height(px(21.0))
-        .font_weight(FontWeight::MEDIUM)
-        .child(
-            div()
-                .w_full()
-                .flex()
-                .flex_row()
-                .items_center()
-                .justify_between()
-                .gap(px(8.0))
-                .font_weight(FontWeight::SEMIBOLD)
-                .child(words.min_w(px(0.0)))
-                .children(at_right),
-        )
-        .children(under.map(|far| div().flex().child(far)))
-        .children(facts.map(|facts| {
-            div()
-                .w_full()
-                .child(crate::motion::text_swap("chat-status-facts", facts).spoken())
-        }))
-}
-
-/// Words for the panel's state line while the agent is actively working.
-fn live_header_phase(state: &AppState) -> String {
-    let phase = state.voice.work_phase.trim();
-    if !phase.is_empty() {
-        phase.to_string()
-    } else {
-        "Working".to_string()
-    }
-}
-
 // ============================================================================
 // Unified Stream: Chat + Live Work + Plan + Activity + Composer
 // ============================================================================
 
+/// Every step of the agent's newest turn, oldest first: those told with its messages, then those
+/// that came after.
+pub(crate) fn turn_steps(state: &AppState) -> Vec<WorkStep> {
+    let asked = state.chat_messages.iter().rposition(|msg| msg.is_user);
+    let said = &state.chat_messages[asked.unwrap_or(0)..];
+    let mut steps: Vec<WorkStep> = said.iter().flat_map(|msg| msg.work_steps.clone()).collect();
+    steps.extend(visible_live_steps(
+        &state.live_steps,
+        &state.chat_messages,
+        true,
+    ));
+    steps
+}
+
 /// The id that expands past edit turns inline in `AppState::open_steps`.
 const EDITS_HISTORY_ID: &str = "edits";
-
-/// Formats elapsed milliseconds since `started_at_ms` ("12s", "1m 08s"); `None` under 2 seconds.
-fn format_live_elapsed(started_at_ms: Option<i64>) -> Option<String> {
-    let start = started_at_ms?;
-    let now_ms = std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .ok()
-        .and_then(|d| i64::try_from(d.as_millis()).ok())?;
-    let secs = ((now_ms - start).max(0) / 1000) as u64;
-    if secs < 2 {
-        return None;
-    }
-    if secs < 60 {
-        Some(format!("{secs}s"))
-    } else {
-        Some(format!("{}m {:02}s", secs / 60, secs % 60))
-    }
-}
 
 /// The edit history stands in the chat's place.
 pub(crate) fn edits_history_open(state: &AppState) -> bool {
@@ -872,13 +619,14 @@ fn render_chat_view<F>(
     fonts: &BundledFonts,
     width: f32,
     input: DrawerInputState<'_>,
-    status: Option<AnyElement>,
+    parts: PanelParts,
     on_event: F,
 ) -> Div
 where
     F: Fn(DrawerEvent, &mut Window, &mut App) + Clone + 'static,
 {
     let any_working = state.voice.working || state.crew.iter().any(|c| c.working);
+    let low = parts.low;
 
     // Frame notes: in sight while the pointer is over the panel or it is on.
     let on_notes = on_event.clone();
@@ -1165,6 +913,13 @@ where
                     .duration(crate::motion::MotionSpec::ITEM_ENTER)
                     .rise(crate::motion::MotionSpec::ITEM_RISE_PX),
                 );
+                let change =
+                    crate::change_view::render_change(state, &msg.id, theme, on_event.clone());
+                list = list.child(crate::motion::presence_h(
+                    SharedString::from(format!("chat-change-{}", msg.id)),
+                    change.is_some(),
+                    move |t| div().w_full().opacity(t).children(change),
+                ));
             }
         }
 
@@ -1192,8 +947,13 @@ where
                 ));
             }
 
+            // "5 things I did" in the note box opens them; a step that failed stays in sight.
             let shown_live_steps =
-                visible_live_steps(&state.live_steps, &state.chat_messages, any_working);
+                if any_working && state.open_steps.contains(crate::state::LIVE_STEPS_ID) {
+                    turn_steps(state)
+                } else {
+                    visible_live_steps(&state.live_steps, &state.chat_messages, false)
+                };
             if !shown_live_steps.is_empty() {
                 let animate_running = any_working && !state.held && !state.settings.reduce_motion;
                 let work_block = div()
@@ -1205,7 +965,6 @@ where
                     .child(render_step_rows(
                         &shown_live_steps,
                         crate::state::LIVE_STEPS_ID,
-                        state.open_steps.contains(crate::state::LIVE_STEPS_ID),
                         &state.open_steps,
                         &state.studying.saved,
                         animate_running,
@@ -1231,7 +990,13 @@ where
         .relative()
         .flex_1()
         // An open question in a low panel takes the room of the older messages.
-        .min_h(px(if state.decision.is_some() { 0.0 } else { 72.0 }))
+        .min_h(px(
+            if state.decision.is_some() || card_need(state, low).is_some() {
+                0.0
+            } else {
+                72.0
+            },
+        ))
         .w_full()
         .flex()
         .flex_col()
@@ -1248,7 +1013,7 @@ where
         .child(filter_slot)
         .child(list)
         .children(chips)
-        .children(status);
+        .children(parts.over_note);
     root.child(
         if let OverlayState::Rewind {
             target_message_id,
@@ -1256,24 +1021,21 @@ where
             direct,
         } = &state.overlay
         {
-            crate::rewind_inline::render(
-                state,
-                target_message_id.as_deref(),
-                *selected,
-                *direct,
-                theme,
-                fonts,
-                on_event,
-            )
-        } else {
-            let switch = crate::show_first::render_show_first(state, theme, on_event.clone());
             div()
                 .w_full()
-                .flex_shrink_0()
-                .children(switch)
-                .child(render_chat_composer(
-                    state, theme, fonts, width, input, on_event,
+                .children(parts.note_head)
+                .child(crate::rewind_inline::render(
+                    state,
+                    target_message_id.as_deref(),
+                    *selected,
+                    *direct,
+                    theme,
+                    fonts,
+                    on_event,
                 ))
+        } else {
+            let head = parts.note_head;
+            render_chat_composer(state, theme, fonts, width, input, head, on_event)
         },
     )
 }
@@ -1588,17 +1350,20 @@ pub(crate) fn join_places(places: &[String]) -> String {
     }
 }
 
+/// "Looking in Music and Downloads", with what macOS may do while it runs.
+pub(crate) fn places_words(places: &[String], running: bool) -> String {
+    let places = join_places(places);
+    if running {
+        format!("Looking in {places}. macOS may ask you to allow cecil.")
+    } else {
+        format!("Looked in {places}")
+    }
+}
+
 /// The line under a step or a reply that reached macOS-guarded places: an orange bar and
 /// "Looking in Music and Downloads" (with what macOS may do while it runs).
 fn places_line(places: &[String], running: bool, theme: &CecilTheme) -> Div {
-    let mut words = format!(
-        "{} {}",
-        if running { "Looking in" } else { "Looked in" },
-        join_places(places)
-    );
-    if running {
-        words.push_str(". macOS may ask you to allow cecil.");
-    }
+    let words = places_words(places, running);
     div()
         .w_full()
         .flex()
@@ -1817,7 +1582,7 @@ fn matching_step_strip(
 
 /// Splits a step into a crisp human title and an optional plain-English subtitle, never jamming
 /// a raw shell command or monospace slug+note onto one line.
-fn step_row_copy(step: &WorkStep) -> (String, Option<String>) {
+pub(crate) fn step_row_copy(step: &WorkStep) -> (String, Option<String>) {
     let summary = step.summary.trim();
     let detail = step.detail.trim();
     let raw_target = step.target.trim();
@@ -2195,7 +1960,6 @@ const STEP_ENTER: std::time::Duration = std::time::Duration::from_millis(420);
 fn render_step_rows<F>(
     steps: &[WorkStep],
     list_id: &str,
-    open: bool,
     open_steps: &std::collections::HashSet<String>,
     saved_refs: &[crate::state::SavedRefView],
     animate_running: bool,
@@ -2208,51 +1972,10 @@ where
 {
     let step_keys = step_stable_keys(list_id, steps);
     let entries = group_work_steps(steps);
-    let shown = crate::state::WORK_STEPS_SHOWN;
-    let hidden = if open {
-        0
-    } else {
-        entries.len().saturating_sub(shown)
-    };
     let dark = theme.mode == ThemeMode::Dark;
     let mut rows = div().w_full().flex().flex_col().gap(px(3.0));
-    let more_shown = hidden > 0 || (open && entries.len() > shown);
-    {
-        let id = list_id.to_string();
-        let on_more = on_event.clone();
-        let hidden_calls: usize = entries
-            .iter()
-            .take(hidden)
-            .map(|e| match e {
-                FeedEntry::Single(_, _) => 1,
-                FeedEntry::Group { items, .. } => items.len(),
-            })
-            .sum();
-        let words = if open {
-            "Show less".to_string()
-        } else {
-            format!("+{hidden_calls} earlier")
-        };
-        let chip = note_chip(0, theme, fonts)
-            .id(SharedString::from(format!("steps-more-{list_id}")))
-            .control(gpui::Role::Button, words.clone(), theme)
-            .cursor_pointer()
-            .child(crate::components::control_wash(6.0, false, theme))
-            .on_click(move |_, window, cx| {
-                on_more(DrawerEvent::ToggleWorkSteps(id.clone()), window, cx);
-            })
-            .child(crate::motion::text_swap("words", words));
-        rows = rows.child(
-            crate::motion::presence_h(
-                SharedString::from(format!("steps-more-room-{list_id}")),
-                more_shown,
-                move |t| div().pb(px(5.0)).flex().opacity(t).child(chip),
-            )
-            .duration(STEP_ENTER),
-        );
-    }
 
-    for entry in entries.into_iter().skip(hidden) {
+    for entry in entries {
         match entry {
             FeedEntry::Single(ix, step) => {
                 let first_key = step_keys[ix].clone();
@@ -2561,13 +2284,13 @@ where
     // they stand in the gap under the message, with the time it was sent.
     let group = SharedString::from(format!("chat-row-{}", msg.id));
     let selected_here = crate::select_text::selected_in(&msg.id).is_some();
-    let quiet_action = |id: &str, label: &'static str, event: DrawerEvent| {
+    let quiet_action = |id: &str, label: SharedString, event: DrawerEvent| {
         let on_click = on_event.clone();
         let (on_key, key_event) = (on_event.clone(), event.clone());
         let (group, edge) = (group.clone(), crate::reach::ring(theme));
         div()
             .id(SharedString::from(format!("chat-{id}-{}", msg.id)))
-            .control(gpui::Role::Button, label, theme)
+            .control(gpui::Role::Button, label.clone(), theme)
             .focus_visible(move |s| s.opacity(1.0).shadow(edge))
             .also_by_key(move |window, cx| on_key(key_event.clone(), window, cx))
             .px(px(5.0))
@@ -2589,16 +2312,23 @@ where
             .child(label)
     };
     let has_text_actions = msg.id != "streaming" && !msg.text.is_empty();
+    // What it did stands with Copy and Reply; once open, or when a step failed, as a button.
+    let quiet_steps = !msg.work_steps.is_empty() && !steps_in_sight(msg, open_steps);
+    if quiet_steps {
+        let words = steps_words(&msg.work_steps, msg.earlier_steps);
+        let open = DrawerEvent::ToggleWorkSteps(msg.id.clone());
+        right_meta = right_meta.child(quiet_action("steps", words.into(), open));
+    }
     if has_text_actions {
         right_meta = right_meta
             .child(quiet_action(
                 "copy",
-                "Copy",
+                "Copy".into(),
                 DrawerEvent::CopyMessage(msg.id.clone()),
             ))
             .child(quiet_action(
                 "reply",
-                "Reply",
+                "Reply".into(),
                 DrawerEvent::ReplyTo(msg.id.clone()),
             ));
     }
@@ -2644,7 +2374,7 @@ where
                 .child(msg.timestamp_label.clone()),
         );
     }
-    let meta_row = (has_text_actions || has_rewind || has_time).then(|| {
+    let meta_row = (has_text_actions || has_rewind || has_time || quiet_steps).then(|| {
         let row = div().w_full().h(px(18.0)).flex().flex_row().items_center();
         if msg.is_user {
             row.justify_end().child(right_meta)
@@ -2653,18 +2383,7 @@ where
         }
     });
 
-    let on_open_link = on_event.clone();
-    let body_color = crate::cinema::ink(theme);
-    let mut inner = div().min_w(px(0.0)).flex().flex_col().gap(px(6.0)).child(
-        crate::markdown::render_markdown(
-            &msg.id,
-            &without_addresses(&msg.text),
-            body_color,
-            theme,
-            fonts,
-            move |url, window, cx| on_open_link(DrawerEvent::OpenLink(url), window, cx),
-        ),
-    );
+    let mut inner = render_said(msg, open_steps, theme, fonts, on_event.clone());
 
     inner = inner
         .children(left_meta.map(|time| div().flex().child(time)))
@@ -2702,8 +2421,73 @@ where
     }
 }
 
-/// The steps the agent took after `msg`, folded into one chip ("14 steps, 3 min"); a click opens
-/// them. They stand on the agent's side, also under the person's own message.
+/// A message's words. A long one shows its first lines, "Read the rest", and the question it ends
+/// with (`chat_fold`).
+fn render_said<F>(
+    msg: &ChatMessage,
+    open_steps: &std::collections::HashSet<String>,
+    theme: &CecilTheme,
+    fonts: &BundledFonts,
+    on_event: F,
+) -> Div
+where
+    F: Fn(DrawerEvent, &mut Window, &mut App) + Clone + 'static,
+{
+    let body_color = crate::cinema::ink(theme);
+    let whole = without_addresses(&msg.text);
+    let folded = crate::chat_fold::fold(&whole);
+    let rest_id = format!("rest-{}", msg.id);
+    let unfolded = open_steps.contains(&rest_id);
+    let words = |id: &str, text: &str| {
+        let on_open_link = on_event.clone();
+        crate::markdown::render_markdown(
+            id,
+            text,
+            body_color,
+            theme,
+            fonts,
+            move |url, window, cx| on_open_link(DrawerEvent::OpenLink(url), window, cx),
+        )
+    };
+    let lead = match &folded {
+        Some(folded) if !unfolded => &folded.lead,
+        _ => whole.as_ref(),
+    };
+    let on_rest = on_event.clone();
+    let rest = folded.as_ref().map(|_| {
+        let label = if unfolded {
+            "Show less"
+        } else {
+            "Read the rest"
+        };
+        let button = button(SharedString::from(format!("chat-{rest_id}")), label, theme)
+            .size(ButtonSize::Small)
+            .on_click(move |_, window, cx| {
+                on_rest(DrawerEvent::ToggleWorkSteps(rest_id.clone()), window, cx);
+            });
+        div().pt(px(4.0)).flex().child(button)
+    });
+    let question = folded
+        .as_ref()
+        .and_then(|folded| folded.question.as_deref())
+        .filter(|_| !unfolded)
+        .map(|question| words(&format!("{}-asks", msg.id), question));
+    div()
+        .min_w(px(0.0))
+        .flex()
+        .flex_col()
+        .gap(px(6.0))
+        .child(words(&msg.id, lead))
+        .children(rest)
+        .children(question)
+}
+
+/// Whether the steps after `msg` stand in sight: opened by the person, or one of them failed.
+fn steps_in_sight(msg: &ChatMessage, open_steps: &std::collections::HashSet<String>) -> bool {
+    open_steps.contains(&msg.id) || msg.work_steps.iter().any(|step| step.failed)
+}
+
+/// The steps the agent took after `msg`; a click opens and closes them. They stand on the agent's side, also under the person's own message.
 fn render_message_steps<F>(
     msg: &ChatMessage,
     open_steps: &std::collections::HashSet<String>,
@@ -2719,6 +2503,7 @@ where
         return None;
     }
     let open = open_steps.contains(&msg.id);
+    let in_sight = steps_in_sight(msg, open_steps);
     let words = steps_words(&msg.work_steps, msg.earlier_steps);
     let msg_id = msg.id.clone();
     let on_toggle = on_event.clone();
@@ -2743,7 +2528,7 @@ where
         .pl(px(4.0))
         .flex()
         .flex_col()
-        .child(div().flex().child(chip))
+        .children(in_sight.then(|| div().flex().child(chip)))
         .child(presence_keep_h(
             SharedString::from(format!("msg-steps-body-{}", msg.id)),
             expanded_steps,
@@ -2755,7 +2540,6 @@ where
                     .child(render_step_rows(
                         &steps,
                         &list_id,
-                        true,
                         &open_clone,
                         &saved_clone,
                         false,
@@ -2772,15 +2556,15 @@ where
     Some(steps_box.children(places))
 }
 
-/// "14 steps, 3 min, 1 failed"; `earlier` steps are counted but no longer listed.
+/// "14 things I did in 3 min, 1 failed"; `earlier` steps are counted but no longer listed.
 fn steps_words(steps: &[WorkStep], earlier: usize) -> String {
     let total = steps.len() + earlier;
-    let mut words = format!("{total} {}", if total == 1 { "step" } else { "steps" });
+    let mut words = crate::work_box::did_words(total);
     let times = || steps.iter().filter_map(|s| s.at_ms);
     if let (Some(first), Some(last)) = (times().min(), times().max()) {
         let mins = (last - first) / 60_000;
         if mins >= 1 {
-            words.push_str(&format!(", {mins} min"));
+            words.push_str(&format!(" in {mins} min"));
         }
     }
     let failed = steps.iter().filter(|s| s.failed).count();
@@ -3096,6 +2880,9 @@ fn composer_hint(state: &AppState, on_frame: bool, steered: Option<&str>) -> Str
     if state.voice.active_render.is_some() {
         return "What should change next?".to_string();
     }
+    if state.pointed_spot.is_some() {
+        return "What should I change right here?".to_string();
+    }
     if on_frame {
         return format!(
             "What should change at {}?",
@@ -3111,61 +2898,6 @@ const COMPOSER_SWAP: std::time::Duration = std::time::Duration::from_millis(480)
 /// Between the edge of the note box and its row of buttons.
 const COMPOSER_ROW_PAD: f32 = 8.0;
 
-/// "Ask" or "Auto", beside the agent it is about. A click switches. Where the row has no room its
-/// width eases away, and "/auto" and "/ask" still do the same.
-fn render_mode_button<F>(
-    mode: cecil_schema::ApprovalMode,
-    shown: bool,
-    theme: &CecilTheme,
-    on_event: F,
-) -> impl IntoElement
-where
-    F: Fn(DrawerEvent, &mut Window, &mut App) + 'static,
-{
-    use cecil_schema::ApprovalMode;
-    if shown {
-        crate::ui_rules::claim_control(
-            crate::ui_rules::ControlRole::ApprovalMode,
-            "chat-approval-mode",
-        );
-    }
-    let (other, light, spoken) = match mode {
-        ApprovalMode::Ask => (
-            ApprovalMode::Auto,
-            0.0,
-            "cecil asks before big steps. Switch to Auto",
-        ),
-        ApprovalMode::Auto => (
-            ApprovalMode::Ask,
-            0.9,
-            "cecil asks less often. Switch to Ask",
-        ),
-    };
-    let button = crate::cinema::button("chat-approval-mode", approval_mode_name(mode), theme)
-        .size(ButtonSize::Small)
-        .width(52.0)
-        .lit(light)
-        .spoken(spoken)
-        .on_click(move |_, window, cx| {
-            on_event(DrawerEvent::SwitchApprovalMode(other), window, cx);
-        });
-    // The same clock as the agent's name and Queue, so the row never gets wider than its box.
-    crate::motion::tween_on("chat-mode-room", shown, move |t| {
-        let room = (div().pl(px(6.0)).opacity(t))
-            .debug_selector(|| "chat-mode".into())
-            .child(button);
-        div().when(t > 0.0, |el| {
-            el.child(crate::motion::ease_size(
-                "mode-width",
-                crate::motion::SizeAxis::Width,
-                t,
-                room,
-            ))
-        })
-    })
-    .duration(COMPOSER_SWAP)
-}
-
 /// The note box: the words on top; under them the agent, the tools, the moment the note is about,
 /// and Send. What is attached to the note stands over its words.
 fn render_chat_composer<F>(
@@ -3174,6 +2906,7 @@ fn render_chat_composer<F>(
     fonts: &BundledFonts,
     width: f32,
     input: DrawerInputState<'_>,
+    head: Option<AnyElement>,
     on_event: F,
 ) -> Div
 where
@@ -3197,42 +2930,24 @@ where
     // The moment the note is about: a stretch, a spot on the picture, or the frame shown.
     let frame_label = match state.pointed_range {
         Some((start, end)) if input.comment_on_frame => crate::timeline::range_label(start, end),
-        _ if input.comment_on_frame && state.pointed_spot.is_some() => {
-            format!("Pinned {}", format_moment(state.playhead_secs))
-        }
         _ => format_moment(state.playhead_secs),
     };
     let on_model = on_event.clone();
     let on_tools = on_event.clone();
     let on_comment = on_event.clone();
-    // A narrow panel shows the agent's mark, and the mode steps aside for a longer row.
+    // A narrow panel shows only the agent's mark.
     let room = width - 2.0 * (COMPOSER_INSET + COMPOSER_ROW_PAD);
-    let long_moment =
-        input.comment_on_frame && (state.pointed_range.is_some() || state.pointed_spot.is_some());
-    let mode_shown = room >= 330.0 || !(two_ways || long_moment);
     let left = div()
         .flex()
         .flex_row()
         .items_center()
         .gap(px(6.0))
-        .child(
-            div()
-                .flex()
-                .flex_row()
-                .items_center()
-                .child(crate::model_switch::render_agent_button(
-                    state,
-                    theme,
-                    two_ways || room < 320.0,
-                    move |ev, w, cx| on_model(DrawerEvent::ModelSwitch(ev), w, cx),
-                ))
-                .child(render_mode_button(
-                    state.approval_mode,
-                    mode_shown,
-                    theme,
-                    on_event.clone(),
-                )),
-        )
+        .child(crate::model_switch::render_agent_button(
+            state,
+            theme,
+            two_ways || room < 320.0,
+            move |ev, w, cx| on_model(DrawerEvent::ModelSwitch(ev), w, cx),
+        ))
         .child(
             crate::cinema::button("chat-add-tool", "+", theme)
                 .size(ButtonSize::Small)
@@ -3250,7 +2965,11 @@ where
                     } else {
                         "Make the note about this moment"
                     })
-                    .lit(if input.comment_on_frame { 0.9 } else { 0.0 })
+                    .lit(if input.comment_on_frame || input.spot.is_some() {
+                        0.9
+                    } else {
+                        0.0
+                    })
                     .on_click(move |_, window, cx| {
                         on_comment(DrawerEvent::ToggleCommentOnFrame, window, cx);
                     }),
@@ -3448,14 +3167,27 @@ where
         .child(
             crate::cinema::slab(crate::cinema::SlabTone::Shade, theme)
                 .relative()
+                .debug_selector(|| "note-box".into())
                 .child(crate::motion::remember_place(NOTE_BOX_PLACE))
                 .w_full()
                 .min_h(px(104.0))
                 .flex()
                 .flex_col()
                 .justify_between()
+                .children(head)
                 .children(attached)
-                .child(words)
+                .child(match input.spot {
+                    None => div().w_full().child(words),
+                    Some(spot) => div()
+                        .w_full()
+                        .pl(px(12.0))
+                        .pt(px(12.0))
+                        .pb(px(8.0))
+                        .flex()
+                        .flex_row()
+                        .child(crate::spot_note::render_spot(spot.clone()))
+                        .child(div().flex_1().min_w(px(0.0)).mt(px(-10.0)).child(words)),
+                })
                 .child(
                     div()
                         .w_full()
@@ -4298,133 +4030,6 @@ pub(crate) fn set_chat_notes_only(state: &mut AppState, notes_only: bool) {
 mod status_and_edits_tests {
     use super::*;
 
-    /// The light, the big word and the state line say the same thing when two things are true at
-    /// once.
-    #[test]
-    fn the_light_and_the_state_line_agree_on_what_goes_on() {
-        use crate::situation::mood_of;
-        use crate::state::{ActiveRender, CrewMember, PlanProgress, RenderFailedCard};
-        type Case = (&'static str, Mood, Option<&'static str>, fn(&mut AppState));
-        fn failed(s: &mut AppState, project: &str) {
-            s.status_flash = Some("Render failed: disk full".into());
-            s.render_failed = Some(RenderFailedCard::new(project, "disk full"));
-        }
-        fn two_agents(s: &mut AppState) {
-            let agent = |id: &str| CrewMember {
-                id: id.into(),
-                working: true,
-                ..CrewMember::default()
-            };
-            s.crew = vec![agent("a"), agent("b")];
-        }
-        let cases: [Case; 5] = [
-            (
-                "two agents that joined the video",
-                Mood::Team,
-                Some("2 agents working"),
-                two_agents,
-            ),
-            (
-                "a plan to read while they wait for it",
-                Mood::Wait,
-                Some("The plan is ready to read"),
-                |s| {
-                    two_agents(s);
-                    s.plan_progress = Some(PlanProgress {
-                        total: 3,
-                        awaiting_approval: true,
-                        ..PlanProgress::default()
-                    });
-                },
-            ),
-            ("this film did not save", Mood::Stop, None, |s| {
-                let id = s.project.id.clone();
-                failed(s, &id);
-            }),
-            ("another film did not save", Mood::Done, None, |s| {
-                failed(s, "another");
-            }),
-            (
-                "saved again after that",
-                Mood::Save,
-                Some("Saving MP4"),
-                |s| {
-                    let id = s.project.id.clone();
-                    failed(s, &id);
-                    s.voice.active_render = Some(ActiveRender {
-                        format_label: "MP4".into(),
-                        ..ActiveRender::default()
-                    });
-                },
-            ),
-        ];
-        for (name, mood, words, change) in cases {
-            let mut state = AppState::demo_populated();
-            state.needs_items.clear();
-            state.crew.clear();
-            state.video = crate::state::OpenVideo {
-                playing: false,
-                voice: Default::default(),
-                live_steps: Vec::new(),
-                notes_view: Default::default(),
-                plan_progress: None,
-                ..state.video
-            };
-            change(&mut state);
-            let line = status_line(&state).map(|line| line.words);
-            assert_eq!((mood_of(&state), line.as_deref()), (mood, words), "{name}");
-        }
-    }
-
-    /// The panel says the same as the stage about an empty video, and what goes on with a draft.
-    #[test]
-    fn the_panel_says_what_the_agent_does() {
-        use crate::state::AgentNext;
-        let words = |state: &AppState| status_line(state).map(|line| line.words);
-        let mut state = AppState::demo_empty_1s();
-        state.scenes.iter_mut().for_each(|scene| scene.empty = true);
-        assert_eq!(words(&state).as_deref(), Some("Nothing in this video yet"));
-        state.agent_next = Some(AgentNext::StartsOver);
-        assert_eq!(
-            words(&state).as_deref(),
-            Some("The agent is starting over.")
-        );
-        let mut state = crate::fixtures::fixture("storyboard").expect("the fixture");
-        (state.needs_items, state.crew) = (Vec::new(), Vec::new());
-        (state.decision, state.stage_mode) = (None, crate::StageMode::Live);
-        state.agent_next = Some(AgentNext::ChangesIt);
-        assert_eq!(
-            words(&state).as_deref(),
-            Some("The agent is changing it now.")
-        );
-    }
-
-    #[test]
-    fn a_storyboard_has_no_button_to_fix_the_video() {
-        let fixes = |state: &AppState| matches!(panel_state(state), Some(PanelState::Fixes(_)));
-        let mut state = AppState::demo_populated();
-        (state.needs_items, state.crew) = (Vec::new(), Vec::new());
-        state.voice = Default::default();
-        state.live_steps.clear();
-        (state.notes_view, state.plan_progress) = Default::default();
-        assert!(fixes(&state));
-        state.board = crate::fixtures::fixture("storyboard")
-            .expect("the fixture")
-            .board
-            .clone();
-        assert!(state.shows_storyboard_film() && !fixes(&state));
-    }
-
-    #[test]
-    fn live_header_phase_prefers_work_phase_over_working_fallback() {
-        let mut state = AppState::demo_populated();
-        state.voice.work_phase.clear();
-        assert_eq!(live_header_phase(&state), "Working");
-
-        state.voice.work_phase = "  Thinking  ".to_string();
-        assert_eq!(live_header_phase(&state), "Thinking");
-    }
-
     #[test]
     fn edits_toggle_clears_filters_and_frame_notes() {
         let mut state = AppState::demo_populated();
@@ -4721,7 +4326,10 @@ mod status_and_edits_tests {
             visible_live_steps(&[at(10), at(70_020), at(80_000)], &told, true),
             [at(80_000)]
         );
-        assert_eq!(steps_words(&told[0].work_steps, 3), "5 steps, 1 min");
+        assert_eq!(
+            steps_words(&told[0].work_steps, 3),
+            "5 things I did in 1 min"
+        );
     }
 
     #[test]

@@ -20,8 +20,7 @@ pub(super) type RenderJobs = Arc<tokio::sync::RwLock<HashMap<String, Value>>>;
 /// Starts a render of the open video.
 pub(super) async fn start_render(
     ctx: &mut CommandCtx<'_>,
-    format: &str,
-    quality: &str,
+    choice: ExportChoice,
     out: Option<String>,
 ) {
     let Some(pid) = ctx.service.current_project().read() else {
@@ -29,8 +28,7 @@ pub(super) async fn start_render(
         ctx.fail(text);
         return;
     };
-    let fmt = normalize_render_format(format);
-    let qual = normalize_render_quality(quality);
+    let (fmt, qual) = (choice.format(), choice.quality());
     let mut input = json!({
         "action": "start",
         "project": pid,
@@ -51,7 +49,7 @@ pub(super) async fn start_render(
                 ctx.state.asked_renders.push_back(job_id.clone());
             }
             let render = ActiveRender {
-                format_label: format!("{} {}", qual_label(&qual), fmt.to_ascii_uppercase()),
+                format_label: choice.label().to_string(),
                 project_id: pid,
                 path: event_words(job, "outputPath"),
                 takes_stage: true,

@@ -68,6 +68,8 @@ pub enum StageEvent {
     Undo,
     ConfirmUndo,
     CancelUndo,
+    /// Not the last edit but an older moment: the rewind picker.
+    GoBackFurther,
     CancelRender,
     AddFrameNote,
     MarkGoodFrame,
@@ -145,6 +147,10 @@ pub struct StageOptions {
     pub row_gone: f32,
     /// The layout draws the transport row itself (`transport_row`): it is wider than the stage.
     pub row_apart: bool,
+    /// A question has the timeline's place: the row has no buttons for the shot at the playhead.
+    pub film_alone: bool,
+    /// Where the desk starts: under the words at the top of a narrow window.
+    pub desk_top: f32,
     /// Show the agent's current line as a caption on the stage (used when Director notes,
     /// which normally carries it, is closed).
     pub show_voice_caption: bool,
@@ -364,7 +370,9 @@ pub fn render_live_stage(
     } else {
         stage_h
     };
-    let prep = crate::desk_view::render_desk(state, theme, fonts, stage_w, desk_h);
+    let prep =
+        crate::desk_view::render_desk(state, theme, fonts, stage_w, desk_h - options.desk_top);
+    let desk_top = options.desk_top;
     let show_prep = prep.is_some();
 
     let stage_word = options.word;
@@ -404,10 +412,10 @@ pub fn render_live_stage(
                 crate::motion::tween_on("stage-word-dims", stage_word.is_some(), move |word| {
                     let left = t * (1.0 - 0.94 * word);
                     desk.absolute()
-                        .top_0()
+                        .top(px(desk_top))
                         .left_0()
                         .w(px(stage_w))
-                        .h(px(desk_h))
+                        .h(px(desk_h - desk_top))
                         .overflow_hidden()
                         .when(left < 1.0, |el| el.opacity(left))
                 })
@@ -517,6 +525,7 @@ pub fn transport_row(
             state,
             theme,
             row_w,
+            options.film_alone,
             options.on_event.as_ref(),
         ));
     if state.redo_popover_open || options.redo_popover_t > 0.02 {
@@ -704,9 +713,7 @@ fn render_video_canvas(
         ));
     }
     if options.pin_armed || state.pointed_spot.is_some() {
-        frame = frame.child(render_pin_spot_overlay(
-            state, theme, frame_w, frame_h, options,
-        ));
+        frame = frame.child(render_pin_spot_overlay(state, frame_w, frame_h, options));
     }
     // While the first shots arrive, their tiles say which one is on the stage.
     let first_shots = state.scenes.iter().any(|scene| scene.empty);
@@ -973,11 +980,10 @@ fn render_pinned_notes_overlay(
     container
 }
 
-/// While a frame note is written, the picture takes a click to pin the note to a spot, and
+/// A click on the picture that stands still picks the spot a note is about, and
 /// the chosen spot shows as a ring that eases in and out.
 fn render_pin_spot_overlay(
     state: &AppState,
-    theme: &CecilTheme,
     frame_w: f32,
     frame_h: f32,
     options: &StageOptions,
@@ -993,16 +999,15 @@ fn render_pin_spot_overlay(
             (pic_y + y.clamp(0.0, 1.0) * pic_h).round(),
         )
     });
-    let ring_color = theme.sapphire_ink;
     let catcher = div()
         .id("stage-pin-catcher")
         .absolute()
         .inset_0()
         .cursor_crosshair()
         .aria_label(if state.pointed_spot.is_some() {
-            "Pinned spot. Click again to clear, or click elsewhere to move.".to_string()
+            "The note is about this spot. Click it again to clear it, or click another.".to_string()
         } else {
-            "Click the frame to pin this note".to_string()
+            "Click a spot in the picture to write a note about it".to_string()
         })
         .on_mouse_down(MouseButton::Left, move |event, _window, cx| {
             let Some(bounds) = last_bounds.get() else {
@@ -1032,17 +1037,7 @@ fn render_pin_spot_overlay(
         "stage-pin-spot",
         ring_at,
         move |(left, top), t| {
-            let d = 18.0;
-            div()
-                .absolute()
-                .left(px(left - d / 2.0))
-                .top(px(top - d / 2.0))
-                .size(px(d))
-                .rounded(px(999.0))
-                .border_2()
-                .border_color(ring_color)
-                .bg(ring_color.opacity(0.25))
-                .when(t < 1.0, |el| el.opacity(t))
+            crate::spot_note::ring(left, top, 44.0).when(t < 1.0, |el| el.opacity(t))
         },
     ))
 }
@@ -1091,6 +1086,7 @@ fn render_transport_row(
     state: &AppState,
     theme: &CecilTheme,
     width: f32,
+    film_alone: bool,
     on_event: Option<&StageEventHandler>,
 ) -> Div {
     let send = |event: StageEvent| {
@@ -1101,7 +1097,7 @@ fn render_transport_row(
             }
         }
     };
-    let tight = width < 660.0;
+    let tight = width < 690.0;
     // Beside the open panel of a small window the buttons are small, the lock goes without its
     // drawing, and at the narrowest only the F key fills the window.
     let bare = width < 480.0;
@@ -1120,6 +1116,7 @@ fn render_transport_row(
         (_, Some(_)) => RowShows::Answered,
         _ => RowShows::Video,
     };
+    let asks = asked.is_some();
     let full_screen = || {
         pill(
             "stage-full-screen",
@@ -1128,30 +1125,8 @@ fn render_transport_row(
         .spoken("Full screen")
         .on_click(send(StageEvent::FullScreen))
     };
-    let right = if let Some(question) = asked {
-        div()
-            .flex()
-            .items_center()
-            .gap(px(8.0))
-            .child(
-                div()
-                    .whitespace_nowrap()
-                    .text_size(px(15.0))
-                    .font_weight(FontWeight::MEDIUM)
-                    .text_color(crate::cinema::ink(theme))
-                    .child(question),
-            )
-            .child(
-                crate::cinema::button("voice-confirm-undo", "Undo", theme)
-                    .glow(theme.err)
-                    .lit(0.5)
-                    .spoken("Undo the last edit")
-                    .on_click(send(StageEvent::ConfirmUndo)),
-            )
-            .child(
-                crate::cinema::button("voice-cancel-undo", "Keep it", theme)
-                    .on_click(send(StageEvent::CancelUndo)),
-            )
+    let right = if let Some(question) = &asked {
+        crate::undo_ask::undo_row(question, state, width < 800.0, theme, on_event)
     } else if let Some(board) = &state.board {
         let board = state.asks_about_board().then_some(board);
         board_buttons(board, (tight, bare), theme, on_event)
@@ -1164,7 +1139,7 @@ fn render_transport_row(
                 pill("voice-cancel-render", "Stop saving").on_click(send(StageEvent::CancelRender)),
             )
         } else {
-            (state.voice.can_undo && width >= 560.0)
+            (state.voice.can_undo && width >= 560.0 && !film_alone)
                 .then(|| pill("voice-undo", "Undo").on_click(send(StageEvent::Undo)))
         };
         let ink = crate::cinema::ink(theme);
@@ -1212,7 +1187,9 @@ fn render_transport_row(
             .items_center()
             .gap(px(if tight { 4.0 } else { 8.0 }))
             .children(first)
-            .when(!laying_out, |group| group.child(lock).child(redo))
+            .when(!laying_out && !film_alone, |group| {
+                group.child(lock).child(redo)
+            })
             .children((width >= 420.0).then(full_screen))
     };
     div()
@@ -1221,12 +1198,14 @@ fn render_transport_row(
         .flex()
         .items_center()
         .gap(px(if bare { 6.0 } else { 16.0 }))
-        .child(play_button("stage-play", state.playing, theme, on_event))
-        .child(crate::stage_film::time_words(
-            state.playhead_secs,
-            state.project.duration_secs,
-            theme,
-        ))
+        // A question that needs the room takes that of the time first, then of Play.
+        .children(
+            (!asks || width >= 560.0)
+                .then(|| play_button("stage-play", state.playing, theme, on_event)),
+        )
+        .children((!asks || width >= 800.0).then(|| {
+            crate::stage_film::time_words(state.playhead_secs, state.project.duration_secs, theme)
+        }))
         .child(div().flex_1())
         .child(crate::motion::key_fade(
             "stage-right",
@@ -1338,20 +1317,8 @@ pub fn build_voice_trailing(
         return Some(cancel.into_any_element());
     }
     if state.voice.inline_confirm_prompt.is_some() {
-        let confirm = small("voice-confirm-undo", "Undo", StageEvent::ConfirmUndo, true)
-            .glow(theme.err)
-            .lit(0.5);
-        let cancel = small("voice-cancel-undo", "Cancel", StageEvent::CancelUndo, false);
-        return Some(
-            div()
-                .flex()
-                .flex_row()
-                .items_center()
-                .gap(px(Geometry::GAP))
-                .child(confirm)
-                .child(cancel)
-                .into_any_element(),
-        );
+        let answers = crate::undo_ask::undo_answers(state, ButtonSize::Small, theme, on_event);
+        return Some(answers.into_any_element());
     }
     let undo = || small("voice-undo", "Undo", StageEvent::Undo, true);
     (state.voice.can_undo).then(|| undo().into_any_element())

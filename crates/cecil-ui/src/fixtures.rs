@@ -2,13 +2,18 @@
 //! script's `state <name>` step), so every screen can be photographed without a real session.
 //! Nothing here runs in a normal launch. Pictures come from the files given with `--picture`.
 
+mod asks;
 mod board;
+mod chat;
+mod pictures;
 mod working;
 
-use std::cell::RefCell;
-use std::collections::HashMap;
+pub use pictures::{
+    FixturePictures, fixture_change, fixture_choice_picture, fixture_film_picture,
+    fixture_shot_picture,
+};
+
 use std::path::PathBuf;
-use std::sync::Arc;
 
 use cecil_agent::connections::{AgentLink, CommandLink, Connections};
 use cecil_agent::mods::ModState;
@@ -17,16 +22,13 @@ use cecil_agent::recorder::RecordingSnapshot;
 use cecil_agent::setup::SingleClient;
 use cecil_agent::swarm::{SwarmSession, SwarmWorkerSpec, SwarmWorkerState, SwarmWorkerStatus};
 use cecil_agent::types::ServiceConfig;
-use gpui::{Context, RenderImage};
 
 use crate::lanes::LaneBlock;
-use crate::shell::CecilWorkspaceView;
 use crate::state::{
     ActiveRender, AppScreen, AppState, ChatMessage, CrewMember, DecisionKind, DecisionOption,
-    DecisionPayload, DockLayout, DrawerTab, FilmedVideo, FoundRef, LayerKind, OverlayState,
-    PlanProgress, ProjectMeta, RecorderTargetMode, RecorderTargetOption, RenderDoneCard,
-    RenderFailedCard, SceneSummary, SettingsSection, StageMode, StoryboardShot, TimelineLayer,
-    VoiceState,
+    DecisionPayload, DockLayout, DrawerTab, FoundRef, LayerKind, OverlayState, PlanProgress,
+    ProjectMeta, RecorderTargetMode, RecorderTargetOption, RenderDoneCard, RenderFailedCard,
+    SceneSummary, SettingsSection, StageMode, StoryboardShot, TimelineLayer, VoiceState,
 };
 
 pub mod filming;
@@ -71,6 +73,12 @@ pub const DESIGN_FIXTURES: &[&str] = &[
     "storyboard-versions",
     "storyboard-new-look",
     "rough-question",
+    "after-change",
+    "spot",
+    "long-answer",
+    "export",
+    "export-others",
+    "undo-question",
 ];
 
 /// The older general states.
@@ -143,6 +151,7 @@ pub fn fixture(name: &str) -> Result<AppState, String> {
         "mixing" => mixing(),
         "pick" => pick(),
         "waiting" => waiting(),
+        "after-change" | "spot" | "long-answer" => crate::fixtures::chat::fixture(name),
         "finished" => {
             let mut s = coastline();
             s.checks = Some(
@@ -228,27 +237,10 @@ pub fn fixture(name: &str) -> Result<AppState, String> {
             };
             s
         }
-        "filming-from-home" => {
-            let mut s = base("new");
-            s.filmed_video = filmed_video(true);
-            s
-        }
-        "filming-elsewhere" => {
-            let mut s = godspeed();
-            s.filmed_video = filmed_video(false);
-            s
-        }
         _ => (name.strip_prefix("filming").and_then(filming::moment))
             .or_else(|| board::moment(name))
+            .or_else(|| asks::moment(name))
             .unwrap_or_else(|| base(name)),
-    })
-}
-
-/// A shoot for a video that is not the open one.
-fn filmed_video(signs_in: bool) -> Option<FilmedVideo> {
-    Some(FilmedVideo {
-        project: "another".into(),
-        signs_in,
     })
 }
 
@@ -900,103 +892,6 @@ fn waiting() -> AppState {
 }
 
 // ---- Pictures ------------------------------------------------------------------------------
-
-/// The files given with `--picture`, decoded once. In an editor state they are the shots in
-/// order, and the one under the playhead is the stage's frame; in a state with no shots (Home)
-/// they are the projects' posters in list order.
-#[derive(Clone, Default)]
-pub struct FixturePictures {
-    files: Vec<(PathBuf, Arc<RenderImage>)>,
-}
-
-thread_local! {
-    static SHOTS: RefCell<HashMap<String, Arc<RenderImage>>> = RefCell::new(HashMap::new());
-    /// The film's shots in order, for `fixture_film_picture`: when each ends (0 to 1) and its id.
-    static FILM: RefCell<Vec<(f64, String)>> = const { RefCell::new(Vec::new()) };
-}
-
-/// Snapshot runs only: the `--picture` of the shot at `share` (0 to 1) of the film.
-pub fn fixture_film_picture(share: f64) -> Option<Arc<RenderImage>> {
-    let shot = FILM.with_borrow(|film| {
-        let shot = film.iter().find(|(end, _)| share < *end).or(film.last());
-        shot.map(|(_, id)| id.clone())
-    })?;
-    fixture_shot_picture(&shot)
-}
-
-/// Snapshot runs only: the picture of the choice at `index`, the `--picture` of that shot.
-pub fn fixture_choice_picture(index: usize) -> Option<Arc<RenderImage>> {
-    let id = FILM.with_borrow(|film| film.get(index).map(|(_, id)| id.clone()))?;
-    fixture_shot_picture(&id)
-}
-
-/// Snapshot runs only: the `--picture` of the shot `shot_id`. Always `None` in a normal launch.
-pub fn fixture_shot_picture(shot_id: &str) -> Option<Arc<RenderImage>> {
-    SHOTS.with(|shots| shots.borrow().get(shot_id).cloned())
-}
-
-impl FixturePictures {
-    /// Reads the files (jpg, png or webp); the first one that cannot be read is the error.
-    pub fn load(paths: &[PathBuf]) -> Result<Self, String> {
-        let files = paths
-            .iter()
-            .map(|path| {
-                crate::new_video::decode_poster_image(path)
-                    .map(|image| (path.clone(), image))
-                    .ok_or_else(|| format!("cannot read the picture {}", path.display()))
-            })
-            .collect::<Result<_, _>>()?;
-        Ok(Self { files })
-    }
-
-    /// Puts the pictures where the shown state needs them. Does nothing without pictures.
-    pub(crate) fn apply(
-        &self,
-        view: &mut CecilWorkspaceView,
-        cx: &mut Context<CecilWorkspaceView>,
-    ) {
-        if self.files.is_empty() {
-            return;
-        }
-        let state = &view.state;
-        if state.storyboard.is_empty() {
-            for (project, (path, _)) in state.projects.iter().zip(self.files.iter().cycle()) {
-                if crate::projects::cached_poster(&project.id).is_none() {
-                    crate::projects::store_poster(&project.id, project.rev, Some(path));
-                }
-            }
-            view.show_stage_image(None);
-        } else {
-            SHOTS.with(|shots| {
-                *shots.borrow_mut() = state
-                    .storyboard
-                    .iter()
-                    .zip(&self.files)
-                    .map(|(shot, (_, image))| (shot.id.clone(), image.clone()))
-                    .collect();
-            });
-            let whole = state.project.duration_secs.max(0.1);
-            let mut end = 0.0;
-            FILM.set(
-                (state.storyboard.iter())
-                    .map(|shot| {
-                        end += shot.duration_secs / whole;
-                        (end, shot.id.clone())
-                    })
-                    .collect(),
-            );
-            // Of a storyboard's versions the one that is watched is on the stage.
-            let open = state.board.as_ref().and_then(|board| board.open.as_ref());
-            let at = open.map_or_else(
-                || shot_index_at(state, state.playhead_secs),
-                |open| open.shot + open.watched,
-            );
-            let at = at.min(self.files.len() - 1);
-            view.show_stage_image(Some(self.files[at].1.clone()));
-        }
-        cx.notify();
-    }
-}
 
 #[cfg(test)]
 mod tests {

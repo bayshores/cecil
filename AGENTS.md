@@ -148,6 +148,10 @@ cargo run --release -p cecil-app -- --snapshot /tmp/cecil-snap.png         # off
   means, a person would really talk like that (no ad, riddle or manual), and it needs neither the
   picture nor the line before it. The writer never judges their own line: give the words alone to a
   reader without background (a new agent with no context) and rewrite what comes back wrong.
+- Every screen is clear at once (Rule R11): it asks one thing, says what comes next, and keeps the
+  work, Stop and the note box in one place. Before you draw or build a screen, answer the three
+  questions in [docs/clear-screens.md](docs/clear-screens.md), follow its rules C1 to C13, and show
+  the picture to a reader without background.
 - When a tool or op changes, update `skills/cecil/SKILL.md` and `skills/cecil/references/fields.md`
   in the same change and keep its examples runnable (checked by `.github/workflows/ci.yml` and
   `cecil-cli` op-sheet sync tests).

@@ -98,8 +98,7 @@ async fn a_refused_export_says_why_and_never_that_it_started() {
     checked.await.expect("check it");
     let told = desk
         .run(UiCommand::StartRender {
-            format: "MP4".to_string(),
-            quality: "final".to_string(),
+            choice: ExportChoice::Video,
             out: None,
         })
         .await;
@@ -113,6 +112,27 @@ async fn a_refused_export_says_why_and_never_that_it_started() {
     let why = error_of(&told).expect("the person is told");
     assert!(why.starts_with("Could not start render: "), "{why}");
     assert!(synced(&told), "the window's own progress goes away");
+}
+
+#[tokio::test]
+async fn an_undo_is_asked_about_with_what_the_last_edit_did() {
+    let mut desk = Desk::new("ask-undo").await;
+    let caller = desktop_caller(Some(desk.project.clone()));
+    let ops = json!([{ "op": "add_layer", "type": "text", "text": "Hello", "name": "Title" }]);
+    let edit = json!({ "project": desk.project, "ops": ops });
+    let edited = desk.service.call(ToolVerb::Edit, edit, caller);
+    edited.await.expect("add a title");
+    let told = desk.run(UiCommand::AskUndo).await;
+    let [LiveEvent::AskUndo { question, .. }] = &told[..] else {
+        panic!("{told:?}");
+    };
+    assert_eq!(question.words, "Should I undo adding the title?");
+    let turn_id = question.turn_id.clone().expect("its turn");
+    desk.run(UiCommand::RevertTurn { turn_id }).await;
+    // Nothing is left: it says so instead of asking.
+    let told = desk.run(UiCommand::AskUndo).await;
+    let why = error_of(&told).expect("the person is told");
+    assert!(why.contains("Nothing left to undo"), "{why}");
 }
 
 #[tokio::test]

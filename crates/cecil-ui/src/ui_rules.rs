@@ -27,7 +27,6 @@ pub enum ControlRole {
     AgentActivityStatus,
     ModelSwitcher,
     ScreenRecorder,
-    ApprovalMode,
     ThreeStops,
     SteerFilming,
 }
@@ -51,7 +50,6 @@ impl ControlRole {
             Self::AgentActivityStatus => "live agent status meter",
             Self::ModelSwitcher => "active model switcher",
             Self::ScreenRecorder => "screen recorder control",
-            Self::ApprovalMode => "Ask or Auto switch",
             Self::ThreeStops => "Show me first switch",
             Self::SteerFilming => "filming controls",
         }
@@ -480,6 +478,38 @@ mod tests {
         }
     }
 
+    /// R11 (docs/clear-screens.md): a screen asks one thing at a time (C1), what the agent does
+    /// has one place (C3), and another video never comes before a question (C9).
+    #[test]
+    fn a_screen_asks_one_thing_and_shows_the_work_in_one_place() {
+        for name in crate::fixtures::DESIGN_FIXTURES {
+            let mut state = crate::fixtures::fixture(name).expect(name);
+            let elsewhere = crate::state::NeedsItem {
+                id: "C1".into(),
+                elsewhere: true,
+                ..Default::default()
+            };
+            state.needs_items.push(elsewhere);
+            let card = crate::drawer::card_need(&state, false).is_some();
+            assert!(!(card && state.asks_in_panel()), "C1: {name} asks twice");
+            let low = crate::drawer::card_need(&state, true);
+            assert!(low.is_none_or(|need| !need.elsewhere), "C9: {name}");
+        }
+        for source in sources() {
+            let calls = source.lines.iter().filter(|line| {
+                !is_comment(line)
+                    && line.contains("render_agent_controls(")
+                    && !line.contains("fn render_agent_controls")
+            });
+            assert!(
+                calls.count() == 0 || ["work_box.rs", "topbar.rs"].contains(&&*source.file),
+                "C3: {} shows Pause and Stop a second time; they stand in the note box \
+                 (work_box.rs), or in the top row of a narrow window (topbar.rs).",
+                source.file
+            );
+        }
+    }
+
     #[test]
     fn no_redundant_controls_rule() {
         let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
@@ -494,7 +524,7 @@ mod tests {
             "new_video.rs",
             "home_shelf_view.rs",
             "settings_tiles.rs",
-            "drawer.rs",
+            "work_box.rs",
             "stage.rs",
         ] {
             let text = fs::read_to_string(dir.join(file)).expect("read ui source");
@@ -514,7 +544,7 @@ mod tests {
             drawer_meters <= 1,
             "R6: drawer.rs must call status_meter() at most once (found {drawer_meters})."
         );
-        for file in ["drawer.rs", "stage.rs"] {
+        for file in ["work_box.rs", "stage.rs"] {
             let text = fs::read_to_string(dir.join(file)).expect("read ui source");
             assert!(
                 text.contains("ControlRole::AgentActivityStatus"),

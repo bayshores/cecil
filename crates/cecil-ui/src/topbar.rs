@@ -48,13 +48,13 @@ pub enum TopbarEvent {
 pub enum PanelIs {
     /// Right under it.
     Here,
-    /// Further down the page of a narrow window, out of the first view.
-    DownThePage,
+    /// Under it, in a window so low that it is little more than its note box.
+    Low,
     Shut,
 }
 
 /// Edits and Export. What a shut panel would show (a question that waits, Pause and Stop) stands
-/// before Export; so does the way to a question further down the page.
+/// before Export; over a low panel, Pause and Stop do, with what the agent does in words.
 pub fn render_panel_head<F>(
     state: &AppState,
     theme: &CecilTheme,
@@ -73,14 +73,8 @@ where
         .justify_end()
         .gap(px(8.0));
 
-    if panel != PanelIs::Here {
+    if panel == PanelIs::Shut {
         let needs = needs_count(state);
-        let down = panel == PanelIs::DownThePage;
-        let waits = if down {
-            state.decision.is_some()
-        } else {
-            needs > 0
-        };
         let label = if needs > 1 {
             format!("Needs you ({needs})")
         } else {
@@ -88,20 +82,31 @@ where
         };
         let on_needs = on_event.clone();
         let pill = button("topbar-needs-bar", label, theme)
-            .lit(if down { 0.6 } else { 0.0 })
             .on_click(move |_, window, cx| on_needs(TopbarEvent::OpenNeeds, window, cx));
-        row = row
-            .child(presence_w("topbar-needs-in", waits, move |t| {
-                div()
-                    .opacity(t)
-                    .debug_selector(|| "topbar-needs".into())
-                    .child(pill)
-            }))
-            .children(
-                (!down && crate::drawer::agent_can_pause(state) && !state.steers_shoot()).then(
-                    || render_agent_controls(AgentControls::of(state), theme, on_event.clone()),
-                ),
-            );
+        row = row.child(presence_w("topbar-needs-in", needs > 0, move |t| {
+            div()
+                .opacity(t)
+                .debug_selector(|| "topbar-needs".into())
+                .child(pill)
+        }));
+    }
+    // An open question takes the place of Pause and Stop.
+    let asks = panel == PanelIs::Low && state.asks_in_panel();
+    let controls = panel != PanelIs::Here
+        && !asks
+        && crate::drawer::agent_can_pause(state)
+        && !state.steers_shoot();
+    // In a low window they have the room of Edits, but an open history can always be closed.
+    let history = crate::drawer::edits_history_open(state);
+    if controls {
+        if panel == PanelIs::Low && !history {
+            row = row.child(state_words(state, theme));
+        }
+        row = row.child(render_agent_controls(
+            AgentControls::of(state),
+            theme,
+            on_event.clone(),
+        ));
     }
 
     if state.films_on_stage() {
@@ -121,7 +126,7 @@ where
         ));
     }
 
-    if panel != PanelIs::Shut {
+    if panel != PanelIs::Shut && (!controls || history) {
         let edits = crate::drawer::edits_toggle(state);
         let (count, open) = edits.unwrap_or_default();
         let on_edits = on_event.clone();
@@ -140,6 +145,18 @@ where
 
     claim_control(ControlRole::ExportVideo, "topbar-render");
     row.child(export_button(state, theme, on_event))
+}
+
+/// What the agent does, beside Pause and Stop.
+fn state_words(state: &AppState, theme: &CecilTheme) -> Div {
+    claim_control(ControlRole::AgentActivityStatus, "topbar-agent-state");
+    let words = if state.held { "Paused" } else { "Working" };
+    div()
+        .flex_shrink_0()
+        .text_color(crate::cinema::ink(theme))
+        .text_size(px(16.0))
+        .font_weight(gpui::FontWeight::SEMIBOLD)
+        .child(crate::motion::text_swap("topbar-agent-state", words).spoken())
 }
 
 /// While cecil films for a video that is out of sight, the way there.

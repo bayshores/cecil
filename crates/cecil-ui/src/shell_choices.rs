@@ -235,14 +235,15 @@ impl CecilWorkspaceView {
         self.choices.shown.value_at(now())
     }
 
-    /// The choices over the transport row's and the timeline's place.
+    /// The choices over the transport row's and the timeline's place. `ask_here`: the side panel
+    /// is shut or too low to ask the question.
     pub(super) fn film_choices(
         &self,
         theme: &CecilTheme,
         (w, h): (f32, f32),
+        ask_here: bool,
     ) -> impl IntoElement + use<> {
         let picking = self.choices.round.is_some();
-        let panel_shut = !self.state.drawer_open;
         let parts = self
             .state
             .decision
@@ -251,7 +252,7 @@ impl CecilWorkspaceView {
             .map(|decision| ChoiceParts {
                 decision,
                 pictures: self.choices.pictures.clone(),
-                ask_here: panel_shut,
+                ask_here,
             });
         let (theme, handler) = (*theme, self.stage_event_handler());
         crate::motion::presence_keep("film-choices", parts, move |parts, t| {

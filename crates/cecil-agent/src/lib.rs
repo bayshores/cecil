@@ -27,6 +27,7 @@ pub mod brief_save;
 mod call_target;
 mod camera_op;
 mod camera_track;
+pub mod change_pictures;
 pub mod chat;
 pub mod check;
 pub mod check_facts;

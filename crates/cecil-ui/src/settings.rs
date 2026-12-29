@@ -83,13 +83,12 @@ pub enum SettingsEvent {
     StepFinalRenderFrames(i32),
     StepImportMegabytes(i32),
     // Export
-    SetExportFormat(String),
+    SetExportFormat(cecil_schema::ExportFormat),
     SetExportAspect(String),
     SetExportResolution(String),
     SetExportFps(u32),
     SetExportQuality(String),
     SetExportEncoder(String),
-    SetExportPreset(String),
     // Render
     SetRenderGpu(String),
     SetRenderFramesAtOnce(u8),

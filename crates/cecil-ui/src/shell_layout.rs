@@ -5,17 +5,14 @@ use gpui::{AnyElement, Context, Window, div, prelude::*, px};
 
 use super::pages::PANEL_SETTLE_PX;
 use super::side::PanelRoom;
-use super::timeline::SHOT_STRIP_TOTAL_H;
 use super::{ActiveResize, CecilWorkspaceView, PanelResizeDrag, PanelResizeKind};
 use crate::shoot_strips::UNDER_H;
 use crate::stage::{
-    FILM_SIDE, FILM_TOP, StageOptions, TRANSPORT_BELOW_H, render_stage_with_options, transport_row,
+    FILM_SIDE, StageOptions, TRANSPORT_BELOW_H, render_stage_with_options, transport_row,
 };
 use crate::theme::{Breakpoint, CecilTheme, Geometry};
 use crate::topbar::PanelIs;
 
-/// Space between the boxes of the scrolling page of a narrow window.
-const NARROW_GAP: f32 = 10.0;
 /// The least height of the side panel beside the film: its head, a message and the note box.
 const PANEL_BESIDE_FILM_MIN_H: f32 = 340.0;
 /// The panel ends with the film, over a timeline as wide as the window, only where a question
@@ -27,8 +24,6 @@ const TIMELINE_SNAP: f32 = 16.0;
 /// How far the side panel stands in from the right: its right edge is then `FILM_SIDE` from the
 /// window's, as far as the film is from the left.
 const PANEL_IN: f32 = FILM_SIDE - Geometry::PANEL_PAD;
-/// How high the panel is under a narrow window's timeline.
-const NARROW_PANEL_H: f32 = 340.0;
 
 impl CecilWorkspaceView {
     pub(super) fn apply_panel_resize(
@@ -55,48 +50,29 @@ impl CecilWorkspaceView {
                 self.state.panel_sizes.drawer_width = Some(clamped);
             }
             PanelResizeKind::TimelineHeight => {
-                let (min_stage, gap) = match Geometry::breakpoint_for_width(viewport_w) {
-                    Breakpoint::Wide => (Geometry::STAGE_MIN_H_WIDE, 0.0),
-                    Breakpoint::Medium => (Geometry::STAGE_MIN_H_MED, 0.0),
-                    Breakpoint::Narrow => (160.0, NARROW_GAP),
+                let min_stage = match Geometry::breakpoint_for_width(viewport_w) {
+                    Breakpoint::Wide => Geometry::STAGE_MIN_H_WIDE,
+                    Breakpoint::Medium => Geometry::STAGE_MIN_H_MED,
+                    Breakpoint::Narrow => 160.0,
                 };
                 let clamped = Geometry::clamp_timeline_height(
                     Some(next),
                     body_h,
                     body_h,
-                    gap,
+                    0.0,
                     min_stage,
                     next,
                 );
                 self.state.panel_sizes.timeline_height = Some(clamped);
             }
             PanelResizeKind::StackedDrawerHeight => {
-                let timeline_h = if self.state.timeline_open {
-                    Geometry::clamp_timeline_height(
-                        self.state.panel_sizes.timeline_height,
-                        viewport_h,
-                        body_h,
-                        NARROW_GAP,
-                        160.0,
-                        Geometry::timeline_height_for_window(viewport_h).min(240.0),
-                    )
-                } else {
-                    SHOT_STRIP_TOTAL_H
-                };
-                let clamped = Geometry::clamp_stacked_drawer_height(
-                    Some(next),
-                    body_h,
-                    timeline_h,
-                    2.0 * NARROW_GAP,
-                    NARROW_PANEL_H,
-                    true,
-                );
-                self.state.panel_sizes.stacked_drawer_height = Some(clamped);
+                // The layout keeps the note box and the picture their room (`shell_narrow.rs`).
+                self.state.panel_sizes.stacked_drawer_height = Some(next.clamp(0.0, body_h));
             }
         }
     }
 
-    fn render_panel_splitter(
+    pub(super) fn render_panel_splitter(
         &self,
         id: &'static str,
         kind: PanelResizeKind,
@@ -173,11 +149,13 @@ impl CecilWorkspaceView {
             saved: self.film.saved.value_at(crate::motion::now()),
             row_gone: self.row_gone(),
             row_apart: false,
+            film_alone: false,
+            desk_top: 0.0,
             show_voice_caption: false,
             show_safe_area: self.show_safe_area,
             show_grid: self.show_grid,
             show_bounds: self.show_bounds,
-            pin_armed: self.comment_on_frame,
+            pin_armed: self.comment_on_frame || crate::spot_note::can_pick(&self.state),
             redo_popover_t,
             frame_size: self.stage_frame_size.clone(),
             frame_place: self.stage_frame_place.clone(),
@@ -392,8 +370,9 @@ impl CecilWorkspaceView {
                 PanelRoom {
                     height: panel_h,
                     head: true,
+                    note_h: None,
                     controls: true,
-                    board_question: true,
+                    question: true,
                 },
                 drawer_reveal,
                 (viewport_w, viewport_h),
@@ -444,7 +423,7 @@ impl CecilWorkspaceView {
                     .child(transport)
             }))
             .child(self.film_saving(theme, under_film))
-            .child(self.film_choices(theme, under_film))
+            .child(self.film_choices(theme, under_film, !self.state.drawer_open))
             .children(self.film_shoot(theme, under_film));
         let head_shown = head_shown * shown;
         if head_shown > 0.01 {
@@ -470,7 +449,7 @@ impl CecilWorkspaceView {
     /// Edits, Export and what needs the person, at the window's top right: for when the side
     /// panel, their usual place, is shut, folded or under the stage. `right` is what the
     /// panel's rail takes there.
-    fn floating_head(
+    pub(super) fn floating_head(
         &self,
         theme: &CecilTheme,
         right: f32,
@@ -487,213 +466,5 @@ impl CecilWorkspaceView {
             .right(px(right + FILM_SIDE))
             .max_w(px(max_w))
             .child(self.panel_head(&theme.over_picture(), panel, cx))
-    }
-
-    /// In a narrow window the question about the storyboard comes right after the film it is about,
-    /// `shown` (0 to 1) while a film grows over it.
-    fn question_under_film(&self, theme: &CecilTheme, shown: f32) -> Option<gpui::Div> {
-        let decision = self.state.decision.as_ref();
-        let asked = decision.filter(|_| shown > 0.01 && self.state.asks_over_note_box())?;
-        let handler = self.stage_event_handler();
-        let question = crate::decision::board_question(asked, theme, true, &handler);
-        Some(
-            div()
-                .w_full()
-                .flex_shrink_0()
-                .px(px(FILM_SIDE))
-                .opacity(shown)
-                .child(question),
-        )
-    }
-
-    /// Narrow windows (`w < 720px`): the video, timeline and side panel under each other on one
-    /// page that scrolls; the title and Export stay at the top.
-    pub(super) fn render_narrow_stage(
-        &mut self,
-        theme: &CecilTheme,
-        viewport_w: f32,
-        viewport_h: f32,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) -> AnyElement {
-        let reduce_motion = self.state.settings.reduce_motion;
-        let (body_h, col_w) = (viewport_h, viewport_w);
-        self.stage_origin = (0.0, f32::from(self.narrow_scroll.offset().y));
-        let around_film_h = FILM_TOP + TRANSPORT_BELOW_H;
-        let natural_frame_h = (col_w - 2.0 * FILM_SIDE) * (self.state.project.height.max(1) as f32)
-            / (self.state.project.width.max(1) as f32);
-        let frame_h = natural_frame_h.clamp(160.0, (body_h * 0.44).max(200.0));
-        // A film that plays grows over the timeline and the panel; `keep` is what is left of them.
-        let keep = 1.0
-            - self
-                .stage_max_anim
-                .sample(window, reduce_motion)
-                .clamp(0.0, 1.0);
-        let stage_h = frame_h + around_film_h;
-        let stage_h = stage_h + (body_h - stage_h) * (1.0 - keep);
-        let shown = (keep * 2.0 - 1.0).clamp(0.0, 1.0);
-        let row_gone = self.row_gone();
-
-        let open_timeline_default = Geometry::timeline_height_for_window(viewport_h).min(240.0);
-        let open_timeline_h = Geometry::clamp_timeline_height(
-            self.state.panel_sizes.timeline_height,
-            viewport_h,
-            body_h,
-            NARROW_GAP,
-            160.0,
-            open_timeline_default,
-        );
-        let max_timeline_h = Geometry::max_timeline_height(body_h, NARROW_GAP, 160.0);
-        let timeline_h = self.timeline_height(open_timeline_h, max_timeline_h, window);
-        let timeline_h = self.shoot_height(timeline_h, UNDER_H - TRANSPORT_BELOW_H);
-
-        self.redo_popover_anim.animate_popover(
-            self.state.redo_popover_open,
-            crate::motion::now(),
-            reduce_motion,
-        );
-        let redo_popover_t = self.redo_popover_anim.sample(window, reduce_motion);
-
-        self.toast_stage_box = Some((0.0, 0.0, 84.0));
-        let picture = self.stage_picture();
-        let stage_el = render_stage_with_options(
-            &self.state,
-            theme,
-            &self.fonts,
-            col_w,
-            stage_h,
-            picture,
-            StageOptions {
-                compact_under_stage: true,
-                show_voice_caption: !self.state.drawer_open && keep > 0.5 && self.agent_acts(),
-                ..self.stage_options(viewport_w, redo_popover_t)
-            },
-        );
-        let timeline_h = timeline_h * keep * self.timeline_shown(window, reduce_motion);
-
-        let mut scroll_body = div()
-            .id("narrow-workspace-scroll")
-            .track_scroll(&self.narrow_scroll)
-            .flex_1()
-            .min_h(px(0.0))
-            .w_full()
-            .overflow_y_scroll()
-            .flex()
-            .flex_col()
-            .gap(px(NARROW_GAP * keep))
-            .child(self.stage_or_page(theme, (col_w, stage_h), stage_el));
-        scroll_body = scroll_body.children(self.question_under_film(theme, shown));
-        if timeline_h >= 1.0 {
-            let timeline_el =
-                self.render_timeline_interactive(theme, col_w, open_timeline_h, window, cx);
-            let mut tl_box = div()
-                .relative()
-                .w(px(col_w))
-                .h(px(timeline_h))
-                .flex_shrink_0()
-                .overflow_hidden()
-                .child(
-                    div()
-                        .size_full()
-                        .when(row_gone > 0.0, |el| el.opacity(1.0 - row_gone))
-                        .child(timeline_el),
-                )
-                .child(self.film_saving(theme, (col_w, timeline_h)))
-                .child(self.film_choices(theme, (col_w, timeline_h)));
-            if self.timeline_resizes() && keep >= 0.99 {
-                let splitter = self
-                    .render_panel_splitter(
-                        "narrow-timeline-splitter",
-                        PanelResizeKind::TimelineHeight,
-                        open_timeline_h,
-                        false,
-                        theme,
-                        cx,
-                    )
-                    .absolute()
-                    .left_0()
-                    .right_0()
-                    .top_0()
-                    .h(px(Geometry::SPLITTER_HIT_PX * 0.5));
-                tl_box = tl_box.child(splitter);
-            }
-            // The filming row has the transport row's place too, over the end of the stage.
-            let under_film = (col_w, timeline_h + NARROW_GAP + TRANSPORT_BELOW_H);
-            let shoot = self.film_shoot(theme, under_film);
-            let both = div().relative().flex_shrink_0().child(tl_box);
-            scroll_body = scroll_body.child(both.children(shoot));
-        }
-
-        if self.state.drawer_open && keep > 0.001 {
-            let narrow_drawer_h = Geometry::clamp_stacked_drawer_height(
-                self.state.panel_sizes.stacked_drawer_height,
-                body_h,
-                timeline_h,
-                2.0 * NARROW_GAP,
-                NARROW_PANEL_H,
-                true,
-            );
-            let drawer_reveal = self.drawer_reveal.sample(window, reduce_motion);
-            let drawer_el = self.render_drawer_interactive(
-                theme,
-                col_w,
-                PanelRoom {
-                    height: narrow_drawer_h,
-                    head: false,
-                    controls: true,
-                    board_question: false,
-                },
-                drawer_reveal,
-                (viewport_w, viewport_h),
-                cx,
-            );
-            let mut drawer_box = div()
-                .relative()
-                .w(px(col_w))
-                .h(px(narrow_drawer_h * keep))
-                .flex_shrink_0()
-                .overflow_hidden()
-                .opacity(shown)
-                .child(div().w(px(col_w)).h(px(narrow_drawer_h)).child(drawer_el));
-            if keep >= 0.99 {
-                let splitter = self
-                    .render_panel_splitter(
-                        "narrow-drawer-splitter",
-                        PanelResizeKind::StackedDrawerHeight,
-                        narrow_drawer_h,
-                        false,
-                        theme,
-                        cx,
-                    )
-                    .absolute()
-                    .left_0()
-                    .right_0()
-                    .top_0()
-                    .h(px(Geometry::SPLITTER_HIT_PX));
-                drawer_box = drawer_box.child(splitter);
-            }
-            scroll_body = scroll_body.child(drawer_box);
-        }
-
-        let panel = match (self.state.drawer_open, self.state.asks_over_note_box()) {
-            (_, true) => PanelIs::Here,
-            (true, false) => PanelIs::DownThePage,
-            (false, false) => PanelIs::Shut,
-        };
-        div()
-            .relative()
-            .flex_1()
-            .min_h(px(0.0))
-            .w_full()
-            .flex()
-            .flex_col()
-            .child(scroll_body)
-            .when(shown > 0.01, |el| {
-                let head = self.floating_head(theme, 0.0, col_w, panel, cx);
-                el.child(head.when(shown < 1.0, |el| el.opacity(shown)))
-            })
-            .children(self.title_pill(&theme.over_picture(), (viewport_w, col_w), shown, cx))
-            .children(self.film_overlay(theme, (viewport_w, viewport_h), window, cx))
-            .into_any_element()
     }
 }

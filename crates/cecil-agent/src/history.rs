@@ -157,6 +157,95 @@ async fn replay_change(
     Ok((merged.document, merged.conflicts.len()))
 }
 
+/// What an undo takes back: the versions before and after it, and its turn (None: a save that has
+/// no turn).
+struct UndoTarget {
+    before: u64,
+    after: u64,
+    turn: Option<String>,
+}
+
+/// What an undo of the last edit takes back while the project is at `revision`.
+fn next_undo(state: &AgentState, revision: u64) -> Result<UndoTarget, AgentError> {
+    let turn = state
+        .turns
+        .iter()
+        .filter(|t| !t.edits.is_empty() && t.reverted != Some(true))
+        .max_by_key(|t| applied_span(t).map(|(_, after)| after));
+    if let Some(turn) = turn {
+        return turn_undo(turn);
+    }
+    // No turn is left: step back one revision in store history.
+    if last_undone(state).is_some_and(|undone| undone.rev == revision) {
+        // One step back from an undo would bring the undone edit back.
+        return Err(AgentError::InvalidInput(
+            "Nothing left to undo: the last change is already undone.".to_string(),
+        ));
+    }
+    if revision <= 1 {
+        return Err(AgentError::InvalidInput(
+            "Nothing to undo (already at rev 1).".to_string(),
+        ));
+    }
+    Ok(UndoTarget {
+        before: revision - 1,
+        after: revision,
+        turn: None,
+    })
+}
+
+fn turn_undo(turn: &AgentTurn) -> Result<UndoTarget, AgentError> {
+    let (before, after) = applied_span(turn)
+        .ok_or_else(|| AgentError::Internal("Turn edit missing its revisions.".to_string()))?;
+    Ok(UndoTarget {
+        before,
+        after,
+        turn: Some(turn.id.clone()),
+    })
+}
+
+/// The edit the next undo takes back, for a person who is asked about it first.
+pub struct LastEdit {
+    /// Its turn, when it has one: undoing that turn takes back this edit and no newer one.
+    pub turn: Option<String>,
+    /// The video before and after it; `None` when a version is no longer kept.
+    pub documents: Option<(Document, Document)>,
+    /// How many changes the agent or the person made in it, when that was written down.
+    pub changes: Option<u64>,
+}
+
+/// Looks up what `history undo` would take back now. Changes nothing; an error says why nothing
+/// can be undone.
+pub async fn last_edit(svc: &AgentService, project_id: &str) -> Result<LastEdit, AgentError> {
+    let entry = svc
+        .store()
+        .get_project_readonly(project_id)
+        .await?
+        .ok_or_else(|| AgentError::NotFound(format!("Project \"{project_id}\" not found.")))?;
+    let state = svc.agent_state().read(project_id).await?;
+    let target = next_undo(&state, entry.revision)?;
+    let kept = async |rev: u64| {
+        if rev == entry.revision {
+            return Ok(Some((*entry.document).clone()));
+        }
+        svc.store().get_project_revision(project_id, rev).await
+    };
+    let documents = kept(target.before).await?.zip(kept(target.after).await?);
+    let turn = state
+        .turns
+        .iter()
+        .find(|t| Some(&t.id) == target.turn.as_ref());
+    let changes = turn.map(|turn| {
+        let ops = turn.edits.iter().filter_map(|edit| edit["ops"].as_u64());
+        ops.sum()
+    });
+    Ok(LastEdit {
+        turn: target.turn,
+        documents,
+        changes,
+    })
+}
+
 /// Execute the `history` verb (`list`, `undo`/`revert`, `redo`, `restore`, `diff`).
 pub async fn handle_history(
     svc: &AgentService,
@@ -355,57 +444,35 @@ async fn handle_undo(
             entry.revision
         )));
     }
-    let target_turn = match turn_req {
-        _ if rev_req.is_some() => None,
-        Some(tid) => state
-            .turns
-            .iter()
-            .find(|t| t.id.eq_ignore_ascii_case(tid.trim()))
-            .cloned(),
-        None => state
-            .turns
-            .iter()
-            .filter(|t| !t.edits.is_empty() && t.reverted != Some(true))
-            .max_by_key(|t| applied_span(t).map(|(_, after)| after))
-            .cloned(),
-    };
-
-    // Fallback when no turn metadata exists yet: step back one revision in store history.
-    let (before_rev, after_rev, turn_id_opt) = if let Some(rev) = rev_req {
-        (rev - 1, rev, None)
-    } else if let Some(turn) = target_turn {
-        if turn.edits.is_empty() {
-            return Err(AgentError::InvalidInput(format!(
-                "Turn {} made no edits.",
-                turn.id
-            )));
+    let target = match (rev_req, turn_req) {
+        (Some(rev), _) => UndoTarget {
+            before: rev - 1,
+            after: rev,
+            turn: None,
+        },
+        (None, Some(tid)) => {
+            let turn = state
+                .turns
+                .iter()
+                .find(|t| t.id.eq_ignore_ascii_case(tid.trim()))
+                .ok_or_else(|| AgentError::NotFound(format!("Turn \"{tid}\" not found.")))?;
+            if turn.edits.is_empty() {
+                return Err(AgentError::InvalidInput(format!(
+                    "Turn {} made no edits.",
+                    turn.id
+                )));
+            }
+            if turn.reverted == Some(true) {
+                return Err(AgentError::InvalidInput(format!(
+                    "Turn {} was already reverted.",
+                    turn.id
+                )));
+            }
+            turn_undo(turn)?
         }
-        if turn.reverted == Some(true) {
-            return Err(AgentError::InvalidInput(format!(
-                "Turn {} was already reverted.",
-                turn.id
-            )));
-        }
-        let (b, a) = applied_span(&turn)
-            .ok_or_else(|| AgentError::Internal("Turn edit missing its revisions.".to_string()))?;
-        (b, a, Some(turn.id))
-    } else if turn_req.is_some() {
-        return Err(AgentError::NotFound(format!(
-            "Turn \"{}\" not found.",
-            turn_req.unwrap_or("")
-        )));
-    } else if last_undone(&state).is_some_and(|undone| undone.rev == entry.revision) {
-        // One step back from an undo would bring the undone edit back.
-        return Err(AgentError::InvalidInput(
-            "Nothing left to undo: the last change is already undone.".to_string(),
-        ));
-    } else if entry.revision > 1 {
-        (entry.revision - 1, entry.revision, None)
-    } else {
-        return Err(AgentError::InvalidInput(
-            "Nothing to undo (already at rev 1).".to_string(),
-        ));
+        (None, None) => next_undo(&state, entry.revision)?,
     };
+    let (before_rev, after_rev, turn_id_opt) = (target.before, target.after, target.turn);
 
     let (next_doc, conflict_count) = replay_change(svc, &entry, after_rev, before_rev, |rev| {
         if rev == before_rev {

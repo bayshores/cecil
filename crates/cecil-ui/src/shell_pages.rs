@@ -394,6 +394,7 @@ impl CecilWorkspaceView {
         if is_editor(page) {
             self.drawer_glide.arrive(self.state.drawer_open);
             self.timeline_box_glide.arrive(self.state.timeline_open);
+            self.narrow.arrive();
         }
 
         // Home comes in as it is: its pictures do not travel once more.

@@ -209,7 +209,7 @@ impl NotifyState {
 }
 
 /// Waiting item surfaced in the Topbar NeedsBar and Drawer NeedsYouCard.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct NeedsItem {
     pub id: String,
     pub label: String,
@@ -473,7 +473,10 @@ pub enum OverlayState {
         direct: bool,
     },
     ProjectSwitcher,
-    RenderMenu,
+    /// The Export panel; `others` while it shows the other formats.
+    RenderMenu {
+        others: bool,
+    },
     DropTarget,
 }
 
@@ -832,7 +835,8 @@ pub struct VoiceState {
     pub working: bool,
     pub headline: String,
     pub can_undo: bool,
-    pub inline_confirm_prompt: Option<String>,
+    /// The undo the person is asked about.
+    pub inline_confirm_prompt: Option<crate::undo_ask::UndoQuestion>,
     pub active_render: Option<ActiveRender>,
     /// Unix timestamp (ms) when the current agent turn began, for live elapsed duration.
     #[serde(default)]
@@ -1115,9 +1119,7 @@ pub struct PlanProgress {
     pub steps: Vec<PlanStepItem>,
 }
 
-/// Steps shown before older ones fold into a "+N earlier" chip.
-pub const WORK_STEPS_SHOWN: usize = 6;
-/// The id that opens the live step list's older steps in `AppState::open_steps`.
+/// The id that opens the steps of the running turn in `AppState::open_steps`.
 pub const LIVE_STEPS_ID: &str = "live";
 /// The id that expands the full plan checklist in `AppState::open_steps`.
 pub const PLAN_STEPS_ID: &str = "plan";
@@ -1468,8 +1470,7 @@ pub struct SettingsState {
     pub limit_import_mb: u32,
     // Export
     pub export_encoder: String,
-    pub export_preset: String,
-    pub export_format: String,
+    pub export_format: cecil_schema::ExportFormat,
     pub export_aspect: String,
     pub export_resolution: String,
     pub export_fps: u32,
@@ -1584,8 +1585,7 @@ impl Default for SettingsState {
             limit_final_render_frames: 600,
             limit_import_mb: 200,
             export_encoder: "auto".to_string(),
-            export_preset: "Final MP4 (1080p)".to_string(),
-            export_format: "mp4".to_string(),
+            export_format: cecil_schema::ExportFormat::Mp4,
             export_aspect: "16:9".to_string(),
             export_resolution: "1080p".to_string(),
             export_fps: 30,

@@ -807,6 +807,10 @@ impl RenderOnce for Button {
 
         let el = div()
             .id(self.id.clone())
+            .debug_selector({
+                let id = self.id.clone();
+                move || id.to_string()
+            })
             .relative()
             .flex()
             .items_center()

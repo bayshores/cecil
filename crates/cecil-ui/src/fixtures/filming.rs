@@ -3,7 +3,7 @@
 use cecil_agent::shoot_screen::{ShootClip, ShootEnd, ShootHand, ShootNow, ShootScreen, ShootWish};
 
 use super::*;
-use crate::state::{AddressChange, FilmAsk, ShootOver};
+use crate::state::{AddressChange, FilmAsk, FilmedVideo, ShootOver};
 
 /// Where the pointer is on its way from, in points of the page.
 pub const POINTER_FROM: (f64, f64) = (958.0, 508.0);
@@ -106,6 +106,14 @@ fn asks(s: &mut AppState, place: &str, instead: Option<&str>) {
     }
 }
 
+/// A shoot for a video that is not the open one.
+fn filmed_video(signs_in: bool) -> Option<FilmedVideo> {
+    Some(FilmedVideo {
+        project: "another".into(),
+        signs_in,
+    })
+}
+
 /// `name` without its "filming".
 pub(super) fn moment(name: &str) -> Option<AppState> {
     let four = "I'm filming four clips of your site.";
@@ -151,6 +159,14 @@ pub(super) fn moment(name: &str) -> Option<AppState> {
             let words = "I filmed all four clips. Now I'm cutting them together.";
             ends(4, false, words)
         }
+        "-from-home" => AppState {
+            filmed_video: filmed_video(true),
+            ..base("new")
+        },
+        "-elsewhere" => AppState {
+            filmed_video: filmed_video(false),
+            ..godspeed()
+        },
         _ => return None,
     })
 }
