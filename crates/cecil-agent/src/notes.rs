@@ -1804,67 +1804,22 @@ async fn action_tries(
         && input.get("answer").is_none();
     let kind = input.get("kind").and_then(Value::as_str);
 
-    // Sound-first auditioning: 3 contrasting non-game audio direction options (energy arc,
-    // song moves like dropout/tape-stop/muffle, and CLAP/editorial foley SFX palette).
+    // The song as recorded beside the agent's own remix of it.
     if no_explicit_choices && kind == Some("sound") {
-        let entry = svc.store().get_project_readonly(project_id).await?;
-        let doc = entry.as_ref().map(|e| e.document.as_ref());
-        let state = svc.agent_state().read(project_id).await?;
-        let (options, has_ops, dur, not_placed) = Box::pin(
-            crate::footage_compose::synthesize_sound_auditions(svc, doc, &state, input),
-        )
-        .await?;
-        let question = input
-            .get("question")
-            .or_else(|| input.get("prompt"))
-            .or_else(|| input.get("title"))
-            .and_then(Value::as_str)
-            .filter(|s| !s.trim().is_empty())
-            .unwrap_or("Which sound direction fits best?");
-        let mut sound_input = json!({
-            "kind": "sound",
-            "question": question,
-            "topic": input.get("topic").and_then(Value::as_str).unwrap_or("sound direction"),
-            "options": options,
-        });
-        if has_ops {
-            sound_input["from"] = json!(0.0);
-            sound_input["to"] = json!(dur);
-        }
-        let prepared = if has_ops && doc.is_some() {
-            Box::pin(crate::try_clips::prepare_round(
-                svc,
-                project_id,
-                &sound_input,
-            ))
-            .await?
-        } else {
-            None
-        };
-        let extra_keys = [
-            "musicArc",
-            "songMoves",
-            "sfxPalette",
-            "resolvedSfx",
-            "soundDirection",
-            "soundDna",
-        ];
-        let kept = Some((options.as_slice(), extra_keys.as_slice()));
+        let two = crate::two_mixes::round(svc, project_id, input).await?;
+        let prepared = Box::pin(crate::try_clips::prepare_round(svc, project_id, &two)).await?;
+        let options = two["options"].as_array().cloned().unwrap_or_default();
+        let kept = Some((options.as_slice(), ["marks"].as_slice()));
         let (round, rendering, event) =
-            crate::try_rounds::start_round(svc, project_id, &sound_input, kept, prepared).await?;
+            crate::try_rounds::start_round(svc, project_id, &two, kept, prepared).await?;
+        let note = (two["note"].as_str()).map_or_else(String::new, |note| format!(" {note}"));
         let id = round.get("id").and_then(Value::as_str).unwrap_or("?");
         let q = round.get("question").and_then(Value::as_str).unwrap_or("");
         let mut resp = ToolResponse::ok(
             json!({ "projectId": project_id, "round": round }),
-            if rendering {
-                format!(
-                    "Created sound audition round {id}: {q} Its 3 contrasting audio directions render in the background; look {{mode:\"try\"}} inspects them.{not_placed}"
-                )
-            } else {
-                format!(
-                    "Created sound audition round {id}: {q} Pick A, B, or C to lock the music energy arc, song moves, and editorial SFX palette before animating.{not_placed}"
-                )
-            },
+            format!(
+                "Round {id}: {q} The original and your remix render over the same picture, equally loud; the person picks one by ear in cecil. notes {{action:\"wait\", id:\"{id}\"}} waits for it, and the picked mix is then in the video.{note}"
+            ),
         )
         .with_events(vec![event]);
         if rendering {

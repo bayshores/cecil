@@ -820,6 +820,14 @@ fn next_stop_step(
     if video.doc.is_some() && video.layers() == 0 {
         return crate::brief_save::next_move(state, video, Some(kind));
     }
+    if kind == "rough"
+        && let Some(doc) = video.doc
+        && let Some((words, call)) = crate::two_mixes::step(state, doc, |scene| {
+            video.picture.has_speech(doc, state.brief.as_ref(), scene)
+        })
+    {
+        return (words, Some(call));
+    }
     let step = match kind {
         "rough" => "ask rough, then grade color",
         "color" => "ask color, then finish sound",

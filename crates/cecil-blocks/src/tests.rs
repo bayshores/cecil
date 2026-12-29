@@ -488,14 +488,11 @@ fn footage_ops_uses_song_fitted_fades_and_opt_out_sound_design() {
             .any(|o| o.get("op").and_then(|v| v.as_str()) == Some("place_sounds")),
         "expected place_sounds when real sfx and strong hits are present"
     );
-    // song_move must pick the strongest non-opening peak hit (6.0 s), never t = 0.0.
-    let song_move = ops
-        .iter()
-        .find(|o| o.get("op").and_then(|v| v.as_str()) == Some("song_move"))
-        .expect("expected song_move on peak hit");
-    assert_eq!(song_move["at"].as_f64(), Some(6.0));
+    // The song itself plays as recorded: a remix is the agent's own, beside the clean one.
+    let cut_up = |op: &Value| op["op"] == "song_move";
+    assert!(!ops.iter().any(cut_up));
 
-    // (a) Real SFX present + soundDesign: false must suppress place_sounds and song_move.
+    // (a) Real SFX present + soundDesign: false must suppress place_sounds.
     let opt_out_plan = json!({
         "width": 1920,
         "height": 1080,
@@ -516,11 +513,6 @@ fn footage_ops_uses_song_fitted_fades_and_opt_out_sound_design() {
         !opt_out_ops
             .iter()
             .any(|o| o.get("op").and_then(|v| v.as_str()) == Some("place_sounds"))
-    );
-    assert!(
-        !opt_out_ops
-            .iter()
-            .any(|o| o.get("op").and_then(|v| v.as_str()) == Some("song_move"))
     );
 
     // (b) No SFX assets + default soundDesign must not invent fake place_sounds ops.

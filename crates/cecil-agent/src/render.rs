@@ -926,6 +926,9 @@ pub(crate) async fn record_house_memory(
     if !used_fonts.is_empty() {
         extra.insert("fonts".to_string(), json!(used_fonts));
     }
+    if let Some(mixes) = crate::two_mixes::remembered(doc) {
+        extra.insert(crate::two_mixes::FIELD.to_string(), mixes);
+    }
     if let Some(prints) = crate::program_prints::prints_of(doc, || media.compositor(doc).ok()) {
         extra.insert(crate::program_prints::FIELD.to_string(), prints);
     }

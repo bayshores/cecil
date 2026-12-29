@@ -39,7 +39,7 @@ cecil: make motion videos from the command line or an AI agent.
   cecil status                          open project outline, Pre-Action Cheat Sheet, plan and inbox
   cecil library inspire search=\"editorial launch film\"   search vetted references into RefDna
   cecil library inspire name=\"save yt:sample00002\" take=\"short cuts, one long hold\"   study one into RefDna
-  cecil notes try auto=true             render 3 contrasting 6s sketches (or kind=sound to audition audio)
+  cecil notes try auto=true             render 3 contrasting 6s sketches
   cecil look try                        inspect rendered sketch frames before picking
   cecil edit '[{\"op\":\"compose\",\"from\":\"dna\",\"ref\":\"yt:sample00002\",\"footage\":[\"M1\",\"M2\"]}]'
   cecil edit ops.json                   apply operations from a file (or - for stdin)

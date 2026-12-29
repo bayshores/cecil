@@ -400,12 +400,12 @@ pub fn split_later(
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
     use crate::test_support::{TempWorkspace, create_sample_project, edit_call};
 
     /// Two seconds of a low tone with a click every half second.
-    fn write_song(file: &Path, seconds: usize) {
+    pub(crate) fn write_song(file: &Path, seconds: usize) {
         let side: Vec<f32> = (0..SONG_RATE as usize * seconds)
             .map(|i| {
                 let low = (i as f32 * 80.0 * std::f32::consts::TAU / SONG_RATE as f32).sin();
