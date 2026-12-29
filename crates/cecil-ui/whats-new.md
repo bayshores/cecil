@@ -36,6 +36,7 @@ Click one in Settings and it shows you a real example.
 - If cecil restarts mid-job, the agent keeps going.
 - Drop /swarm in first and three AI agents jump on it.
 - The model menu looks the same wherever you open it.
+- If you switch to another AI, it gets the chat so far.
 
 ## 2026-12-27
 

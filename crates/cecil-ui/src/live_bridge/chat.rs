@@ -315,15 +315,8 @@ pub(super) async fn carry_on_after_restart(ctx: &mut CommandCtx<'_>) {
         let Some(pid) = thread.project_id.clone() else {
             continue;
         };
-        // Without a session the agent remembers nothing: it gets the last message again.
-        let last = thread.messages.iter().rfind(|m| m.role == ChatRole::User);
-        let words = match (&thread.session, last) {
-            (None, Some(asked)) => {
-                format!("{}\n\n{}", cecil_agent::turn_words::CARRY_ON, asked.text)
-            }
-            _ => cecil_agent::turn_words::CARRY_ON.to_string(),
-        };
-        let started = start_agent_run(ctx.service, ctx.rt, &thread, &words, ctx.queue, ctx.notify);
+        let words = cecil_agent::turn_words::CARRY_ON;
+        let started = start_agent_run(ctx.service, ctx.rt, &thread, words, ctx.queue, ctx.notify);
         match Box::pin(started).await {
             Ok(start) => {
                 ctx.state.note_agent_start(&pid, &start);
@@ -680,7 +673,12 @@ fn start_agent_run<'a>(
         let (queue_bg, notify_bg) = (Arc::clone(queue), notify.clone());
         let thread_id = thread.id.clone();
         let project_id = thread.project_id.clone();
-        let prompt_owned = prompt.to_string();
+        // An agent without a session remembers nothing. The saved chat, not `thread`: a message that
+        // was just sent is in it.
+        let saved = service.chat().load_thread(&thread_id).ok().flatten();
+        let prompt_owned = saved
+            .and_then(|saved| cecil_agent::chat::with_conversation(&saved, prompt))
+            .unwrap_or_else(|| prompt.to_string());
         rt.spawn(async move {
             let mut ended_cleanly = false;
             let outcome = run_provider_turn(

@@ -179,8 +179,7 @@ pub fn analyze_model_switch(ctx: &ModelSwitchContext) -> ModelSwitchAdvisory {
     // 1. Cross-provider switch.
     if provider_changed {
         warnings.push(format!(
-            "CLI sessions do not transfer from {} to {}. Prompt cache resets and the new provider starts a fresh session and re-reads project state.",
-            provider_label(cur_provider),
+            "{} starts with your video as it is now, your first request, and the latest messages. It won't see the older parts of a long chat.",
             provider_label(tgt_provider),
         ));
     } else if model_changed {
@@ -639,7 +638,7 @@ mod tests {
     }
 
     #[test]
-    fn cross_provider_switch_warns_fresh_session() {
+    fn a_switch_to_another_app_says_what_the_new_one_knows() {
         let mut ctx = base_ctx();
         ctx.target_provider = "codex".to_string();
         ctx.target_model = None;
@@ -652,7 +651,7 @@ mod tests {
         assert!(
             adv.warnings
                 .iter()
-                .any(|w| w.contains("do not transfer") && w.contains("fresh session"))
+                .any(|w| w.starts_with("Codex starts with") && w.contains("the latest messages"))
         );
     }
 

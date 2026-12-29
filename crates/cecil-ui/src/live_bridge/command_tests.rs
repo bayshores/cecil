@@ -520,6 +520,24 @@ fn an_answer_starts_the_agent_that_had_stopped() {
                 .iter()
                 .any(|said| said.text == "B: The street")
         );
+
+        // A fresh session remembers nothing, so it is told what was said.
+        let switch = UiCommand::SwitchChatModel {
+            provider: "claude-code".to_string(),
+            model: None,
+            effort: None,
+            reset_session: true,
+            stop_active: false,
+        };
+        assert_eq!(error_of(&desk.run(switch).await), None);
+        let next = UiCommand::SendChat {
+            text: "Make it blue".to_string(),
+            frame_time: None,
+        };
+        assert_eq!(error_of(&desk.run(next).await), None);
+        let heard = starts(3, &desk).await;
+        assert!(heard.contains("Make a bell film"), "{heard}");
+        assert_eq!(heard.matches("Make it blue").count(), 1, "{heard}");
     });
 }
 
