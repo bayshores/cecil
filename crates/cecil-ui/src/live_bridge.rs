@@ -3616,7 +3616,7 @@ fn project_open_decision(
 
     // 3. Waiting try / sketch / question round
     if let Some(round) = cecil_agent::quick_questions::open_round(agent_state) {
-        let one_picture = cecil_agent::try_clips::one_picture(round);
+        let one_picture = cecil_agent::same_picture::one_picture(round);
         let kind = match round.get("kind").and_then(Value::as_str).unwrap_or("try") {
             "question" => DecisionKind::TryQuestion,
             "variants" => DecisionKind::Variants,

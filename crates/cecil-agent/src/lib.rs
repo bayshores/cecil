@@ -196,6 +196,7 @@ pub mod render_checks;
 mod render_jobs;
 mod returns;
 mod review;
+pub mod same_picture;
 mod scene_cues;
 mod scene_ops;
 mod scout;

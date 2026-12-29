@@ -42,34 +42,6 @@ pub fn clips_dir(data_dir: &Path, project_id: &str) -> PathBuf {
     data_dir.join("agent").join("try").join(project_id)
 }
 
-/// Whether every answer of a round makes the same picture, whatever its layers are called: "Yes,
-/// like this" and "No, change it" about one drawing. There is nothing to pick by eye then.
-pub fn one_picture(round: &Value) -> bool {
-    /// The ops without the names they give: a name that is used again stays the same one.
-    fn unnamed(value: &Value, names: &[&str]) -> Value {
-        match value {
-            Value::Object(fields) => (fields.iter())
-                .map(|(key, value)| (key.clone(), unnamed(value, names)))
-                .collect(),
-            Value::Array(items) => items.iter().map(|item| unnamed(item, names)).collect(),
-            Value::String(text) => match names.iter().position(|name| name == text) {
-                Some(place) => json!({ "named": place }),
-                None => value.clone(),
-            },
-            _ => value.clone(),
-        }
-    }
-    let mut made = (round["options"].as_array().into_iter().flatten()).map(|option| {
-        let ops = option["ops"].as_array()?;
-        let names: Vec<&str> = (ops.iter()).filter_map(|op| op["name"].as_str()).collect();
-        Some(ops.iter().map(|op| unnamed(op, &names)).collect::<Vec<_>>())
-    });
-    let Some(Some(first)) = made.next() else {
-        return false;
-    };
-    made.all(|other| other.as_ref() == Some(&first))
-}
-
 /// True when every op in `ops` is already a canonical Layer-1 `cecil_ops` engine operation
 /// (such as operations emitted by `cecil_blocks::compile_direction_dna`).
 pub(crate) fn is_canonical_engine_ops(ops: &[Value]) -> bool {
@@ -322,20 +294,10 @@ pub(crate) async fn prepare_round(
         from: sec(from),
         to: sec(to),
         sound: sketch || kind == Some("sound"),
-        one_picture: kind == Some("sound") && same_picture(&documents, &scene.id),
+        one_picture: kind == Some("sound")
+            && crate::same_picture::same_picture(&documents, &scene.id),
         documents,
     }))
-}
-
-/// Whether all of `documents` draw the same: only audio layers differ.
-fn same_picture(documents: &[Arc<Document>], scene_id: &str) -> bool {
-    let drawn = |doc: &Document| -> Option<Value> {
-        let mut scene = doc.scenes.iter().find(|s| s.id == scene_id)?.clone();
-        (scene.layers).retain(|l| l.layer_type != cecil_schema::LayerType::Audio);
-        serde_json::to_value(scene).ok()
-    };
-    let first = documents.first().and_then(|doc| drawn(doc));
-    first.is_some() && documents.iter().all(|doc| drawn(doc) == first)
 }
 
 /// Puts what the clips need on a new round: its revision, scene, stretch, status `rendering` and
