@@ -3610,7 +3610,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "e2db585e1d738fc771bf08a151420d3ed193d9d895a36df7f6f8a9456b911ddc"
 
 [[package]]
-name = "kino-agent"
+name = "cecil-agent"
 version = "0.2.3"
 dependencies = [
  "base64 0.23.1",
@@ -3618,20 +3618,20 @@ dependencies = [
  "flate2",
  "half",
  "image",
- "kino-anim",
- "kino-audio",
- "kino-audio-plan",
- "kino-blocks",
- "kino-geom",
- "kino-ml",
- "kino-ops",
- "kino-platform",
- "kino-program",
- "kino-quality",
- "kino-render-gpu",
- "kino-schema",
- "kino-store",
- "kino-text",
+ "cecil-anim",
+ "cecil-audio",
+ "cecil-audio-plan",
+ "cecil-blocks",
+ "cecil-geom",
+ "cecil-ml",
+ "cecil-ops",
+ "cecil-platform",
+ "cecil-program",
+ "cecil-quality",
+ "cecil-render-gpu",
+ "cecil-schema",
+ "cecil-store",
+ "cecil-text",
  "libc",
  "lru",
  "memmap2",
@@ -3656,43 +3656,43 @@ dependencies = [
 ]
 
 [[package]]
-name = "kino-anim"
+name = "cecil-anim"
 version = "0.2.3"
 dependencies = [
- "kino-geom",
- "kino-program",
- "kino-schema",
- "kino-text",
+ "cecil-geom",
+ "cecil-program",
+ "cecil-schema",
+ "cecil-text",
  "serde",
  "serde_json",
  "thiserror 2.0.21",
 ]
 
 [[package]]
-name = "kino-app"
+name = "cecil-app"
 version = "0.2.3"
 dependencies = [
  "chrono",
  "gpui",
  "gpui_platform",
- "kino-agent",
- "kino-cli",
- "kino-platform",
- "kino-schema",
- "kino-server",
- "kino-ui",
+ "cecil-agent",
+ "cecil-cli",
+ "cecil-platform",
+ "cecil-schema",
+ "cecil-server",
+ "cecil-ui",
  "tokio",
 ]
 
 [[package]]
-name = "kino-audio"
+name = "cecil-audio"
 version = "0.2.3"
 dependencies = [
  "cpal",
  "ebur128",
- "kino-anim",
- "kino-audio-plan",
- "kino-schema",
+ "cecil-anim",
+ "cecil-audio-plan",
+ "cecil-schema",
  "rubato",
  "serde",
  "serde_json",
@@ -3701,27 +3701,27 @@ dependencies = [
 ]
 
 [[package]]
-name = "kino-audio-plan"
+name = "cecil-audio-plan"
 version = "0.2.3"
 dependencies = [
- "kino-anim",
- "kino-geom",
- "kino-schema",
+ "cecil-anim",
+ "cecil-geom",
+ "cecil-schema",
  "serde",
  "serde_json",
  "thiserror 2.0.21",
 ]
 
 [[package]]
-name = "kino-blocks"
+name = "cecil-blocks"
 version = "0.2.3"
 dependencies = [
- "kino-anim",
- "kino-audio-plan",
- "kino-geom",
- "kino-ops",
- "kino-schema",
- "kino-text",
+ "cecil-anim",
+ "cecil-audio-plan",
+ "cecil-geom",
+ "cecil-ops",
+ "cecil-schema",
+ "cecil-text",
  "regex",
  "serde",
  "serde_json",
@@ -3729,18 +3729,18 @@ dependencies = [
 ]
 
 [[package]]
-name = "kino-cli"
+name = "cecil-cli"
 version = "0.2.3"
 dependencies = [
  "axum",
  "clap 4.6.10",
  "futures-util",
- "kino-agent",
- "kino-mcp",
- "kino-platform",
- "kino-schema",
- "kino-server",
- "kino-store",
+ "cecil-agent",
+ "cecil-mcp",
+ "cecil-platform",
+ "cecil-schema",
+ "cecil-server",
+ "cecil-store",
  "libc",
  "reqwest",
  "serde",
@@ -3753,10 +3753,10 @@ dependencies = [
 ]
 
 [[package]]
-name = "kino-geom"
+name = "cecil-geom"
 version = "0.2.3"
 dependencies = [
- "kino-schema",
+ "cecil-schema",
  "kurbo",
  "roxmltree",
  "serde",
@@ -3765,13 +3765,13 @@ dependencies = [
 ]
 
 [[package]]
-name = "kino-mcp"
+name = "cecil-mcp"
 version = "0.2.3"
 dependencies = [
  "base64 0.23.1",
  "chrono",
- "kino-agent",
- "kino-schema",
+ "cecil-agent",
+ "cecil-schema",
  "libc",
  "serde",
  "serde_json",
@@ -3782,14 +3782,14 @@ dependencies = [
 ]
 
 [[package]]
-name = "kino-ml"
+name = "cecil-ml"
 version = "0.2.3"
 dependencies = [
  "base64 0.23.1",
  "image",
- "kino-audio-plan",
- "kino-schema",
- "kino-store",
+ "cecil-audio-plan",
+ "cecil-schema",
+ "cecil-store",
  "nnnoiseless",
  "ort",
  "realfft",
@@ -3802,15 +3802,15 @@ dependencies = [
 ]
 
 [[package]]
-name = "kino-ops"
+name = "cecil-ops"
 version = "0.2.3"
 dependencies = [
- "kino-anim",
- "kino-audio-plan",
- "kino-geom",
- "kino-program",
- "kino-schema",
- "kino-text",
+ "cecil-anim",
+ "cecil-audio-plan",
+ "cecil-geom",
+ "cecil-program",
+ "cecil-schema",
+ "cecil-text",
  "serde",
  "serde_json",
  "thiserror 2.0.21",
@@ -3818,34 +3818,34 @@ dependencies = [
 ]
 
 [[package]]
-name = "kino-parity"
+name = "cecil-parity"
 version = "0.2.3"
 dependencies = [
  "flate2",
- "kino-agent",
- "kino-anim",
- "kino-audio-plan",
- "kino-blocks",
- "kino-geom",
- "kino-ops",
- "kino-quality",
- "kino-render-gpu",
- "kino-schema",
- "kino-store",
- "kino-text",
+ "cecil-agent",
+ "cecil-anim",
+ "cecil-audio-plan",
+ "cecil-blocks",
+ "cecil-geom",
+ "cecil-ops",
+ "cecil-quality",
+ "cecil-render-gpu",
+ "cecil-schema",
+ "cecil-store",
+ "cecil-text",
  "serde_json",
  "tokio",
  "uuid",
 ]
 
 [[package]]
-name = "kino-platform"
+name = "cecil-platform"
 version = "0.2.3"
 dependencies = [
  "base64 0.23.1",
  "block2 0.6.2",
  "gpui",
- "kino-schema",
+ "cecil-schema",
  "objc2 0.6.5",
  "objc2-app-kit 0.3.2",
  "objc2-av-foundation",
@@ -3865,25 +3865,25 @@ dependencies = [
 ]
 
 [[package]]
-name = "kino-program"
+name = "cecil-program"
 version = "0.2.3"
 dependencies = [
- "kino-schema",
+ "cecil-schema",
  "naga",
  "thiserror 2.0.21",
 ]
 
 [[package]]
-name = "kino-quality"
+name = "cecil-quality"
 version = "0.2.3"
 dependencies = [
- "kino-anim",
- "kino-audio-plan",
- "kino-blocks",
- "kino-geom",
- "kino-program",
- "kino-schema",
- "kino-text",
+ "cecil-anim",
+ "cecil-audio-plan",
+ "cecil-blocks",
+ "cecil-geom",
+ "cecil-program",
+ "cecil-schema",
+ "cecil-text",
  "rayon",
  "regex",
  "serde",
@@ -3892,7 +3892,7 @@ dependencies = [
 ]
 
 [[package]]
-name = "kino-render-gpu"
+name = "cecil-render-gpu"
 version = "0.2.3"
 dependencies = [
  "base64 0.23.1",
@@ -3901,13 +3901,13 @@ dependencies = [
  "gifski",
  "half",
  "image",
- "kino-anim",
- "kino-geom",
- "kino-program",
- "kino-quality",
- "kino-schema",
- "kino-store",
- "kino-text",
+ "cecil-anim",
+ "cecil-geom",
+ "cecil-program",
+ "cecil-quality",
+ "cecil-schema",
+ "cecil-store",
+ "cecil-text",
  "libc",
  "lru",
  "png",
@@ -3923,7 +3923,7 @@ dependencies = [
 ]
 
 [[package]]
-name = "kino-schema"
+name = "cecil-schema"
 version = "0.2.3"
 dependencies = [
  "regex-lite",
@@ -3934,17 +3934,17 @@ dependencies = [
 ]
 
 [[package]]
-name = "kino-server"
+name = "cecil-server"
 version = "0.2.3"
 dependencies = [
  "axum",
  "chrono",
  "futures-util",
  "http-body-util",
- "kino-agent",
- "kino-render-gpu",
- "kino-schema",
- "kino-store",
+ "cecil-agent",
+ "cecil-render-gpu",
+ "cecil-schema",
+ "cecil-store",
  "mime_guess",
  "png",
  "regex-lite",
@@ -3966,12 +3966,12 @@ dependencies = [
 ]
 
 [[package]]
-name = "kino-store"
+name = "cecil-store"
 version = "0.2.3"
 dependencies = [
  "chrono",
- "kino-ops",
- "kino-schema",
+ "cecil-ops",
+ "cecil-schema",
  "serde",
  "serde_json",
  "sha2 0.10.9",
@@ -3983,12 +3983,12 @@ dependencies = [
 ]
 
 [[package]]
-name = "kino-text"
+name = "cecil-text"
 version = "0.2.3"
 dependencies = [
  "flate2",
- "kino-geom",
- "kino-schema",
+ "cecil-geom",
+ "cecil-schema",
  "lru",
  "read-fonts 0.41.0",
  "roxmltree",
@@ -4005,19 +4005,19 @@ dependencies = [
 ]
 
 [[package]]
-name = "kino-ui"
+name = "cecil-ui"
 version = "0.2.3"
 dependencies = [
  "gpui",
  "gpui_platform",
  "image",
- "kino-agent",
- "kino-anim",
- "kino-audio",
- "kino-platform",
- "kino-render-gpu",
- "kino-schema",
- "kino-store",
+ "cecil-agent",
+ "cecil-anim",
+ "cecil-audio",
+ "cecil-platform",
+ "cecil-render-gpu",
+ "cecil-schema",
+ "cecil-store",
  "objc2 0.6.5",
  "png",
  "serde",

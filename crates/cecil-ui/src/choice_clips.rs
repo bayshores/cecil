@@ -1,0 +1,341 @@
+//! The pictures of the choices the agent asks about ("Pick an opening"), and one of them playing
+//! on the big picture. Each choice of a sketch round is a short clip the engine already made
+//! (`cecil_agent::try_clips`); a thread of its own reads them, one at a time.
+//!
+//! A clip plays over and over, at its own pace and without its sound. While it has nothing in the
+//! picture (an idea that ends before its clip does) the picture before stays. The thread waits while
+//! nothing is asked and ends with the round.
+
+use std::path::{Path, PathBuf};
+use std::sync::Arc;
+use std::sync::mpsc::{Receiver, RecvTimeoutError, Sender, TryRecvError, channel};
+use std::time::Duration;
+
+use cecil_render_gpu::FfmpegPipeConfig;
+use cecil_render_gpu::ffmpeg_pipe::{FfmpegPipeDecoder, PipeDecodeOptions, probe_media};
+use gpui::RenderImage;
+use tokio::sync::mpsc;
+
+use crate::shell::rgba_to_render_image;
+
+/// Width of a choice's small picture.
+const SMALL_W: u32 = 480;
+/// The clips are drafts: no more than this is in them.
+const LARGE_W: u32 = 1280;
+const FPS: f64 = 24.0;
+
+/// What the window asks of the thread.
+enum Ask {
+    /// Play this choice on the big picture, or only show it while motion is reduced.
+    Play {
+        index: usize,
+        still: bool,
+    },
+    Stop,
+}
+
+/// What the thread sends back.
+pub enum ChoiceFrame {
+    /// The small picture of a choice.
+    Small(usize, Arc<RenderImage>),
+    /// The next picture of the playing choice.
+    Large {
+        index: usize,
+        first: bool,
+        image: Arc<RenderImage>,
+    },
+}
+
+/// The clips of one round. Dropping it ends the thread.
+pub struct ChoiceClips {
+    asks: Sender<Ask>,
+}
+
+impl ChoiceClips {
+    /// Starts reading `clips`, one file per choice in order; a file that is not there is a choice
+    /// without a picture.
+    pub fn start(clips: Vec<PathBuf>) -> (Self, mpsc::UnboundedReceiver<ChoiceFrame>) {
+        Self::spawn(clips, true)
+    }
+
+    /// Plays one clip over and over until this is dropped, or only shows a picture of it.
+    pub fn watch(clip: PathBuf, still: bool) -> (Self, mpsc::UnboundedReceiver<ChoiceFrame>) {
+        let (clips, frames) = Self::spawn(vec![clip], false);
+        clips.play(0, still);
+        (clips, frames)
+    }
+
+    /// `small`: a small picture of each clip comes first.
+    fn spawn(clips: Vec<PathBuf>, small: bool) -> (Self, mpsc::UnboundedReceiver<ChoiceFrame>) {
+        let (asks, inbox) = channel();
+        let (tx, rx) = mpsc::unbounded_channel();
+        let started = std::thread::Builder::new()
+            .name("cecil-choices".to_string())
+            .spawn(move || read(&clips, small, &inbox, &tx));
+        if let Err(error) = started {
+            eprintln!("cecil: the choices cannot be read: {error}");
+        }
+        (Self { asks }, rx)
+    }
+
+    pub fn play(&self, index: usize, still: bool) {
+        let _ = self.asks.send(Ask::Play { index, still });
+    }
+
+    pub fn stop(&self) {
+        let _ = self.asks.send(Ask::Stop);
+    }
+}
+
+fn read(
+    clips: &[PathBuf],
+    small: bool,
+    inbox: &Receiver<Ask>,
+    tx: &mpsc::UnboundedSender<ChoiceFrame>,
+) {
+    let config = FfmpegPipeConfig::default();
+    let with_small = if small { clips } else { &[] };
+    let mut taken: Vec<Pixels> = Vec::new();
+    for (index, clip) in with_small.iter().enumerate() {
+        let small = telling(|share| picture(&config, clip, SMALL_W, share), &taken);
+        taken.extend(small.clone());
+        if let Some(small) = small
+            && let Some(image) = rgba_to_render_image(small.0, small.1, &small.2)
+            && tx.send(ChoiceFrame::Small(index, image)).is_err()
+        {
+            return;
+        }
+    }
+    let mut next = inbox.recv().ok();
+    while let Some(ask) = next.take() {
+        let Ask::Play { index, still } = ask else {
+            next = inbox.recv().ok();
+            continue;
+        };
+        let send = |first: bool, (width, height, rgba): Pixels| {
+            let Some(image) = rgba_to_render_image(width, height, &rgba) else {
+                return true;
+            };
+            let large = ChoiceFrame::Large {
+                index,
+                first,
+                image,
+            };
+            tx.send(large).is_ok()
+        };
+        let Some(clip) = clips.get(index) else {
+            next = inbox.recv().ok();
+            continue;
+        };
+        if still {
+            if let Some(picture) = middle(&config, clip, LARGE_W)
+                && !send(true, picture)
+            {
+                return;
+            }
+            next = inbox.recv().ok();
+            continue;
+        }
+        match play_over(|| frames_of(&config, clip), small, inbox, send) {
+            Played::Asked(ask) => next = Some(ask),
+            Played::Gone => return,
+            Played::Out(_) => {}
+        }
+        if next.is_none() {
+            next = inbox.recv().ok();
+        }
+    }
+}
+
+/// How one play of a clip ended.
+enum Played {
+    /// To its end, after this many frames.
+    Out(usize),
+    Asked(Ask),
+    Gone,
+}
+
+/// The frames of a clip, one at a time; `None` when it cannot be read.
+fn frames_of(
+    config: &FfmpegPipeConfig,
+    clip: &Path,
+) -> Option<impl FnMut() -> Option<Pixels> + use<>> {
+    let options = PipeDecodeOptions {
+        width: Some(LARGE_W),
+        fps: Some(FPS),
+        ..PipeDecodeOptions::default()
+    };
+    let mut frames = FfmpegPipeDecoder::open(config, clip, &options).ok()?;
+    Some(move || {
+        let frame = frames.read_next_frame().ok()??;
+        Some((frame.width, frame.height, frame.data))
+    })
+}
+
+/// Plays a clip over and over, opened again each time, until something newer is asked for. One
+/// that has no frames is not tried again. `send` gets each picture, and whether it is the first.
+fn play_over<F: FnMut() -> Option<Pixels>>(
+    mut open: impl FnMut() -> Option<F>,
+    skip_blank: bool,
+    inbox: &Receiver<Ask>,
+    send: impl Fn(bool, Pixels) -> bool,
+) -> Played {
+    let mut first = true;
+    while let Some(frames) = open() {
+        let played = play_once(frames, inbox, |pixels| {
+            (skip_blank && is_blank(&pixels.2)) || send(std::mem::take(&mut first), pixels)
+        });
+        if !matches!(played, Played::Out(1..)) {
+            return played;
+        }
+    }
+    Played::Out(0)
+}
+
+/// Plays a clip once at its own pace, unless something newer is asked for.
+fn play_once(
+    mut frames: impl FnMut() -> Option<Pixels>,
+    inbox: &Receiver<Ask>,
+    mut show: impl FnMut(Pixels) -> bool,
+) -> Played {
+    let mut shown = 0;
+    while let Some(pixels) = frames() {
+        // A newer ask takes over at once.
+        match inbox.try_recv() {
+            Ok(ask) => return Played::Asked(ask),
+            Err(TryRecvError::Disconnected) => return Played::Gone,
+            Err(TryRecvError::Empty) => {}
+        }
+        if !show(pixels) {
+            return Played::Gone;
+        }
+        shown += 1;
+        match inbox.recv_timeout(Duration::from_secs_f64(1.0 / FPS)) {
+            Ok(ask) => return Played::Asked(ask),
+            Err(RecvTimeoutError::Disconnected) => return Played::Gone,
+            Err(RecvTimeoutError::Timeout) => {}
+        }
+    }
+    Played::Out(shown)
+}
+
+type Pixels = (u32, u32, Vec<u8>);
+
+/// Pictures of a clip, `width` wide: one from the middle of each of `count` equal parts. Waits for
+/// ffmpeg: never on the window's thread.
+pub(crate) fn pictures(clip: &Path, width: u32, count: usize) -> Vec<Arc<RenderImage>> {
+    let config = FfmpegPipeConfig::default();
+    let place = |part: usize| (part as f64 + 0.5) / count as f64;
+    (0..count)
+        .filter_map(|part| {
+            let (w, h, pixels) = picture(&config, clip, width, place(part))?;
+            crate::shell::rgba_to_render_image(w, h, &pixels)
+        })
+        .collect()
+}
+
+/// Every pixel has the same color, as after the last layer of a video ends. Reads one pixel in 31:
+/// a real picture answers after the first few.
+fn is_blank(rgba: &[u8]) -> bool {
+    let mut pixels = rgba.as_chunks::<4>().0.iter().step_by(31);
+    let Some(first) = pixels.next() else {
+        return true;
+    };
+    pixels.all(|pixel| (0..3).all(|part| pixel[part].abs_diff(first[part]) <= 3))
+}
+
+/// The small picture of a clip: its middle, or another moment when a choice before it has that
+/// same picture (two ideas may use one clip).
+fn telling(at: impl Fn(f64) -> Option<Pixels>, taken: &[Pixels]) -> Option<Pixels> {
+    let new = |one: &Pixels| !is_blank(&one.2) && !taken.iter().any(|other| alike(one, other));
+    let moments = [0.5, 0.2, 0.8, 0.35, 0.65];
+    (moments.iter().find_map(|share| at(*share).filter(new))).or_else(|| at(0.5))
+}
+
+/// Two pictures a person takes for the same one. Reads one pixel in 31.
+fn alike(one: &Pixels, other: &Pixels) -> bool {
+    if (one.0, one.1) != (other.0, other.1) {
+        return false;
+    }
+    let sampled = |rgba: &[u8]| -> Vec<[u8; 4]> {
+        (rgba.as_chunks::<4>().0.iter().step_by(31).copied()).collect()
+    };
+    let (one, other) = (sampled(&one.2), sampled(&other.2));
+    let apart: u64 = (one.iter().zip(&other))
+        .map(|(a, b)| {
+            (0..3)
+                .map(|part| u64::from(a[part].abs_diff(b[part])))
+                .sum::<u64>()
+        })
+        .sum();
+    apart < one.len() as u64 * 3 * ALIKE
+}
+
+/// The mean difference of a color (0 to 255) under which two pictures are one: the same clip a
+/// moment later, or in another light, stays under it.
+const ALIKE: u64 = 14;
+
+/// The frame in the middle of a clip, where most openings have arrived.
+fn middle(config: &FfmpegPipeConfig, clip: &Path, width: u32) -> Option<Pixels> {
+    picture(config, clip, width, 0.5)
+}
+
+/// The frame `share` (0 to 1) into a clip.
+fn picture(config: &FfmpegPipeConfig, clip: &Path, width: u32, share: f64) -> Option<Pixels> {
+    if !clip.is_file() {
+        return None;
+    }
+    let length = probe_media(config, clip).ok()?.duration_secs.unwrap_or(0.0);
+    let options = PipeDecodeOptions {
+        width: Some(width),
+        start_secs: Some(length * share),
+        max_frames: Some(1),
+        ..PipeDecodeOptions::default()
+    };
+    let mut frames = FfmpegPipeDecoder::open(config, clip, &options).ok()?;
+    let frame = frames.read_next_frame().ok()??;
+    Some((frame.width, frame.height, frame.data))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// The big picture never stops on a clip's last frame, and never shows a clip's empty end.
+    /// Two ideas may use one clip: the second shows another moment of it, if it has one.
+    #[test]
+    fn choices_that_share_a_clip_show_different_pictures() {
+        let flat = |red: u8| {
+            let row = [[red, 40, 40, 255], [40, red, 90, 255]].concat();
+            (64, 64, row.repeat(64 * 32))
+        };
+        let clip = |share: f64| Some(flat(if share < 0.3 { 200 } else { 100 }));
+        let first = telling(clip, &[]).expect("a picture");
+        assert_eq!(first, flat(100));
+        let second = telling(clip, std::slice::from_ref(&first)).expect("a picture");
+        assert_eq!(second, flat(200));
+        let same = telling(|_| Some(flat(100)), &[first]).expect("still a picture");
+        assert_eq!(same, flat(100));
+    }
+
+    #[test]
+    fn a_choice_plays_over_and_over_without_its_empty_end() {
+        let drawn = |shade: u8| (0..=255).flat_map(|at| [at, shade, at, 255]).collect();
+        let white = vec![255; 16 * 16 * 4];
+        let clip: Vec<Vec<u8>> = vec![drawn(1), drawn(2), white.clone(), white];
+        let open = || {
+            let mut frames = clip.clone().into_iter();
+            Some(move || Some((16, 16, frames.next()?)))
+        };
+        let (_asks, inbox) = channel();
+        let seen = std::cell::RefCell::new(Vec::new());
+        let send = |first: bool, (_, _, pixels): Pixels| {
+            let mut seen = seen.borrow_mut();
+            seen.push((first, pixels[1]));
+            seen.len() < 5
+        };
+        play_over(open, true, &inbox, send);
+        let twice_and_more = [(true, 1), (false, 2), (false, 1), (false, 2), (false, 1)];
+        assert_eq!(*seen.borrow(), twice_and_more);
+    }
+}

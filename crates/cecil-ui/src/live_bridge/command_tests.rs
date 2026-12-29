@@ -1,0 +1,1042 @@
+//! What the app's commands do when the engine refuses, fails or works on another video.
+
+use cecil_agent::ServiceConfig;
+use cecil_agent::timeline_edit::TimelineEditOp;
+
+use super::stage_packs::install_curated_stage_pack;
+use super::tests::TempDir;
+use super::*;
+
+/// One open video and the bridge's own command handler, without a window.
+struct Desk {
+    temp: TempDir,
+    service: AgentService,
+    bridge: BridgeRuntimeState,
+    queue: Arc<Mutex<VecDeque<LiveEvent>>>,
+    notify: broadcast::Sender<()>,
+    project: String,
+}
+
+impl Desk {
+    async fn new(tag: &str) -> Self {
+        Self::open(tag, true).await
+    }
+
+    async fn open(tag: &str, no_outside: bool) -> Self {
+        let temp = TempDir::new(tag);
+        let mut config = ServiceConfig::new(&temp.path);
+        config.no_outside = no_outside;
+        let service = AgentService::open(config).expect("open service");
+        let new = json!({ "action": "new", "name": "Desk", "width": 320, "height": 180, "duration": 1.0 });
+        let made = service
+            .call(ToolVerb::Project, new, desktop_caller(None))
+            .await
+            .expect("create project");
+        Self {
+            project: made.data["project"].as_str().expect("its id").to_string(),
+            temp,
+            service,
+            bridge: BridgeRuntimeState::new(),
+            queue: Arc::default(),
+            notify: broadcast::channel(16).0,
+        }
+    }
+
+    /// Runs one command and gives what the window is told.
+    async fn run(&mut self, command: UiCommand) -> Vec<LiveEvent> {
+        let rt = tokio::runtime::Handle::current();
+        Box::pin(handle_ui_command(
+            &self.service,
+            &rt,
+            command,
+            &mut self.bridge,
+            &self.queue,
+            &self.notify,
+        ))
+        .await;
+        self.queue.lock().expect("queue").drain(..).collect()
+    }
+
+    async fn job(&self, id: &str, project: &str) {
+        let job = json!({ "id": id, "projectId": project, "status": "running" });
+        let mut jobs = self.service.render_jobs().write().await;
+        jobs.insert(id.to_string(), job);
+    }
+
+    /// The jobs that were canceled, by id.
+    async fn canceled(&self) -> Vec<String> {
+        let jobs = self.service.render_jobs().read().await;
+        let gone = jobs.values().filter(|job| job["status"] == "cancelled");
+        let mut ids: Vec<_> = gone.map(|job| event_words(job, "id")).collect();
+        ids.sort();
+        ids
+    }
+}
+
+fn error_of(events: &[LiveEvent]) -> Option<&str> {
+    events.iter().find_map(|event| match event {
+        LiveEvent::ErrorFlash(text) => Some(text.as_str()),
+        _ => None,
+    })
+}
+
+fn synced(events: &[LiveEvent]) -> bool {
+    (events.iter()).any(|event| matches!(event, LiveEvent::WorkspaceSynced { .. }))
+}
+
+#[tokio::test]
+async fn a_refused_export_says_why_and_never_that_it_started() {
+    let mut desk = Desk::new("refused").await;
+    // The check of this very revision found an error, so a final render is refused.
+    let layer = json!({ "op": "add_layer", "type": "text", "text": "Hello there", "x": 4000, "y": 4000, "fontSize": 40 });
+    let edit = json!({ "project": desk.project, "ops": [layer] });
+    let caller = desktop_caller(Some(desk.project.clone()));
+    let edited = desk.service.call(ToolVerb::Edit, edit, caller.clone());
+    edited.await.expect("add the words");
+    let check = json!({ "project": desk.project });
+    let checked = desk.service.call(ToolVerb::Check, check, caller);
+    checked.await.expect("check it");
+    let told = desk
+        .run(UiCommand::StartRender {
+            choice: ExportChoice::Video,
+            out: None,
+        })
+        .await;
+    let started = |event: &LiveEvent| {
+        matches!(
+            event,
+            LiveEvent::StatusFlash(_) | LiveEvent::RenderProgress(_)
+        )
+    };
+    assert!(!told.iter().any(started), "{told:?}");
+    let why = error_of(&told).expect("the person is told");
+    assert!(why.starts_with("Could not start render: "), "{why}");
+    assert!(synced(&told), "the window's own progress goes away");
+}
+
+#[tokio::test]
+async fn an_undo_is_asked_about_with_what_the_last_edit_did() {
+    let mut desk = Desk::new("ask-undo").await;
+    let caller = desktop_caller(Some(desk.project.clone()));
+    let ops = json!([{ "op": "add_layer", "type": "text", "text": "Hello", "name": "Title" }]);
+    let edit = json!({ "project": desk.project, "ops": ops });
+    let edited = desk.service.call(ToolVerb::Edit, edit, caller);
+    edited.await.expect("add a title");
+    let told = desk.run(UiCommand::AskUndo).await;
+    let [LiveEvent::AskUndo { question, .. }] = &told[..] else {
+        panic!("{told:?}");
+    };
+    assert_eq!(question.words, "Should I undo adding the title?");
+    let turn_id = question.turn_id.clone().expect("its turn");
+    desk.run(UiCommand::RevertTurn { turn_id }).await;
+    // Nothing is left: it says so instead of asking.
+    let told = desk.run(UiCommand::AskUndo).await;
+    let why = error_of(&told).expect("the person is told");
+    assert!(why.contains("Nothing left to undo"), "{why}");
+}
+
+#[tokio::test]
+async fn cancel_stops_only_the_render_of_the_open_video() {
+    let mut desk = Desk::new("cancel").await;
+    for n in 0..8 {
+        desk.job(&format!("R-other-{n}"), "another-video").await;
+    }
+    let mine = desk.project.clone();
+    let cancel = |job_id: &str| UiCommand::CancelRender {
+        job_id: job_id.to_string(),
+        project_id: mine.clone(),
+    };
+    desk.run(cancel("")).await;
+    assert_eq!(desk.canceled().await, Vec::<String>::new());
+    desk.job("R-mine", &mine).await;
+    desk.run(cancel("")).await;
+    assert_eq!(desk.canceled().await, ["R-mine"]);
+    // Two renders of the same video: the one the window names stops.
+    desk.job("R-draft", &mine).await;
+    desk.job("R-export", &mine).await;
+    desk.run(cancel("R-export")).await;
+    assert_eq!(desk.canceled().await, ["R-export", "R-mine"]);
+}
+
+#[tokio::test]
+async fn automatic_stays_automatic_after_a_save() {
+    let mut desk = Desk::new("encoder").await;
+    let mut state = AppState::demo_populated();
+    state.settings.export_encoder = "auto".to_string();
+    let settings = Box::new(state.settings.clone());
+    let told = desk.run(UiCommand::SaveSettings { settings, rev: 1 }).await;
+    for event in told {
+        if let LiveEvent::WorkspaceSynced { state_patch, .. } = event {
+            state_patch.apply_to(&mut state);
+        }
+    }
+    assert_eq!(state.settings.export_encoder, "auto");
+}
+
+#[tokio::test]
+async fn a_timeline_edit_that_fails_goes_back() {
+    let mut desk = Desk::new("timeline").await;
+    let told = desk
+        .run(UiCommand::TimelineEdit(TimelineEditOp::TrimShot {
+            shot_id: "gone".to_string(),
+            new_duration: f64::NAN,
+        }))
+        .await;
+    assert!(error_of(&told).is_some(), "{told:?}");
+    assert!(synced(&told), "the saved timeline shows again");
+}
+
+#[tokio::test]
+async fn a_queued_message_that_cannot_be_sent_stays_queued() {
+    let mut desk = Desk::new("queued").await;
+    let chat = desk.service.chat();
+    let thread = chat
+        .create_thread(&desk.service, ProviderKind::ClaudeCode, Some(&desk.project))
+        .await
+        .expect("thread");
+    // The note refuses a range without length, so this message cannot be saved.
+    let item = chat
+        .enqueue_message(
+            &desk.service,
+            &thread.id,
+            "warmer",
+            None,
+            Some((0.5, 0.5)),
+            None,
+        )
+        .expect("queue it");
+    let send = UiCommand::SendQueuedChatNow { queued_id: item.id };
+    let told = desk.run(send).await;
+    assert!(error_of(&told).is_some(), "{told:?}");
+    let kept = desk.service.chat().load_thread(&thread.id).expect("read");
+    let words: Vec<_> = kept
+        .iter()
+        .flat_map(|t| &t.queued)
+        .map(|q| &q.text)
+        .collect();
+    assert_eq!(words, ["warmer"]);
+}
+
+/// Send now is pressed while the queue sends the same message itself.
+#[tokio::test]
+async fn a_queued_message_is_sent_once_when_two_send_it_at_once() {
+    let desk = Desk::new("sent-once").await;
+    let (service, chat) = (&desk.service, desk.service.chat());
+    let thread = chat
+        .create_thread(service, ProviderKind::ClaudeCode, Some(&desk.project))
+        .await
+        .expect("thread");
+    let item = chat
+        .enqueue_message(service, &thread.id, "warmer", Some(0.5), None, None)
+        .expect("queue it");
+    let rt = tokio::runtime::Handle::current();
+    let send = async || {
+        let mut bridge = BridgeRuntimeState::new();
+        let queued_id = item.id.clone();
+        let now = UiCommand::SendQueuedChatNow { queued_id };
+        handle_ui_command(service, &rt, now, &mut bridge, &desk.queue, &desk.notify).await;
+    };
+    tokio::join!(send(), send());
+    let now = chat.load_thread(&thread.id).expect("read").expect("thread");
+    assert_eq!((now.messages.len(), now.queued.len()), (1, 0));
+    let state = service.agent_state().read(&desk.project).await;
+    let state = state.expect("state");
+    assert_eq!((state.inbox.len(), state.notes.len()), (1, 1));
+}
+
+#[tokio::test]
+async fn a_waiting_message_that_cannot_be_taken_out_says_why() {
+    let mut desk = Desk::new("not-removed").await;
+    let remove = |id: &str| UiCommand::RemoveQueuedChat {
+        queued_id: id.to_string(),
+    };
+    let chat = desk.service.chat();
+    let thread = chat
+        .create_thread(&desk.service, ProviderKind::ClaudeCode, Some(&desk.project))
+        .await
+        .expect("thread");
+    let item = chat
+        .enqueue_message(&desk.service, &thread.id, "warmer", None, None, None)
+        .expect("queue it");
+    let told = desk.run(remove("q-gone")).await;
+    assert!(synced(&told) && error_of(&told).is_some(), "{told:?}");
+    // A file in the place of the chat's folder: the change cannot be saved.
+    let folder = desk.temp.path.join("agent").join("chat").join(&thread.id);
+    let aside = desk.temp.path.join("aside");
+    fs::rename(&folder, &aside).expect("move it away");
+    fs::write(&folder, "").expect("a file");
+    let told = desk.run(remove(&item.id)).await;
+    let why = error_of(&told).expect("the person is told");
+    assert!(why.starts_with("Could not take the message out: "), "{why}");
+    assert!(synced(&told), "the row comes back");
+    fs::remove_file(&folder).expect("the file");
+    fs::rename(&aside, &folder).expect("the folder is back");
+    let told = desk.run(remove(&item.id)).await;
+    assert_eq!(error_of(&told), None);
+}
+
+/// Only the end of a chat turn sends the queue, so a note waits there for nobody else.
+#[tokio::test]
+async fn a_note_does_not_queue_behind_another_agents_call() {
+    let mut desk = Desk::new("outside").await;
+    let crew = desk.service.crew();
+    let on = Some(desk.project.as_str());
+    let outside = crew.register_or_touch(Some("outside"), None, None, Some("codex"), on);
+    crew.presence_start(&desk.service, &outside, on, "edit", None, None, None, None);
+    let told = desk
+        .run(UiCommand::QueueChat {
+            text: "warmer".to_string(),
+            frame_time: Some(0.5),
+            range: None,
+            spot: None,
+        })
+        .await;
+    assert_eq!(error_of(&told), None);
+    let chat = desk.service.chat();
+    let thread = chat.thread_for_project(&desk.service, &desk.project).await;
+    let thread = thread.expect("read").expect("a thread");
+    assert!(thread.queued.is_empty(), "nothing would ever send it");
+    let state = desk.service.agent_state().read(&desk.project).await;
+    let state = state.expect("agent state");
+    assert_eq!(state.inbox.len(), 1, "the working agent hears of it");
+    assert_eq!(state.notes.len(), 1, "it is pinned");
+}
+
+/// The words that go back into the chat box, told after the sync that drops the window's own row.
+fn given_back(events: &[LiveEvent]) -> Vec<&str> {
+    let shown = events
+        .iter()
+        .skip_while(|event| !matches!(event, LiveEvent::WorkspaceSynced { .. }));
+    shown
+        .filter_map(|event| match event {
+            LiveEvent::MessageBack(text) => Some(text.as_str()),
+            _ => None,
+        })
+        .collect()
+}
+
+#[tokio::test]
+async fn a_new_message_that_cannot_be_sent_goes_back_into_the_chat_box() {
+    let mut desk = Desk::new("given-back").await;
+    let queue_it = |text: &str| UiCommand::QueueChat {
+        text: text.to_string(),
+        frame_time: None,
+        range: None,
+        spot: None,
+    };
+    let chat = desk.service.chat();
+    let thread = chat
+        .create_thread(&desk.service, ProviderKind::ClaudeCode, Some(&desk.project))
+        .await
+        .expect("thread");
+    let _run = chat.start_run(&desk.service, &thread.id).expect("a turn");
+    for n in 0..cecil_agent::chat::MAX_QUEUED_MESSAGES {
+        let told = desk.run(queue_it(&format!("note {n}"))).await;
+        assert_eq!(error_of(&told), None);
+        assert!(given_back(&told).is_empty());
+    }
+    let told = desk.run(queue_it("one too many")).await;
+    assert!(error_of(&told).is_some(), "{told:?}");
+    assert_eq!(given_back(&told), ["one too many"]);
+
+    // The note refuses a range without length.
+    let told = desk
+        .run(UiCommand::SendRangeNote {
+            text: "warmer".to_string(),
+            start: 0.5,
+            end: 0.5,
+        })
+        .await;
+    assert!(error_of(&told).is_some(), "{told:?}");
+    assert_eq!(given_back(&told), ["warmer"]);
+
+    // A waiting row that is gone says so.
+    let queued_id = "q-local-1".to_string();
+    let told = desk.run(UiCommand::SendQueuedChatNow { queued_id }).await;
+    assert!(synced(&told) && error_of(&told).is_some(), "{told:?}");
+}
+
+/// Opened from Finder the app gets a short PATH, so it asks `media_tool` as the renderer does.
+/// The test runs itself again with that PATH.
+#[tokio::test]
+async fn the_apps_own_ffmpeg_counts_as_found() {
+    const NAME: &str = "live_bridge::command_tests::the_apps_own_ffmpeg_counts_as_found";
+    if std::env::var_os("CECIL_FFMPEG").is_some() {
+        let mut desk = Desk::new("tools").await;
+        let tools = desk.bridge.storage_snapshot(&desk.temp.path);
+        assert!(tools.ffmpeg_ok, "ffmpeg is there");
+        assert!(!tools.ffprobe_ok, "this ffprobe is not there");
+        return;
+    }
+    let temp = TempDir::new("tool-file");
+    let ffmpeg = temp.path.join("ffmpeg");
+    fs::write(&ffmpeg, "").expect("a tool");
+    let again = std::process::Command::new(std::env::current_exe().expect("this test"))
+        .args(["--exact", NAME, "--nocapture"])
+        .env("PATH", "/usr/bin:/bin")
+        .env("CECIL_FFMPEG", &ffmpeg)
+        .env("CECIL_FFPROBE", temp.path.join("gone"))
+        .output()
+        .expect("run it again");
+    let said = String::from_utf8_lossy(&again.stderr);
+    assert!(again.status.success(), "{said}");
+}
+
+/// The server takes the call and says nothing yet; then it is gone.
+#[tokio::test]
+async fn a_background_pack_downloads_beside_the_other_commands() {
+    let mut desk = Desk::open("pack-beside", false).await;
+    let server = std::net::TcpListener::bind("127.0.0.1:0").expect("listen");
+    let runtime = cecil_store::RuntimeInfo {
+        version: 1,
+        origin: format!("http://{}", server.local_addr().expect("address")),
+        owner_token: "a1".repeat(32),
+        pid: None,
+    };
+    let file = desk.temp.path.join("runtime.json");
+    cecil_store::write_runtime_file(&file, &runtime).expect("runtime");
+    let mut wake = desk.notify.subscribe();
+    let install = desk.run(UiCommand::InstallCuratedStageTheme {
+        id: "rain-glass".to_string(),
+        repo: "owner/packs".to_string(),
+        path: "rain".to_string(),
+    });
+    let told = tokio::time::timeout(Duration::from_secs(3), install).await;
+    assert_eq!(told.expect("the next command waits for it").len(), 0);
+    drop(server);
+    let woken = tokio::time::timeout(Duration::from_secs(10), wake.recv()).await;
+    assert!(woken.is_ok(), "the download never ended");
+    let told: Vec<_> = desk.queue.lock().expect("queue").drain(..).collect();
+    let why = error_of(&told).expect("the person is told");
+    assert!(why.contains("rain-glass"), "{why}");
+}
+
+/// The local server takes a pack only with its id and from the owner of this cecil.
+#[tokio::test]
+async fn a_background_pack_is_asked_for_by_id_and_as_the_owner() {
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+    let temp = TempDir::new("pack");
+    let server = tokio::net::TcpListener::bind("127.0.0.1:0")
+        .await
+        .expect("listen");
+    let token = "a1".repeat(32);
+    let runtime = cecil_store::RuntimeInfo {
+        version: 1,
+        origin: format!("http://{}", server.local_addr().expect("address")),
+        owner_token: token.clone(),
+        pid: None,
+    };
+    cecil_store::write_runtime_file(&temp.path.join("runtime.json"), &runtime).expect("runtime");
+    let answer = async {
+        let (mut stream, _) = server.accept().await.expect("a request");
+        let mut asked = String::new();
+        while !asked.contains("\"path\"") {
+            let mut part = [0u8; 2048];
+            let n = stream.read(&mut part).await.expect("read");
+            assert!(n > 0, "ended early: {asked}");
+            asked.push_str(&String::from_utf8_lossy(&part[..n]));
+        }
+        let body = r#"{"error":"The pack is too large."}"#;
+        let reply = format!(
+            "HTTP/1.1 400 Bad Request\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+            body.len()
+        );
+        stream.write_all(reply.as_bytes()).await.expect("answer");
+        asked
+    };
+    let ask = install_curated_stage_pack(&temp.path, "rain-glass", "owner/packs", "rain");
+    let (asked, told) = tokio::join!(answer, ask);
+    assert!(asked.contains(r#""id":"rain-glass""#), "{asked}");
+    assert!(
+        asked
+            .to_lowercase()
+            .contains(&format!("x-cecil-owner: {token}")),
+        "{asked}"
+    );
+    let why = told.expect_err("the server refused");
+    assert!(why.contains("The pack is too large."), "{why}");
+}
+
+/// The agent asks which idea to take and ends its turn. The person's answer starts it again, with
+/// the answer in its words and in the chat. The agent is a stand-in, as in the restart test.
+#[test]
+fn an_answer_starts_the_agent_that_had_stopped() {
+    const NAME: &str = "live_bridge::command_tests::an_answer_starts_the_agent_that_had_stopped";
+    let Some(stub) = std::env::var_os("CECIL_CLAUDE").map(PathBuf::from) else {
+        let temp = TempDir::new("stand-in-answer");
+        let stub = temp.path.join("agent");
+        let script = "#!/bin/sh\nread -r asked\nprintf '%s ' \"$asked\" | tr '\\n' ' ' >> \"$0.log\"\necho >> \"$0.log\"\n\
+                      echo '{\"type\":\"result\",\"subtype\":\"success\",\"is_error\":false,\"result\":\"Pick one.\",\"session_id\":\"kept\"}'\n";
+        cecil_platform::shell::write_script(&stub, script).expect("a stand-in");
+        let again = std::process::Command::new(std::env::current_exe().expect("this test"))
+            .args(["--exact", NAME, "--nocapture"])
+            .env("HOME", &temp.path)
+            .env("CECIL_CLAUDE", &stub)
+            .env_remove("CECIL_NO_OUTSIDE")
+            .output()
+            .expect("run it again");
+        let said = String::from_utf8_lossy(&again.stderr);
+        assert!(again.status.success(), "{said}");
+        return;
+    };
+    let log = PathBuf::from(format!("{}.log", stub.display()));
+    let rt = tokio::runtime::Runtime::new().expect("runtime");
+    rt.block_on(async {
+        let mut desk = Desk::open("answer-wakes", false).await;
+        let project = desk.project.clone();
+        let starts = async |count: usize, desk: &Desk| {
+            for _ in 0..200 {
+                let text = fs::read_to_string(&log).unwrap_or_default();
+                let thread = desk
+                    .service
+                    .chat()
+                    .thread_for_project(&desk.service, &project);
+                let thread = thread.await.expect("chat");
+                let ended = thread.is_some_and(|thread| {
+                    !thread.state.is_alive() && !desk.service.chat().is_running(&thread.id)
+                });
+                if ended && text.lines().count() >= count {
+                    return text.lines().last().unwrap_or("").to_string();
+                }
+                tokio::time::sleep(Duration::from_millis(50)).await;
+            }
+            panic!("the agent did not start and end {count} times");
+        };
+        let ask = UiCommand::SendChat {
+            text: "Make a bell film".to_string(),
+            frame_time: None,
+        };
+        assert_eq!(error_of(&desk.run(ask).await), None);
+        starts(1, &desk).await;
+        let round = json!({ "id": "T1", "kind": "sketch", "status": "waiting",
+            "question": "Which idea?", "options": [
+                { "letter": "A", "name": "The rope" }, { "letter": "B", "name": "The street" }] });
+        let asked = move |state: &mut AgentState| {
+            state.extra.insert("tries".to_string(), json!([round]));
+        };
+        desk.service
+            .agent_state()
+            .update(&project, asked)
+            .await
+            .expect("ask");
+        // A question back starts it too, and the ideas go on waiting.
+        let back = UiCommand::WriteBack {
+            question: DecisionTarget::new(project.clone(), "T1"),
+            text: "what is different about B?".to_string(),
+        };
+        assert_eq!(error_of(&desk.run(back).await), None);
+        let heard = starts(2, &desk).await;
+        assert!(heard.contains("what is different about B?"), "{heard}");
+        assert!(heard.contains("T1 is still open"), "{heard}");
+        assert!(heard.contains("B: The street"), "{heard}");
+        let state = desk.service.agent_state().read(&project).await;
+        let state = state.expect("state");
+        assert_eq!(state.extra["tries"][0]["status"], "waiting");
+        let twice = state.inbox.iter().any(|line| line["kind"] == "reply");
+        assert!(!twice, "it has the words already");
+        let pick = UiCommand::AnswerDecision {
+            target: DecisionTarget::new(project.clone(), "T1"),
+            kind: DecisionKind::TrySketch,
+            choice_index: Some(1),
+            approved: Some(true),
+            always: false,
+            note: None,
+        };
+        assert_eq!(error_of(&desk.run(pick).await), None);
+        let heard = starts(3, &desk).await;
+        assert!(heard.contains("B: The street"), "{heard}");
+        let chat = desk
+            .service
+            .chat()
+            .thread_for_project(&desk.service, &project);
+        let chat = chat.await.expect("chat").expect("a thread");
+        assert!(
+            chat.messages
+                .iter()
+                .any(|said| said.text == "B: The street")
+        );
+
+        // A fresh session remembers nothing, so it is told what was said.
+        let switch = UiCommand::SwitchChatModel {
+            provider: "claude-code".to_string(),
+            model: None,
+            effort: None,
+            reset_session: true,
+            stop_active: false,
+        };
+        assert_eq!(error_of(&desk.run(switch).await), None);
+        let next = UiCommand::SendChat {
+            text: "Make it blue".to_string(),
+            frame_time: None,
+        };
+        assert_eq!(error_of(&desk.run(next).await), None);
+        let heard = starts(4, &desk).await;
+        assert!(heard.contains("Make a bell film"), "{heard}");
+        assert_eq!(heard.matches("Make it blue").count(), 1, "{heard}");
+    });
+}
+
+/// The app quits while an agent works, as with setup's restart, and is back at once. The agent is
+/// a stand-in, so the test runs itself again with the stand-in as the agent app.
+#[test]
+fn an_agent_goes_on_in_its_chat_after_a_restart() {
+    const NAME: &str = "live_bridge::command_tests::an_agent_goes_on_in_its_chat_after_a_restart";
+    let Some(stub) = std::env::var_os("CECIL_CLAUDE").map(PathBuf::from) else {
+        let temp = TempDir::new("stand-in");
+        let stub = temp.path.join("agent");
+        let script = "#!/bin/sh\nread -r asked\nprintf '%s ' \"$$\" \"$@\" \"$asked\" | tr '\\n' ' ' >> \"$0.log\"\n\
+                      echo >> \"$0.log\"\n\
+                      echo '{\"type\":\"system\",\"subtype\":\"init\",\"session_id\":\"kept\"}'\nexec sleep 30\n";
+        cecil_platform::shell::write_script(&stub, script).expect("a stand-in");
+        let again = std::process::Command::new(std::env::current_exe().expect("this test"))
+            .args(["--exact", NAME, "--nocapture"])
+            .env("HOME", &temp.path)
+            .env("CECIL_CLAUDE", &stub)
+            .env_remove("CECIL_NO_OUTSIDE")
+            .output()
+            .expect("run it again");
+        let said = String::from_utf8_lossy(&again.stderr);
+        assert!(again.status.success(), "{said}");
+        return;
+    };
+    let log = PathBuf::from(format!("{}.log", stub.display()));
+    let starts = |count: usize| {
+        for _ in 0..100 {
+            let text = fs::read_to_string(&log).unwrap_or_default();
+            if text.lines().count() >= count {
+                return text.lines().map(str::to_string).collect::<Vec<_>>();
+            }
+            std::thread::sleep(Duration::from_millis(50));
+        }
+        panic!("the agent did not start {count} times");
+    };
+
+    let first = tokio::runtime::Runtime::new().expect("runtime");
+    let desk = first.block_on(async {
+        let mut desk = Desk::open("restart", false).await;
+        desk.service.chat().own_runs();
+        let ask = UiCommand::SendChat {
+            text: "Make it blue".to_string(),
+            frame_time: None,
+        };
+        let told = desk.run(ask).await;
+        assert_eq!(error_of(&told), None);
+        desk
+    });
+    let pid = starts(1)[0].split(' ').next().unwrap_or("").to_string();
+    let chats = desk.service.chat();
+    let has_session = || {
+        let thread = first.block_on(chats.thread_for_project(&desk.service, &desk.project));
+        thread.is_ok_and(|found| found.is_some_and(|thread| thread.session.is_some()))
+    };
+    for _ in 0..100 {
+        if has_session() {
+            break;
+        }
+        std::thread::sleep(Duration::from_millis(50));
+    }
+    assert!(has_session(), "the chat keeps the agent's session");
+    chats.note_quit(now_epoch_ms() as i64);
+    drop(first);
+    // Killed, it stays listed as a zombie (Z) while this test, its parent, runs.
+    let state = || {
+        let ps = std::process::Command::new("ps")
+            .args(["-o", "stat=", "-p", &pid])
+            .output();
+        String::from_utf8_lossy(&ps.expect("ps").stdout)
+            .trim()
+            .to_string()
+    };
+    let alive = || !matches!(state().chars().next(), None | Some('Z'));
+    for _ in 0..40 {
+        if !alive() {
+            break;
+        }
+        std::thread::sleep(Duration::from_millis(50));
+    }
+    assert!(!alive(), "the old agent still works: {}", state());
+
+    let next = tokio::runtime::Runtime::new().expect("runtime");
+    next.block_on(async {
+        let service = AgentService::open(ServiceConfig::new(&desk.temp.path)).expect("open again");
+        service.chat().own_runs();
+        let (queue, notify) = (Arc::default(), broadcast::channel(16).0);
+        chat::carry_on_after_restart(&mut CommandCtx {
+            service: &service,
+            rt: &tokio::runtime::Handle::current(),
+            state: &mut BridgeRuntimeState::new(),
+            queue: &queue,
+            notify: &notify,
+        })
+        .await;
+        let told: Vec<LiveEvent> = queue.lock().expect("queue").drain(..).collect();
+        assert_eq!(error_of(&told), None);
+        let opened =
+            |event: &LiveEvent| matches!(event, LiveEvent::OpenVideo(id) if *id == desk.project);
+        assert!(told.iter().any(opened), "{told:?}");
+    });
+    let second = &starts(2)[1];
+    assert!(
+        second.contains("cecil restarted in the middle of your job"),
+        "{second}"
+    );
+    assert!(second.contains("--resume kept"), "{second}");
+}
+
+async fn add(desk: &Desk, name: &str) {
+    let ops = json!([{ "op": "add_layer", "type": "text", "name": name, "text": "Night" }]);
+    let edit = json!({ "project": desk.project, "ops": ops });
+    let caller = desktop_caller(Some(desk.project.clone()));
+    let made = desk.service.call(ToolVerb::Edit, edit, caller).await;
+    let made = made.expect("an answer");
+    assert!(made.ok, "{}", made.text);
+}
+
+/// The storyboard's film stands in for the project on the screen while its question waits, and
+/// the person's changes reach the storyboard, never the video.
+#[tokio::test]
+async fn a_waiting_storyboard_plays_in_place_of_the_project() {
+    let mut desk = Desk::new("board-screen").await;
+    let pid = desk.project.clone();
+    let shot = |id: &str, cue: f64, name: &str, words: &str| {
+        json!({ "id": id, "cue": cue, "dur": 3, "name": name, "text": { "text": words },
+            "why": words, "move": { "none": "a quiet hold" } })
+    };
+    let mut bell = shot("S2", 3.0, "The bell rings", "Dawn over the roofs");
+    bell["alts"] = json!([{ "name": "Quiet bell", "text": { "text": "It stays still" },
+        "why": "calmer" }]);
+    let ops = json!([
+        { "op": "update_scene", "properties": { "duration": 9 } },
+        { "op": "board", "music": "none", "open": ["Which name goes last?"], "shots": [
+            shot("S1", 0.0, "Night", "The village sleeps"), bell,
+            shot("S3", 6.0, "Windows", "Every window lights up") ] },
+    ]);
+    let edit = json!({ "project": pid, "ops": ops });
+    let caller = desktop_caller(Some(pid.clone()));
+    let made = desk.service.call(ToolVerb::Edit, edit, caller).await;
+    let made = made.expect("an answer");
+    assert!(made.ok, "{}", made.text);
+    let ask = |rev: u64| {
+        move |state: &mut AgentState| {
+            cecil_agent::stops::ask_stop(
+                state,
+                cecil_agent::stops::StopKind::Board,
+                "The storyboard is ready (C1): 3 shots, 9 s",
+                rev,
+                None,
+            );
+        }
+    };
+    desk.service
+        .agent_state()
+        .update(&pid, ask(2))
+        .await
+        .unwrap();
+
+    let sync = |events: Vec<LiveEvent>| {
+        let last = events.into_iter().rev().find_map(|event| match event {
+            LiveEvent::WorkspaceSynced {
+                state_patch,
+                active_document,
+            } => Some((state_patch, active_document.expect("a document"))),
+            _ => None,
+        });
+        last.expect("a sync")
+    };
+    let (seen, film) = sync(desk.run(UiCommand::KeepShareLinks).await);
+    let mut window = AppState::demo_empty_1s();
+    seen.apply_to(&mut window);
+    assert!(window.shows_storyboard_film() && window.asks_over_note_box());
+    // Of the engine's long ask only the agent's own question is there.
+    let about = window
+        .decision
+        .as_ref()
+        .and_then(|d| d.context_detail.as_deref());
+    let (message, ..) = super::board_screen::BOARD_WORDS;
+    assert_eq!(
+        about,
+        Some(format!("{message}\nWhich name goes last?").as_str())
+    );
+    let names: Vec<&str> = window.storyboard.iter().map(|s| s.title.as_str()).collect();
+    assert_eq!(names, ["Night", "The bell rings", "Windows"]);
+    assert_eq!(window.lanes.captions[1].text, "Dawn over the roofs");
+    assert!(!film.scenes[0].layers.is_empty(), "nothing plays");
+    let saved = desk.service.store().get_project(&pid).await.unwrap();
+    let saved = saved.expect("the project");
+    assert!(saved.document.scenes[0].layers.is_empty(), "it was saved");
+    assert_eq!(window.project.title, "Desk");
+
+    // Each other version comes as a whole film.
+    let work = |work| UiCommand::Board {
+        project_id: pid.clone(),
+        shot: "S2".into(),
+        work,
+    };
+    let mut events = desk.run(work(BoardWork::ShowVersions)).await;
+    for _ in 0..200 {
+        if !events.is_empty() {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(20)).await;
+        events.extend(desk.queue.lock().expect("queue").drain(..));
+    }
+    assert!(
+        matches!(&events[..], [LiveEvent::Version { shot, letter: 'B', part: VersionPart::Film(_) }] if shot == "S2"),
+        "{events:?}"
+    );
+
+    // Using it, then taking the shot out, changes the storyboard only.
+    let (seen, _) = sync(desk.run(work(BoardWork::UseVersion('B'))).await);
+    assert_eq!(seen.storyboard[1].title, "Quiet bell");
+    let (seen, _) = sync(desk.run(work(BoardWork::RemoveShot)).await);
+    assert_eq!(seen.storyboard.len(), 2);
+    let saved = desk.service.store().get_project(&pid).await.unwrap();
+    let saved = saved.expect("the project").document;
+    assert!(saved.scenes[0].layers.is_empty() && saved.board.is_some_and(|b| b.shots.len() == 2));
+
+    // After a typed change the draft they saw stays, whatever the agent does to the storyboard,
+    // until it asks about the new one.
+    let typed = UiCommand::AnswerDecision {
+        target: DecisionTarget::new(pid.clone(), "C1"),
+        kind: DecisionKind::Storyboard,
+        choice_index: None,
+        approved: None,
+        always: false,
+        note: Some("Leave the windows out".to_string()),
+    };
+    desk.run(typed).await;
+    let change = UiCommand::Board {
+        project_id: pid.clone(),
+        shot: "S3".into(),
+        work: BoardWork::RemoveShot,
+    };
+    let (seen, _) = sync(desk.run(change).await);
+    seen.apply_to(&mut window);
+    assert!(window.shows_storyboard_film() && window.decision.is_none());
+    assert_eq!(window.storyboard.len(), 2);
+    assert_eq!(window.agent_next, Some(crate::state::AgentNext::ChangesIt));
+    desk.service
+        .agent_state()
+        .update(&pid, ask(5))
+        .await
+        .unwrap();
+    let (seen, _) = sync(desk.run(UiCommand::KeepShareLinks).await);
+    seen.apply_to(&mut window);
+    assert!(window.shows_storyboard_film() && window.decision.is_some());
+    assert_eq!(window.storyboard.len(), 1);
+
+    // "Start over" puts the film away at once. After "Make it" it stays, without a question and
+    // without an export, until the video has its first picture.
+    let answer = |choice, id: &str| UiCommand::AnswerDecision {
+        target: DecisionTarget::new(pid.clone(), id),
+        kind: DecisionKind::Storyboard,
+        choice_index: Some(choice),
+        approved: None,
+        always: false,
+        note: None,
+    };
+    let (seen, _) = sync(desk.run(answer(1, "C2")).await);
+    seen.apply_to(&mut window);
+    assert!(window.board.is_none() && window.decision.is_none());
+    let left = window.storyboard.len() + window.layers.len() + window.lanes.captions.len();
+    assert_eq!(left, 0, "something of it is still in the timeline");
+    assert_eq!(window.agent_next, Some(crate::state::AgentNext::StartsOver));
+    // A picked idea is in the video already: it is not the build.
+    add(&desk, "idea").await;
+    desk.service
+        .agent_state()
+        .update(&pid, ask(6))
+        .await
+        .unwrap();
+    let (seen, _) = sync(desk.run(answer(0, "C3")).await);
+    seen.apply_to(&mut window);
+    assert!(window.shows_storyboard_film() && window.decision.is_none());
+    assert_eq!(window.storyboard.len(), 1);
+    add(&desk, "first").await;
+    let (seen, own) = sync(desk.run(UiCommand::KeepShareLinks).await);
+    seen.apply_to(&mut window);
+    assert!(window.board.is_none() && own.scenes[0].layers.len() == 2);
+
+    // The rough cut asks as the storyboard does: over the note box, in plain words.
+    let now = desk.service.store().get_project(&pid).await.unwrap();
+    let rev = now.expect("the project").revision;
+    let rough = move |state: &mut AgentState| {
+        let ask = "Rough cut (C4), 9 s: do the story, the order and the pacing work?";
+        let kind = cecil_agent::stops::StopKind::Rough;
+        // This video is shorter than those that have a rough cut.
+        let brief = state.brief.get_or_insert_with(|| json!({}));
+        brief["controls"]["skipUnder"]["rough"] = json!(1);
+        cecil_agent::stops::ask_stop(state, kind, ask, rev, None);
+    };
+    let states = |desk: &Desk| desk.service.agent_state().clone();
+    states(&desk).update(&pid, rough).await.unwrap();
+    let (seen, _) = sync(desk.run(UiCommand::KeepShareLinks).await);
+    seen.apply_to(&mut window);
+    let asked = window.decision.clone().expect("the rough cut's question");
+    assert!(asked.kind == DecisionKind::RoughCut && window.asks_over_note_box());
+    assert!(!format!("{asked:?}").contains("(C4)"), "{asked:?}");
+    let yes = UiCommand::AnswerDecision {
+        target: asked.target,
+        kind: asked.kind,
+        choice_index: Some(0),
+        approved: None,
+        always: false,
+        note: None,
+    };
+    desk.run(yes).await;
+    let state = states(&desk).read(&pid).await.unwrap();
+    let answered = state.stops.last().map(|round| round["status"].clone());
+    assert_eq!(answered, Some(json!("approved")));
+}
+
+/// An answered quick question stands in the chat with its answer. "Change" takes it away and asks
+/// again, and the agent is left alone until the last one is answered.
+#[tokio::test]
+async fn an_answered_question_stands_in_the_chat_until_it_is_changed() {
+    let mut desk = Desk::new("quick-chat").await;
+    let chat = desk.service.chat();
+    chat.create_thread(&desk.service, ProviderKind::ClaudeCode, Some(&desk.project))
+        .await
+        .expect("a chat");
+    let questions = json!({ "project": desk.project, "action": "ask", "questions": [
+        { "for": "message", "question": "Who is this for?", "options": ["Climbers", "Ringers"] },
+        { "for": "key_moment", "question": "What does it show?", "several": true,
+            "options": ["The rope", "The street", "The bell"] }] });
+    let asked = desk
+        .service
+        .call(ToolVerb::Notes, questions, desktop_caller(None));
+    assert!(asked.await.expect("an answer").ok);
+
+    let target = |id: &str| DecisionTarget::new(desk.project.clone(), id);
+    let (first, second) = (target("T1"), target("T2"));
+    let tap = UiCommand::AnswerDecision {
+        target: first.clone(),
+        kind: DecisionKind::TryQuestion,
+        choice_index: Some(1),
+        approved: Some(true),
+        always: false,
+        note: None,
+    };
+    let several = UiCommand::UseAnswers {
+        target: second,
+        picks: vec![0, 2],
+    };
+    for (command, open, stands) in [
+        (tap, Some("T2"), vec![("T1", "Ringers")]),
+        (UiCommand::AskAgain(first), Some("T1"), vec![]),
+        (several, Some("T1"), vec![("T2", "The rope, The bell")]),
+    ] {
+        let events = desk.run(command).await;
+        assert_eq!(error_of(&events), None);
+        let synced = events.iter().rev().find_map(|event| match event {
+            LiveEvent::WorkspaceSynced { state_patch, .. } => Some(state_patch),
+            _ => None,
+        });
+        let patch = synced.expect("what the window shows");
+        let waits = patch.decision.as_ref().map(|d| d.target.item_id.as_str());
+        assert_eq!(waits, open);
+        let shown: Vec<_> = (patch.chat_messages.iter())
+            .filter_map(|said| Some((said.answers.as_ref()?.id.as_str(), said.text.as_str())))
+            .collect();
+        assert_eq!(shown, stands);
+        assert_eq!(
+            patch.chat_messages.len(),
+            stands.len(),
+            "no old answer is left"
+        );
+    }
+}
+
+/// A question on the side starts an agent of its own that may only look. The main chat, its agent
+/// and what waits for it stay as they are.
+#[test]
+fn a_side_chat_answers_and_leaves_the_main_chat_alone() {
+    const NAME: &str =
+        "live_bridge::command_tests::a_side_chat_answers_and_leaves_the_main_chat_alone";
+    let Some(stub) = std::env::var_os("CECIL_CLAUDE").map(PathBuf::from) else {
+        let temp = TempDir::new("stand-in-side");
+        let stub = temp.path.join("agent");
+        let script = "#!/bin/sh\nread -r asked\necho \"side=$CECIL_SIDE_CHAT $* $asked\" | tr '\\n' ' ' >> \"$0.log\"\necho >> \"$0.log\"\n\
+                      echo '{\"type\":\"system\",\"subtype\":\"init\",\"session_id\":\"kept\"}'\n\
+                      echo '{\"type\":\"result\",\"subtype\":\"success\",\"is_error\":false,\"result\":\"It gets louder.\",\"session_id\":\"kept\"}'\n";
+        cecil_platform::shell::write_script(&stub, script).expect("a stand-in");
+        let again = std::process::Command::new(std::env::current_exe().expect("this test"))
+            .args(["--exact", NAME, "--nocapture"])
+            .env("HOME", &temp.path)
+            .env("CECIL_CLAUDE", &stub)
+            .env_remove("CECIL_NO_OUTSIDE")
+            .output()
+            .expect("run it again");
+        let said = String::from_utf8_lossy(&again.stderr);
+        assert!(again.status.success(), "{said}");
+        return;
+    };
+    let log = PathBuf::from(format!("{}.log", stub.display()));
+    let rt = tokio::runtime::Runtime::new().expect("runtime");
+    rt.block_on(async {
+        let mut desk = Desk::open("side-chat", false).await;
+        let chats = Arc::clone(desk.service.chat());
+        let made =
+            chats.create_thread(&desk.service, ProviderKind::ClaudeCode, Some(&desk.project));
+        let main = made.await.expect("main chat").id;
+        let said = chats.append_user_message(&desk.service, &main, "Make a bell film");
+        said.expect("the first request");
+        // The main agent is at work, and one message waits for it.
+        chats
+            .start_run_tracked(&desk.service, &main)
+            .expect("a run");
+        let waits = chats.enqueue_message(&desk.service, &main, "Then blue", None, None, None);
+        waits.expect("a waiting message");
+        let before = chats.load_thread(&main).expect("read").expect("there");
+
+        let mut chat = None;
+        for (count, text) in ["Why this song?", "And the end?"].into_iter().enumerate() {
+            let ask = UiCommand::SideChat(SideChatCommand::Send {
+                chat: chat.clone(),
+                text: text.to_string(),
+                agent: None,
+            });
+            assert_eq!(error_of(&desk.run(ask).await), None);
+            for _ in 0..200 {
+                let (snap, _) = build_workspace_snapshot(&desk.service).await;
+                let side = snap.side_chats.first().expect("the side chat");
+                chat = Some(side.id.clone());
+                if !side.working && side.messages.len() == 2 * (count + 1) {
+                    break;
+                }
+                tokio::time::sleep(Duration::from_millis(50)).await;
+            }
+        }
+        let (snap, _) = build_workspace_snapshot(&desk.service).await;
+        assert_eq!(snap.side_chats.len(), 1);
+        let texts: Vec<&str> = snap.side_chats[0]
+            .messages
+            .iter()
+            .map(|m| m.text.as_str())
+            .collect();
+        assert_eq!(
+            texts,
+            [
+                "Why this song?",
+                "It gets louder.",
+                "And the end?",
+                "It gets louder."
+            ]
+        );
+        let heard = fs::read_to_string(&log).expect("the agent ran");
+        let turns: Vec<&str> = heard.lines().collect();
+        assert_eq!(turns.len(), 2, "{heard}");
+        assert!(
+            turns.iter().all(|turn| turn.starts_with("side=1 ")),
+            "{heard}"
+        );
+        assert!(turns[0].contains("Make a bell film") && !turns[0].contains("--resume"));
+        assert!(turns[1].contains("--resume kept") && !turns[1].contains("Make a bell film"));
+
+        let after = chats.load_thread(&main).expect("read").expect("there");
+        assert_eq!(after, before);
+        assert!(chats.is_running(&main));
+        let state = desk.service.agent_state().read(&desk.project).await;
+        assert!(state.expect("state").inbox.is_empty());
+    });
+}

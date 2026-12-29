@@ -1,10 +1,10 @@
 {
   "$schema": "https://agent-plugins.org/schemas/1.0.0/plugin.schema.json",
-  "name": "kino",
+  "name": "cecil",
   "version": "0.2.0",
-  "description": "Make and edit motion videos with kino: ten MCP tools (status, edit, check, look, inspect, render, library, history, notes, project) and the kino skill.",
-  "author": { "name": "kino contributors" },
-  "repository": "https://github.com/bayshores/kino",
+  "description": "Make and edit motion videos with cecil: ten MCP tools (status, edit, check, look, inspect, render, library, history, notes, project) and the cecil skill.",
+  "author": { "name": "cecil contributors" },
+  "repository": "https://github.com/bayshores/cecil",
   "license": "AGPL-3.0-only",
   "keywords": ["motion design", "video", "animation", "mcp"]
 }

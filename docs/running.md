@@ -1,6 +1,6 @@
-# Running kino
+# Running cecil
 
-How to run kino from source, where it keeps your files, and how native GPU rendering and the
+How to run cecil from source, where it keeps your files, and how native GPU rendering and the
 macOS app behave. The short version is in the [README](../README.md#quick-start).
 
 ## Run locally
@@ -11,9 +11,9 @@ and `signalstats`) and **Gifski** on your `PATH`:
 
 ```sh
 brew install ffmpeg gifski
-cargo run --release -p kino-app          # build and open the native GPUI Mac app
-cargo run --release -p kino-app -- serve # run the local HTTP/SSE/WS server only
-cargo run --release -p kino-app -- mcp   # run the stdio MCP server
+cargo run --release -p cecil-app          # build and open the native GPUI Mac app
+cargo run --release -p cecil-app -- serve # run the local HTTP/SSE/WS server only
+cargo run --release -p cecil-app -- mcp   # run the stdio MCP server
 ```
 
 The embedded server binds to loopback (`127.0.0.1`) by default and needs no account. Optional
@@ -21,7 +21,7 @@ environment variables are listed in `.env.example`.
 
 **Where files live**
 
-| Item | Location (`~/Library/Application Support/kino/`) |
+| Item | Location (`~/Library/Application Support/cecil/`) |
 |---|---|
 | Projects and media | `data/` (`store.json`, `media/`, `agent/`, `project-history/`, `pieces/`) |
 | Agent exports | `exports/` |
@@ -29,13 +29,13 @@ environment variables are listed in `.env.example`.
 | Live server discovery | `runtime.json` |
 
 Override the data directory for isolated runs or tests with `MOTION_DATA_DIR=/path/to/dir` and
-`KINO_RUNTIME_FILE=/path/to/runtime.json`. Back up the whole `data/` folder to keep documents with
+`CECIL_RUNTIME_FILE=/path/to/runtime.json`. Back up the whole `data/` folder to keep documents with
 their media, history and agent state.
 
 ## Rendering
 
 Exports, `look` contact sheets, and dashboard previews are drawn natively on the GPU via
-`crates/kino-render-gpu` (WGPU + Metal shaders) and piped directly into FFmpeg (for MP4, WebM, MOV,
+`crates/cecil-render-gpu` (WGPU + Metal shaders) and piped directly into FFmpeg (for MP4, WebM, MOV,
 APNG), Gifski (for GIF), PNG sequences, or native Lottie JSON with no browser or external raster
 process.
 
@@ -47,24 +47,24 @@ process.
 - **Render cache:** configurable in Settings (default 512 MB), with oldest-first eviction so disk
   usage stays bounded.
 - **Audio mix:** decoded via Symphonia, resampled with Rubato, loudness-measured via EBU R128,
-  ducked and limited in `crates/kino-audio`, and played live via `cpal` on the same clock as the
+  ducked and limited in `crates/cecil-audio`, and played live via `cpal` on the same clock as the
   stage preview.
 
 ## The Mac app
 
-`cargo run --release -p kino-app` (or opening `/Applications/kino.app`) launches the native GPUI
+`cargo run --release -p cecil-app` (or opening `/Applications/cecil.app`) launches the native GPUI
 desktop window with the local server running in-process.
 
 - **Closing and quitting** happen at once: every change is an agent operation already persisted
   atomically to `store.json`.
-- **Concurrent saves** serialize through reentrant file locks in `crates/kino-store` so parallel
+- **Concurrent saves** serialize through reentrant file locks in `crates/cecil-store` so parallel
   CLI, MCP, and dashboard operations never corrupt workspace files.
 - **Updates.** The installed Mac app checks GitHub Releases on launch (toggleable under Settings >
-  Updates, or via **kino -> Check for Updates...**). Updates wait for your approval before
-  downloading and before restarting; running from source stays offline. Set `KINO_DISABLE_UPDATE=1`
+  Updates, or via **cecil -> Check for Updates...**). Updates wait for your approval before
+  downloading and before restarting; running from source stays offline. Set `CECIL_DISABLE_UPDATE=1`
   to disable update checks for a session.
 - **Agents.** Settings > Agents connects Claude Code, Codex, Cursor, and VS Code directly to
-  `kino.app/Contents/MacOS/kino mcp` and copies the bundled skill.
+  `cecil.app/Contents/MacOS/cecil mcp` and copies the bundled skill.
 
 ## Packaging and releasing
 
@@ -75,7 +75,7 @@ On a macOS arm64 host:
    (see [bundled-tools.md](bundled-tools.md) for source pins, SHA-256 verification, and licenses).
 2. Optional web-sandbox script libraries (Three.js + Rive): run
    `bash scripts/fetch-script-libraries.sh` once to populate `.local/script-libraries/`.
-3. Assemble and ad-hoc sign `target/bundle/kino.app`:
+3. Assemble and ad-hoc sign `target/bundle/cecil.app`:
 
 ```sh
 ./scripts/package-macos-app.sh                 # ad-hoc signed bundle with Swift helpers, fonts, themes, licenses
@@ -85,18 +85,18 @@ On a macOS arm64 host:
 For local development only, `--symlink-ffmpeg` symlinks host media binaries into the bundle.
 
 To build signed, notarized release artifacts under `target/release-files/`
-(`kino-<version>-mac-arm64.dmg`, `kino-<version>-mac-arm64.zip`, and `kino-update.json`):
+(`cecil-<version>-mac-arm64.dmg`, `cecil-<version>-mac-arm64.zip`, and `cecil-update.json`):
 
 ```sh
 bash scripts/release-macos-app.sh
 ```
 
 This requires a Developer ID Application certificate in your keychain and notary credentials stored
-once with `xcrun notarytool store-credentials kino` (override with `--notary-profile`). Pass
+once with `xcrun notarytool store-credentials cecil` (override with `--notary-profile`). Pass
 `--skip-notarize` to stop after signing. The version is read from the root `Cargo.toml`. To test
 an update locally, serve the zip and feed from a local folder and launch with
-`KINO_UPDATE_FEED=<feed url>`.
+`CECIL_UPDATE_FEED=<feed url>`.
 
 Publishing a release on GitHub also starts `.github/workflows/linux-release.yml`: about 15 minutes
-later it adds `kino-<version>-linux-x86_64.tar.gz` and its `.sha256`, which `scripts/install.sh`
+later it adds `cecil-<version>-linux-x86_64.tar.gz` and its `.sha256`, which `scripts/install.sh`
 downloads. For a release that lacks them: `gh workflow run linux-release.yml -f tag=v<version>`.

@@ -1,13 +1,13 @@
 {
-  "name": "kino",
+  "name": "cecil",
   "version": "0.2.0",
-  "description": "Make and edit motion videos with kino: ten MCP tools (status, edit, check, look, inspect, render, library, history, notes, project) and the kino skill.",
-  "author": { "name": "kino contributors" },
+  "description": "Make and edit motion videos with cecil: ten MCP tools (status, edit, check, look, inspect, render, library, history, notes, project) and the cecil skill.",
+  "author": { "name": "cecil contributors" },
   "license": "AGPL-3.0-only",
   "keywords": ["motion design", "video", "animation", "mcp"],
   "mcpServers": {
-    "kino": {
-      "command": "kino",
+    "cecil": {
+      "command": "cecil",
       "args": ["mcp"]
     }
   }
