@@ -27,12 +27,14 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 - Codex that cecil started may start helpers, as many as Settings allows, and each one is seen at its part with its job (#523). With "Agents at once" at 1 it gets none; before, it could start some that nobody saw.
 - Antigravity that cecil started may start helpers too (#524). It has no limit of its own: cecil refuses the calls of a helper that is one too many. Before, it could start some that nobody saw.
 - An agent that cannot hear asks a model that can: `look {mode:"audio", ask, from, to}` gives one stretch of the sound and the question to a Gemini model of Antigravity, and puts its words under what cecil measured (#527). The person allows it once for each video and picks who listens, or Off, in Settings > Agents.
+- The timeline is one row of large pictures and the song. A click on a shot opens the bars of its layers under them, Escape closes them, and the part an agent works on has its color (#531).
 
 ### Removed
 - `/swarm` no longer starts three equal agents, and the pick of one member of a team is gone: one agent leads and starts its own helpers (#519).
 - Settings > Performance, whose settings were saved and never read: the Quiet, Balanced and Full presets, frames at once, memory kept free, and graphics card or processor. Preview width is now in Settings > Video, and "Agents at once" in Settings > Agents (#494).
 
 ### Fixed
+- Escape lets go of what is picked before it stops an agent (#531).
 - A step the person allowed is no longer called "stopped" while it still runs, when another cecil starts at that moment (#529). The model that listens for an agent no longer starts a cecil that sees the videos.
 - A clip or song that is only cut in two sounds as before: the short fade at every cut is left out where the sound goes on (#478).
 - After each `remix_song` call the words and waves of the song were made again. Its map takes a moment now, not a new listen (#478).

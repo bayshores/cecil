@@ -5,6 +5,8 @@
 //! What is seen is listed once a frame and painted by `timeline_paint`; what the pointer meets
 //! are clear boxes over it. `timeline_glide` says where everything is while it moves.
 
+#[path = "timeline_bars.rs"]
+mod bars;
 #[path = "timeline_board.rs"]
 mod board;
 #[path = "timeline_card.rs"]
@@ -34,12 +36,11 @@ use gpui::{
     prelude::*, px,
 };
 
+use bars::Bars;
 use board::{shot_to_play, shot_versions};
 use layout::{Layout, lay_out};
-use sound::{beat_marks, wave_marks};
 
 use crate::cinema;
-use crate::lanes::LaneBlock;
 use crate::motion::mix;
 use crate::reach::Reach;
 use crate::stage_film::{FilmBlocks, film_strip};
@@ -556,6 +557,9 @@ where
         turn,
         half,
         bars,
+        bars_in,
+        open,
+        song_h,
         crew_h,
         visual,
         music,
@@ -564,7 +568,7 @@ where
     let crew_works = turn > 0.5;
     let workers = match crew_works {
         true => crew::workers(state),
-        false => Vec::new(),
+        false => crew::alone(state),
     };
 
     let mut rows = Rows {
@@ -573,65 +577,25 @@ where
         boxes: Vec::new(),
         over: None,
     };
-    let shades = Shades::of(theme);
-    let at = state.playhead_secs;
     let mut y = 0.0_f32;
-    let blocks_row =
-        |rows: &mut Rows, y: f32, id: &str, blocks: &[LaneBlock], who: Option<&str>| {
-            for (index, block) in blocks.iter().enumerate() {
-                let Some((left, w)) = track.span(block.start, block.end) else {
-                    continue;
-                };
-                let place = Place::new(left, y, (w - 3.0).max(3.0), plan.lane_h);
-                let here = who.is_some() || (at >= block.start && at < block.end);
-                let words = who.unwrap_or(&block.text).to_string();
-                block_marks(
-                    &mut rows.sheet,
-                    place,
-                    &words,
-                    if here { 1.0 } else { 0.0 },
-                    shades,
-                );
-                if who.is_some() {
-                    rows.sheet.add(
-                        1.0,
-                        Mark::Box {
-                            place: Place::new(left + 5.0, y + plan.lane_h - 2.0, w - 13.0, 2.0),
-                            radius: 1.0,
-                            fill: theme.accent,
-                            line: None,
-                        },
-                    );
-                }
-                let (to, on_block) = (block.start, on_event.clone());
-                let on_key = on_event.clone();
-                rows.hits.push(
-                    over(place)
-                        .id(SharedString::from(format!("{id}-{index}")))
-                        .cursor_pointer()
-                        .role(gpui::Role::Button)
-                        .aria_label(words)
-                        .also_by_key(move |window, cx| {
-                            on_key(TimelineEvent::SeekTo(to), window, cx);
-                        })
-                        .on_mouse_down(MouseButton::Left, move |_, window, cx| {
-                            on_block(TimelineEvent::SeekTo(to), window, cx);
-                            cx.stop_propagation();
-                        })
-                        .into_any_element(),
-                );
-            }
-        };
+    let under = Bars {
+        frame,
+        track,
+        plan,
+        playhead_x,
+        now,
+        shades: Shades::of(theme),
+        on_event: on_event.clone(),
+    };
 
-    for agent in lanes.agents.iter().filter(|_| !crew_works) {
+    for agent in lanes.agents.iter().filter(|_| !crew_works && open > 0.0) {
         let id = format!("timeline-agent-{}", agent.name);
-        blocks_row(&mut rows, y, &id, &agent.blocks, Some(&agent.name));
-        y += plan.lane_h + plan.lane_gap;
+        y = under.words(&mut rows, y, &id, &agent.blocks, Some(&agent.name)) + plan.lane_gap;
     }
-    if turn > 0.0 {
-        rows.fade_lanes((Sheet::default(), 0), half);
+    if turn > 0.0 || bars_in < 1.0 {
+        rows.fade_lanes((Sheet::default(), 0), half.min(bars_in));
     }
-    y = agents_h * (1.0 - turn);
+    y = agents_h * (1.0 - turn) * open;
     if !state.storyboard.is_empty() {
         film_row(
             &mut rows,
@@ -664,116 +628,33 @@ where
     if crew_works {
         y += crew_h + plan.group_gap;
     }
+    // The song stands right under the shots, so it does not jump when the bars open under it. A
+    // storyboard reads from its words down to its song.
+    if in_parts {
+        let sizes = (y, plan.sound_h, plan.lane_gap);
+        y = song_rows::draw(&mut rows, sizes, track, playhead_x, frame, on_event.clone());
+        y += plan.group_gap - plan.lane_gap;
+    } else if !on_board {
+        y = under.sounds(&mut rows, y, &music, (song_h, true));
+    }
+    let song = (std::mem::take(&mut rows.sheet), rows.hits.len());
     for (id, blocks) in [
         ("timeline-caption", &lanes.captions),
         ("timeline-effect", &lanes.effects),
     ] {
         if bars && !blocks.is_empty() {
-            blocks_row(&mut rows, y, id, blocks, None);
-            y += plan.lane_h + plan.group_gap;
+            y = under.words(&mut rows, y, id, blocks, None) + plan.group_gap;
         }
     }
-    let shown = |layer: &TimelineLayer| if layer.muted { 0.42 } else { 1.0 };
-    let clip_hits = |rows: &mut Rows, layer: &TimelineLayer, span: (f64, f64), place: Place| {
-        rows.boxes
-            .push(TimelineHitBox::of(Some(layer.id.clone()), None, place));
-        rows.hits.push(
-            clip_drag_handles(
-                layer,
-                span,
-                place,
-                track,
-                edit.show_selection_bar,
-                on_event.clone(),
-            )
-            .into_any_element(),
-        );
-        if layer.changed && !on_board {
-            // The agent changed this clip since the person looked: a line along its foot.
-            rows.sheet.add(
-                1.0,
-                Mark::Box {
-                    place: Place::new(
-                        place.x + 5.0,
-                        place.y + place.h - 2.0,
-                        (place.w - 10.0).max(2.0),
-                        2.0,
-                    ),
-                    radius: 1.0,
-                    fill: theme.accent,
-                    line: None,
-                },
-            );
-        }
-    };
-    for lane in &visual {
-        for layer in lane {
-            let (from, to) = preview_layer_span(layer, edit.preview);
-            let Some((left, w)) = track.span(from, to) else {
-                continue;
-            };
-            let place = Place::new(left, y, (w - 3.0).max(3.0), plan.lane_h);
-            let picked = glide.picked(&layer.id, now);
-            let here = if at >= from && at < to { 1.0 } else { picked };
-            let mut own = Sheet::default();
-            block_marks(&mut own, place, &layer.name, here, shades);
-            own.add(1.0, outline(place, 6.0, picked, shades.ink));
-            rows.sheet.join(own, shown(layer));
-            clip_hits(&mut rows, layer, (from, to), place);
-        }
-        y += plan.lane_h + plan.lane_gap;
-    }
-    if !visual.is_empty() {
-        y += plan.group_gap - plan.lane_gap;
-    }
+    y = under.clips(&mut rows, y, &visual);
     if bars && !lanes.voice.is_empty() {
-        blocks_row(&mut rows, y, "timeline-voice", &lanes.voice, None);
-        y += plan.lane_h + plan.group_gap;
+        y = under.words(&mut rows, y, "timeline-voice", &lanes.voice, None) + plan.group_gap;
     }
-    for (group, is_music) in [(&music, true), (&sound, false)] {
-        if is_music && in_parts {
-            let sizes = (y, plan.sound_h, plan.lane_gap);
-            let on_part = on_event.clone();
-            y = song_rows::draw(&mut rows, sizes, track, playhead_x, frame, on_part);
-            y += plan.group_gap - plan.lane_gap;
-            continue;
-        }
-        for lane in group {
-            for layer in lane {
-                let (from, to) = preview_layer_span(layer, edit.preview);
-                let Some((left, w)) = track.span(from, to) else {
-                    continue;
-                };
-                let place = Place::new(left, y, (w - 2.0).max(3.0), plan.sound_h);
-                let picked = glide.picked(&layer.id, now);
-                let mut own = Sheet::default();
-                let wave = lanes.waves.get(&layer.id).filter(|wave| !wave.is_empty());
-                match wave {
-                    // Loud stretches of a song stand on the light; a short sound gets its box.
-                    Some(wave) => {
-                        if !is_music {
-                            own.add(0.6, plain(place, 6.0, shades.rest));
-                        }
-                        wave_marks(&mut own, wave, place, track, playhead_x, shades.ink, |_| {
-                            false
-                        });
-                    }
-                    // Its loudness is not measured yet: its name, no drawing of a sound.
-                    None => block_marks(&mut own, place, &layer.name, 0.0, shades),
-                }
-                own.add(1.0, outline(place, 6.0, picked, shades.ink));
-                rows.sheet.join(own, shown(layer));
-                clip_hits(&mut rows, layer, (from, to), place);
-            }
-            if is_music && !on_board {
-                beat_marks(&mut rows.sheet, state, track, y, theme);
-            }
-            y += plan.sound_h + plan.lane_gap;
-        }
-        if !group.is_empty() {
-            y += plan.group_gap - plan.lane_gap;
-        }
+    if on_board {
+        y = under.sounds(&mut rows, y, &music, (song_h, true));
     }
+    under.sounds(&mut rows, y, &sound, (plan.sound_h, false));
+    rows.fade_lanes(song, bars_in);
 
     // The versions of the storyboard's picked shot stand in the place of the lanes.
     let lanes_shown = glide.lanes_shown(now);

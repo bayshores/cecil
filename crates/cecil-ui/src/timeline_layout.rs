@@ -1,5 +1,5 @@
-//! How the rows of the open timeline share its height: the shots, the bars under them, or the
-//! agents at work in the place of the bars.
+//! How the rows of the open timeline share its height: large shots and the song, the bars under
+//! them while something is picked, or the agents at work in the place of the bars.
 
 use std::time::Instant;
 
@@ -134,6 +134,18 @@ fn plan_crew(rows_h: f32, music: usize) -> (RowPlan, Vec<RowGroup>) {
         .unwrap_or_else(|| (plan_rows(rows_h, &least, DENSITY), least.to_vec()))
 }
 
+/// How high the shots and each of the `songs` are while the bars are closed: all the room there is.
+fn at_rest(rows_h: f32, songs: usize) -> (f32, f32) {
+    if songs == 0 {
+        return (rows_h.min(160.0), 0.0);
+    }
+    let (_, _, _, group_gap, lane_gap) = DENSITY[0];
+    let song = (rows_h * 0.3 / songs as f32).clamp(14.0, 56.0);
+    let gaps = group_gap + (songs - 1) as f32 * lane_gap;
+    let film = rows_h - gaps - song * songs as f32;
+    (film.clamp(30.0, 160.0), song)
+}
+
 /// What the open timeline shows and how high each row is.
 pub(super) struct Layout {
     pub rows_h: f32,
@@ -146,6 +158,11 @@ pub(super) struct Layout {
     /// How far what stands under the shots is in view.
     pub half: f32,
     pub bars: bool,
+    /// How far the bars are in view, once there is room for them.
+    pub bars_in: f32,
+    /// How far the shots and the song made room for them.
+    pub open: f32,
+    pub song_h: f32,
     /// How high the row of the agents is.
     pub crew_h: f32,
     pub visual: Vec<Vec<TimelineLayer>>,
@@ -168,7 +185,8 @@ pub(super) fn lay_out(frame: TimelineFrame<'_>, now: Instant) -> Layout {
     let turn = if has_room { glide.crew_shown(now) } else { 0.0 };
     let crew_works = turn > 0.5;
     let half = (turn * 2.0 - 1.0).abs();
-    let bars = !in_parts && !crew_works;
+    let open = if in_parts { 1.0 } else { glide.bars_open(now) };
+    let bars = !in_parts && !crew_works && open > 0.0;
     let elsewhere = |id: &String| lanes.caption_ids.contains(id) || lanes.shot_ids.contains(id);
     let visual: Vec<&TimelineLayer> = state
         .layers
@@ -228,22 +246,32 @@ pub(super) fn lay_out(frame: TimelineFrame<'_>, now: Instant) -> Layout {
         true => (crew_plan, &of_crew[..]),
         false => (bars_plan, &of_bars[..]),
     };
-    let content_h = plan.total(groups).max(rows_h);
-    plan.film_h = bars_plan.film_h + (crew_plan.film_h - bars_plan.film_h) * turn;
     let agents_h = match lanes.agents.len() {
         0 => 0.0,
         n => bars_plan.group_h(RowGroup::Lanes(n)) + bars_plan.group_gap,
+    };
+    let (rest_film, rest_song) = at_rest(rows_h, music.len());
+    let content_h = match crew_works || open > 0.0 {
+        true => plan.total(groups).max(rows_h),
+        false => rows_h,
+    };
+    let mix = |a: f32, b: f32, t: f32| a + (b - a) * t;
+    let film_h = mix(rest_film, bars_plan.film_h, open);
+    plan.film_h = mix(film_h, crew_plan.film_h, turn);
+    let song_h = match crew_works {
+        true => plan.sound_h,
+        false => mix(rest_song, bars_plan.sound_h, open),
     };
     let crew_h = match of_crew[1] {
         RowGroup::Crew(h) => h,
         _ => 0.0,
     };
-    if crew_works {
+    if crew_works || open == 0.0 {
         visual.clear();
         sound.clear();
-        if of_crew.len() < 3 {
-            music.clear();
-        }
+    }
+    if crew_works && of_crew.len() < 3 {
+        music.clear();
     }
     Layout {
         rows_h,
@@ -253,6 +281,9 @@ pub(super) fn lay_out(frame: TimelineFrame<'_>, now: Instant) -> Layout {
         turn,
         half,
         bars,
+        open,
+        bars_in: (open * 2.0 - 1.0).max(0.0),
+        song_h,
         crew_h,
         visual,
         music,
@@ -275,6 +306,13 @@ mod tests {
         let says = RowGroup::Crew(crew::CREW_H + crew::SAYS_H);
         assert_eq!(plan_crew(all - 10.0, 1).1, [RowGroup::Film, says]);
         assert_eq!(plan_crew(CREW_ROOM, 1).1, [RowGroup::Film, bare]);
+    }
+
+    #[test]
+    fn closed_bars_give_their_room_to_the_pictures() {
+        let (film, song) = at_rest(130.0, 1);
+        assert!(film > 80.0 && (film + 6.0 + song - 130.0).abs() < 0.1);
+        assert_eq!(at_rest(130.0, 0).0, 130.0);
     }
 
     #[test]

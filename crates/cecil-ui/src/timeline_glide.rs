@@ -17,7 +17,7 @@ const SEEK: Duration = Duration::from_millis(350);
 const NEW_SHOT: Duration = Duration::from_millis(600);
 const PICTURE: Duration = Duration::from_millis(450);
 
-/// How long the bars and the agents at work take to change places.
+/// How long the bars take to open, and to change places with the agents at work.
 const CREW: Duration = Duration::from_millis(420);
 
 pub struct TimelineGlide {
@@ -30,6 +30,8 @@ pub struct TimelineGlide {
     picked: HashMap<String, SoftValue>,
     /// 1 = the lanes gave their place to the versions of a storyboard's shot.
     versions: SoftValue,
+    /// 1 = the bars are open under the shots and the song.
+    bars: SoftValue,
     /// 1 = the bars gave their place to the agents at work.
     crew: SoftValue,
     /// When the last of them is out of the picture.
@@ -69,6 +71,7 @@ impl Default for TimelineGlide {
             shots: HashMap::new(),
             picked: HashMap::new(),
             versions: SoftValue::fade(0.0, MotionSpec::STATE_TONE),
+            bars: SoftValue::fade(0.0, CREW),
             crew: SoftValue::fade(0.0, CREW),
             crew_until: None,
             track_w: 800.0,
@@ -133,6 +136,21 @@ impl TimelineGlide {
         }
         self.versions.sample(window, reduce_motion);
 
+        // A storyboard is all words, and a video without shots all bars.
+        let held = hands.preview.is_some();
+        let needs_bars = state.board.is_some() || state.storyboard.is_empty();
+        let bars = if hands.picks || held || needs_bars {
+            1.0
+        } else {
+            0.0
+        };
+        if opened {
+            self.bars.snap(bars);
+        } else {
+            self.bars.set(bars, now);
+        }
+        self.bars.sample(window, reduce_motion);
+
         let workers = crate::timeline::crew::workers(state);
         let works = !workers.is_empty();
         if opened || hands.picks {
@@ -163,7 +181,6 @@ impl TimelineGlide {
         let (view_start, view_len) = self.view(state.project.duration_secs, zoom, now);
         // The shots a video opens with are not new.
         let first = self.shots.is_empty();
-        let held = hands.preview.is_some();
         // Where the shot before ends right now: a new shot opens there from nothing, so it pushes
         // its neighbors aside and never lies over them.
         let mut edge = 0.0;
@@ -218,8 +235,10 @@ impl TimelineGlide {
         }
 
         for layer in &state.layers {
-            let aim = if layer.selected { 1.0 } else { 0.0 };
-            if !layer.selected && !self.picked.contains_key(&layer.id) {
+            // The layer an agent works on is selected too: only what the person picked is lit.
+            let selected = layer.selected && hands.picks;
+            let aim = if selected { 1.0 } else { 0.0 };
+            if !selected && !self.picked.contains_key(&layer.id) {
                 continue;
             }
             let picked = self
@@ -237,6 +256,11 @@ impl TimelineGlide {
     /// How much of the lanes is in view (0 to 1): versions of a shot take their place.
     pub fn lanes_shown(&self, now: Instant) -> f32 {
         1.0 - self.versions.value_at(now)
+    }
+
+    /// How far the bars under the shots are open (0 to 1).
+    pub fn bars_open(&self, now: Instant) -> f32 {
+        self.bars.value_at(now)
     }
 
     /// Agents are at work, or on their way out.

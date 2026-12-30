@@ -60,6 +60,17 @@ pub(crate) fn workers(state: &AppState) -> Vec<Worker> {
         .collect()
 }
 
+/// The one agent at work, which is not drawn: only its part has its color.
+pub(super) fn alone(state: &AppState) -> Vec<Worker> {
+    let mut working = state.crew.iter().filter(|agent| agent.working);
+    let (Some(agent), None) = (working.next(), working.next()) else {
+        return Vec::new();
+    };
+    (place_of(state, agent).and_then(|place| worker(state, agent, place.into())))
+        .into_iter()
+        .collect()
+}
+
 /// The agents at work without such a place, who stand on the note box: the one that leads first.
 pub(crate) fn on_note_box(state: &AppState) -> Vec<Worker> {
     let mut all: Vec<&CrewMember> = (at_work(state).into_iter())

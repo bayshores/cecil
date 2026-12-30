@@ -15,6 +15,7 @@ newest day's big changes once, one at a time; Settings > Updates has every day.
 ## 2026-12-30
 
 - Claude can't hear, so now Gemini can listen for it.
+- The timeline is just your shots now. Click for more.
 
 ## 2026-12-29
 

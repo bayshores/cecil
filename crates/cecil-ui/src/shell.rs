@@ -6495,13 +6495,14 @@ impl CecilWorkspaceView {
             self.state.voice.inline_confirm_prompt = None;
             cx.notify();
         } else if self.state.screen == AppScreen::YourVideo && self.video_on_screen() {
-            if self.state.any_agent_working() {
-                self.stop_active_agent();
-                self.last_escape_at = None;
-            } else if !self.state.pointed_items.is_empty() || self.shown.timeline.selection_active {
+            // What is picked is let go before an agent is stopped.
+            if !self.state.pointed_items.is_empty() || self.shown.timeline.selection_active {
                 self.state.pointed_items.clear();
                 self.shown.timeline.selection_active = false;
                 self.state.select_nothing();
+                self.last_escape_at = None;
+            } else if self.state.any_agent_working() {
+                self.stop_active_agent();
                 self.last_escape_at = None;
             } else if self
                 .last_escape_at
@@ -8274,6 +8275,14 @@ mod tests {
         });
         cx.focus(&view);
 
+        // Something picked is let go first: the agent works on.
+        view.update(cx, |v, _| v.shown.timeline.selection_active = true);
+        cx.simulate_keystrokes("escape");
+        view.read_with(cx, |v, _| {
+            assert!(!v.shown.timeline.selection_active);
+            assert!(v.state.any_agent_working());
+        });
+
         // Escape while focused in the chat composer stops the active agent immediately.
         view.update(cx, |v, _| v.active_field = ActiveTextField::ChatComposer);
         cx.simulate_keystrokes("escape");
@@ -8611,6 +8620,7 @@ mod tests {
 
     #[gpui::test]
     fn timeline_multi_select_and_shortcuts_edit_layers_and_shots(cx: &mut gpui::TestAppContext) {
+        let clock = crate::motion::hold_clock();
         use crate::state::{LayerKind, TimelineLayer};
         cx.update(register_workspace_keybindings);
         let mk = |id: &str, name: &str, kind: LayerKind, start: f64, end: f64, selected: bool| {
@@ -8651,6 +8661,17 @@ mod tests {
         view.read_with(cx, |v, _| {
             assert!(!v.shown.timeline.selection_active);
         });
+        // Under the shots stand no bars until something is picked.
+        let bars = || {
+            let all = TimelineMarqueeRect {
+                left: 0.0,
+                top: 0.0,
+                right: 9_000.0,
+                bottom: 9_000.0,
+            };
+            crate::timeline::timeline_items_in_marquee(all).0.len()
+        };
+        assert_eq!(bars(), 0);
 
         // Select l1, then Shift-select l3 to select the full range [l1, l2, l3].
         view.update(cx, |v, cx| {
@@ -8682,6 +8703,15 @@ mod tests {
                 .collect();
             assert_eq!(sel, vec!["l1", "l2", "l3"]);
         });
+        let settle = |cx: &mut gpui::VisualTestContext| {
+            for _ in 0..3 {
+                view.update(cx, |_, cx| cx.notify());
+                cx.run_until_parked();
+                clock.advance(std::time::Duration::from_millis(500));
+            }
+        };
+        settle(cx);
+        assert_eq!(bars(), 3);
 
         // Cmd-toggle l2 off.
         view.update(cx, |v, cx| {
@@ -8711,6 +8741,8 @@ mod tests {
             assert!(!v.shown.timeline.selection_active);
             assert!(v.state.layers.iter().all(|l| !l.selected));
         });
+        settle(cx);
+        assert_eq!(bars(), 0);
 
         // Cmd+A selects all layers again.
         cx.simulate_keystrokes("cmd-a");

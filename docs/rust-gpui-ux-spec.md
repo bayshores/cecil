@@ -11,6 +11,7 @@ number here differs from the code, the code is right. What the dashboard is for:
 | --- | --- | --- |
 | Home | The question "what's the edit?", the prompt box, tools to add, and your projects as pictures. The pictures float at the bottom; a click lines them up in one row. | `new_video.rs`, `home_shelf.rs`, `home_tools.rs` |
 | Editor | The video, the timeline across the full width under it, and the side panel beside the video. There is no top bar: the title and the buttons stand on the background. | `shell_layout.rs`, `stage.rs`, `timeline.rs`, `drawer.rs` |
+| Timeline | At rest one row of large pictures and the song under it. Anything picked opens the bars of the layers under the song; `Esc` or a click beside it closes them. The song keeps its place. One agent alone has a line in its color under its part. | `timeline_layout.rs`, `timeline_bars.rs`, `timeline_glide.rs` |
 | Full window video | The video over the whole window, with one play bar. Play never forces it. | `shell_film.rs`, `stage_film.rs` |
 | Agents at work | Two or more agents stand under the shots, each at the part its last call names, with the tool for that job; that part has a line in the agent's color. They take the place of the bars until they are done or a clip is picked. A speech bubble over each says its job in its own words, with a small picture where its change wipes in; at most four are open. A finished helper stays 12 seconds. Pointing at an agent, or Enter on it, opens its card: before and after large, and for a helper its time and Stop, which ends only that one. Agents without a part stand on the note box: the one that leads first, with what it does in a bubble. Who is drawn has no row in the chat. One agent alone moves the big picture instead. | `crew_walk.rs`, `timeline_crew.rs`, `mascot_work.rs`, `crew_says.rs`, `timeline_says.rs`, `timeline_card.rs`, `timeline_box.rs` |
 | Side chat | Between the video and the main chat from 1160 wide, in the main chat's place below that, with "Back to main chat" over it. A wide video shrinks for it and the timeline stands under the video; a tall or square one keeps its size. | `side_chat.rs`, `shell_side_chat.rs`, `theme.rs` |
@@ -113,7 +114,7 @@ Single keys work when no text box has the cursor. `?` shows the whole list in th
 | `1`, `2`, `3` | Video, side panel, timeline |
 | `<` `>`, `+` `_` | Zoom the timeline, zoom the video |
 | `a`, `d` | Say that this frame is good, or bad |
-| `h`, `Esc`, `Esc Esc` | Pause the agent, stop it, go back to an earlier note |
+| `h`, `Esc`, `Esc Esc` | Pause the agent, stop it (`Esc` first lets go of what is picked), go back to an earlier note |
 | `Cmd+Z` or `u` | Undo the last edit |
 | `r`, `x` | Export the final video, cancel an export |
 | `f`, `l`, `t` | Follow the agent, mark changes as seen, show raw tool calls |
