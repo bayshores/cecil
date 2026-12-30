@@ -313,7 +313,7 @@ async fn a_note_does_not_queue_behind_another_agents_call() {
     let crew = desk.service.crew();
     let on = Some(desk.project.as_str());
     let outside = crew.register_or_touch(Some("outside"), None, None, Some("codex"), on);
-    crew.presence_start(&desk.service, &outside, on, "edit", None, None, None, None);
+    crew.presence_start(&desk.service, &outside, on, "edit", Default::default());
     let told = desk
         .run(UiCommand::QueueChat {
             text: "warmer".to_string(),

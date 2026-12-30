@@ -1,5 +1,7 @@
 //! What has the stage: the video, a question, or the page or app cecil films.
 
+use std::borrow::Cow;
+
 use cecil_agent::shoot_screen::ShootNow;
 use serde::{Deserialize, Serialize};
 
@@ -38,6 +40,26 @@ impl AgentNext {
             Self::Finishes => "The agent is finishing your video now.",
         }
     }
+}
+
+/// An agent's words for its next step ("Write the plan") as one sentence it says.
+fn says_next(words: &str) -> Option<String> {
+    let words = words.trim().trim_end_matches('.');
+    let first = words.split_whitespace().next()?;
+    if first.ends_with("ing") {
+        return Some(format!("Next: {words}"));
+    }
+    let mut letters = words.chars();
+    let start = letters.next()?;
+    let rest = letters.as_str();
+    // A name in capitals keeps them.
+    let plain = rest.starts_with(|c: char| c.is_lowercase() || c.is_whitespace());
+    let start = if plain {
+        start.to_ascii_lowercase()
+    } else {
+        start
+    };
+    Some(format!("Next, I'll {start}{rest}."))
 }
 
 impl DecisionKind {
@@ -148,14 +170,22 @@ impl AppState {
         next.map(AgentNext::words)
     }
 
-    /// While the agent works on a new video: what the person gets to see next.
-    pub fn next_to_see(&self) -> Option<&'static str> {
+    /// What comes next, while the agent works: on a new video what the person gets to see, else
+    /// what the one agent at work said it does after its last call.
+    pub fn next_to_see(&self) -> Option<Cow<'static, str>> {
         use cecil_agent::ideas_stop::ShowsNext;
         let next = self.shows_next.filter(|_| !self.question_waits());
-        next.map(|next| match next {
+        let words = next.map(|next| match next {
             ShowsNext::Ideas => "Next, I'll show you video ideas to pick from.",
             ShowsNext::Storyboard => "Next, I'll show a rough plan you can change.",
             ShowsNext::RoughCut => "Next, I'll show you a rough version of the video to check.",
+        });
+        words.map(Cow::from).or_else(|| {
+            let mut at_work = self.crew.iter().filter(|agent| agent.working);
+            let (Some(one), None) = (at_work.next(), at_work.next()) else {
+                return None;
+            };
+            says_next(&one.next).map(Cow::from)
         })
     }
 
@@ -299,5 +329,26 @@ mod tests {
             .map(|n| n.id.as_str())
             .collect();
         assert_eq!(cards, ["C9"]);
+    }
+
+    #[test]
+    fn a_thinking_agent_says_what_it_does_next() {
+        let agent = |next: &str| super::super::CrewMember {
+            working: true,
+            next: next.into(),
+            ..Default::default()
+        };
+        let mut state = AppState::demo_populated();
+        (state.shows_next, state.crew) = (None, vec![agent("fix the title")]);
+        let says = |state: &AppState| state.next_to_see().map(Cow::into_owned);
+        assert_eq!(says(&state).as_deref(), Some("Next, I'll fix the title."));
+        let said = |next: &str| says_next(next).unwrap_or_default();
+        assert_eq!(said("Write the plan."), "Next, I'll write the plan.");
+        assert_eq!(said("fixing the title"), "Next: fixing the title");
+        // Nothing is made up for one that did not say it, and two agents have no one next step.
+        state.crew = vec![agent("")];
+        assert_eq!(state.next_to_see(), None);
+        state.crew = vec![agent("fix the title"), agent("cut the song")];
+        assert_eq!(state.next_to_see(), None);
     }
 }

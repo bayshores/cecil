@@ -101,6 +101,9 @@ pub(super) fn crew_on(
                 .clone()
                 .or_else(|| presence.focused_layer.clone())
                 .unwrap_or_default(),
+            next: (presence.next.clone())
+                .filter(|_| !busy)
+                .unwrap_or_default(),
             app: agent_app_label(&presence.kind).to_string(),
             model: presence.model.clone().unwrap_or_default(),
             role: presence.role.clone().unwrap_or_default(),
@@ -141,6 +144,7 @@ mod tests {
             running,
             at: at.into(),
             why: None,
+            next: None,
             model: None,
             role: None,
         };
@@ -161,6 +165,23 @@ mod tests {
         // It thinks between two calls, unless it is the app's own agent and that one is done.
         assert!(works(&live[0], None) && works(&live[0], iso_ms("2026-12-29T10:03:00Z")));
         assert!(!works(&live[0], iso_ms("2026-12-29T10:04:01Z")));
+
+        // While it calls, its card has the reason. What comes next is for the time between two calls.
+        let next = |running: usize| {
+            let mut said = agent("a1", "codex", running, "2026-12-29T10:04:00Z");
+            said.next = Some("fix the title".into());
+            let snap = cecil_agent::crew::CrewSnapshot {
+                rules: Default::default(),
+                members: Vec::new(),
+                locks: Vec::new(),
+                live: vec![said],
+                activity: Vec::new(),
+                calls: Vec::new(),
+            };
+            let now = iso_ms("2026-12-29T10:04:10Z").expect("a time");
+            crew_on(&snap, Some("p1"), None, now)[0].next.clone()
+        };
+        assert_eq!((next(1), next(0)), (String::new(), "fix the title".into()));
 
         // Home leads to the video while the agent thinks, unless it is in the trash.
         let mut videos = vec![ProjectMeta {

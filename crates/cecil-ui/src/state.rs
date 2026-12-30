@@ -1190,6 +1190,9 @@ pub struct CrewMember {
     /// Optional role label reported by the agent (`CECIL_AGENT_ROLE`).
     #[serde(default)]
     pub role: String,
+    /// While it thinks between two calls: its own words for what it does next.
+    #[serde(default)]
+    pub next: String,
     /// Since when its call runs, in Unix milliseconds. `None` between two calls.
     #[serde(default)]
     pub since_ms: Option<i64>,
@@ -2399,6 +2402,7 @@ impl AppState {
                 working: true,
                 watched: true,
                 task_summary: "Timing typography to beat".to_string(),
+                next: String::new(),
                 app: "Claude Code".to_string(),
                 model: String::new(),
                 role: String::new(),
@@ -2419,6 +2423,7 @@ impl AppState {
                 working: true,
                 watched: false,
                 task_summary: "Adjusting rim light angle".to_string(),
+                next: String::new(),
                 app: "Codex".to_string(),
                 model: String::new(),
                 role: String::new(),

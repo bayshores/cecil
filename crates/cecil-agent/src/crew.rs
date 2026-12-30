@@ -709,12 +709,38 @@ pub struct LivePresence {
     /// The agent's own few words on why it makes the current call (its `why` field).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub why: Option<String>,
+    /// The agent's own few words on what it does after this call (its `next` field).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub next: Option<String>,
     /// Optional model identifier reported by the agent (`CECIL_AGENT_MODEL`).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub model: Option<String>,
     /// Optional role label reported by the agent (`CECIL_AGENT_ROLE`).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub role: Option<String>,
+}
+
+/// What a call says about itself: where in the video it works, why, and what comes after it.
+#[derive(Debug, Clone, Copy, Default)]
+pub struct CallHints<'a> {
+    pub scene: Option<&'a str>,
+    pub layer: Option<&'a str>,
+    pub time: Option<f64>,
+    pub why: Option<&'a str>,
+    pub next: Option<&'a str>,
+}
+
+impl<'a> CallHints<'a> {
+    pub fn of(input: &'a Value) -> Self {
+        let text = |key: &str| input.get(key).and_then(Value::as_str);
+        Self {
+            scene: text("scene").or_else(|| text("sceneId")),
+            layer: text("layer").or_else(|| text("layerId")),
+            time: input.get("at").and_then(Value::as_f64),
+            why: text("why"),
+            next: text("next"),
+        }
+    }
 }
 
 /// One finished call, kept in memory so the app can show each agent's recent calls.
@@ -1051,17 +1077,13 @@ impl CrewRegistry {
     }
 
     /// Record the start of a live tool call and emit a presence event via `svc`.
-    #[allow(clippy::too_many_arguments)]
     pub fn presence_start(
         &self,
         svc: &AgentService,
         member: &CrewMember,
         project_id: Option<&str>,
         active_tool: &str,
-        focused_scene: Option<&str>,
-        focused_layer: Option<&str>,
-        time_seconds: Option<f64>,
-        why: Option<&str>,
+        hints: CallHints,
     ) -> LivePresence {
         let presence = {
             let mut guard = self.inner.write().expect("crew lock poisoned");
@@ -1080,12 +1102,13 @@ impl CrewRegistry {
                 project_id: project_id.map(ToOwned::to_owned),
                 phase: "start".to_string(),
                 active_tool: Some(active_tool.to_string()),
-                focused_scene: focused_scene.map(ToOwned::to_owned),
-                focused_layer: focused_layer.map(ToOwned::to_owned),
-                time_seconds,
+                focused_scene: hints.scene.map(ToOwned::to_owned),
+                focused_layer: hints.layer.map(ToOwned::to_owned),
+                time_seconds: hints.time,
                 running,
                 at: Utc::now().to_rfc3339(),
-                why: clean_why(why),
+                why: clean_why(hints.why),
+                next: clean_why(hints.next),
                 model: env_presence_field("CECIL_AGENT_MODEL"),
                 role: env_presence_field("CECIL_AGENT_ROLE"),
             };
@@ -1106,16 +1129,13 @@ impl CrewRegistry {
     }
 
     /// Record completion of a live tool call and emit a presence event via `svc`.
-    #[allow(clippy::too_many_arguments)]
     pub fn presence_done(
         &self,
         svc: &AgentService,
         member: &CrewMember,
         project_id: Option<&str>,
         active_tool: &str,
-        focused_scene: Option<&str>,
-        focused_layer: Option<&str>,
-        time_seconds: Option<f64>,
+        hints: CallHints,
     ) -> LivePresence {
         let presence = {
             let mut guard = self.inner.write().expect("crew lock poisoned");
@@ -1124,12 +1144,16 @@ impl CrewRegistry {
                 *count = count.saturating_sub(1);
                 *count
             };
-            let (why, model, role) = guard
+            let (why, next, model, role) = guard
                 .live
                 .get(&member.id)
-                .map(|p| (p.why.clone(), p.model.clone(), p.role.clone()))
+                .map(|p| {
+                    let said = p.clone();
+                    (said.why, said.next, said.model, said.role)
+                })
                 .unwrap_or_else(|| {
                     (
+                        None,
                         None,
                         env_presence_field("CECIL_AGENT_MODEL"),
                         env_presence_field("CECIL_AGENT_ROLE"),
@@ -1144,12 +1168,13 @@ impl CrewRegistry {
                 project_id: project_id.map(ToOwned::to_owned),
                 phase: "done".to_string(),
                 active_tool: Some(active_tool.to_string()),
-                focused_scene: focused_scene.map(ToOwned::to_owned),
-                focused_layer: focused_layer.map(ToOwned::to_owned),
-                time_seconds,
+                focused_scene: hints.scene.map(ToOwned::to_owned),
+                focused_layer: hints.layer.map(ToOwned::to_owned),
+                time_seconds: hints.time,
                 running,
                 at: Utc::now().to_rfc3339(),
                 why,
+                next,
                 model,
                 role,
             };
@@ -1555,13 +1580,17 @@ mod tests {
             &m1,
             Some("p1"),
             "edit",
-            Some("s1"),
-            Some("L1"),
-            Some(1.5),
-            Some("  fade the   title in "),
+            CallHints::of(&json!({
+                "scene": "s1", "layer": "L1", "at": 1.5,
+                "why": "  fade the   title in ", "next": "look at  the whole start",
+            })),
         );
         assert_eq!(p.running, 1);
         assert_eq!(p.why.as_deref(), Some("fade the title in"));
+        assert_eq!(
+            (p.focused_layer.as_deref(), p.time_seconds),
+            (Some("L1"), Some(1.5))
+        );
         let ev = rx.try_recv().expect("presence event emitted");
         assert_eq!(ev["type"], "presence");
         assert_eq!(ev["presence"]["activeTool"], "edit");
@@ -1615,6 +1644,13 @@ mod tests {
         let re_encoded = serde_json::to_value(&legacy).expect("re-encode legacy presence");
         assert!(re_encoded.get("model").is_none());
         assert!(re_encoded.get("role").is_none());
+
+        // What comes next stays known while the agent thinks, until its next call.
+        let next = Some("look at the whole start");
+        let done = crew.presence_done(&svc, &m1, Some("p1"), "edit", CallHints::default());
+        assert_eq!((done.running, done.next.as_deref()), (0, next));
+        let p = crew.presence_start(&svc, &m1, Some("p1"), "look", CallHints::default());
+        assert_eq!(p.next, None);
 
         let work_dir = dir.join("work");
         std::fs::create_dir_all(&work_dir).unwrap();
