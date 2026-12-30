@@ -59,6 +59,9 @@ pub fn estimate_text_tokens(text: &str) -> usize {
     ((text.chars().count() as f64) / rate).ceil() as usize
 }
 
+/// The name of the app itself among those that call. It is no agent, so nobody sees it at work.
+pub const THE_APP: &str = "Desktop";
+
 /// Normalize caller identity defaults (never uses role names; defaults to `"Agent"`).
 pub fn normalize_caller(caller: &CallerContext) -> CallerContext {
     let mut norm = caller.clone();
@@ -73,7 +76,12 @@ pub fn normalize_caller(caller: &CallerContext) -> CallerContext {
             norm.agent_name = Some(trimmed.to_string());
         }
     } else {
-        norm.agent_name = Some("Agent".to_string());
+        let name = if norm.channel == "desktop" {
+            THE_APP
+        } else {
+            "Agent"
+        };
+        norm.agent_name = Some(name.to_string());
     }
     norm
 }

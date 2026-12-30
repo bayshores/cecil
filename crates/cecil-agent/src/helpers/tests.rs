@@ -231,6 +231,10 @@ async fn a_note_for_a_helper_reaches_it_or_the_agent_that_leads() {
 
     assert!(tell("Make the lamp blue").await.unwrap().unwrap().ok);
     assert_eq!(waiting().await.as_deref(), Some("Make the lamp blue"));
+    // The app that saved it is no agent at work.
+    let mut live = svc.crew().snapshot().live;
+    live.retain(|agent| agent.name != crate::service::THE_APP);
+    assert_eq!(live.len(), known.len());
     let lead = list("call-1").await;
     assert!(lead.contains("told your helper \"Making the letters brighter\": Make the lamp blue"));
     assert!(!lead.contains("[inbox] N1"), "{lead}");

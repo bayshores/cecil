@@ -1,6 +1,7 @@
 //! Which agents work on a video now, whichever app they run in.
 
 use cecil_agent::crew::LivePresence;
+use cecil_agent::service::THE_APP;
 
 use super::*;
 use crate::state::WorkPlace;
@@ -15,7 +16,7 @@ const LINGERS: Duration = Duration::from_secs(12);
 fn is_here(agent: &LivePresence, now_ms: i64) -> bool {
     let stays = i64::try_from(STAYS.as_millis()).unwrap_or(i64::MAX);
     let lately = iso_ms(&agent.at).is_some_and(|at| now_ms - at < stays);
-    agent.name != "Desktop" && (agent.running > 0 || lately)
+    agent.name != THE_APP && (agent.running > 0 || lately)
 }
 
 /// The agents on `project`, or on any without one. Each keeps its place in the list while it is
