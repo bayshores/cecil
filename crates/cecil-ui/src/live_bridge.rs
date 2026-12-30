@@ -6842,6 +6842,24 @@ mod tests {
         );
         assert_eq!(steps[0].result, "2 changes");
         assert!(steps[1].failed && steps[1].done);
+        // A refused edit is gone once the same agent tried again; the last one stays.
+        let tries = |oks: &[(&str, bool)]| -> Vec<bool> {
+            let calls: Vec<CrewCall> = (oks.iter().enumerate())
+                .map(|(at, (agent, ok))| CrewCall {
+                    agent_id: (*agent).into(),
+                    ok: *ok,
+                    ..call("edit", "p1", &format!("2026-12-18T10:08:0{at}Z"))
+                })
+                .collect();
+            let steps = chat_feed::call_steps(&calls, "p1", None, None);
+            steps.iter().map(|step| step.failed).collect()
+        };
+        assert_eq!(tries(&[("a", false), ("a", false), ("a", true)]), [false]);
+        assert_eq!(tries(&[("a", false), ("b", true)]), [true, false]);
+        assert_eq!(
+            tries(&[("a", true), ("a", false), ("a", false)]),
+            [false, true]
+        );
         assert!(!steps[2].done && steps[2].detail == "see the cut");
         assert_eq!(
             running_call_line(&snap, "p1").as_deref(),
