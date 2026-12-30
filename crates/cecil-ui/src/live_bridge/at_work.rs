@@ -226,7 +226,7 @@ mod tests {
             |live: &[LivePresence], left: &[LivePresence]| cecil_agent::crew::CrewSnapshot {
                 rules: Default::default(),
                 members: Vec::new(),
-                locks: Vec::new(),
+                touched: Vec::new(),
                 live: live.to_vec(),
                 activity: Vec::new(),
                 calls: Vec::new(),

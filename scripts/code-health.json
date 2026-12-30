@@ -147,7 +147,7 @@
   "crates/cecil-agent/src/check_facts.rs": 2100,
   "crates/cecil-agent/src/clean_background.rs": 1400,
   "crates/cecil-agent/src/commons.rs": 1100,
-  "crates/cecil-agent/src/crew.rs": 1500,
+  "crates/cecil-agent/src/crew.rs": 1200,
   "crates/cecil-agent/src/critique.rs": 1700,
   "crates/cecil-agent/src/cutout_matte.rs": 1500,
   "crates/cecil-agent/src/cutout_op.rs": 4400,
@@ -301,7 +301,7 @@
   "crates/cecil-ui/src/shell.rs": 7700,
   "crates/cecil-ui/src/stage.rs": 1400,
   "crates/cecil-ui/src/state.rs": 2700,
-  "crates/cecil-ui/src/timeline.rs": 2300
+  "crates/cecil-ui/src/timeline.rs": 2200
  },
  "functions": {
   "crates/cecil-agent/src/board.rs::diff_boards": 300,
@@ -531,7 +531,7 @@
   "crates/cecil-ui/src/shell_layout.rs::render_wide_stage": 300,
   "crates/cecil-ui/src/shell_pages.rs::page_move_layer": 300,
   "crates/cecil-ui/src/state.rs::demo_populated": 400,
-  "crates/cecil-ui/src/timeline.rs::render_open_timeline": 400
+  "crates/cecil-ui/src/timeline.rs::render_open_timeline": 300
  },
  "unused": {
   "crates/cecil-agent/src/board.rs": [
@@ -549,7 +549,6 @@
   "crates/cecil-agent/src/crew.rs": [
    "building_marks",
    "clear_building_covered",
-   "free_lock",
    "live_in_project",
    "mark_building",
    "record_resume_run",

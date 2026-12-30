@@ -211,7 +211,7 @@ fn every_call_the_guides_name_passes_the_tool_list() {
             .unwrap_or_else(|| panic!("no tool {tool}"))
     };
     let mut wrong = BTreeSet::new();
-    // A whole call, `{"tool":"notes","action":"release"}`.
+    // A whole call, `{"tool":"notes","action":"list"}`.
     for (file, text) in texts.iter().filter(|(file, _)| file.ends_with(".md")) {
         for (at, _) in text.match_indices("{\"tool\":") {
             let mut call = serde_json::Deserializer::from_str(&text[at..]).into_iter::<Value>();
@@ -223,7 +223,7 @@ fn every_call_the_guides_name_passes_the_tool_list() {
             }
         }
     }
-    // A call in words, `notes {action:"release"`.
+    // A call in words, `notes {action:"list"`.
     for (tool, field, _) in listed_fields() {
         let schema = schema(&tool);
         for (file, text) in &texts {
