@@ -42,7 +42,7 @@ You can now see how much AI each video took and how much of your plan is left.
 - You can see which part each agent is working on.
 - Each agent tells you what it is working on.
 - You can stop one helper while the others keep going.
-- Your agent can draw scribbles around someone who moves.
+- Draw scribbles around a person that move with them.
 - You can see what the lead agent is doing.
 
 ## 2026-12-28
