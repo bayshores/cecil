@@ -6799,6 +6799,7 @@ mod tests {
             members: Vec::new(),
             locks: Vec::new(),
             live: vec![LivePresence {
+                cut_off: false,
                 agent_id: "a1".into(),
                 name: "Agent".into(),
                 color_index: 0,

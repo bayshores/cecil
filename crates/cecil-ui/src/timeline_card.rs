@@ -105,6 +105,7 @@ fn time_words(worker: &Worker, now_ms: i64) -> Option<String> {
     };
     let more = if many == 1 { "" } else { "s" };
     Some(match helper.left_ms {
+        Some(_) if helper.cut_off => format!("Stopped after {many} {one}{more}"),
         Some(_) => format!("Took {many} {one}{more}"),
         None => format!("Started {many} {one}{more} ago"),
     })
@@ -180,8 +181,11 @@ fn marks(
             pictures,
             color,
         );
-        let done = (worker.helper.as_ref()).is_some_and(|helper| helper.left_ms.is_some());
-        let doing = if done { "Done" } else { "Working on it" };
+        let doing = match &worker.helper {
+            Some(helper) if helper.cut_off => "Not finished",
+            Some(helper) if helper.left_ms.is_some() => "Done",
+            _ => "Working on it",
+        };
         let place = Place::new(left + 140.0, top + 26.0, 116.0, 20.0);
         marks.push(ink_words(place, doing, 16.0));
     }
@@ -317,6 +321,22 @@ mod tests {
             assert!(left >= 0.0 && left + WIDE <= width, "{x}: {left}");
             assert_eq!(left + tail, x);
         }
+    }
+
+    #[test]
+    fn a_helper_that_broke_off_did_not_take_its_time_and_finish() {
+        let mut worker = crate::crew_walk::tests::worker("h", 0.0, false);
+        let mut left = |left_ms, cut_off| {
+            worker.helper = Some(crate::crew_walk::Helping {
+                since_ms: 0,
+                left_ms,
+                cut_off,
+            });
+            time_words(&worker, 70_000).expect("a helper has a time")
+        };
+        assert_eq!(left(None, false), "Started 1 minute ago");
+        assert_eq!(left(Some(21_000), false), "Took 21 seconds");
+        assert_eq!(left(Some(21_000), true), "Stopped after 21 seconds");
     }
 
     #[test]

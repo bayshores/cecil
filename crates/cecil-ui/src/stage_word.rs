@@ -18,6 +18,8 @@ pub const WORD_IN: Duration = Duration::from_millis(550);
 pub const WORD_OUT: Duration = Duration::from_millis(900);
 /// The same word plays again only after this long, however often the agent stops and goes on.
 const WORD_AGAIN: Duration = Duration::from_secs(300);
+/// Work that ends this soon after Stop ended because of it.
+const STOP_TAKES: Duration = Duration::from_secs(15);
 
 /// Which words played already, and the one that stands for what goes on now.
 #[derive(Default)]
@@ -27,9 +29,16 @@ pub struct WordsSaid {
     /// An agent worked, or a film was saved, since the project was opened.
     worked: bool,
     said: Vec<(Word, Instant)>,
+    /// When the person stopped the work.
+    stopped: Option<Instant>,
 }
 
 impl WordsSaid {
+    /// The person stopped the work: its end is no film to watch.
+    pub fn stopped(&mut self, now: Instant) {
+        self.stopped = Some(now);
+    }
+
     /// A word may play over the stage: nothing plays, asks or covers it.
     pub fn may_show(state: &AppState) -> bool {
         state.screen == AppScreen::YourVideo
@@ -57,6 +66,7 @@ impl WordsSaid {
                 now: Some(word),
                 worked: works,
                 said: Vec::new(),
+                stopped: None,
             };
             return None;
         }
@@ -65,6 +75,10 @@ impl WordsSaid {
             return None;
         }
         self.now = Some(word);
+        let ended = |at: Instant| now.saturating_duration_since(at) < STOP_TAKES;
+        if word == Word::WatchThis && self.stopped.take().is_some_and(ended) {
+            return None;
+        }
         self.said
             .retain(|(_, at)| now.saturating_duration_since(*at) < WORD_AGAIN);
         if !self.worked || !Self::may_show(state) || self.said.iter().any(|(said, _)| *said == word)
@@ -152,6 +166,32 @@ mod tests {
         assert_eq!(step(&mut state, Mood::Cut, 1001), None);
         let done = step(&mut state, Mood::Done, 1002);
         assert_eq!(done, Some(Word::WatchThis));
+    }
+
+    #[test]
+    fn work_the_person_stopped_does_not_end_with_a_call_to_watch_it() {
+        let start = crate::motion::now();
+        let mut state = fixture("cutting").expect("fixture");
+        state.held = false;
+        state.playing = false;
+        state.stage_mode = StageMode::Live;
+        state.overlay = OverlayState::None;
+        let mut words = WordsSaid::default();
+        let at = |secs| start + Duration::from_secs(secs);
+        for (mood, secs) in [(Mood::Home, 0), (Mood::Cut, 1)] {
+            state.shown_mood = Some(mood);
+            words.step(&state, at(secs));
+        }
+        words.stopped(at(2));
+        // The app of the agent takes a moment to end.
+        words.step(&state, at(3));
+        state.shown_mood = Some(Mood::Done);
+        assert_eq!(words.step(&state, at(4)), None);
+        // What is made after that is news again.
+        state.shown_mood = Some(Mood::Mix);
+        words.step(&state, at(60));
+        state.shown_mood = Some(Mood::Done);
+        assert_eq!(words.step(&state, at(90)), Some(Word::WatchThis));
     }
 
     /// A saved film keeps the stage until it is closed, also when there is a problem or a pause.

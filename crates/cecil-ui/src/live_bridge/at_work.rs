@@ -155,6 +155,7 @@ fn member_of(
         app: agent_app_label(&presence.kind).to_string(),
         model: presence.model.clone().unwrap_or_default(),
         role: presence.role.clone().unwrap_or_default(),
+        cut_off: presence.cut_off,
         recent: recent_call_chips(&snap.calls, &presence.agent_id),
         ..CrewMember::default()
     }
@@ -201,6 +202,7 @@ mod tests {
             model: None,
             role: None,
             work: None,
+            cut_off: false,
         };
         let live = [
             agent("a10", "codex", 0, "2026-12-29T10:04:00Z"),

@@ -21,7 +21,7 @@ use tokio::sync::{mpsc, watch};
 
 use crate::AgentService;
 use crate::call_work::{CallWork, Tool};
-use crate::crew::{CallHints, CrewMember};
+use crate::crew::{CallHints, CrewMember, Leaves};
 use crate::provider_models::{BinaryKey, ModelCache, ModelListEntry, ask_models, now_secs};
 use crate::providers::{
     ChatStreamEvent, McpServerSpec, ProviderConfig, ProviderKind, ProviderToolsMode,
@@ -446,7 +446,11 @@ impl SoundCall<'_> {
             let project = Some(self.project);
             (svc.crew()).record_call(&member, project, "listen", None, true, Some(&said));
         }
-        svc.crew().helper_left(svc, &id, heard.is_ok());
+        let how = match heard {
+            Ok(_) => Leaves::Done,
+            Err(_) => Leaves::AtOnce,
+        };
+        svc.crew().helper_left(svc, &id, how);
         Ok(heard.map(|heard| {
             svc.heard_before().keep(key, heard.clone());
             (ear.name.clone(), heard)

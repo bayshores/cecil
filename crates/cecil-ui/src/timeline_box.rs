@@ -260,6 +260,7 @@ mod tests {
             helper: Some(Helping {
                 since_ms: now_ms() - 5_000,
                 left_ms: None,
+                cut_off: false,
             }),
             ..worker("h", 0.0, true)
         };

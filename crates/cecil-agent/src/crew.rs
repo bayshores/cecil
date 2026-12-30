@@ -726,6 +726,20 @@ pub struct LivePresence {
     /// The job of its last call that was one, and where in the video.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub work: Option<CallWork>,
+    /// A helper that ended before its job was done.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub cut_off: bool,
+}
+
+/// How a helper leaves the video.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Leaves {
+    /// Its job is done: it stays in view for a moment.
+    Done,
+    /// It broke off, or its run ended while it worked: the same, but it says so.
+    CutOff,
+    /// The person stopped it, or there is nothing to show.
+    AtOnce,
 }
 
 /// What a call says about itself: where in the video it works, why, and what comes after it.
@@ -1043,6 +1057,7 @@ impl CrewRegistry {
             let work = hints.work.or(last.and_then(|live| live.work.as_ref()));
             let work = work.cloned();
             let p = LivePresence {
+                cut_off: false,
                 agent_id: member.id.clone(),
                 name: member.name.clone(),
                 color_index: member.color_index,
@@ -1111,6 +1126,7 @@ impl CrewRegistry {
                     )
                 });
             let p = LivePresence {
+                cut_off: false,
                 agent_id: member.id.clone(),
                 name: member.name.clone(),
                 color_index: member.color_index,
@@ -1176,7 +1192,7 @@ impl CrewRegistry {
 
     /// A helper is done: it is on no video anymore, unlike an agent that thinks between two calls.
     /// `shows_last`: the app still shows its last change for a moment.
-    pub fn helper_left(&self, svc: &AgentService, helper: &str, shows_last: bool) {
+    pub fn helper_left(&self, svc: &AgentService, helper: &str, how: Leaves) {
         let gone = {
             let mut guard = self.inner.write().expect("crew lock poisoned");
             let mut sessions = guard.session_map.iter();
@@ -1185,9 +1201,13 @@ impl CrewRegistry {
             };
             let member = sessions.find(own).map(|(_, member)| member.clone());
             let gone = member.and_then(|member| guard.live.remove(&member));
-            if let Some(gone) = gone.as_ref().filter(|_| shows_last) {
+            if let Some(gone) = gone.as_ref().filter(|_| how != Leaves::AtOnce) {
                 let at = Utc::now().to_rfc3339();
-                guard.left.push_back(LivePresence { at, ..gone.clone() });
+                guard.left.push_back(LivePresence {
+                    at,
+                    cut_off: how == Leaves::CutOff,
+                    ..gone.clone()
+                });
                 if guard.left.len() > MAX_LEFT {
                     guard.left.pop_front();
                 }
