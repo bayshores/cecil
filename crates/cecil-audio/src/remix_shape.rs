@@ -81,7 +81,8 @@ pub fn shape(parts: &[StereoAudio; 4], bar: f64) -> Shape {
     let jumps = (1..bars.len())
         .filter(|bar| jump(*bar) && !jump(bar + 1))
         .collect();
-    let falls_from = (1..bars.len()).find(|from| {
+    // One quiet bar at the end is the last sound that rings out.
+    let falls_from = (1..bars.len().saturating_sub(1)).find(|from| {
         let before = &bars[from.saturating_sub(LEAD_BARS)..*from];
         let before = before.iter().map(|bar| bar.all).sum::<f32>() / before.len() as f32;
         bars[*from..].iter().all(|bar| bar.all < before - FALL_DB)
@@ -209,7 +210,8 @@ mod tests {
             2,
         );
         let loud = StereoAudio::new(sound.clone(), sound, RATE, RATE, 2);
-        let found = shape(&[loud, silent.clone(), silent.clone(), silent], 1.0);
+        let sounds = [loud, silent.clone(), silent.clone(), silent];
+        let found = shape(&sounds, 1.0);
         assert_eq!((found.bars.len(), &found.jumps[..]), (10, &[4][..]));
         let lead = found.lead(4);
         assert!(
@@ -217,5 +219,10 @@ mod tests {
             "{lead:?}"
         );
         assert_eq!(found.falls_from, Some(8));
+        let rings = |part: &StereoAudio| {
+            let short = part.left[..RATE as usize * 9].to_vec();
+            StereoAudio::new(short.clone(), short, RATE, RATE, 2)
+        };
+        assert_eq!(shape(&sounds.each_ref().map(rings), 1.0).falls_from, None);
     }
 }
