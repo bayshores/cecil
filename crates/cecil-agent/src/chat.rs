@@ -1209,8 +1209,8 @@ impl ChatManager {
                     Some("auto-policy"),
                 )?;
             }
-            // Counted where the run was started (`UsageWatch::from_run`).
-            ChatStreamEvent::Usage { .. } | ChatStreamEvent::Limits { .. } => {}
+            // Kept where the run was started (`UsageWatch::from_run`).
+            ChatStreamEvent::Limits { .. } => {}
             ChatStreamEvent::Problem { text } => {
                 self.change_thread(chat_id, |thread| {
                     thread.error = Some(text.clone());

@@ -58,6 +58,8 @@ struct Session {
     by: StartedBy,
     calls: VecDeque<Call>,
     logs: Vec<Followed>,
+    /// The video cecil started this session for: all its answers count.
+    started_for: Option<Option<String>>,
     /// Up to when an earlier run of cecil counted this session.
     counted: i64,
     last_heard: i64,
@@ -134,7 +136,14 @@ impl Followed {
     }
 
     /// Whether the log grew since the last reading. `done` gets the answers that have a place.
-    fn read(&mut self, calls: &VecDeque<Call>, now: i64, done: &mut Vec<(Place, Step)>) -> bool {
+    /// `own` is where answers belong before cecil is called, in a session cecil started.
+    fn read(
+        &mut self,
+        calls: &VecDeque<Call>,
+        own: Option<&Place>,
+        now: i64,
+        done: &mut Vec<(Place, Step)>,
+    ) -> bool {
         let mut said = Vec::new();
         let Ok(offset) = read_on(&self.path, self.offset, &mut self.reader, &mut said) else {
             return false;
@@ -151,7 +160,10 @@ impl Followed {
                     self.waiting.clear();
                     self.place = None;
                 }
-                Said::Step(step) => self.take(step, calls, done),
+                Said::Step(step) => {
+                    self.place = self.place.take().or_else(|| own.cloned());
+                    self.take(step, calls, done);
+                }
             }
         }
         if !grew {
@@ -186,10 +198,16 @@ impl Followed {
 }
 
 /// One line for each video, model and kind of work.
-fn rows_of(app: UsageApp, session: &str, by: StartedBy, done: Vec<(Place, Step)>) -> Vec<UsageRow> {
+fn rows_of(
+    app: UsageApp,
+    session: &str,
+    by: StartedBy,
+    working_on: WorkKind,
+    done: Vec<(Place, Step)>,
+) -> Vec<UsageRow> {
     let mut rows: Vec<UsageRow> = Vec::new();
     for (place, step) in done {
-        let work = place.work.unwrap_or(WorkKind::Checking);
+        let work = place.work.unwrap_or(working_on);
         let usd = cost(step.model.as_deref(), &step.tokens, step.fast);
         let same = rows.iter_mut().find(|row| {
             (&row.project, &row.model, row.work) == (&place.project, &step.model, work)
@@ -248,6 +266,10 @@ impl UsageWatch {
         work: Option<WorkKind>,
     ) {
         self.mark(log, caller, project, work, Utc::now().timestamp_millis());
+        self.start_reading();
+    }
+
+    fn start_reading(&self) {
         let mut state = self.state();
         if !std::mem::replace(&mut state.reading, true) {
             let watch = self.clone();
@@ -274,23 +296,17 @@ impl UsageWatch {
             state.working_on.insert(project.clone(), work);
         }
         let Some(session) = &log.session else {
-            // Cecil hears the numbers of its own Gemini runs from the run (`used`).
             if log.by == StartedBy::Terminal {
                 state.tell_unknown(log, caller.unwrap_or("-"), project, at);
             }
             return;
         };
-        let session = state
-            .sessions
-            .entry((log.app, session.clone()))
-            .or_insert_with(|| Session {
-                by: log.by,
-                calls: VecDeque::new(),
-                logs: Vec::new(),
-                counted: i64::MIN,
-                last_heard: at,
-            });
-        session.last_heard = at;
+        // The process that started an agent counts it, and knows it from its run (`from_run`).
+        let key = (log.app, session.clone());
+        if log.by == StartedBy::Cecil && !state.sessions.contains_key(&key) {
+            return;
+        }
+        let session = state.session(log.app, session, log.by, at);
         session.calls.push_back(Call { at, project, work });
         if session.calls.len() > MAX_CALLS {
             session.calls.pop_front();
@@ -303,7 +319,7 @@ impl UsageWatch {
         known.unwrap_or(WorkKind::Ideas)
     }
 
-    /// Numbers an agent cecil started gave while it ran.
+    /// Numbers of a run that keeps no log.
     pub fn used(
         &self,
         app: UsageApp,
@@ -330,22 +346,23 @@ impl UsageWatch {
         self.keep(&[row]);
     }
 
-    /// Counts what a run cecil started says about itself. `model` is the one it was started with.
-    pub fn from_run(
-        &self,
-        kind: ProviderKind,
-        project: Option<&str>,
-        model: Option<&str>,
-        event: &ChatStreamEvent,
-    ) {
+    /// What a run cecil started for a video says about itself. Its numbers are in its log.
+    pub fn from_run(&self, kind: ProviderKind, project: Option<&str>, event: &ChatStreamEvent) {
         match event {
-            ChatStreamEvent::Usage { tokens } => {
-                let work = project.map_or(WorkKind::Ideas, |project| self.working_on(project));
-                self.used(kind.usage_app(), project, model, work, *tokens);
+            ChatStreamEvent::Session { id } => {
+                self.started(kind.usage_app(), id, project, Utc::now().timestamp_millis());
+                self.start_reading();
             }
             ChatStreamEvent::Limits { limits } => self.heard_limits(kind.usage_app(), limits),
             _ => {}
         }
+    }
+
+    fn started(&self, app: UsageApp, id: &str, project: Option<&str>, at: i64) {
+        let mut state = self.state();
+        let session = state.session(app, id, StartedBy::Cecil, at);
+        session.by = StartedBy::Cecil;
+        session.started_for = Some(project.map(str::to_string));
     }
 
     pub fn heard_limits(&self, app: UsageApp, limits: &[PlanLimit]) {
@@ -403,9 +420,19 @@ impl UsageWatch {
             // Taken out while they are read: a call must not wait for a file.
             let taken = self.state().sessions.get_mut(&key).map(|session| {
                 let logs = std::mem::take(&mut session.logs);
-                (logs, session.calls.clone(), session.by, session.counted)
+                let own = session.started_for.clone().map(|project| Place {
+                    project,
+                    work: None,
+                });
+                (
+                    logs,
+                    session.calls.clone(),
+                    session.by,
+                    session.counted,
+                    own,
+                )
             });
-            let Some((mut logs, calls, by, mut counted)) = taken else {
+            let Some((mut logs, calls, by, mut counted, own)) = taken else {
                 continue;
             };
             let first = calls.front().map_or(now, |call| call.at);
@@ -426,11 +453,13 @@ impl UsageWatch {
             let mut done = Vec::new();
             let mut heard = false;
             for log in &mut logs {
-                heard |= log.read(&calls, now, &mut done);
+                heard |= log.read(&calls, own.as_ref(), now, &mut done);
                 self.heard_limits(*app, &std::mem::take(&mut log.reader.limits));
             }
-            done.retain(|(_, step)| step.to > counted && !step.tokens.is_empty());
-            self.keep(&rows_of(*app, session, by, done));
+            done.retain(|(_, step)| step.from >= counted && !step.tokens.is_empty());
+            let project = own.and_then(|own| own.project);
+            let working_on = project.map_or(WorkKind::Checking, |video| self.working_on(&video));
+            self.keep(&rows_of(*app, session, by, working_on, done));
             grew |= heard;
 
             let mut state = self.state();
@@ -466,6 +495,21 @@ impl UsageWatch {
 }
 
 impl State {
+    /// The session, which was just heard of.
+    fn session(&mut self, app: UsageApp, id: &str, by: StartedBy, at: i64) -> &mut Session {
+        let session = self.sessions.entry((app, id.to_string()));
+        let session = session.or_insert_with(|| Session {
+            by,
+            calls: VecDeque::new(),
+            logs: Vec::new(),
+            started_for: None,
+            counted: i64::MIN,
+            last_heard: at,
+        });
+        session.last_heard = at;
+        session
+    }
+
     /// An agent worked and cecil has no numbers: said once for a session and a video.
     fn tell_unknown(&mut self, log: &AgentLog, session: &str, project: Option<String>, at: i64) {
         if self.told.len() >= MAX_TOLD {

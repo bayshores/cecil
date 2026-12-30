@@ -115,6 +115,8 @@ mod timeline;
 mod tools;
 #[path = "shell_undo.rs"]
 mod undo;
+#[path = "shell_usage.rs"]
+mod usage;
 #[path = "shell_waiting.rs"]
 mod waiting;
 
@@ -1567,6 +1569,7 @@ impl CecilWorkspaceView {
                     self.state.connections = Some(connections);
                 }
                 LiveEvent::ModsChanged(mods) => self.state.mods = mods,
+                LiveEvent::UsageChanged(read) => self.show_usage_read(read),
                 LiveEvent::AgentModels(lists) => {
                     self.state.agent_model_lists = lists;
                 }
@@ -4993,6 +4996,12 @@ impl CecilWorkspaceView {
                 self.state.settings.channels_enabled = !self.state.settings.channels_enabled;
                 self.send_settings_sync();
             }
+            SettingsEvent::Usage(event) => self.handle_usage_event(event, cx),
+            SettingsEvent::ToggleUsageFromTerminal => {
+                let on = &mut self.state.settings.usage_from_terminal;
+                *on = !*on;
+                self.send_settings_sync();
+            }
             SettingsEvent::ToggleWebMediaSearch => {
                 self.state.settings.web_media_search = !self.state.settings.web_media_search;
                 self.send_settings_sync();
@@ -5676,6 +5685,7 @@ impl CecilWorkspaceView {
                 self.state.screen = AppScreen::Settings(SettingsSection::General);
                 self.sync_ambient_player(cx);
             }
+            "usage" => self.open_usage(cx),
             "swarm" => self.type_swarm(None, cx),
             "side" => self.open_side_chat(),
             "model" => self.open_agent_picker(cx),
@@ -6530,6 +6540,9 @@ impl CecilWorkspaceView {
                 self.last_escape_at = Some(Instant::now());
             }
             cx.notify();
+        } else if self.state.screen == AppScreen::Settings(SettingsSection::Usage) {
+            self.close_usage(cx);
+            cx.notify();
         } else if let AppScreen::Settings(section) = self.state.screen
             && section != SettingsSection::General
         {
@@ -6571,6 +6584,7 @@ impl CecilWorkspaceView {
             AppScreen::Settings(_) => {
                 if !std::mem::replace(&mut self.settings_asked, true) {
                     self.send_bridge_cmd(UiCommand::ReadMods);
+                    self.watch_usage();
                     if self.state.connections.is_none() {
                         self.send_bridge_cmd(UiCommand::ReadConnections);
                     }
@@ -6593,7 +6607,9 @@ impl CecilWorkspaceView {
                 .into_any_element()
             }
             AppScreen::YourVideo => {
-                self.settings_asked = false;
+                if std::mem::replace(&mut self.settings_asked, false) {
+                    self.send_bridge_cmd(UiCommand::WatchUsage(None));
+                }
                 if self.state.stage_mode == StageMode::NewVideo {
                     return self.render_home(theme, viewport_w, viewport_h, window, cx);
                 }

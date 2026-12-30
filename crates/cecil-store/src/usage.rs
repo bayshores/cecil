@@ -234,6 +234,15 @@ impl UsageLedger {
         Ok(())
     }
 
+    /// Changes when something was added: the size and time of every file.
+    pub fn stamp(&self) -> Vec<(u64, Option<std::time::SystemTime>)> {
+        let files = self.files().into_iter().chain([self.dir.join(LIMITS_FILE)]);
+        files
+            .filter_map(|file| file.metadata().ok())
+            .map(|meta| (meta.len(), meta.modified().ok()))
+            .collect()
+    }
+
     /// Everything used from `from` on, oldest first.
     pub fn since(&self, from: i64) -> Vec<UsageRow> {
         let first = month_of(from);

@@ -678,8 +678,7 @@ pub(super) fn start_agent_run<'a>(
                 &config,
                 &prompt_owned,
                 |ev| {
-                    let model = config.model.as_deref();
-                    (svc_bg.usage()).from_run(config.kind, usage_project.as_deref(), model, &ev);
+                    (svc_bg.usage()).from_run(config.kind, usage_project.as_deref(), &ev);
                     let is_ok_end = matches!(ev, ChatStreamEvent::End { ok: true, .. });
                     if let Ok(applied) =
                         chats.apply_provider_event_for_run(&svc_bg, &thread_id, run_id, &ev)

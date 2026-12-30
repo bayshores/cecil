@@ -488,7 +488,7 @@ impl CecilWorkspaceView {
 }
 
 #[cfg(test)]
-mod tests {
+pub(super) mod tests {
     use super::*;
     use crate::overlays::OverlayEvent;
     use crate::state::{AppState, CloseOverlay, GoProjects, GoSettings, GoYourVideo};
@@ -527,7 +527,7 @@ mod tests {
     }
 
     /// A video on the stage of a 1440 x 940 window, with eight others beside it.
-    fn editor(
+    pub(in crate::shell) fn editor(
         cx: &mut gpui::TestAppContext,
     ) -> (
         gpui::Entity<CecilWorkspaceView>,

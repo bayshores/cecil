@@ -7,6 +7,7 @@ mod board;
 mod chat;
 mod pictures;
 pub(crate) mod song;
+mod usage;
 mod working;
 
 pub use pictures::{
@@ -64,6 +65,9 @@ pub const DESIGN_FIXTURES: &[&str] = &[
     "settings-video",
     "settings-mods",
     "settings-news",
+    "usage",
+    "usage-video",
+    "usage-empty",
     "recorder",
     "recorder-running",
     "filming-asks",
@@ -267,6 +271,9 @@ pub fn fixture(name: &str) -> Result<AppState, String> {
         "settings-video" => settings(SettingsSection::Video),
         "settings-mods" => settings(SettingsSection::Mods),
         "settings-news" => settings(SettingsSection::Updates),
+        "usage" => usage::all_videos(),
+        "usage-video" => usage::one_video(),
+        "usage-empty" => usage::nothing(),
         "recorder" => recorder(),
         "recorder-running" => {
             let mut s = recorder();
@@ -398,6 +405,7 @@ fn settings(section: SettingsSection) -> AppState {
     let mut s = home();
     s.app_version = "0.2".into();
     s.screen = AppScreen::Settings(section);
+    s.usage.week = usage::all_videos_report();
     s.connections = Some(Connections {
         agents: vec![
             (SingleClient::Claude, AgentLink::UpToDate),

@@ -210,6 +210,7 @@ pub fn palette_commands(state: &AppState) -> Vec<PaletteCommand> {
             hint: "General, agents, video, approvals, advanced",
             keys: Some("Cmd+,"),
         },
+        crate::settings_usage::COMMAND,
         PaletteCommand {
             id: "shortcuts",
             words: "shortcuts",

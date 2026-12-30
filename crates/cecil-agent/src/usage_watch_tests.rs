@@ -22,6 +22,7 @@ impl Space {
         let homes = LogHomes {
             claude: dir.join("claude"),
             codex: dir.join("codex"),
+            agy: dir.join("agy"),
         };
         let watch = UsageWatch::new(&dir, homes);
         Self(dir, watch)
@@ -148,13 +149,20 @@ fn a_helper_counts_only_when_it_called_cecil_itself() {
         &(asked(0) + &answer(100, "a1", 1, "mcp__cecil__edit")),
     );
     space.write(&helper("b"), &(asked(0) + &answer(100, "b1", 1000, "Bash")));
+    // A helper of a workflow, and the workflow's own notes beside it.
+    space.write(
+        &helper("a").replace("agent-a", "workflows/wf_1/agent-c"),
+        &(asked(0) + &answer(100, "c1", 1, "mcp__cecil__edit")),
+    );
+    space.write(
+        &helper("a").replace("agent-a", "workflows/wf_1/journal"),
+        &(asked(0) + &answer(100, "d1", 1, "mcp__cecil__edit")),
+    );
     space.call(app, CLAUDE, 110, "video", edits);
     space.1.read_all(T0 + 1_000);
     space.1.read_all(T0 + 2_000);
-    assert_eq!(
-        space.rows(),
-        [(Some("video".into()), WorkKind::Edits, 1, 100)]
-    );
+    let both = (Some("video".into()), WorkKind::Edits, 2, 200);
+    assert_eq!(space.rows(), [both]);
 }
 
 #[test]
@@ -224,4 +232,149 @@ fn an_agent_without_numbers_is_said_once() {
     let apps: Vec<_> = rows.iter().map(|row| (row.app, row.unknown)).collect();
     assert_eq!(apps.len(), 2);
     assert!(apps.contains(&(UsageApp::Agy, true)) && apps.contains(&(UsageApp::Codex, true)));
+}
+
+#[test]
+fn an_agent_cecil_started_counts_without_a_call_and_only_once() {
+    let space = Space::new();
+    let app = UsageApp::ClaudeCode;
+    let log = format!("claude/-work/{CLAUDE}.jsonl");
+    // It only talks, then it edits in the next message.
+    space.write(&log, &(asked(0) + &answer(100, "a1", 5, "Bash")));
+    space.1.started(app, CLAUDE, Some("video"), T0 + 50);
+    space.1.read_all(T0 + 200);
+    space.1.read_all(T0 + 300);
+    let work = &(asked(1_000) + &answer(1_100, "b1", 9, "mcp__cecil__edit"));
+    space.write(&log, work);
+    space.call(app, CLAUDE, 1_150, "video", Some(WorkKind::Edits));
+    space.1.read_all(T0 + 2_000);
+    space.1.read_all(T0 + 3_000);
+    let video = Some("video".to_string());
+    let once = [
+        (video.clone(), WorkKind::Ideas, 5, 100),
+        (video, WorkKind::Edits, 9, 100),
+    ];
+    assert_eq!(space.rows(), once);
+    // Another process of cecil, which the same agent talks to: the one that started it counts.
+    let other = UsageWatch::new(&space.0, space.1.0.homes.clone());
+    let by = |by| AgentLog {
+        app,
+        by,
+        session: Some(CLAUDE.into()),
+    };
+    let edits = Some(WorkKind::Edits);
+    other.mark(
+        &by(StartedBy::Cecil),
+        None,
+        Some("video"),
+        edits,
+        T0 + 1_160,
+    );
+    other.read_all(T0 + 4_000);
+    other.read_all(T0 + 5_000);
+    assert_eq!(space.rows(), once);
+    // One that takes over in the middle of a message does not count its last answer again.
+    other.mark(
+        &by(StartedBy::Terminal),
+        None,
+        Some("video"),
+        edits,
+        T0 + 1_160,
+    );
+    other.read_all(T0 + 6_000);
+    other.read_all(T0 + 7_000);
+    assert_eq!(space.rows(), once);
+}
+
+/// Fields of a protobuf message: a number, or the bytes of what is inside.
+fn pb(fields: &[(u64, Result<u64, Vec<u8>>)]) -> Vec<u8> {
+    fn number(mut value: u64, out: &mut Vec<u8>) {
+        while value > 127 {
+            out.push(value as u8 | 128);
+            value >>= 7;
+        }
+        out.push(value as u8);
+    }
+    let mut out = Vec::new();
+    for (field, value) in fields {
+        match value {
+            Ok(value) => {
+                number(field << 3, &mut out);
+                number(*value, &mut out);
+            }
+            Err(bytes) => {
+                number(field << 3 | 2, &mut out);
+                number(bytes.len() as u64, &mut out);
+                out.extend(bytes);
+            }
+        }
+    }
+    out
+}
+
+#[test]
+fn antigravity_in_a_terminal_counts_from_its_own_database() {
+    let space = Space::new();
+    std::fs::create_dir_all(space.0.join("agy")).expect("folder");
+    let db = space.0.join(format!("agy/{CLAUDE}.db"));
+    let run = |sql: String| {
+        let mut sqlite = std::process::Command::new("sqlite3");
+        assert!(
+            sqlite
+                .arg(&db)
+                .arg(sql)
+                .status()
+                .expect("sqlite3")
+                .success()
+        );
+    };
+    let time = |at: i64| {
+        let at = (T0 + at) as u64;
+        pb(&[(1, Ok(at / 1000)), (2, Ok(at % 1000 * 1_000_000))])
+    };
+    let step = |idx: u64, kind: u64, at: i64, used: Option<(u64, u64, u64)>| {
+        let mut fields = vec![(1, Err(time(at)))];
+        if let Some((input, output, cached)) = used {
+            let used = pb(&[(2, Ok(input)), (3, Ok(output)), (5, Ok(cached))]);
+            fields.extend([(9, Err(used)), (20, Err(pb(&[(3, Ok(1))])))]);
+        }
+        let hex: String = pb(&fields).iter().map(|b| format!("{b:02x}")).collect();
+        run(format!(
+            "insert into steps values ({idx}, {kind}, x'{hex}')"
+        ));
+    };
+    run("create table steps (idx, step_type, metadata)".into());
+    run("create table gen_metadata (idx, data)".into());
+    let model = pb(&[(1, Err(pb(&[(19, Err(b"gemini-4-neon".to_vec()))])))]);
+    let model: String = model.iter().map(|b| format!("{b:02x}")).collect();
+    run(format!("insert into gen_metadata values (1, x'{model}')"));
+    // A message without cecil, then one with it. The last answer has no numbers yet.
+    step(0, 14, 0, None);
+    step(1, 15, 100, Some((1, 1000, 1)));
+    step(2, 14, 2_000, None);
+    step(3, 15, 2_100, Some((200, 30, 4000)));
+    step(5, 15, 3_000, None);
+    let meta = json!({ "antigravity.google/conversation_id": CLAUDE });
+    let log = AgentLog::of_call(Some("antigravity-client"), &meta).expect("an agent");
+    assert_eq!(
+        (log.app, log.session.as_deref()),
+        (UsageApp::Agy, Some(CLAUDE))
+    );
+    space.call(log.app, CLAUDE, 2_500, "video", Some(WorkKind::Edits));
+    space.1.read_all(T0 + 3_100);
+    run("delete from steps where idx = 5".into());
+    step(5, 15, 3_000, Some((7, 2, 5000)));
+    space.1.read_all(T0 + 4_000);
+    space.1.read_all(T0 + 5_000);
+    let video = Some("video".to_string());
+    assert_eq!(
+        space.rows(),
+        [
+            (video.clone(), WorkKind::Edits, 30, 4000),
+            (video, WorkKind::Edits, 2, 5000)
+        ]
+    );
+    let first = space.1.ledger().since(0).remove(0);
+    assert_eq!(first.model.as_deref(), Some("gemini-4-neon"));
+    assert_eq!((first.tokens.new_input, first.unknown), (200, false));
 }

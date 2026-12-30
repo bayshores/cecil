@@ -62,7 +62,7 @@ where
     F: Fn(SettingsEvent, &mut Window, &mut App) + Clone + 'static,
 {
     let body = match section {
-        SettingsSection::General => div(),
+        SettingsSection::General | SettingsSection::Usage => div(),
         SettingsSection::Theme => theme_panel(state, theme, on_event),
         SettingsSection::Home => {
             home_panel(state, panel_w, browse_packs_open, theme, fonts, on_event)
