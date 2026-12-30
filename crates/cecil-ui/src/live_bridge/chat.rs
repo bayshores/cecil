@@ -347,9 +347,9 @@ impl<'a> Outgoing<'a> {
     }
 }
 
-/// How many helpers an agent of `app` may lead with these settings.
-fn helpers_beside(app: ProviderKind, settings: &cecil_schema::DashboardSettings) -> u8 {
-    helpers::beside_leader(app, settings.compute.max_helper_agents)
+/// How many helpers an agent may lead with these settings.
+fn helpers_beside(settings: &cecil_schema::DashboardSettings) -> u8 {
+    helpers::beside_leader(settings.compute.max_helper_agents)
 }
 
 /// Why a message did not reach the agent.
@@ -440,7 +440,7 @@ pub(super) async fn send_chat_message_live(
 
     let display_text = with_frame_tag(text, frame_time, range);
     let app = thread.routing.target_provider.unwrap_or(provider);
-    let for_agent = helpers::told_agent(&display_text, helpers_beside(app, &settings));
+    let for_agent = helpers::told_agent(&display_text, helpers_beside(&settings));
 
     // Steering hands the note to the working agent, which keeps its place. An app that cannot
     // listen mid-turn is stopped, and its chat starts again with the note.
@@ -683,7 +683,7 @@ pub(super) fn start_agent_run<'a>(
             side_chat,
             helpers: match side_chat {
                 true => 0,
-                false => helpers_beside(target_provider, &settings),
+                false => helpers_beside(&settings),
             },
             env_overrides: agent_process_env(&service.config().data_dir, &agent_env),
         };

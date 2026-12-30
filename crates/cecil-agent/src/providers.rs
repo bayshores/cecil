@@ -9,7 +9,7 @@ use std::process::Stdio;
 use std::time::Duration;
 
 use crate::live_words::{LiveWord, NoteReceiver, claude_input_line, claude_stop_line, next_note};
-use crate::tool_target::{redact_secrets, said_and_target, short_target};
+use crate::tool_target::said_and_target;
 use crate::turn_words::{CHAT_RULES, live_note, with_chat_rules};
 use cecil_store::{ensure_private_dir, write_atomic};
 use regex_lite::Regex;
@@ -21,6 +21,7 @@ use tokio::sync::watch;
 
 use cecil_store::usage::{PlanLimit, UsageApp};
 
+use crate::acp_words::{acp_stop_reason_message, acp_tool_said_and_target, see_helpers};
 pub use crate::agent_env::{PARENT_SESSION_ENV_VARS, apply_env_flag, sanitized_agent_env};
 use crate::helpers::{HelperNews, TurnHelpers};
 use crate::types::AgentError;
@@ -931,34 +932,6 @@ impl TurnStreamParser {
     }
 }
 
-/// The reason and target of one ACP `tool_call` update: `rawInput` (or `args`) first, then the
-/// first `locations` path, then the title when it is not just the tool name.
-fn acp_tool_said_and_target(update: &Value) -> (Option<String>, Option<String>) {
-    let input = update
-        .get("rawInput")
-        .or_else(|| update.get("args"))
-        .unwrap_or(&Value::Null);
-    let (said, target) = said_and_target(input);
-    let target = target.or_else(|| {
-        let location = update
-            .get("locations")
-            .and_then(Value::as_array)
-            .and_then(|places| places.first())
-            .unwrap_or(&Value::Null);
-        said_and_target(location).1
-    });
-    let target = target.or_else(|| {
-        let title = update.get("title").and_then(Value::as_str)?.trim();
-        let name = update.get("name").and_then(Value::as_str).unwrap_or("");
-        // When `call_mcp_tool` promotes `title` to the tool name (or ACP sends "MCP Tool <x>"),
-        // do not repeat that same title in `target` (which caused "MCP Tool notes MCP Tool notes").
-        let title_is_name =
-            title == name || name == "call_mcp_tool" || title.starts_with("MCP Tool ");
-        (!title.is_empty() && !title_is_name).then(|| short_target(&redact_secrets(title)))
-    });
-    (said, target)
-}
-
 /// Strict permission allowlist for `agy acp` `session/request_permission`.
 ///
 /// Allows cecil's own MCP tools (on non-changing, non-reading tool kinds) and, when `tools` is
@@ -1029,17 +1002,6 @@ pub fn acp_permission_answer(params: &Value, tools: ProviderToolsMode) -> (Value
         None => json!({ "outcome": "cancelled" }),
     };
     (json!({ "outcome": outcome }), allowed)
-}
-
-fn acp_stop_reason_message(label: &str, reason: &str) -> String {
-    let phrase = match reason {
-        "cancelled" => "stopped".to_string(),
-        "refusal" => "refused the request".to_string(),
-        "max_tokens" => "ran out of room in this chat".to_string(),
-        "max_turn_requests" => "reached its limit of steps for one turn".to_string(),
-        other => format!("stopped ({other})"),
-    };
-    format!("{label} {phrase}.")
 }
 
 /// Direct in-process JSON-RPC 2.0 ACP client turn over any async read/write stream pair
@@ -1309,7 +1271,14 @@ where
                                             on_event(ChatStreamEvent::ToolDone {
                                                 ok: status == "completed",
                                             });
+                                            if update["name"] == "invoke_subagent" {
+                                                on_event(see_helpers(session_for_cancel));
+                                            }
                                         }
+                                    }
+                                    // The agent goes on, maybe because a helper is done.
+                                    Some("usage_update") => {
+                                        on_event(see_helpers(session_for_cancel));
                                     }
                                     _ => {}
                                 }

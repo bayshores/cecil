@@ -18,8 +18,8 @@ use crate::types::{AgentError, CallerContext};
 use crate::usage_logs::LogHomes;
 use cecil_store::usage::UsageApp;
 
-mod codex;
-pub use codex::codex_news;
+mod by_log;
+pub use by_log::codex_news;
 
 /// How many helpers, and how many of their calls, are remembered. The oldest go first.
 const MAX_HELPERS: usize = 64;
@@ -31,6 +31,9 @@ const WAIT_FOR_NEWS: Duration = Duration::from_millis(250);
 /// What a helper hears that the person stopped.
 const STOPPED: &str = "The person stopped you. Make no more calls, start nothing again, and end your work. What you changed before stays.";
 
+/// What a helper hears that is one too many.
+const TOO_MANY: &str = "The person lets fewer helpers work at once, and enough others are at it. Make no more calls and end your work now: tell the agent that started you that this part is still to do.";
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "kebab-case")]
 pub enum HelperState {
@@ -40,6 +43,8 @@ pub enum HelperState {
     Done,
     Failed,
     Stopped,
+    /// It started although enough others work.
+    TooMany,
 }
 
 impl HelperState {
@@ -73,8 +78,11 @@ pub enum HelperNews {
         id: String,
         state: HelperState,
     },
-    /// One of the helpers ended, and the app does not say which.
-    OneEnded,
+    /// A helper started or ended, and only the logs of the app say which. `by`: the conversation
+    /// whose new helpers are to be looked for.
+    SeeLogs {
+        by: Option<String>,
+    },
     /// A tool call and whose it is: a helper's, or the agent's own.
     Calls {
         call: String,
@@ -147,7 +155,7 @@ impl TurnHelpers {
             HelperNews::Ended { id, .. } => {
                 self.at_work.remove(id);
             }
-            HelperNews::OneEnded | HelperNews::Calls { .. } => {}
+            HelperNews::SeeLogs { .. } | HelperNews::Calls { .. } => {}
         }
     }
 
@@ -213,7 +221,7 @@ impl HelperRegistry {
                     known.helper.state = *state;
                 }
             }
-            HelperNews::OneEnded => {}
+            HelperNews::SeeLogs { .. } => {}
             HelperNews::Calls { call, helper } => {
                 inner.calls.push_back((call.clone(), helper.clone()));
                 if inner.calls.len() > MAX_CALLS {
@@ -298,9 +306,10 @@ impl HelperRegistry {
         mut caller: CallerContext,
         logs: &LogHomes,
     ) -> Result<CallerContext, AgentError> {
-        let codex = (caller.log.as_ref()).filter(|log| log.app == UsageApp::Codex);
-        if let Some(thread) = codex.and_then(|log| log.session.clone()) {
-            return self.codex_caller(&thread, caller, logs);
+        let own_talks = [UsageApp::Codex, UsageApp::Agy];
+        let log = (caller.log.as_ref()).filter(|log| own_talks.contains(&log.app));
+        if let Some(thread) = log.and_then(|log| log.session.clone()) {
+            return self.conversation_caller(&thread, caller, logs);
         }
         let Some(call) = caller.call_id.as_deref() else {
             return Ok(caller);
@@ -324,9 +333,14 @@ impl HelperRegistry {
 impl AgentService {
     /// Takes in what a run says about its helpers. One that ended leaves the video.
     pub fn hear_helper(&self, run: &str, news: &HelperNews) {
-        if *news == HelperNews::OneEnded {
-            for ended in self.helpers().which_ended(run, self.usage().logs()) {
-                self.hear_helper(run, &ended);
+        if let HelperNews::SeeLogs { by } = news {
+            let logs = self.usage().logs();
+            for news in self.helpers().see_logs(run, by.as_deref(), logs) {
+                self.hear_helper(run, &news);
+                if let HelperNews::Started { id, .. } = &news {
+                    let at_once = self.dashboard_state().settings().compute.max_helper_agents;
+                    self.helpers().turn_away_above(beside_leader(at_once), id);
+                }
             }
             return;
         }
@@ -371,15 +385,9 @@ impl AgentService {
     }
 }
 
-/// How many helpers may work beside an agent of `app` that leads, when so many agents may work at
-/// once. None where cecil cannot see and count them yet.
-pub fn beside_leader(app: ProviderKind, agents_at_once: u8) -> u8 {
-    match app {
-        ProviderKind::ClaudeCode | ProviderKind::Codex => {
-            agents_at_once.saturating_sub(1).min(MAX_AT_ONCE)
-        }
-        ProviderKind::Agy => 0,
-    }
+/// How many helpers may work beside an agent that leads, when so many agents may work at once.
+pub fn beside_leader(agents_at_once: u8) -> u8 {
+    agents_at_once.saturating_sub(1).min(MAX_AT_ONCE)
 }
 
 /// What the person writes in front of a message to have the agent use helpers for it.
@@ -426,11 +434,25 @@ pub fn helper_rules(app: ProviderKind, most: u8) -> String {
     if most == 0 {
         return String::new();
     }
+    // What it starts one with, which of its words the person reads, and an example of them.
     let (how, job_words, example) = match app {
-        ProviderKind::Codex => (codex::HOW, codex::JOB_WORDS, codex::JOB_EXAMPLE),
-        ProviderKind::ClaudeCode | ProviderKind::Agy => (
+        ProviderKind::ClaudeCode => (
             "with the Agent tool",
             "Its description",
+            "Making the letters brighter",
+        ),
+        // It gives up when it looks for this tool among the ones it can list.
+        ProviderKind::Codex => (
+            "by calling your tool collaboration.spawn_agent directly (exec cannot reach it and \
+             ALL_TOOLS does not list it)",
+            "Its task_name",
+            "making_the_letters_brighter",
+        ),
+        // The workers of its own swarm get none of cecil's tools.
+        ProviderKind::Agy => (
+            "with invoke_subagent and TypeName self (never with swarm or teamwork), told to use \
+             only the MCP server cecil_app",
+            "Its Role",
             "Making the letters brighter",
         ),
     };
@@ -438,7 +460,9 @@ pub fn helper_rules(app: ProviderKind, most: u8) -> String {
         "\n- You may start helpers {how}, at most {most} at once. Do it when parts of \
          the job do not touch each other, never for one small change. Tell each its part of the \
          video, what it leaves alone, and what the whole video should be. Tell each also that a note \
-         of the person in the inbox of its cecil answers comes first, also outside its part, and that it starts no helpers itself. {job_words} is what \
+         of the person in the inbox of its cecil answers comes first, also outside its part, that \
+         the person reads the why and next of its calls (a few everyday words about the video, no \
+         codes like L2), and that it starts no helpers itself. {job_words} is what \
          the person reads beside it: one everyday sentence of 40 characters or fewer about the \
          video, like \"{example}\". You alone talk with the person. When all are \
          done, look at the whole video and fix what does not fit together."
