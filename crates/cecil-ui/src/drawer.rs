@@ -1475,7 +1475,10 @@ fn matching_step_strip(
 /// Splits a step into a crisp human title and an optional plain-English subtitle, never jamming
 /// a raw shell command or monospace slug+note onto one line.
 pub(crate) fn step_row_copy(step: &WorkStep) -> (String, Option<String>) {
-    let summary = step.summary.trim();
+    let summary = match step.summary.trim() {
+        "Editing" if step.failed => "That edit didn't work",
+        summary => summary,
+    };
     let detail = step.detail.trim();
     let raw_target = step.target.trim();
     let has_detail = !detail.is_empty() && !detail.eq_ignore_ascii_case(summary);
@@ -3583,6 +3586,15 @@ mod status_and_edits_tests {
             step_row_copy(&read),
             ("Reading a file".into(), Some("README.md".into()))
         );
+
+        let refused = WorkStep {
+            summary: "Editing".into(),
+            done: true,
+            failed: true,
+            ..Default::default()
+        };
+        let (words, _) = step_row_copy(&refused);
+        assert_eq!(words, "That edit didn't work", "not as if it still runs");
 
         let check = WorkStep {
             summary: "Checking the video".into(),

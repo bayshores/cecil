@@ -4278,9 +4278,6 @@ impl CecilWorkspaceView {
                 self.active_field = ActiveTextField::ChatComposer;
                 self.pending_focus_window = true;
             }
-            TimelineEvent::MarkSeen => {
-                crate::turn_review::mark_seen(&mut self.state);
-            }
             TimelineEvent::PointRange(start, end) => {
                 (self.state.song.pointed, self.state.song.about) = (None, None);
                 self.state.pointed_range = Some((start, end));
@@ -4513,6 +4510,7 @@ impl CecilWorkspaceView {
             StageEvent::MarkGoodFrame => self.mark_reaction(ReactionKind::Good),
             StageEvent::MarkBadFrame => self.mark_reaction(ReactionKind::Bad),
             StageEvent::ToggleSongParts => self.toggle_song_parts(),
+            StageEvent::MarkSeen => crate::turn_review::mark_seen(&mut self.state),
             StageEvent::ToggleLockBeat => {
                 let t = self
                     .state

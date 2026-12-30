@@ -1334,6 +1334,8 @@ pub fn is_cecil_import_id(value: &str) -> bool {
         "smithsonian:",
         "polyhaven:",
         "yt:",
+        "tt:",
+        "ig:",
         "sfx:",
         "music:",
         "clip:",

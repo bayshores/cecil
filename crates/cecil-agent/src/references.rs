@@ -793,7 +793,7 @@ fn strip_command(file: &Path, at: f64, out: &Path) -> Command {
 }
 
 /// Bounded handoff stash transferring the just-extracted single-pass 7-flag `VisionExtract`
-/// from `measure_file` (called directly or via `ref_fetch::study_youtube`) to `study_reference`
+/// from `measure_file` (called directly or via `ref_fetch::study_web`) to `study_reference`
 /// without decoding the video twice.
 fn vision_stash() -> &'static Mutex<HashMap<String, crate::ref_text::VisionExtract>> {
     static STASH: OnceLock<Mutex<HashMap<String, crate::ref_text::VisionExtract>>> =
@@ -1273,7 +1273,7 @@ pub(crate) async fn study_reference(
     let data_dir = svc.config().data_dir.clone();
     let rid = id.to_string();
     if local.is_none() {
-        if !id.starts_with("yt:") {
+        if !crate::ref_fetch::from_web(id) {
             return Err("its video file is no longer on this Mac".into());
         }
         if crate::inspire::is_offline(svc) {
@@ -1304,7 +1304,7 @@ pub(crate) async fn study_reference(
         let helper = crate::ref_text::text_helper(repo_root);
         match local {
             Some(file) => Ok(measure_file(&data_dir, &rid, &file, helper)),
-            None => crate::ref_fetch::study_youtube(
+            None => crate::ref_fetch::study_web(
                 &data_dir,
                 &rid,
                 &command,
@@ -1563,7 +1563,7 @@ async fn save_one(
             .or_else(|| extract_ref_id(raw_ref))
             .ok_or_else(|| {
                 AgentError::InvalidInput(format!(
-                    "\"{raw_ref}\" is not a reference: name a YouTube link or id (yt:<id>) from library {{topic:\"inspire\", search:\"{DEFAULT_SEARCH}\"}}, or a video file on this Mac by its full path."
+                    "\"{raw_ref}\" is not a reference: name a YouTube, TikTok or Instagram link, an id (yt:<id>) from library {{topic:\"inspire\", search:\"{DEFAULT_SEARCH}\"}}, or a video file on this Mac by its full path."
                 ))
             })?,
     };
@@ -1604,15 +1604,15 @@ async fn save_one(
         take_gate(&id, key.as_deref(), take.as_deref())?;
     }
 
-    let youtube = local.is_none() && id.starts_with("yt:");
+    let web = local.is_none() && crate::ref_fetch::from_web(&id);
     let mut record = match read_record(&data_dir, &id) {
         // A record saved before cut times were kept is measured again.
         Some(record)
-            if (local.is_some() || youtube) && strips_ready(&record) && record.cuts.is_some() =>
+            if (local.is_some() || web) && strips_ready(&record) && record.cuts.is_some() =>
         {
             record
         }
-        Some(record) if local.is_none() && !youtube => record,
+        Some(record) if local.is_none() && !web => record,
         before => {
             let record = match study_reference(svc, &id, local.clone(), false).await {
                 Ok(record) => record,
@@ -1626,7 +1626,7 @@ async fn save_one(
                     RefRecord {
                         id: id.clone(),
                         title,
-                        channel: if youtube { "YouTube" } else { "local file" }.to_string(),
+                        channel: crate::ref_fetch::site_of(&id).to_string(),
                         file: None,
                         duration: 0.0,
                         shots: 0,
@@ -1742,7 +1742,7 @@ pub(crate) fn no_strips_line(record: &RefRecord) -> String {
         .as_deref()
         .unwrap_or("its strips were deleted to keep the disk small");
     let id = &record.id;
-    let again = if id.starts_with("yt:") {
+    let again = if crate::ref_fetch::from_web(id) {
         format!(
             "library {{topic:\"inspire\", name:\"measure {id}\"}} downloads and measures it again, or library {{topic:\"inspire\", name:\"save <full path to a copy on this Mac>\", take:\"<what this edit takes>\"}} saves a local copy with its frames."
         )
@@ -1870,6 +1870,14 @@ pub(crate) fn resolve_saved_id(saved: &SavedRefs, raw: &str) -> String {
     extract_ref_id(raw).unwrap_or_else(|| raw.to_string())
 }
 
+fn mark_studied(saved: &mut SavedRefs, id: &str) {
+    saved.studied.retain(|one| one != id);
+    saved.studied.push(id.to_string());
+    if saved.studied.len() > 20 {
+        saved.studied.remove(0);
+    }
+}
+
 /// `look {mode:"reference", ref?, t?, page?}`: the saved list, or one reference's strips.
 pub(crate) async fn look_reference(
     svc: &AgentService,
@@ -1926,6 +1934,15 @@ pub(crate) async fn look_reference(
             "{id} is not in cecil's references: library {{topic:\"inspire\", name:\"save {id}\", take:\"<what this edit takes>\"}} adds it."
         )));
     };
+    if crate::ref_close::asked(input) {
+        let place = (data_dir.as_path(), project_id, rev);
+        let answer = crate::ref_close::look_close(place, &record, input).await?;
+        mark_studied(&mut saved, &id);
+        svc.agent_state()
+            .update(project_id, |draft| put_saved(draft, &saved))
+            .await?;
+        return Ok(answer);
+    }
     if !strips_ready(&record) {
         return Err(AgentError::InvalidInput(no_strips_line(&record)));
     }
@@ -1981,11 +1998,7 @@ pub(crate) async fn look_reference(
         .get(&id)
         .map(|t| format!("\nyour take: {t}"))
         .unwrap_or_default();
-    saved.studied.retain(|one| *one != id);
-    saved.studied.push(id.clone());
-    if saved.studied.len() > 20 {
-        saved.studied.remove(0);
-    }
+    mark_studied(&mut saved, &id);
     let seen = saved.shown.entry(id.clone()).or_default();
     seen.extend(times.iter().copied());
     if seen.len() > 60 {

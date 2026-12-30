@@ -1,7 +1,8 @@
 # Any effect: an area, a look, a time
 
-Read this when someone asks for an effect cecil has no name for, or sends one to copy. Do not look for
-a ready one that is nearly it: take the effect apart, then build each part. Three questions:
+Read this when someone asks for an effect cecil has no name for, or sends one to copy
+([copy-effect](copy-effect.md)). Do not look for a ready one that is nearly it: take the effect apart,
+then build each part. Three questions:
 
 1. **Where** does it happen? One area, picked once, serves every look.
 2. **What** does that area look like? A program with settings ([programs](programs.md)).

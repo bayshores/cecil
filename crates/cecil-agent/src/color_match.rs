@@ -409,7 +409,7 @@ pub(crate) fn solve_match_grade_dna(
 pub(crate) fn is_dna_target(to: &str) -> bool {
     let trimmed = to.trim();
     trimmed.eq_ignore_ascii_case("dna")
-        || trimmed.starts_with("yt:")
+        || crate::ref_fetch::from_web(trimmed)
         || trimmed.starts_with("file:")
 }
 

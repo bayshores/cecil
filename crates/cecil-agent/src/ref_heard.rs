@@ -136,11 +136,11 @@ pub(crate) fn measure_later(data_dir: &Path, state: &AgentState, later: &Later) 
             .as_deref()
             .map(PathBuf::from)
             .filter(|file| file.is_file());
-        // A YouTube reference without its copy is downloaded again, once the pause is over.
-        let fetch = match (&file, id.strip_prefix("yt:"), &later.ytdlp) {
+        // A web reference without its copy is downloaded again, once the pause is over.
+        let fetch = match (&file, crate::ref_fetch::video_key(&id), &later.ytdlp) {
             (Some(_), _, _) => None,
             (None, Some(video_id), Some(command)) if !crate::ref_fetch::youtube_paused() => {
-                Some((video_id.to_string(), command.clone()))
+                Some((video_id, command.clone()))
             }
             _ => continue,
         };
