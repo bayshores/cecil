@@ -15,15 +15,15 @@ use cecil_schema::{CheckWaiver, Document, Scene};
 use rayon::prelude::*;
 
 use crate::auto_fix::{fix_ops_for, keep_layouts};
+use crate::bursts::check_slow;
 use crate::check_view::{CheckView, CheckViewOptions, create_check_view};
 use crate::every_picture::{FLASHING, Views, every_picture_view};
 use crate::level::STYLE_ERRORS;
 use crate::pixels::{
     CachedFrameProvider, check_contrast, check_dark_under_title, check_flashing,
     check_frozen_picture, check_luma_jump, check_program_error, check_program_no_effect,
-    check_program_slow, check_reference_drift, check_reference_range, check_render_artifact,
-    check_script_layer_empty, check_script_layer_error, check_small_on_empty, check_source_jump,
-    check_text_on_busy,
+    check_reference_drift, check_reference_range, check_render_artifact, check_script_layer_empty,
+    check_script_layer_error, check_small_on_empty, check_source_jump, check_text_on_busy,
 };
 use crate::rules::{
     audio, direction, footage, glyphs, layout, motion, perception, sound_craft, style, tells,
@@ -689,7 +689,7 @@ pub static RULES: &[RuleSpec] = &[
     pixel_rule(
         "program_slow",
         Severity::Warn,
-        check_program_slow,
+        check_slow,
         "a GPU program takes at most 100 ms a frame at the scene's size, and its loops finish (never blocks a render)",
         false,
         false,

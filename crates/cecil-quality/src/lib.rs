@@ -2,6 +2,7 @@
 //! house-memory signatures, technique detection, waivers, and auto-fix generators.
 
 pub mod auto_fix;
+mod bursts;
 pub mod catalog;
 pub mod check_view;
 mod clip_flicker;
@@ -31,6 +32,7 @@ mod words_in_colors;
 mod tests;
 
 pub use auto_fix::{fix_ops_for, is_laid_out_piece, keep_layouts};
+pub use bursts::MOST_BURSTS;
 pub use catalog::{
     DataRuleFn, FINAL_GATES, PixelRuleFn, RULES, RuleEvaluator, RuleSpec, SILENCED_BY, TASTE_RULES,
     TASTE_WARNINGS, TECHNICAL_WARN_GATES, blocks_final, check_document, check_scene, rule_of,

@@ -39,6 +39,7 @@ use crate::RenderError;
 use crate::compositor::TargetPool;
 use crate::flow_gpu::FlowStore;
 use crate::fluid_gpu::Fluid;
+use crate::gas_gpu::Gases;
 use crate::gpu_context::{GpuContext, RenderTarget};
 use crate::ground_gpu::GroundPasses;
 
@@ -221,6 +222,8 @@ pub(crate) struct ProgramStore {
     world: world::WorldStore,
     /// Made when something first stands on a layer or a lens blurs one that runs away from it.
     pub ground: Option<GroundPasses>,
+    /// The bursts of gas that explosions show.
+    pub gases: Gases,
 }
 
 /// The frames `before()` and `after()` read: rings of pictures, each on a fixed beat of the clock,
@@ -466,6 +469,7 @@ impl ProgramStore {
             clock: 0,
             pasts: Vec::new(),
             fluid: None,
+            gases: Gases::default(),
             watch: Watch::new(device),
             close: None,
             around: None,

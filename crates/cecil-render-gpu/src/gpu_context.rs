@@ -1,7 +1,7 @@
 //! Low-level `wgpu 31` device, compiled render pipelines, reusable offscreen render targets,
 //! and aligned readback staging buffers for `cecil-render-gpu`.
 
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, OnceLock};
 
 use bytemuck::{Pod, Zeroable};
 use cecil_schema::ColorSpace;
@@ -204,6 +204,8 @@ pub struct PipelineSet {
     pub material_pipeline: wgpu::RenderPipeline,
     pub procedural_pipeline: wgpu::RenderPipeline,
     pub depth_cut_pipeline: wgpu::RenderPipeline,
+    /// Fire, smoke and explosions: made when the first one is drawn (`GpuContext::burning`).
+    burn_pipeline: OnceLock<wgpu::RenderPipeline>,
 }
 
 /// Holds the initialized `wgpu 31` device, queue, samplers, bind group layouts, and render
@@ -536,6 +538,7 @@ impl GpuContext {
                     fmt,
                     None,
                 ),
+                burn_pipeline: OnceLock::new(),
             }
         };
 
@@ -853,6 +856,51 @@ fn create_pipe(
         multiview_mask: None,
         cache: None,
     })
+}
+
+impl GpuContext {
+    /// The pipeline that draws an effect of this number.
+    pub(crate) fn effect_pipe(&self, space: ColorSpace) -> &wgpu::RenderPipeline {
+        &self.pipes(space).effect_pipeline
+    }
+
+    /// The one that draws fire, smoke and explosions.
+    pub(crate) fn burn_pipe(&self, space: ColorSpace) -> &wgpu::RenderPipeline {
+        self.pipes(space).burn_pipeline.get_or_init(|| {
+            let shader = (self.device).create_shader_module(wgpu::ShaderModuleDescriptor {
+                label: Some("burn"),
+                source: wgpu::ShaderSource::Wgsl(
+                    concat!(
+                        include_str!("burn_passes.wgsl"),
+                        include_str!("gas_draw.wgsl")
+                    )
+                    .into(),
+                ),
+            });
+            let fragment = wgpu::FragmentState {
+                module: &shader,
+                entry_point: Some("fs_burn"),
+                compilation_options: Default::default(),
+                targets: &[Some(crate::compositor::target_format(space).into())],
+            };
+            (self.device).create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+                label: Some("burn"),
+                layout: None,
+                vertex: wgpu::VertexState {
+                    module: &shader,
+                    entry_point: Some("vs_burn"),
+                    compilation_options: Default::default(),
+                    buffers: &[],
+                },
+                primitive: Default::default(),
+                depth_stencil: None,
+                multisample: Default::default(),
+                fragment: Some(fragment),
+                multiview_mask: None,
+                cache: None,
+            })
+        })
+    }
 }
 
 /// Minimal synchronous future executor avoiding nested tokio runtime issues.
