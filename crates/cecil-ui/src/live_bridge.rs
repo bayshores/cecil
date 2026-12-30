@@ -27,6 +27,7 @@ use cecil_agent::providers::{
     run_provider_turn,
 };
 use cecil_agent::ready::resolve_login_path;
+use cecil_agent::service::THE_APP;
 use cecil_agent::setup::{SetupClient, SetupOptions, SingleClient, home_data_dir};
 use cecil_agent::stops::{StopDecision, StopStatus, answer_in_app, parse_stops, waiting_stop};
 use cecil_agent::tries::list_tries;
@@ -2415,7 +2416,7 @@ async fn add_files(service: &AgentService, project_id: &str, paths: &[PathBuf]) 
 fn desktop_caller(project_id: Option<String>) -> CallerContext {
     CallerContext {
         channel: "desktop".to_string(),
-        agent_name: Some("Desktop".to_string()),
+        agent_name: Some(THE_APP.to_string()),
         client: Some("cecil-app".to_string()),
         project_id,
         allow_held: true,
@@ -3216,7 +3217,7 @@ async fn build_workspace_snapshot_inner(
         let agent_active_work = !hold_state.on
             && (chat_working
                 || crew_snap.live.iter().any(|p| {
-                    p.name != "Desktop"
+                    p.name != THE_APP
                         && p.project_id.as_deref() == Some(pid.as_str())
                         && (p.running > 0 || p.phase == "working")
                 }));
@@ -4323,7 +4324,7 @@ fn live_work_steps(
     finished.sort_by_key(|s| s.at_ms.unwrap_or(0));
 
     for presence in snap.live.iter().filter(|p| {
-        p.name != "Desktop" && p.project_id.as_deref() == Some(project_id) && p.running > 0
+        p.name != THE_APP && p.project_id.as_deref() == Some(project_id) && p.running > 0
     }) {
         if let Some(tool) = presence.active_tool.as_deref() {
             running.push(WorkStep {
@@ -4343,7 +4344,7 @@ fn live_work_steps(
 /// The running cecil call on the project as one line ("Editing: fade the title in...").
 fn running_call_verb(snap: &cecil_agent::crew::CrewSnapshot, project_id: &str) -> Option<String> {
     let presence = snap.live.iter().find(|p| {
-        p.name != "Desktop"
+        p.name != THE_APP
             && p.project_id.as_deref() == Some(project_id)
             && p.running > 0
             && p.active_tool.is_some()
@@ -4353,7 +4354,7 @@ fn running_call_verb(snap: &cecil_agent::crew::CrewSnapshot, project_id: &str) -
 
 fn running_call_line(snap: &cecil_agent::crew::CrewSnapshot, project_id: &str) -> Option<String> {
     let presence = snap.live.iter().find(|p| {
-        p.name != "Desktop"
+        p.name != THE_APP
             && p.project_id.as_deref() == Some(project_id)
             && p.running > 0
             && p.active_tool.is_some()

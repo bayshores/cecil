@@ -29,7 +29,7 @@ const MAX_AT_ONCE: u8 = 4;
 /// A call can reach cecil a moment before the line that says whose it is.
 const WAIT_FOR_NEWS: Duration = Duration::from_millis(250);
 /// What a helper hears that the person stopped.
-const STOPPED: &str = "The person stopped you. Make no more calls, start nothing again, and end your work. What you changed before stays.";
+const STOPPED: &str = "The person stopped you, and only you. Make no more calls, start nothing again, and end your work. What you changed before stays. Tell the agent that started you: this part stays as it is now, nobody does it again, and all other helpers go on.";
 
 /// What a helper hears that is one too many.
 const TOO_MANY: &str = "The person lets fewer helpers work at once, and enough others are at it. Make no more calls and end your work now: tell the agent that started you that this part is still to do.";
