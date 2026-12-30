@@ -10,7 +10,6 @@ use std::path::{Path, PathBuf};
 
 use cecil_audio::remix_chords::Clash;
 use cecil_audio::remix_faults::Sung;
-use cecil_audio::remix_shape::Shape;
 use cecil_audio_plan::common::{is_effect, round3};
 use cecil_audio_plan::mix_song::{song_of, without_mixes};
 use cecil_audio_plan::music::SongShape;
@@ -26,6 +25,7 @@ use serde_json::{Map, Value, json};
 use crate::AgentService;
 use crate::numbers::{clock, num, round};
 use crate::reach_ops::Reached;
+use crate::remix_told;
 use crate::types::ToolResponse;
 
 /// The part of the video a remix plays through before the person is asked about it.
@@ -185,7 +185,8 @@ pub(crate) async fn apply(
     }
     note.push_str(&faults_told(&remix, sung));
     note.push_str(&clashes_told(&remix, &clashes));
-    note.push_str(&shape_told(&shape));
+    note.push_str(&remix_told::shape(&shape));
+    note.push_str(&remix_told::again(&remix));
     if fills(scene, start, seconds) {
         note.push_str(ASK);
     }
@@ -213,6 +214,7 @@ pub(crate) fn told(
             json!({ "project": project, "rev": rev, "notes": notes }),
             format!("{}\n(still rev {rev})", notes.join("\n")),
         )
+        .with_next(r#"library {"topic":"guide","name":"mixing"}"#)
     })
 }
 
@@ -389,73 +391,6 @@ fn clashes_told(remix: &SongRemix, clashes: &[Clash]) -> String {
     told
 }
 
-/// The shape of the remix in numbers. Every one is a fact to work with, not a fault to fix.
-fn shape_told(shape: &Shape) -> String {
-    /// More bars than this are told as one number for every two.
-    const EACH: usize = 48;
-    /// A lead that ends this much louder or brighter than it begins rises, in dB.
-    const RISES: f32 = 3.0;
-    let Some(loudest) = shape.bars.iter().map(|bar| bar.all).reduce(f32::max) else {
-        return String::new();
-    };
-    let list = |some: &[f32]| {
-        let said: Vec<String> = some
-            .iter()
-            .map(|db| (db.round() as i64).to_string())
-            .collect();
-        said.join(" ")
-    };
-    let every = if shape.bars.len() > EACH { 2 } else { 1 };
-    let bars: Vec<f32> = (shape.bars.chunks(every))
-        .map(|some| {
-            some.iter()
-                .map(|bar| bar.all - loudest)
-                .fold(f32::MIN, f32::max)
-        })
-        .collect();
-    let mut told = format!(
-        "\nloudness (dB, 0 is the loudest) of {}: {}",
-        if every == 1 {
-            "each bar"
-        } else {
-            "every 2 bars"
-        },
-        list(&bars)
-    );
-    for jump in &shape.jumps {
-        let lead = shape.lead(*jump);
-        let (Some(first), Some(last)) = (lead.first(), lead.last()) else {
-            continue;
-        };
-        let all: Vec<f32> = lead.iter().map(|bar| bar.all - loudest).collect();
-        let bright: Vec<f32> = lead.iter().map(|bar| bar.bright - first.bright).collect();
-        let rises = last.all - first.all >= RISES || last.bright - first.bright >= RISES;
-        let _ = write!(
-            told,
-            "\nit jumps at bar {}; the bars before it: loudness {}, brightness {}: {}",
-            jump + 1,
-            list(&all),
-            list(&bright),
-            if rises {
-                "it rises into it"
-            } else {
-                "nothing rises into it"
-            }
-        );
-    }
-    if let Some(from) = shape.falls_from {
-        let _ = write!(
-            told,
-            "\nthe ending falls: from bar {} the last {} bars are far quieter than what came before. After a \
-             loud part that sounds like the song broke off. To end it loud: a last hit that rings (echo), or \
-             the parts leaving one by one",
-            from + 1,
-            shape.bars.len() - from
-        );
-    }
-    told
-}
-
 /// The song's phrases are this many bars.
 const PHRASE: i64 = 4;
 
@@ -534,17 +469,22 @@ fn song_levels(song: &Path, bar_of: impl Fn(f64) -> f64) -> Option<String> {
     ))
 }
 
-/// Which steps the drums strike in the first bar of each section: a chop needs to know what it takes.
-async fn drums_told(drums: &Path, remix: &SongRemix, sections: &[(String, i64)]) -> String {
-    let (drums, bar) = (drums.to_path_buf(), remix.bar());
-    let bars: Vec<i64> = sections.iter().map(|(_, bar)| *bar).collect();
+/// Which steps the drums and the bass begin at in the first bar of each section: a chop needs to know
+/// what it takes.
+async fn steps_told(files: [PathBuf; 2], remix: &SongRemix, sections: &[(String, i64)]) -> String {
+    let bar = remix.bar();
+    // Two bars, as a line of notes is often longer than one.
+    let bars = sections.iter().flat_map(|(_, bar)| [*bar, bar + 1]);
+    let bars: Vec<i64> = bars.collect();
     let starts = bars
         .iter()
         .map(|at| remix.first_bar + (at - 1) as f64 * bar);
     let starts: Vec<f64> = starts.collect();
     let work = move || {
-        let sound = cecil_audio::decode_file(&drums, None).ok()?;
-        Some(cecil_audio::remix_shape::drum_steps(&sound, &starts, bar))
+        let [drums, bass] = files.map(|file| cecil_audio::decode_file(&file, None).ok());
+        Some(cecil_audio::remix_shape::steps(
+            &drums?, &bass?, &starts, bar,
+        ))
     };
     let steps = tokio::task::spawn_blocking(work).await.ok().flatten();
     let list = |steps: &[usize]| {
@@ -553,7 +493,11 @@ async fn drums_told(drums: &Path, remix: &SongRemix, sections: &[(String, i64)])
     };
     let mut told = String::new();
     for (bar, steps) in bars.iter().zip(steps.unwrap_or_default()) {
-        let kinds = [("kick", &steps.kick), ("snare", &steps.snare)];
+        let kinds = [
+            ("kick", &steps.kick),
+            ("snare", &steps.snare),
+            ("bass notes", &steps.bass),
+        ];
         let said: Vec<String> = (kinds.iter())
             .filter(|(_, steps)| !steps.is_empty())
             .map(|(kind, steps)| format!("{kind} {}", list(steps)))
@@ -563,7 +507,7 @@ async fn drums_told(drums: &Path, remix: &SongRemix, sections: &[(String, i64)])
         }
     }
     match told.strip_prefix("; ") {
-        Some(told) => format!("\ndrum steps of 16: {told}"),
+        Some(told) => format!("\nwhat begins at which of the 16 steps: {told}"),
         None => told,
     }
 }
@@ -606,7 +550,14 @@ async fn map_of(
     map.extend(song_levels(&bed.file, bar_of));
     let (parts, rough) = crate::song_parts::get(svc, &bed.file, None).await?;
     let singing = parts.of(SongPart::Vocals);
-    map.push_str(&drums_told(&parts.of(SongPart::Drums), remix, &sections).await);
+    map.push_str(
+        &steps_told(
+            [SongPart::Drums, SongPart::Bass].map(|part| parts.of(part).to_path_buf()),
+            remix,
+            &sections,
+        )
+        .await,
+    );
     let mut sung = Vec::new();
     if let Some(peaks) = crate::audio_peaks::peaks_of_parts(parts).await {
         let loudest = (peaks.iter().flat_map(|p| &p.peaks)).fold(0.0_f32, |a, b| a.max(*b));
@@ -661,6 +612,7 @@ async fn map_of(
     if let Some(rough) = rough {
         let _ = write!(map, "\n{rough}");
     }
+    map.push_str("\nhow the remixes people liked were built: library guide mixing. Read it before the first piece");
     if !remix.pieces.is_empty() {
         let _ = write!(map, "\nthe remix now:");
         for piece in &remix.pieces {

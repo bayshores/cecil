@@ -39,7 +39,8 @@ bars. Its tempo and key stay, so it is still that song.
 
 1. Without `pieces` it answers the map: bars, sections, the bars where each part plays, the words.
    A part that is silent there has nothing to give.
-2. Lay whole stretches first: 4 or 8 bars, from start to end. Then change what lies on top.
+2. Lay whole stretches first: 4 or 8 bars, from start to end. That is the ground and no remix yet: a row of
+   whole stretches is a shorter version of the song. Then play on top of it, bar by bar (below).
 3. `from` is a bar of the song, `at` a bar of the remix; `"9:13"` is step 13 of the 16 in bar 9. A
    later piece takes the place of what its `parts` played there; `off:true` makes them silent.
 4. `hits` chop a piece: `[step it plays at, step it takes, steps long, gain?]`. Bass notes ring until
@@ -68,8 +69,11 @@ short spoken line that was moved, cut or turned up (leave it as it is); a hole w
 Parts from two places of the song go together when their chords do: the map says where its phrases
 start, and the answer names a clash with the bar that fits.
 
-How people liked it best: whole stretches with one short fill at a change, and most bars left as they
-are. The part everyone knows comes early and comes back at the end. A special voice is heard once.
+How people liked it best: the ground is long stretches from places that are far apart, the singing of one place
+over the drums of another. On it about every second bar has a small cut inside: the bass plays a line of its
+own for a bar, made of short notes of one bass bar (`hits`), then the drums answer in half a bar, and the next
+time both do something else. The bars between are left whole, so the groove goes on. The part everyone knows
+comes early, and what comes back at the end is changed. A special voice is heard once.
 
 ## A build-up, a drop, an ending
 
@@ -80,15 +84,22 @@ rises into a jump, how it ends. Read them against what you wanted. They are fact
   away until the drop, a sound opens up, cuts get twice as short, a voice is left alone, a riser of your
   own climbs (`make_sound`). One or two of these, over the bars that are left, another choice each time.
   A sweep that takes the low end away also makes it quieter, so something else has to grow by more. The map
-  names the steps where kick and snare strike: a roll is made of the snare's step, not of a kick without its low end.
+  names the steps where kick, snare and bass notes begin: a roll is made of the snare's step, not of a kick without its low end.
 - **A drop** is as big as what was missing just before it. It brings back all of that at once, on bar 1 of
   a phrase. A later one needs something the earlier one did not have, or the first one gives less.
 - **An ending** is chosen. The recording's own last bars are often a fade-out: after its quiet part they
   close the song, after a loud part they sound like it broke. A last hit that rings (`echo`), or parts
   that leave one by one, end a loud remix.
 
-People called these weak: four flat bars before a drop, three drops of the same size, and a loud part that
-fell into the recording's fade-out.
+- **What comes back** has changed: the hook over other drums, its second half first, one line left out, a
+  new answer from another part. The song has more bars than you have used, so look there before you play a
+  stretch again. The answer names every stretch that is heard twice unchanged.
+- **From one stretch into the next** something leads: a voice that finishes its line over the new drums, chords
+  that enter two bars early, an echo, a bass that stays. The answer names the bars where every part changes at
+  once. One such cut is an effect, one at every section makes the remix sound like a row of blocks.
+
+People called these weak: four flat bars before a drop, three drops of the same size, a loud part that
+fell into the recording's fade-out, and a last drop put together from parts they had just heard.
 
 ## Let the person pick
 
