@@ -1408,6 +1408,21 @@ pub struct StoryboardShot {
     pub selected: bool,
 }
 
+impl StoryboardShot {
+    /// The name to write on its picture. `None` for a number that stands in for one ("Scene 1").
+    pub fn own_name(&self) -> Option<&str> {
+        let name = self.title.trim();
+        let number = ["scene", "shot"].iter().find_map(|word| {
+            let start = name.get(..word.len())?;
+            start
+                .eq_ignore_ascii_case(word)
+                .then(|| &name[word.len()..])
+        });
+        let says_nothing = number.unwrap_or(name).chars().all(|c| !c.is_alphabetic());
+        (!says_nothing).then_some(name)
+    }
+}
+
 /// Share capability link shown in the anchored Share popover.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ShareLinkItem {
@@ -2696,6 +2711,26 @@ mod tests {
         assert_eq!(render.progress_words(), "62%, about 20 seconds left");
         assert_eq!(time_left_words(150), "about 3 minutes left");
         assert_eq!(render_folder("/a/cecil/renders/x.mp4"), None);
+    }
+
+    #[test]
+    fn a_number_is_no_name_for_a_shot() {
+        let name = |title: &str| {
+            let shot = StoryboardShot {
+                id: "s".into(),
+                index: 1,
+                title: title.into(),
+                duration_secs: 1.0,
+                selected: false,
+            };
+            shot.own_name().map(str::to_string)
+        };
+        for number in ["Scene 1", "shot 3", "Shot_12", "2", " "] {
+            assert_eq!(name(number), None, "{number}");
+        }
+        for own in ["The break", "Scene 2: rain", "Shots of milk", "Été"] {
+            assert_eq!(name(own).as_deref(), Some(own));
+        }
     }
 
     #[test]
