@@ -36,6 +36,7 @@ You can now see how much AI each video took and how much of your plan is left.
 - Click a spot in a drawing and say what to change.
 - Every edit is in the chat now. You can undo it there.
 - Your note to one agent no longer gets lost.
+- Click a shot to write to the agent that works on it.
 - You can see what your agent will do next.
 - Claude can bring in helpers. You see what each does.
 - The video jumps to whatever your agent is changing.
@@ -44,8 +45,11 @@ You can now see how much AI each video took and how much of your plan is left.
 - Each agent tells you what it is working on.
 - You can stop one helper while the others keep going.
 - Your agent can float a name over each person's head.
+- Draw scribbles around a person that move with them.
 - Copy an effect from a TikTok, Reel or YouTube link.
 - You can see what the lead agent is doing.
+- Text and people you add match the clip's lighting.
+- Your agent can add fire, smoke and explosions now.
 - The chat tells you when an edit didn't work.
 
 ## 2026-12-28

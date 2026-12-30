@@ -330,12 +330,20 @@ pub struct LayerPin {
     /// The flat surface the layer lies on, one row a sample of `path` (`cecil_geom::Surface`).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub surface: Option<Vec<[f64; 8]>>,
+    /// At a spot of a filmed place: how a step toward the viewer changes what `surface` gives, so
+    /// that something with depth can stand there.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub toward: Option<Vec<[f64; 3]>>,
     /// For a script layer at a spot of a filmed place: the camera, counted from that spot.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub camera: Option<Vec<[f64; 12]>>,
     /// The size on the surface that the layer is stretched to fill.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub fill: Option<[f64; 2]>,
+    /// How the camera of the filmed place sees the layer now (`RenderTransform::room`). Only the
+    /// evaluated layer of one moment has it; it is never saved.
+    #[serde(skip)]
+    pub room: Option<Box<[f64; 12]>>,
     #[serde(flatten)]
     pub extra: BTreeMap<String, Value>,
 }

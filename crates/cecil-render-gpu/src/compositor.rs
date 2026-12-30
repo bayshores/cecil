@@ -2,7 +2,7 @@
 //!
 //! Evaluates `cecil_anim::build_render_tree`, rasterizes & caches vector/text/media layers via
 //! `RasterCache`, composites all blend modes, masks, 4x4 perspective tilts, reveals, clips,
-//! `backgroundBlur`, `glass`, all 68 effects + 7 presets, 3D LUTs, scene finish/dither/letterbox,
+//! `backgroundBlur`, `glass`, all 71 effects + 7 presets, 3D LUTs, scene finish/dither/letterbox,
 //! and multi-sample shutter blur.
 
 use std::cell::OnceCell;
@@ -24,12 +24,13 @@ use cecil_geom::modifiers::{RepeaterConfig, RepeaterResult, repeater_of};
 use cecil_geom::tilt::{Mat4, tilt_matrix4_around_pivot};
 use cecil_schema::{
     ColorSpace, DepthCutSpec, Document, GradientType, LayerMaterialKind, LayerMaterialSpec,
-    LayerType, MaskMode, Paint, ProceduralBackdropPreset, ProceduralBackdropSpec, SceneFinish,
+    LayerType, MAX_TIME, MaskMode, Paint, ProceduralBackdropPreset, ProceduralBackdropSpec,
+    SceneFinish,
 };
 use cecil_text::FontRegistry;
 
 use crate::RenderError;
-use crate::effects_gpu::{EffectAuxPlan, EffectUniforms, compile_effect};
+use crate::effects_gpu::{EffectAuxPlan, EffectUniforms, burn, compile_effect};
 use crate::ffmpeg_pipe::{FrameRenderer, RgbaFrameBuffer};
 use crate::gpu_context::{
     AccumUniforms, BgUniforms, BloomUniforms, BlurUniforms, DepthCutUniforms, FinishUniforms,
@@ -352,7 +353,7 @@ pub(crate) struct TargetPool {
     bloom: Option<BloomPyramid>,
 }
 
-fn target_format(color_space: ColorSpace) -> wgpu::TextureFormat {
+pub(crate) fn target_format(color_space: ColorSpace) -> wgpu::TextureFormat {
     match color_space {
         ColorSpace::Srgb => wgpu::TextureFormat::Rgba8Unorm,
         ColorSpace::LinearHdr => wgpu::TextureFormat::Rgba16Float,
@@ -513,6 +514,10 @@ impl GpuCompositor {
             }
             let started = Instant::now();
             let drawn = draw(self);
+            if drawn.is_err() {
+                // The steps of gas in it may never have been sent.
+                self.rest();
+            }
             let Some(programs) = &mut self.programs else {
                 return drawn;
             };
@@ -527,6 +532,13 @@ impl GpuCompositor {
                 return drawn.and_then(|_| Err(looked.expect_err("it was stopped")));
             }
             again = true;
+        }
+    }
+
+    /// Frees what is large and quick to make again, for a renderer that is kept but not drawing.
+    pub fn rest(&mut self) {
+        if let Some(programs) = &mut self.programs {
+            programs.gases = Default::default();
         }
     }
 
@@ -830,6 +842,9 @@ impl GpuCompositor {
             pool.ensure_bloom(&self.ctx.device);
         }
 
+        if let Some(programs) = &mut self.programs {
+            programs.gases.start_picture();
+        }
         let pool = self.targets.as_ref().expect("target pool allocated");
         programs::build_all(
             &mut self.programs,
@@ -2620,6 +2635,22 @@ fn apply_post_stack(
         compiled.uniforms.meta[3] = is_hdr_flag;
         compiled.uniforms.box_uv = node_uv;
         remap_effect_center_to_canvas(&mut compiled.uniforms, node_uv);
+        if compiled.uniforms.header[0] >= burn::EXPLOSION {
+            let mvp = build_node_box_mvp(node, p.scene_w, p.scene_h, p.camera.as_ref());
+            let side = [node.transform.width, node.transform.height];
+            burn::stand(
+                &mut compiled.uniforms,
+                burn::Place {
+                    mvp: &mvp,
+                    in_3d: p.camera.is_some(),
+                    room: node.transform.room.as_deref(),
+                    side,
+                    scene: [p.scene_w, p.scene_h],
+                    out: [p.out_w, p.out_h],
+                    horizon: burn::horizon(fx),
+                },
+            );
+        }
         match compiled.aux {
             EffectAuxPlan::ParticlesOverlay {
                 rgba,
@@ -2891,16 +2922,22 @@ fn apply_post_stack(
                     .get_or_upload(&p.ctx.device, &p.ctx.queue, "identity")
                     .view
                     .clone();
-                encode_effect_pass(
-                    p.ctx,
-                    enc,
-                    &compiled.uniforms,
-                    &cur.view,
-                    &p.ctx.dummy_2d.view,
-                    &lut_view,
-                    &nxt,
-                    p.color_space,
-                );
+                if compiled.uniforms.header[0] >= burn::EXPLOSION {
+                    let pictures = [&cur.view, &lut_view];
+                    let uniforms = &mut compiled.uniforms;
+                    programs::front::burn(p, enc, fx, uniforms, pictures, backdrop_dest, &nxt)?;
+                } else {
+                    encode_effect_pass(
+                        p.ctx,
+                        enc,
+                        &compiled.uniforms,
+                        &cur.view,
+                        &p.ctx.dummy_2d.view,
+                        &lut_view,
+                        &nxt,
+                        p.color_space,
+                    );
+                }
                 std::mem::swap(&mut cur, &mut nxt);
             }
         }
@@ -3690,7 +3727,7 @@ fn encode_effect_pass(
         occlusion_query_set: None,
         multiview_mask: None,
     });
-    pass.set_pipeline(&ctx.pipes(color_space).effect_pipeline);
+    pass.set_pipeline(ctx.effect_pipe(color_space));
     pass.set_bind_group(0, &bg, &[]);
     pass.draw(0..3, 0..1);
 }
@@ -4697,6 +4734,7 @@ fn preset_value_to_evaluated(val: &serde_json::Value, time: f64) -> Option<Evalu
             parameters: BTreeMap::new(),
             time,
             progress: 1.0,
+            duration: MAX_TIME,
         });
     }
     let obj = val.as_object()?;
@@ -4725,5 +4763,6 @@ fn preset_value_to_evaluated(val: &serde_json::Value, time: f64) -> Option<Evalu
         parameters,
         time,
         progress,
+        duration: MAX_TIME,
     })
 }

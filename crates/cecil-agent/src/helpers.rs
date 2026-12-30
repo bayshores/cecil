@@ -240,6 +240,16 @@ impl HelperRegistry {
         Some(helper.map(|known| known.helper.clone()))
     }
 
+    /// What the helper that calls with `session` is for; `None` once it no longer works.
+    pub(crate) fn job_of(&self, session: &str) -> Option<String> {
+        let (_, id) = session.rsplit_once('/')?;
+        let inner = self.inner();
+        let works =
+            |known: &&Known| known.helper.id == id && known.helper.state == HelperState::Working;
+        let known = inner.helpers.iter().find(works)?;
+        Some(known.helper.job.clone())
+    }
+
     fn any_at_work(&self) -> bool {
         let inner = self.inner();
         (inner.helpers.iter()).any(|known| known.helper.state.is_at_work())
@@ -345,7 +355,8 @@ pub fn helper_rules(most: u8) -> String {
     format!(
         "\n- You may start helpers with the Agent tool, at most {most} at once. Do it when parts of \
          the job do not touch each other, never for one small change. Tell each its part of the \
-         video, what it leaves alone, and what the whole video should be. Its description is what \
+         video, what it leaves alone, and what the whole video should be. Tell each also that a note \
+         of the person in the inbox of its cecil answers comes first, also outside its part. Its description is what \
          the person reads beside it: one everyday sentence of 40 characters or fewer about the \
          video, like \"Making the letters brighter\". You alone talk with the person. When all are \
          done, look at the whole video and fix what does not fit together."

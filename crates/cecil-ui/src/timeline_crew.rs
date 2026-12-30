@@ -12,6 +12,7 @@ use gpui::{
 };
 
 use super::says::BubblePictures;
+use super::strip::{StripDrawn, Strips};
 use super::{Place, Sheet, TimelineEvent, Track, plain};
 use crate::crew_says::{Speaker, Talks, words};
 use crate::crew_walk::{Drawn, Helping, View, Walks, Worker};
@@ -128,6 +129,7 @@ fn worker(state: &AppState, agent: &CrewMember, At { tool, part }: At) -> Option
             since_ms: agent.came_ms,
             left_ms: leaving.then_some(agent.last_call_ms),
         }),
+        note: agent.note.clone(),
         id: agent.id.clone(),
         who: who(agent)?,
         at_secs: (part.0 + part.1) / 2.0,
@@ -193,6 +195,7 @@ struct Stage {
     walks: Walks,
     clock: Clock,
     talks: Talks,
+    strips: Strips,
     /// The agents under the pointer, the newest last: its card is open.
     pointed: Vec<(Spot, String)>,
     /// The agent whose card the keyboard opened.
@@ -208,6 +211,13 @@ enum Spot {
 }
 
 impl Stage {
+    /// Everyone and every note at `beat`.
+    fn draw(&self, width: f32, beat: u64, still: bool) -> (Vec<Drawn>, Vec<StripDrawn>) {
+        let mut drawn = self.walks.drawn(beat, still);
+        let strips = self.strips.draw(&mut drawn, width, beat);
+        (drawn, strips)
+    }
+
     fn point(&mut self, on: bool, spot: Spot, agent: &str) {
         self.pointed
             .retain(|(at, id)| (*at, id.as_str()) != (spot, agent));
@@ -249,20 +259,23 @@ impl RenderOnce for CrewRow {
                 })
                 .collect()
         };
-        let (drawn, mut said, open, due) = stage.update(cx, |stage, _| {
+        let ((drawn, strips), mut said, open, due) = stage.update(cx, |stage, _| {
             let beat = stage.clock.beat(runs, crate::motion::now());
             stage.walks.follow(&self.workers, view, beat, still);
             let here = |id: &String| self.workers.iter().any(|worker| worker.id == *id);
             stage.pointed.retain(|(_, id)| here(id));
             stage.picked = stage.picked.take().filter(here);
-            let drawn = stage.walks.drawn(beat, still);
+            let width = self.track.width;
+            let standing = stage.walks.drawn(beat, still);
+            (stage.strips).follow(&self.workers, &standing, width, beat, still);
+            let drawn = stage.draw(width, beat, still);
             stage.talks.follow(&speaks(&stage.walks, beat), beat);
             let said = stage.talks.said(beat, still);
             let next = (beat + 1..beat + 24).find(|at| {
-                stage.walks.drawn(*at, false) != drawn || stage.talks.said(*at, false) != said
+                stage.draw(width, *at, false) != drawn || stage.talks.said(*at, false) != said
             });
             // Once all are out, the bars wait for their place.
-            let rest = if drawn.is_empty() { 1 } else { 24 };
+            let rest = if drawn.0.is_empty() { 1 } else { 24 };
             let due = runs.then(|| stage.clock.wait_for(next.unwrap_or(beat + rest)));
             // While the person plays or drags, nothing opens.
             let open = stage.open().filter(|_| self.moves);
@@ -374,6 +387,9 @@ impl RenderOnce for CrewRow {
                 window,
             ))
         });
+        let strips: Vec<_> = (strips.iter())
+            .flat_map(|one| super::strip::marks(one, self.height, window))
+            .collect();
         let picture = canvas(
             |_, _, _| (),
             move |bounds, (), window, cx| {
@@ -381,6 +397,9 @@ impl RenderOnce for CrewRow {
                     paint(bounds, one, window);
                 }
                 bubbles.paint(bounds, window, cx);
+                for mark in &strips {
+                    mark.paint(bounds.origin, window, cx);
+                }
             },
         );
         row.child(picture.absolute().inset_0()).children(card)

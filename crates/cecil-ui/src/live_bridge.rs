@@ -73,6 +73,8 @@ mod chat_feed;
 mod connections;
 mod decisions;
 mod engine_call;
+mod helper_note;
+pub use helper_note::HelperNote;
 mod material;
 mod mods;
 mod needs;
@@ -386,6 +388,8 @@ pub enum UiCommand {
         /// The same as in `SteerChat`.
         go_on: Option<Instant>,
     },
+    /// A note about the part of the video that helper `agent` works on.
+    TellHelper(HelperNote),
     /// Cancels a single worker in the open project's active swarm.
     StopSwarmWorker {
         worker_id: String,
@@ -2789,6 +2793,7 @@ async fn handle_ui_command(
         }
         UiCommand::StopAgent => chat::stop_agent(&mut ctx).await,
         UiCommand::StopHelper(agent) => chat::stop_helper(&mut ctx, &agent).await,
+        UiCommand::TellHelper(note) => Box::pin(helper_note::tell(&mut ctx, &note)).await,
         UiCommand::SideChat(command) => side_chat::run(&mut ctx, command).await,
         UiCommand::WriteBack { question, text } => {
             Box::pin(chat::write_back(&mut ctx, &question, &text)).await;
@@ -3055,6 +3060,7 @@ async fn build_workspace_snapshot_inner(
 
     let mut active_doc: Option<Document> = None;
     let mut work_places = HashMap::new();
+    let mut notes_on_the_way = HashMap::new();
     let mut active_chat_provider_sync: Option<String> = None;
     let mut active_chat_has_session_sync = false;
     let mut active_chat_message_count_sync = 0usize;
@@ -3130,6 +3136,7 @@ async fn build_workspace_snapshot_inner(
         if board_screen::turned_down(&agent_state) {
             doc.board = None;
         }
+        notes_on_the_way = service.notes_on_the_way(&agent_state);
         work_places = bridge_state.places.follow(
             crew_snap.live.iter().chain(&crew_snap.left),
             &leaders,
@@ -3348,6 +3355,7 @@ async fn build_workspace_snapshot_inner(
     for agent in &mut crew {
         agent.helper = helpers.contains_key(&agent.id);
         agent.leads = leaders.contains(&agent.id);
+        agent.note = notes_on_the_way.remove(&agent.id);
     }
 
     // The parts of the open video each agent holds, and the first scene's lanes.
