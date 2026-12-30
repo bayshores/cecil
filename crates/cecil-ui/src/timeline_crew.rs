@@ -11,6 +11,7 @@ use gpui::{
     div, fill, point, prelude::*, px, rgb, size,
 };
 
+use super::card::{OnStop, Pointed, Spot};
 use super::says::BubblePictures;
 use super::strip::{StripDrawn, Strips};
 use super::{Place, Sheet, TimelineEvent, Track, plain};
@@ -35,7 +36,7 @@ const STILL_BUSY_MS: i64 = 2_500;
 /// An agent that has not called for this long sits down.
 const QUIET_MS: i64 = 45_000;
 
-fn now_ms() -> i64 {
+pub(super) fn now_ms() -> i64 {
     i64::try_from(crate::live_bridge::now_epoch_ms()).unwrap_or(i64::MAX)
 }
 
@@ -207,18 +208,7 @@ struct Stage {
     clock: Clock,
     talks: Talks,
     strips: Strips,
-    /// The agents under the pointer, the newest last: its card is open.
-    pointed: Vec<(Spot, String)>,
-    /// The agent whose card the keyboard opened.
-    picked: Option<String>,
-}
-
-/// What of an agent the pointer is on.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum Spot {
-    Body,
-    Bubble,
-    Card,
+    pointed: Pointed,
 }
 
 impl Stage {
@@ -227,21 +217,6 @@ impl Stage {
         let mut drawn = self.walks.drawn(beat, still);
         let strips = self.strips.draw(&mut drawn, width, beat);
         (drawn, strips)
-    }
-
-    fn point(&mut self, on: bool, spot: Spot, agent: &str) {
-        self.pointed
-            .retain(|(at, id)| (*at, id.as_str()) != (spot, agent));
-        if on {
-            self.picked = None;
-            self.pointed.push((spot, agent.to_string()));
-        }
-    }
-
-    /// Whose card is open.
-    fn open(&self) -> Option<String> {
-        let pointed = self.pointed.last().map(|(_, id)| id);
-        pointed.or(self.picked.as_ref()).cloned()
     }
 }
 
@@ -273,9 +248,7 @@ impl RenderOnce for CrewRow {
         let ((drawn, strips), mut said, open, due) = stage.update(cx, |stage, _| {
             let beat = stage.clock.beat(runs, crate::motion::now());
             stage.walks.follow(&self.workers, view, beat, still);
-            let here = |id: &String| self.workers.iter().any(|worker| worker.id == *id);
-            stage.pointed.retain(|(_, id)| here(id));
-            stage.picked = stage.picked.take().filter(here);
+            (stage.pointed).keep(|id| self.workers.iter().any(|worker| worker.id == id));
             let width = self.track.width;
             let standing = stage.walks.drawn(beat, still);
             (stage.strips).follow(&self.workers, &standing, width, beat, still);
@@ -289,7 +262,7 @@ impl RenderOnce for CrewRow {
             let rest = if drawn.0.is_empty() { 1 } else { 24 };
             let due = runs.then(|| stage.clock.wait_for(next.unwrap_or(beat + rest)));
             // While the person plays or drags, nothing opens.
-            let open = stage.open().filter(|_| self.moves);
+            let open = stage.pointed.open().filter(|_| self.moves);
             (drawn, said, open, due.flatten())
         });
         if let Some(due) = due {
@@ -299,7 +272,7 @@ impl RenderOnce for CrewRow {
             let (stage, id) = (stage.clone(), id.to_string());
             move |on: &bool, _: &mut Window, cx: &mut App| {
                 stage.update(cx, |stage, cx| {
-                    stage.point(*on, spot, &id);
+                    stage.pointed.point(*on, spot, &id);
                     cx.notify();
                 });
             }
@@ -336,8 +309,7 @@ impl RenderOnce for CrewRow {
                         let (stage, id) = (stage.clone(), one.id.clone());
                         move |window, cx| {
                             stage.update(cx, |stage, cx| {
-                                let opens = stage.picked.as_ref() != Some(&id);
-                                stage.picked = opens.then(|| id.clone());
+                                stage.pointed.pick(&id);
                                 cx.notify();
                             });
                             on_key(TimelineEvent::SeekTo(at), window, cx);
@@ -383,18 +355,22 @@ impl RenderOnce for CrewRow {
                 // Its seconds go on.
                 wake_at(crate::motion::now() + Duration::from_secs(1), window, cx);
             }
+            let on_event = self.on_event.clone();
+            let on_stop: OnStop = Rc::new(move |id, window, cx| {
+                on_event(TimelineEvent::StopHelper(id), window, cx);
+            });
             Some(super::card::card(
                 worker,
-                self.pictures.get(index)?,
                 super::card::Beside {
                     x,
                     width: self.track.width,
                     height: self.height,
                     now_ms: now_ms(),
+                    pictures: Some(self.pictures.get(index)?),
                 },
                 &self.theme,
                 points(Spot::Card, &id),
-                self.on_event.clone(),
+                on_stop,
                 window,
             ))
         });
@@ -437,22 +413,6 @@ pub(super) fn paint(bounds: Bounds<Pixels>, one: &Drawn, window: &mut Window) {
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn the_card_stays_while_the_pointer_goes_from_the_agent_to_it() {
-        let mut stage = Stage {
-            picked: Some("a".into()),
-            ..Stage::default()
-        };
-        assert_eq!(stage.open().as_deref(), Some("a"), "opened by the keyboard");
-        stage.point(true, Spot::Body, "b");
-        // Which of the two the pointer tells first is not known.
-        stage.point(true, Spot::Card, "b");
-        stage.point(false, Spot::Body, "b");
-        assert_eq!(stage.open().as_deref(), Some("b"));
-        stage.point(false, Spot::Card, "b");
-        assert_eq!(stage.open(), None);
-    }
 
     #[test]
     fn agents_stand_at_real_places_of_this_scene_and_one_alone_does_not() {

@@ -278,6 +278,8 @@ pub enum PanelEvent {
     SaveAgain,
     /// Asks for a folder and exports into it.
     SaveElsewhere,
+    /// Ends the helper with this id.
+    StopHelper(String),
 }
 
 /// What the panel puts around the conversation.

@@ -119,7 +119,7 @@ where
         .child(row)
         .child(asks_mac)
         .child(next)
-        .child(render_fix(state, &theme, on_event))
+        .child(render_fix(state, &theme, on_event.clone()))
         .child(crate::motion::presence_h(
             "panel-over-box",
             any && crew.is_none(),
@@ -129,10 +129,19 @@ where
             "panel-crew-room",
             crew,
             move |workers, t| {
+                let on_event = on_event.clone();
+                let on_stop = std::rc::Rc::new(move |id, window: &mut Window, cx: &mut App| {
+                    on_event(PanelEvent::StopHelper(id), window, cx);
+                });
                 div()
                     .w_full()
                     .opacity(t)
-                    .child(crate::timeline::note_box::BoxRow { workers, width })
+                    .child(crate::timeline::note_box::BoxRow {
+                        workers,
+                        width,
+                        theme,
+                        on_stop,
+                    })
             },
         ))
 }
