@@ -43,7 +43,7 @@ You can now see how much AI each video took and how much of your plan is left.
 - Each agent tells you what it is working on.
 - You can stop one helper while the others keep going.
 - You can see what the lead agent is doing.
-- Added people and words take on the look of the shot.
+- Text and people you add match the clip's lighting.
 
 ## 2026-12-28
 
