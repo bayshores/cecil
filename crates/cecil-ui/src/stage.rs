@@ -181,8 +181,8 @@ pub struct StageOptions {
     pub frame_place: Rc<Cell<(f32, f32)>>,
     /// The picture is still flying in from its poster (`shell_pages`): its place stays empty.
     pub picture_away: bool,
-    /// The picture shown before this one and how much of it is left, while it dissolves.
-    pub leaving: Option<(Arc<RenderImage>, f32)>,
+    /// The picture shown before this one, how much of it is left, and how it goes.
+    pub leaving: Option<(Arc<RenderImage>, f32, crate::stage_film::Leaves)>,
     /// A drawing that is compared with the one on the stage.
     pub beside: Option<Beside>,
     /// The word that plays over the stage while something new begins (`stage_word.rs`).
@@ -694,17 +694,14 @@ fn render_video_canvas(
             .rise(0.0),
         );
     }
-    if let Some((old, left)) = &options.leaving {
-        let fit = fit_of(old);
-        frame = frame.child(
-            img(old.clone())
-                .absolute()
-                .inset_0()
-                .size_full()
-                .rounded(corner)
-                .object_fit(fit)
-                .opacity(*left),
-        );
+    if let Some(leaving) = &options.leaving {
+        let fit = fit_of(&leaving.0);
+        frame = frame.child(crate::stage_film::leaving_picture(
+            leaving,
+            (frame_w, frame_h),
+            corner,
+            fit,
+        ));
     }
 
     // What stands on the video belongs to the video.

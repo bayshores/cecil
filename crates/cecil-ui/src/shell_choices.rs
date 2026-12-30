@@ -15,11 +15,13 @@ use crate::live_bridge::{UiCommand, with_frame_tag};
 use crate::mix_choices::{Heard, MixView};
 use crate::motion::{MotionSpec, SoftValue, now};
 use crate::stage_choices::ChoiceParts;
+use crate::stage_film::Leaves;
 use crate::stage_sound::ClipSound;
 use crate::state::DecisionTarget;
 use crate::theme::{CecilTheme, Geometry};
 
 const DISSOLVE: Duration = Duration::from_millis(400);
+const WIPE: Duration = Duration::from_millis(900);
 
 /// What the window keeps while the agent asks for a pick.
 pub(super) struct ChoiceView {
@@ -47,7 +49,7 @@ pub(super) struct ChoiceView {
     /// The second of the mixes that is heard, also after a switch.
     at: f64,
     /// The picture that leaves the stage, over the one that came.
-    leaving: Option<(Arc<RenderImage>, SoftValue)>,
+    leaving: Option<(Arc<RenderImage>, SoftValue, Leaves)>,
     /// Brings a question back that nobody answered (`ask_again_later`).
     note_wait: Option<Task<()>>,
 }
@@ -248,7 +250,7 @@ impl CecilWorkspaceView {
             .shown
             .set(if picking { 1.0 } else { 0.0 }, now());
         self.choices.shown.sample(window, reduce_motion);
-        if let Some((_, share)) = &mut self.choices.leaving
+        if let Some((_, share, _)) = &mut self.choices.leaving
             && share.sample(window, reduce_motion) <= 0.004
         {
             self.choices.leaving = None;
@@ -385,12 +387,19 @@ impl CecilWorkspaceView {
 
     /// Keeps the picture on the stage for a moment, over the one that is shown next.
     pub(super) fn dissolve_stage(&mut self) {
+        self.leave_stage(Leaves::Dissolves);
+    }
+
+    pub(super) fn leave_stage(&mut self, how: Leaves) {
         let Some(old) = self.stage_picture() else {
             return;
         };
-        let mut share = SoftValue::fade(1.0, DISSOLVE);
+        let mut share = match how {
+            Leaves::Dissolves => SoftValue::fade(1.0, DISSOLVE),
+            Leaves::Wipes => SoftValue::new(1.0, WIPE),
+        };
         share.set(0.0, now());
-        self.choices.leaving = Some((old, share));
+        self.choices.leaving = Some((old, share, how));
     }
 
     /// The film's own frame was drawn; it takes the big picture back from a choice.
@@ -406,11 +415,11 @@ impl CecilWorkspaceView {
     }
 
     /// The picture that leaves the stage and how much of it is left.
-    pub(super) fn leaving_picture(&self) -> Option<(Arc<RenderImage>, f32)> {
+    pub(super) fn leaving_picture(&self) -> Option<(Arc<RenderImage>, f32, Leaves)> {
         self.choices
             .leaving
             .as_ref()
-            .map(|(old, share)| (old.clone(), share.value_at(now())))
+            .map(|(old, share, how)| (old.clone(), share.value_at(now()), *how))
     }
 
     /// While a question's clips play, the whole place of the film has the color at the edge of
@@ -425,7 +434,7 @@ impl CecilWorkspaceView {
         };
         let new = self.stage_picture().as_ref().and_then(mat);
         let old = self.leaving_picture();
-        let old = old.and_then(|(old, left)| Some(mat(&old)?.opacity(left)));
+        let old = old.and_then(|(old, left, _)| Some(mat(&old)?.opacity(left)));
         let (top, side) = (62.0, crate::stage::FILM_SIDE);
         let place = div()
             .absolute()

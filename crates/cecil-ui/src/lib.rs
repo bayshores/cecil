@@ -86,6 +86,7 @@ mod stage_board;
 mod stage_choices;
 mod stage_drawings;
 mod stage_film;
+mod stage_follow;
 pub mod stage_frames;
 mod stage_shoot;
 mod stage_song;

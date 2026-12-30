@@ -81,6 +81,8 @@ mod choices;
 mod files;
 #[path = "shell_film.rs"]
 mod film;
+#[path = "shell_follow.rs"]
+mod follow;
 #[path = "shell_home.rs"]
 mod home;
 #[path = "shell_layout.rs"]
@@ -260,6 +262,8 @@ struct ShownVideo {
     picture: Option<Arc<RenderImage>>,
     /// The frame asked for last: document count, frame number, drawn size and fade.
     last_ask: Option<(u64, u64, (u32, u32))>,
+    /// The big picture goes to what the agent did.
+    following: Option<follow::Following>,
     timeline: TimelineInteraction,
     /// The versions of a storyboard's shot, while they are open.
     versions: board::VersionFilms,
@@ -1477,6 +1481,7 @@ impl CecilWorkspaceView {
                         crate::state::NotifyState::from_platform(
                             cecil_platform::notify::notification_permission(),
                         );
+                    let before = self.shown.document.clone();
                     if let Some(doc) = active_document {
                         self.set_active_document(doc);
                     }
@@ -1484,7 +1489,7 @@ impl CecilWorkspaceView {
                         // The sync described the first scene; this window shows another.
                         self.project_active_scene();
                     }
-                    self.follow_agent_save();
+                    self.follow_agent(before);
                     let recorded = &self.state.recorder_snapshot;
                     if self.use_recording && !recorded.active && recorded.last_saved_name.is_some()
                     {
@@ -1632,7 +1637,7 @@ impl CecilWorkspaceView {
         self.frame_task = Some(cx.spawn(async move |weak, cx| {
             while let Some(frame) = frames.recv().await {
                 let alive = weak.update(cx, |this, cx| {
-                    this.take_stage_frame(frame);
+                    this.take_stage_frame(frame, cx);
                     cx.notify();
                 });
                 if alive.is_err() {
@@ -1642,14 +1647,18 @@ impl CecilWorkspaceView {
         }));
     }
 
-    fn take_stage_frame(&mut self, frame: StageFrame) {
+    fn take_stage_frame(&mut self, frame: StageFrame, cx: &mut Context<Self>) {
         match frame {
-            StageFrame::Drawn { image, project_id } => {
+            StageFrame::Drawn {
+                image,
+                document,
+                time_secs,
+            } => {
                 let shown = self.shown.document.as_ref().map(|doc| doc.id.as_str());
                 let taken = self.choice_on_stage() || self.drawings_on_stage();
-                if shown == Some(project_id.as_str()) && !taken {
+                if shown == Some(document.id.as_str()) && !taken {
                     self.film_is_back();
-                    self.shown.picture = Some(image);
+                    self.show_film_frame(image, (&document, time_secs), cx);
                 }
             }
             StageFrame::ShotPictureKept => {}
@@ -1726,10 +1735,11 @@ impl CecilWorkspaceView {
         if self.song_covers() {
             return;
         }
-        let Some(painter) = &self.painter else {
+        let old = self.old_shot();
+        let Some(painter) = self.painter.as_ref().filter(|_| !self.old_shot_stands()) else {
             return;
         };
-        let scene_index = self.state.active_scene_index;
+        let (document, scene_index) = old.unwrap_or((document, self.state.active_scene_index));
         let full_quality = self.state.stage_full_quality;
         let Some(scene) = document.scenes.get(scene_index) else {
             return;
@@ -1825,32 +1835,6 @@ impl CecilWorkspaceView {
             }
         }
         crate::turn_review::refresh_marks(&mut self.state);
-    }
-
-    /// Follow mode: takes the stage to the scene, time and layer of the agent's newest save.
-    fn follow_agent_save(&mut self) {
-        let Some(doc) = self
-            .shown
-            .document
-            .clone()
-            .filter(|_| self.state.board.is_none())
-        else {
-            return;
-        };
-        let Some(target) = crate::turn_review::follow_move(&mut self.state, &doc) else {
-            return;
-        };
-        if target.scene_index != self.state.active_scene_index
-            && target.scene_index < self.state.scenes.len()
-        {
-            self.state.active_scene_index = target.scene_index;
-            self.project_active_scene();
-            self.document_count += 1;
-        }
-        self.seek_to(target.time_secs);
-        for layer in &mut self.state.layers {
-            layer.selected = layer.id == target.layer_id;
-        }
     }
 
     /// `[` and `]`: reviews the previous or next turn and moves the playhead to what it changed.
@@ -2027,6 +2011,7 @@ impl CecilWorkspaceView {
             self.move_playhead(0.0);
         }
         self.tell_now_playing();
+        self.state.own_look |= self.state.playing;
         if self.state.playing && !self.viewing.running() {
             self.viewing_play();
         }
@@ -2855,6 +2840,7 @@ impl CecilWorkspaceView {
         }
         let text = note_with_files(&text, &std::mem::take(&mut self.state.note_files));
         self.chat_draft.clear();
+        self.state.own_look = false;
         self.state.chat_tools.clear();
         self.close_tools(true);
         // A pointed range makes the note about that stretch ("from 2.1 to 3.4 s").
@@ -3089,6 +3075,7 @@ impl CecilWorkspaceView {
         if viewed {
             self.viewing.stop(self.state.playhead_secs, Instant::now());
         }
+        self.state.own_look = true;
         self.move_playhead(secs);
         if viewed {
             self.viewing_play();
@@ -6051,7 +6038,8 @@ impl CecilWorkspaceView {
         self.state.follow_agent = on;
         if on {
             self.state.followed_rev = 0;
-            self.follow_agent_save();
+            self.state.own_look = false;
+            self.follow_agent(None);
             crate::turn_review::refresh_marks(&mut self.state);
         }
         self.state.status_flash = Some(

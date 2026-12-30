@@ -1174,7 +1174,7 @@ pub struct EditingQueued {
 
 /// Active agent session. Its card shows for one agent too; the multi-agent controls (watch,
 /// pause, stop) only appear when `crew.len() >= 2`.
-#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 pub struct CrewMember {
     pub id: String,
     pub index: usize,
@@ -1194,6 +1194,9 @@ pub struct CrewMember {
     /// While it thinks between two calls: its own words for what it does next.
     #[serde(default)]
     pub next: String,
+    /// The moment its look shows, until its next call.
+    #[serde(default)]
+    pub looks_at: Option<crate::stage_follow::LookedAt>,
     /// Since when its call runs, in Unix milliseconds. `None` between two calls.
     #[serde(default)]
     pub since_ms: Option<i64>,
@@ -2401,6 +2404,7 @@ impl AppState {
         }];
         state.crew = vec![
             CrewMember {
+                looks_at: None,
                 id: "agent-1".to_string(),
                 index: 0,
                 status: "Editing opening title".to_string(),
@@ -2422,6 +2426,7 @@ impl AppState {
                     .collect(),
             },
             CrewMember {
+                looks_at: None,
                 id: "agent-2".to_string(),
                 index: 1,
                 status: "Lighting 3D turntable".to_string(),

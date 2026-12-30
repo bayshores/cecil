@@ -738,7 +738,7 @@ impl<'a> CallHints<'a> {
         Self {
             scene: text("scene").or_else(|| text("sceneId")),
             layer: text("layer").or_else(|| text("layerId")),
-            time: input.get("at").and_then(Value::as_f64),
+            time: (["at", "t", "from"].iter()).find_map(|key| input.get(*key)?.as_f64()),
             why: text("why"),
             next: text("next"),
             job: None,
