@@ -56,6 +56,8 @@ measures the shot and gives the added layers its light, blur and grain:
 - The shot is measured as the video shows it, its grade included: match after grading, and again when the grade changes.
 - `at` is the second that is measured; left out, the middle of the time both are on screen. Again replaces a match,
   `remove:true` takes it off. A shot too dark to measure is refused.
+- White becomes the brightest part of the shot, so a white word over a pale sky nearly disappears. A word people
+  must read goes over a darker part, or takes `light:0.4`. Look at it after.
 - It does not know where the light comes from. The shadow on the ground is `stand` ([places](places.md)); what
   walks in front needs a cut-out above.
 
