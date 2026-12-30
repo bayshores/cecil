@@ -1192,6 +1192,12 @@ pub struct CrewMember {
     /// While it thinks between two calls: its own words for what it does next.
     #[serde(default)]
     pub next: String,
+    /// The part of the open video its last call names; `None` when it names none.
+    #[serde(default)]
+    pub place: Option<WorkPlace>,
+    /// When its last call began or ended, in Unix milliseconds.
+    #[serde(default)]
+    pub last_call_ms: i64,
     /// The moment its look shows, until its next call.
     #[serde(default)]
     pub looks_at: Option<crate::stage_follow::LookedAt>,
@@ -1201,6 +1207,15 @@ pub struct CrewMember {
     /// Its recent finished calls, newest first (at most `CREW_RECENT_SHOWN`).
     #[serde(default)]
     pub recent: Vec<CrewCallChip>,
+}
+
+/// What an agent works on: the kind of job, and the part of a scene in seconds.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct WorkPlace {
+    pub tool: cecil_agent::call_work::Tool,
+    pub scene_id: String,
+    pub start_secs: f64,
+    pub end_secs: f64,
 }
 
 /// Recent calls shown on an agent's card.
@@ -2411,6 +2426,8 @@ impl AppState {
         }];
         state.crew = vec![
             CrewMember {
+                place: None,
+                last_call_ms: 0,
                 looks_at: None,
                 id: "agent-1".to_string(),
                 index: 0,
@@ -2433,6 +2450,8 @@ impl AppState {
                     .collect(),
             },
             CrewMember {
+                place: None,
+                last_call_ms: 0,
                 looks_at: None,
                 id: "agent-2".to_string(),
                 index: 1,

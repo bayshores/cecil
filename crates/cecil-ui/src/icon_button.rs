@@ -1,4 +1,4 @@
-//! Buttons for controls everyone knows (full screen, pause, stop, close, undo): a round one with
+//! Buttons for controls everyone knows (full screen, pause, stop, close): a round one with
 //! its mark. Under the pointer it glides open and shows its word beside the mark. The open part is
 //! drawn over the row and only looks: the round button keeps its place, and so do the ones beside
 //! it. Every other button has its words in full (`cinema::button`).

@@ -3,6 +3,7 @@
 use cecil_agent::crew::LivePresence;
 
 use super::*;
+use crate::state::WorkPlace;
 
 /// How long an agent is still listed after its last call. It thinks between two calls, and one
 /// that left does not say so.
@@ -79,6 +80,7 @@ pub(super) fn crew_on(
     snap: &cecil_agent::crew::CrewSnapshot,
     project: Option<&str>,
     own_done: Option<i64>,
+    places: &HashMap<String, WorkPlace>,
     now_ms: i64,
 ) -> Vec<CrewMember> {
     let mut crew: Vec<CrewMember> = Vec::new();
@@ -104,6 +106,8 @@ pub(super) fn crew_on(
             next: (presence.next.clone())
                 .filter(|_| !busy)
                 .unwrap_or_default(),
+            place: places.get(&presence.agent_id).cloned(),
+            last_call_ms: iso_ms(&presence.at).unwrap_or_default(),
             looks_at: (presence.time_seconds)
                 .filter(|_| presence.active_tool.as_deref() == Some("look"))
                 .map(|time_secs| crate::stage_follow::LookedAt {
@@ -153,6 +157,7 @@ mod tests {
             next: None,
             model: None,
             role: None,
+            work: None,
         };
         let live = [
             agent("a10", "codex", 0, "2026-12-29T10:04:00Z"),
@@ -185,7 +190,9 @@ mod tests {
                 calls: Vec::new(),
             };
             let now = iso_ms("2026-12-29T10:04:10Z").expect("a time");
-            crew_on(&snap, Some("p1"), None, now)[0].next.clone()
+            crew_on(&snap, Some("p1"), None, &HashMap::new(), now)[0]
+                .next
+                .clone()
         };
         assert_eq!((next(1), next(0)), (String::new(), "fix the title".into()));
 

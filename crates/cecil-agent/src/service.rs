@@ -395,7 +395,9 @@ pub async fn dispatch(
         caller.client.as_deref(),
         project_id.as_deref(),
     );
+    let work = crate::call_work::CallWork::of(verb, &input);
     let mut hints = crate::crew::CallHints::of(&input);
+    hints.work = work.as_ref();
     hints.job = caller.leader.as_ref().map(|_| member.name.as_str());
     svc.crew()
         .presence_start(svc, &member, project_id.as_deref(), shown_name, hints);

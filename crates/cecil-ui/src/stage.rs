@@ -23,7 +23,7 @@ use crate::reach::Reach;
 use crate::reference::render_reference;
 use crate::stage_board::{BoardEvent, board_buttons};
 use crate::stage_drawings::{Beside, DrawingsEvent, compare_over, drawings_buttons, drawings_name};
-use crate::stage_song::{SongStageEvent, song_buttons, song_switch};
+use crate::stage_song::{SongStageEvent, song_switch};
 use crate::state::{AppState, NewVideoPopover, StageMode, TogglePlay, UndoTurn, format_moment};
 use crate::theme::{BundledFonts, CecilTheme, Geometry, ThemeMode, hex, hexa};
 use crate::timeline::song_rows;
@@ -1175,26 +1175,18 @@ fn render_transport_row(
         drawings_buttons(state, shows, (tight, bare), theme, on_event)
             .children((width >= 420.0).then(full_screen))
     } else if song {
-        song_buttons(state.voice.can_undo, size, theme, on_event)
-            .children((width >= 420.0).then(full_screen))
+        // What is about a shot waits until the video is back.
+        div().children((width >= 420.0).then(full_screen))
     } else if let Some(board) = &state.board {
         let board = state.asks_about_board().then_some(board);
         board_buttons(board, (tight, bare), theme, on_event)
             .children((width >= 420.0).then(full_screen))
     } else {
         let locked = state.locked_beat_here().is_some();
-        let first = if state.voice.active_render.is_some() {
-            // An agent's own render runs beside the work: it can be stopped from here.
-            let stop = pill("voice-cancel-render", "Stop saving");
-            Some(
-                stop.on_click(send(StageEvent::CancelRender))
-                    .into_any_element(),
-            )
-        } else {
-            (state.voice.can_undo && width >= 560.0 && !film_alone)
-                .then(|| round("voice-undo", Icon::Undo, "Undo").on_click(send(StageEvent::Undo)))
-                .map(IntoElement::into_any_element)
-        };
+        // An agent's own render runs beside the work: it can be stopped from here.
+        let stop_saving = (state.voice.active_render.is_some()).then(|| {
+            pill("voice-cancel-render", "Stop saving").on_click(send(StageEvent::CancelRender))
+        });
         let ink = crate::cinema::ink(theme);
         let lock = pill(
             "stage-lock-beat",
@@ -1231,7 +1223,7 @@ fn render_transport_row(
             .flex_shrink_0()
             .items_center()
             .gap(px(if tight { 4.0 } else { 8.0 }))
-            .children(first)
+            .children(stop_saving)
             .children((state.offers_drawings() && !film_alone && !tight).then(|| {
                 pill("drawings-show", "See the drawings")
                     .on_click(send(StageEvent::Drawings(DrawingsEvent::Show)))
