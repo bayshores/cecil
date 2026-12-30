@@ -10,7 +10,6 @@ use std::path::{Path, PathBuf};
 
 use cecil_audio::remix_chords::Clash;
 use cecil_audio::remix_faults::Sung;
-use cecil_audio::remix_shape::Shape;
 use cecil_audio_plan::common::{is_effect, round3};
 use cecil_audio_plan::mix_song::{song_of, without_mixes};
 use cecil_audio_plan::music::SongShape;
@@ -26,6 +25,7 @@ use serde_json::{Map, Value, json};
 use crate::AgentService;
 use crate::numbers::{clock, num, round};
 use crate::reach_ops::Reached;
+use crate::remix_told;
 use crate::types::ToolResponse;
 
 /// The part of the video a remix plays through before the person is asked about it.
@@ -185,7 +185,8 @@ pub(crate) async fn apply(
     }
     note.push_str(&faults_told(&remix, sung));
     note.push_str(&clashes_told(&remix, &clashes));
-    note.push_str(&shape_told(&shape));
+    note.push_str(&remix_told::shape(&shape));
+    note.push_str(&remix_told::again(&remix));
     if fills(scene, start, seconds) {
         note.push_str(ASK);
     }
@@ -384,73 +385,6 @@ fn clashes_told(remix: &SongRemix, clashes: &[Clash]) -> String {
             clash.under.name(),
             song(clash.under_from),
             song(clash.fits_from),
-        );
-    }
-    told
-}
-
-/// The shape of the remix in numbers. Every one is a fact to work with, not a fault to fix.
-fn shape_told(shape: &Shape) -> String {
-    /// More bars than this are told as one number for every two.
-    const EACH: usize = 48;
-    /// A lead that ends this much louder or brighter than it begins rises, in dB.
-    const RISES: f32 = 3.0;
-    let Some(loudest) = shape.bars.iter().map(|bar| bar.all).reduce(f32::max) else {
-        return String::new();
-    };
-    let list = |some: &[f32]| {
-        let said: Vec<String> = some
-            .iter()
-            .map(|db| (db.round() as i64).to_string())
-            .collect();
-        said.join(" ")
-    };
-    let every = if shape.bars.len() > EACH { 2 } else { 1 };
-    let bars: Vec<f32> = (shape.bars.chunks(every))
-        .map(|some| {
-            some.iter()
-                .map(|bar| bar.all - loudest)
-                .fold(f32::MIN, f32::max)
-        })
-        .collect();
-    let mut told = format!(
-        "\nloudness (dB, 0 is the loudest) of {}: {}",
-        if every == 1 {
-            "each bar"
-        } else {
-            "every 2 bars"
-        },
-        list(&bars)
-    );
-    for jump in &shape.jumps {
-        let lead = shape.lead(*jump);
-        let (Some(first), Some(last)) = (lead.first(), lead.last()) else {
-            continue;
-        };
-        let all: Vec<f32> = lead.iter().map(|bar| bar.all - loudest).collect();
-        let bright: Vec<f32> = lead.iter().map(|bar| bar.bright - first.bright).collect();
-        let rises = last.all - first.all >= RISES || last.bright - first.bright >= RISES;
-        let _ = write!(
-            told,
-            "\nit jumps at bar {}; the bars before it: loudness {}, brightness {}: {}",
-            jump + 1,
-            list(&all),
-            list(&bright),
-            if rises {
-                "it rises into it"
-            } else {
-                "nothing rises into it"
-            }
-        );
-    }
-    if let Some(from) = shape.falls_from {
-        let _ = write!(
-            told,
-            "\nthe ending falls: from bar {} the last {} bars are far quieter than what came before. After a \
-             loud part that sounds like the song broke off. To end it loud: a last hit that rings (echo), or \
-             the parts leaving one by one",
-            from + 1,
-            shape.bars.len() - from
         );
     }
     told
