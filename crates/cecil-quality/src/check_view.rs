@@ -1180,7 +1180,8 @@ fn local_matrix_of(layer: &Layer) -> Affine2D {
 }
 
 fn change_windows(layer: &Layer, flat: &[AnimationTreeEntry]) -> Option<Vec<ChangeWindow>> {
-    if flat.iter().any(|entry| loops(&entry.animation)) {
+    // A pin moves the layer at every moment, with no animation of its own.
+    if layer.pin.is_some() || flat.iter().any(|entry| loops(&entry.animation)) {
         return None;
     }
     let mut max_chars = if layer.layer_type == LayerType::Text {

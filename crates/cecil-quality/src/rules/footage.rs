@@ -1260,7 +1260,8 @@ pub fn check_track_lost(view: &CheckView, ctx: &CheckContext<'_>) -> Vec<Finding
         let Some(pin) = layer.pin.as_ref() else {
             continue;
         };
-        if pin.path.is_empty() {
+        // A name tag hides while its person is away.
+        if pin.path.is_empty() || pin.above {
             continue;
         }
         // LayerPin.path rows: [t, x, y, scale, rotation, confidence]

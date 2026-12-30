@@ -1324,6 +1324,7 @@ pub(crate) async fn apply_agent_ops_all(
         refusals.extend(unseen_programs(&working_doc, operations, sources));
     }
     if refusals.is_empty() {
+        crate::name_tags::lay(svc, &mut working_doc, font_registry.as_ref());
         match Box::pin(crate::cutout_op::grow(svc, &mut working_doc)).await {
             Ok(notes) => block_notes.extend(notes),
             Err((layer, message)) => {

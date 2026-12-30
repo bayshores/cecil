@@ -438,6 +438,7 @@ pub(crate) fn pin_in_room(
         track: track.name.clone(),
         offset,
         scale: false,
+        above: false,
         base: None,
         path: track.samples.clone(),
         surface: (!script).then(|| room.rows.iter().map(surface).collect()),

@@ -968,6 +968,30 @@ pub fn path_at(path: &[[f64; 6]], t: f64) -> Option<[f64; 4]> {
     ])
 }
 
+/// How surely the path is right at `t`, 0 to 1; 0 once the clip it was read from is over.
+fn sure_at(path: &[[f64; 6]], t: f64) -> f64 {
+    // The last look may come up to a tenth of a second before the clip's end.
+    const REACH: f64 = 0.15;
+    if let (Some(first), Some(last)) = (path.first(), path.last())
+        && (t < first[0] - REACH || t > last[0] + REACH)
+    {
+        return 0.0;
+    }
+    let after = path.partition_point(|row| row[0] <= t);
+    let (Some(b), Some(a)) = (
+        path.get(after).or(path.last()),
+        path.get(after.saturating_sub(1)),
+    ) else {
+        return 1.0;
+    };
+    let share = if b[0] > a[0] {
+        ((t - a[0]) / (b[0] - a[0])).clamp(0.0, 1.0)
+    } else {
+        0.0
+    };
+    (a[5] + (b[5] - a[5]) * share).clamp(0.0, 1.0)
+}
+
 /// Applies a tracked pin's translation and optional scale to `evaluated`.
 pub fn apply_pin(evaluated: &mut Layer, saved_layer: &Layer, t: f64) {
     let Some(pin) = &saved_layer.pin else {
@@ -987,6 +1011,9 @@ pub fn apply_pin(evaluated: &mut Layer, saved_layer: &Layer, t: f64) {
     }
     evaluated.x += at[0] + dx - (saved_layer.x + saved_layer.width / 2.0);
     evaluated.y += at[1] + dy - (saved_layer.y + saved_layer.height / 2.0);
+    if pin.above {
+        evaluated.opacity *= sure_at(&pin.path, t);
+    }
     if pin.scale
         && let Some([bw, bh]) = pin.base
         && bw > 0.0

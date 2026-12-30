@@ -45,15 +45,15 @@ const MAX_FPS: f64 = 30.0;
 const MAX_TRACK_SECONDS: f64 = 60.0;
 const TRACK_FORMAT: u32 = 1;
 /// Finished tracks kept on disk (one small JSON file each); the oldest go first.
-const MAX_CACHED_TRACKS: usize = 200;
+pub(crate) const MAX_CACHED_TRACKS: usize = 200;
 
 pub fn help(op_type: &str) -> Option<&'static str> {
     Some(match op_type {
         "track" => {
-            "track {layer, at, point | box | surface | corners | camera:true, name?}: follows an object through a video layer on this computer (Apple Vision, no download): point [x, y] or box [x, y, w, h] in % of the source frame where it is at file second at (look {mode:\"source\"} shows the frame); runs forward and back through the part of the file the layer plays and keeps the path on the scene as a track named name (default \"<layer> track\"); the receipt gives frames, confidence and where it fell under 0.5. Files up to 2048 px, 60 s a track. surface [x, y] is one spot on flat ground, a wall or a road (depth gives its lean), corners [[x, y] x4] the corners of a sign, screen, door or page, top left first and clockwise: these follow the flat surface itself in perspective, 30 s a track, and what is pinned to them lies on it. camera:true needs nothing else: it finds how the real camera moved, so that layers and 3D models can stand anywhere in the filmed place, 30 s a track; the camera must travel, not only turn."
+            "track {layer, at, point | box | surface | corners | camera:true | people:true, name?}: follows an object through a video layer on this computer (Apple Vision, no download): point [x, y] or box [x, y, w, h] in % of the source frame where it is at file second at (look {mode:\"source\"} shows the frame); runs forward and back through the part of the file the layer plays and keeps the path on the scene as a track named name (default \"<layer> track\"); the receipt gives frames, confidence and where it fell under 0.5. Files up to 2048 px, 60 s a track. surface [x, y] is one spot on flat ground, a wall or a road (depth gives its lean), corners [[x, y] x4] the corners of a sign, screen, door or page, top left first and clockwise: these follow the flat surface itself in perspective, 30 s a track, and what is pinned to them lies on it. camera:true needs nothing else: it finds how the real camera moved, so that layers and 3D models can stand anywhere in the filmed place, 30 s a track; the camera must travel, not only turn. people:true (or the most people, 1 to 12) finds everyone near the camera and follows each head through crossings as a track of their own, \"<name> 1\" the leftmost: 30 s a clip, and some seconds of work for each second of film and person."
         }
         "pin" => {
-            "pin {layer, to, offset?, scale?, fill?, spot?, at?, lies?}: the layer follows the track named to: its center on the track's center plus offset [dx, dy] (scene pixels), growing with the object when scale is true; frames under 0.5 confidence hold the last good place (check track_lost names them); to null lets go. On a surface track the layer is painted on the surface: its size, offset, rotation and moves are measured along it, and fill:true stretches it to the track's corners. On a camera track, spot [x, y] (% of the source frame, at scene second at) is where the layer stands, foot on the spot, as big as it is there and then; lies:true lays it on the ground or wall there; a script layer stays where it is and draws with frame.camera, whose 0 is the spot."
+            "pin {layer, to, above?, offset?, scale?, fill?, spot?, at?, lies?}: the layer follows the track named to: its center on the track's center plus offset [dx, dy] (scene pixels), growing with the object when scale is true; frames under 0.5 confidence hold the last good place (check track_lost names them); to null lets go. above:true makes it a name tag: over the head of a person from track {people}, clear of the other tags and heads, hidden while the person is. On a surface track the layer is painted on the surface: its size, offset, rotation and moves are measured along it, and fill:true stretches it to the track's corners. On a camera track, spot [x, y] (% of the source frame, at scene second at) is where the layer stands, foot on the spot, as big as it is there and then; lies:true lays it on the ground or wall there; a script layer stays where it is and draws with frame.camera, whose 0 is the spot."
         }
         "stabilize" => crate::stabilize_op::help(),
         "cut_out" => crate::cutout_op::help(),
@@ -164,6 +164,7 @@ fn pin_of(track: &SceneTrack, offset: [f64; 2], scale: bool, fill: Option<[f64; 
         track: track.name.clone(),
         offset,
         scale,
+        above: false,
         base,
         path: hold_low_frames(&track.samples),
         toward: None,
@@ -248,6 +249,10 @@ pub fn pin(doc: &Document, op: &Value) -> Result<Reached, String> {
             label(layer)
         ));
     }
+    let [scale, above] = ["scale", "above"].map(|key| op.get(key) == Some(&json!(true)));
+    if above && (scale || track.surface.is_some() || track.camera.is_some()) {
+        return Err("pin above is for a track of a person or a thing, and a name tag keeps its size: leave out scale.".into());
+    }
     if track.camera.is_some() {
         let place = Place::asked(op, track)?;
         let layer = scene.layers[index].clone();
@@ -269,12 +274,11 @@ pub fn pin(doc: &Document, op: &Value) -> Result<Reached, String> {
             ));
         }
     };
-    layer.pin = Some(pin_of(
-        track,
-        offset,
-        op.get("scale") == Some(&json!(true)),
-        fill,
-    ));
+    // Where a tag goes among the others is worked out when the edit is done (`name_tags`).
+    layer.pin = Some(LayerPin {
+        above,
+        ..pin_of(track, offset, scale, fill)
+    });
     let mut note = if track.surface.is_some() {
         format!(
             "pin: \"{}\" lies on \"{}\" in perspective; its own moves, size and rotation now happen on that surface",
@@ -284,13 +288,10 @@ pub fn pin(doc: &Document, op: &Value) -> Result<Reached, String> {
     } else {
         format!("pin: \"{}\" follows track \"{}\"", label(layer), track.name)
     };
-    let low = low_runs(&track.samples, 0.3);
-    if !low.is_empty() {
-        note.push_str(&format!(
-            "; the track is unsure at {}; the layer holds still there (check track_lost)",
-            low.join(", ")
-        ));
-    }
+    note.push_str(&crate::name_tags::pin_note(
+        above,
+        &low_runs(&track.samples, 0.3).join(", "),
+    ));
     Ok(Reached {
         document: next,
         notes: vec![note],
@@ -405,14 +406,16 @@ pub(crate) fn cutout_helper(
         "stabilize" => info.stabilize,
         "person" => info.person,
         "depth" => info.depth,
+        "people" => info.people,
         "redraw" => info.run && info.subject,
         _ => info.subject,
     };
     if !able {
-        return Err(format!(
+        let old = crate::people_track::old_mac(&info.mac_os).filter(|_| feature == "people");
+        return Err(old.unwrap_or_else(|| format!(
             "{what}: this cecil-cutout helper (version {}, macOS {}) cannot {feature}; a newer cecil.app carries one that can.",
             info.version, info.mac_os
-        ));
+        )));
     }
     Ok((path, info))
 }
@@ -971,7 +974,7 @@ fn track_name(op: &Value, layer: &Layer) -> String {
 
 /// Keeps the track in the scene, in place of one with its name, whose pins move over to it.
 /// Answers the names of those layers.
-fn keep_track(scene: &mut Scene, track: SceneTrack) -> Result<Vec<String>, String> {
+pub(crate) fn keep_track(scene: &mut Scene, track: SceneTrack) -> Result<Vec<String>, String> {
     let mut tracks = scene.tracks.take().unwrap_or_default();
     tracks.retain(|t| t.name != track.name);
     if tracks.len() >= MAX_TRACKS {
@@ -988,7 +991,10 @@ fn keep_track(scene: &mut Scene, track: SceneTrack) -> Result<Vec<String>, Strin
         let place = Place::kept(old).filter(|_| track.camera.is_some());
         let pin = match place {
             Some(place) => camera_track::pin_in_room(scene, &track, item, place, old.offset)?,
-            None => pin_of(&track, old.offset, old.scale, old.fill.and(track.page)),
+            None => LayerPin {
+                above: old.above,
+                ..pin_of(&track, old.offset, old.scale, old.fill.and(track.page))
+            },
         };
         pinned.push(format!("\"{}\"", label(item)));
         scene.layers[index].pin = Some(pin);
@@ -1012,14 +1018,15 @@ pub async fn track(svc: &AgentService, doc: &Document, op: &Value) -> Result<Rea
         ));
     }
     let room = op.get("camera") == Some(&json!(true));
+    let people = crate::people_track::asked(op)?;
     let given = op.get("at").and_then(Value::as_f64);
     let at = given
         .filter(|v| v.is_finite())
-        .or(room.then_some(f64::NAN))
+        .or((room || people.is_some()).then_some(f64::NAN))
         .ok_or("track needs at: the second of the file where the object is.")?;
     let spots = surface_spots(op)?;
     let rect = match (number_list(op, "box", 4), number_list(op, "point", 2)) {
-        _ if spots.is_some() || room => [0.0, 0.0, 100.0, 100.0],
+        _ if spots.is_some() || room || people.is_some() => [0.0, 0.0, 100.0, 100.0],
         (Some(b), _) if b[2] > 0.0 && b[3] > 0.0 => [b[0], b[1], b[2], b[3]],
         (None, Some(p)) => {
             let x = (p[0] - POINT_BOX / 2.0).max(0.0);
@@ -1066,7 +1073,7 @@ pub async fn track(svc: &AgentService, doc: &Document, op: &Value) -> Result<Rea
     let ends = [source_at(range.start), source_at(range.end)];
     let from = ends[0].min(ends[1]).max(0.0);
     let to = ends[0].max(ends[1]);
-    if !room && !(at >= from - 0.05 && at <= to + 0.05) {
+    if !room && people.is_none() && !(at >= from - 0.05 && at <= to + 0.05) {
         return Err(format!(
             "at is a second of the file; \"{}\" plays file seconds {} to {} in this scene, so at must be in that range.",
             label(&layer),
@@ -1079,6 +1086,13 @@ pub async fn track(svc: &AgentService, doc: &Document, op: &Value) -> Result<Rea
         let video = (width, height, probed.2);
         let film = camera_track::film_file(file, video, [from, to.max(from + 0.05)]).await?;
         return keep_camera(next, op, index, source, range, &film);
+    }
+    if let Some(most) = people {
+        let span = [from, to.max(from + 0.05)];
+        let all =
+            crate::people_track::follow(svc, label(&layer), file, (width, height), span, most);
+        let all = all.await?;
+        return crate::people_track::keep(next, op, index, source, &range, &all);
     }
     if let Some(spots) = spots {
         let end = to.max(from + 0.05);

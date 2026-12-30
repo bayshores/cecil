@@ -6089,3 +6089,35 @@ fn sound_craft_rules_are_found_waived_and_fixed_like_the_others() {
     assert!(!credited.waived.iter().any(|f| f.rule == codes[2]));
     assert_eq!(credited.stale_waivers.len(), 1);
 }
+
+/// A pin moves a layer with no animation of its own: it, and what is in a pinned group, is read
+/// where it is at each moment, not where it was at the first.
+#[test]
+fn a_pinned_layer_is_read_where_the_pin_takes_it() {
+    let mut scene = create_scene();
+    (scene.width, scene.height, scene.duration) = (1000.0, 500.0, 2.0);
+    let mut group = create_layer(LayerType::Group);
+    (group.x, group.y, group.width, group.height) = (0.0, 0.0, 100.0, 40.0);
+    let pin =
+        json!({ "track": "person 1", "path": [[0, 100, 100, 1, 1, 1], [2, 900, 100, 1, 1, 1]] });
+    group.pin = Some(serde_json::from_value(pin).expect("pin"));
+    let mut plate = create_layer(LayerType::Rectangle);
+    (plate.x, plate.y, plate.width, plate.height) = (0.0, 0.0, 100.0, 40.0);
+    plate.parent_id = Some(group.id.clone());
+    let plate_id = plate.id.clone();
+    scene.layers = vec![group, plate];
+    let mut doc = create_document();
+    let scene_id = scene.id.clone();
+    doc.scenes = vec![scene];
+    // As a check runs it: what holds still is read once.
+    let options = CheckViewOptions {
+        reuse: true,
+        ..CheckViewOptions::default()
+    };
+    let view = create_check_view(&doc, &scene_id, &options).expect("view");
+    let item = view.item_by_id(&plate_id).expect("the plate");
+    let last = view.times.len() - 1;
+    let middle = |i: usize| f64::from(item.samples.x0[i] + item.samples.x1[i]) / 2.0;
+    assert!((middle(0) - 100.0).abs() < 1.0, "{}", middle(0));
+    assert!(middle(last) > 850.0, "{}", middle(last));
+}
