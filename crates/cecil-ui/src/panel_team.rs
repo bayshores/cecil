@@ -191,7 +191,10 @@ fn team_rows(state: &AppState) -> Vec<TeamRow> {
     if let Some(workers) = shown_swarm(state) {
         workers.iter().map(|w| worker_row(state, w)).collect()
     } else if state.show_crew_bar() {
-        state.crew.iter().map(|c| member_row(state, c)).collect()
+        // Who is drawn as a character says it there.
+        let drawn = |agent: &&CrewMember| crate::timeline::crew::is_drawn(state, agent);
+        let rows = state.crew.iter().filter(|agent| !drawn(agent));
+        rows.map(|c| member_row(state, c)).collect()
     } else {
         Vec::new()
     }
@@ -353,6 +356,11 @@ mod tests {
 
         // Without a swarm, the agents that joined on their own make the rows.
         state.swarm_session = None;
+        // Who works and has a character is drawn, and only the one that rests has a row.
+        assert_eq!(team_rows(&state).len(), 1);
+        for agent in &mut state.crew {
+            agent.app = "Another app".into();
+        }
         let rows = team_rows(&state);
         assert_eq!(rows.len(), 4);
         assert_eq!(rows[0].words, "Trimming the graph to 5 seconds");
