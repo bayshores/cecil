@@ -277,37 +277,6 @@ async fn a_waiting_message_that_cannot_be_taken_out_says_why() {
 
 /// Only the end of a chat turn sends the queue, so a note waits there for nobody else.
 #[tokio::test]
-async fn a_note_to_the_team_goes_to_the_picked_agent_or_to_each_one() {
-    let mut desk = Desk::new("team-note").await;
-    let team = cecil_agent::swarm::default_roster_for_providers(&[ProviderKind::ClaudeCode]);
-    let service = desk.service.clone();
-    let swarm = service.swarm();
-    let (session, _stops) = (swarm.create_session(&desk.project, "Hit harder", team)).unwrap();
-    let steer = |worker: Option<&str>| UiCommand::SteerSwarm {
-        worker_id: worker.map(str::to_string),
-        note: "Make the lamp blue".to_string(),
-        go_on: None,
-    };
-    desk.run(steer(Some("motion"))).await;
-    let kept = service.agent_state();
-    let to = |state: &cecil_store::AgentState| -> Vec<String> {
-        let lines = state.inbox.iter();
-        lines.map(|line| event_words(line, "to")).collect()
-    };
-    let one = to(&kept.read(&desk.project).await.unwrap());
-    assert_eq!(one, [session.call_session("motion")]);
-    // Its row does not say it has the words before it read them.
-    let now = swarm.active_session(&desk.project).unwrap();
-    assert!(now.workers.iter().all(|worker| worker.summary.is_none()));
-    desk.run(steer(None)).await;
-    let state = kept.read(&desk.project).await.unwrap();
-    assert_eq!((to(&state).len(), state.notes.len()), (4, 2));
-    swarm.cancel_all(&desk.project);
-    let told = desk.run(steer(Some("motion"))).await;
-    assert!(error_of(&told).is_some(), "nobody is left to read it");
-}
-
-#[tokio::test]
 async fn a_note_does_not_queue_behind_another_agents_call() {
     let mut desk = Desk::new("outside").await;
     let crew = desk.service.crew();
@@ -1235,7 +1204,6 @@ async fn a_short_request_from_home_is_asked_about_first() {
         fps: 30,
         starter: None,
         attachments: Vec::new(),
-        team: None,
     };
     desk.run(start).await;
     let status = desk.service.call(
@@ -1245,6 +1213,35 @@ async fn a_short_request_from_home_is_asked_about_first() {
     );
     let next = status.await.expect("an answer").next.unwrap_or_default();
     assert!(next.contains(r#""action":"ask","questions""#), "{next}");
+}
+
+/// "/swarm" is for the agent: the video's name and what was asked for do not hold it.
+#[tokio::test]
+async fn swarm_from_home_is_one_message_and_names_nothing() {
+    let mut desk = Desk::new("home-swarm").await;
+    let start = UiCommand::CreateProject {
+        prompt: "/swarm make me a trailer for the bell tower".to_string(),
+        aspect_label: "16:9 Wide".to_string(),
+        fps: 30,
+        starter: None,
+        attachments: Vec::new(),
+    };
+    desk.run(start).await;
+    let service = &desk.service;
+    let made = service.current_project().read().expect("the new video");
+    let saved = service.store().get_project_readonly(&made).await.unwrap();
+    let name = saved.expect("saved").document.name.clone();
+    assert!(!name.to_lowercase().contains("swarm"), "{name}");
+    let thread = service.chat().thread_for_project(service, &made).await;
+    let said = thread.expect("read").expect("a chat").messages;
+    assert_eq!(said.len(), 1);
+    assert_eq!(said[0].text, "/swarm make me a trailer for the bell tower");
+    let state = service.agent_state().read(&made).await.unwrap();
+    let brief = json!(state.brief).to_string();
+    assert!(
+        brief.contains("bell tower") && !brief.contains("swarm"),
+        "{brief}"
+    );
 }
 
 /// The helper that has the shot gets the note, and the chat keeps the words. Once it is done the

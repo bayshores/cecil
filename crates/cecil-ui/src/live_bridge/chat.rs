@@ -1,6 +1,7 @@
 //! The chat with the agent: sending, steering, queueing, rewinding, and the agent's turn.
 
 use cecil_agent::chat::AgentChoice;
+use cecil_agent::helpers;
 
 use super::*;
 
@@ -346,6 +347,11 @@ impl<'a> Outgoing<'a> {
     }
 }
 
+/// How many helpers an agent of `app` may lead with these settings.
+fn helpers_beside(app: ProviderKind, settings: &cecil_schema::DashboardSettings) -> u8 {
+    helpers::beside_leader(app, settings.compute.max_helper_agents)
+}
+
 /// Why a message did not reach the agent.
 pub(super) struct Unsent {
     pub(super) why: String,
@@ -396,7 +402,7 @@ pub(super) async fn send_chat_message_live(
         let mut note = json!({
             "action": "add",
             "project": project_id,
-            "text": text,
+            "text": helpers::without_swarm(text),
             "time": t,
             "author": "You",
             "comment": true,
@@ -433,10 +439,12 @@ pub(super) async fn send_chat_message_live(
     };
 
     let display_text = with_frame_tag(text, frame_time, range);
+    let app = thread.routing.target_provider.unwrap_or(provider);
+    let for_agent = helpers::told_agent(&display_text, helpers_beside(app, &settings));
 
     // Steering hands the note to the working agent, which keeps its place. An app that cannot
     // listen mid-turn is stopped, and its chat starts again with the note.
-    let heard = steer && service.chat().tell_running_agent(&thread.id, &display_text);
+    let heard = steer && service.chat().tell_running_agent(&thread.id, &for_agent);
     let mut stopped = false;
     if steer && !heard {
         stopped = matches!(service.chat().cancel_run(service, &thread.id), Ok(true));
@@ -497,16 +505,16 @@ pub(super) async fn send_chat_message_live(
     }
 
     if heard {
-        let label = thread.routing.target_provider.unwrap_or(provider).label();
+        let label = app.label();
         let flash = format!("{label} has your note and keeps working.");
         return Ok((flash, AgentStart::Started(label.to_string())));
     }
 
     // 4. Start the agent app's turn on this note, when it can run here.
     let prompt = if stopped {
-        cecil_agent::turn_words::restart_note(&display_text)
+        cecil_agent::turn_words::restart_note(&for_agent)
     } else {
-        display_text
+        for_agent
     };
     let start = start_agent_run(service, rt, &thread, &prompt, queue, notify)
         .await
@@ -675,7 +683,7 @@ pub(super) fn start_agent_run<'a>(
             side_chat,
             helpers: match side_chat {
                 true => 0,
-                false => cecil_agent::helpers::beside_leader(settings.compute.max_helper_agents),
+                false => helpers_beside(target_provider, &settings),
             },
             env_overrides: agent_process_env(&service.config().data_dir, &agent_env),
         };

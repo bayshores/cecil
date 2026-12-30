@@ -3,7 +3,6 @@
 //! `problem_of` reads the problem from the state, `render_problem` draws it. Every fix is
 //! something cecil can do now: one that cannot help (no old previews to clear) is left out.
 
-use cecil_agent::swarm::SwarmWorkerStatus;
 use gpui::{App, Div, FontWeight, SharedString, Window, div, prelude::*, px};
 
 use crate::cinema::{button, ink};
@@ -83,22 +82,6 @@ pub fn problem_of(state: &AppState) -> Option<Problem> {
         });
     }
     None
-}
-
-/// How many agents of a team that has ended did not finish.
-pub fn failed_agents(state: &AppState) -> usize {
-    state
-        .swarm_session
-        .as_ref()
-        .filter(|s| state.swarm_strip_dismissed_id.as_deref() != Some(s.id.as_str()))
-        .filter(|s| !s.workers.iter().any(|w| w.status.is_active()))
-        .map_or(0, |s| {
-            let failed = |w: &&_| -> bool {
-                let w: &cecil_agent::swarm::SwarmWorkerState = w;
-                w.status == SwarmWorkerStatus::Failed
-            };
-            s.workers.iter().filter(failed).count()
-        })
 }
 
 pub fn render_problem<F>(problem: Problem, theme: &CecilTheme, on_event: F) -> Div

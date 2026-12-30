@@ -92,7 +92,6 @@ mod song;
 mod stage_packs;
 mod stop_words;
 mod storage;
-mod swarm;
 mod timeline;
 mod undo_words;
 mod updates;
@@ -161,8 +160,6 @@ pub enum UiCommand {
         fps: u32,
         starter: Option<String>,
         attachments: Vec<String>,
-        /// When set, this team starts on the new video in place of one agent.
-        team: Option<Vec<cecil_agent::swarm::SwarmWorkerSpec>>,
     },
     OpenProject {
         project_id: String,
@@ -376,26 +373,8 @@ pub enum UiCommand {
         question: DecisionTarget,
         text: String,
     },
-    /// Starts this team on the open project.
-    LaunchSwarm {
-        goal: String,
-        team: Vec<cecil_agent::swarm::SwarmWorkerSpec>,
-    },
-    /// Sends a steer coordination note to active swarm workers.
-    SteerSwarm {
-        worker_id: Option<String>,
-        note: String,
-        /// The same as in `SteerChat`.
-        go_on: Option<Instant>,
-    },
     /// A note about the part of the video that helper `agent` works on.
     TellHelper(HelperNote),
-    /// Cancels a single worker in the open project's active swarm.
-    StopSwarmWorker {
-        worker_id: String,
-    },
-    /// Cancels every active worker in the open project's swarm.
-    StopAllSwarm,
     CreateShare {
         role: String,
         label: String,
@@ -572,7 +551,7 @@ pub struct WorkspaceSyncPayload {
     pub active_chat_has_session: bool,
     /// Message count in the active chat thread.
     pub active_chat_message_count: usize,
-    /// Active or most recent persisted swarm session for the open project.
+    /// The team that an older cecil started on the open project.
     pub swarm_session: Option<cecil_agent::swarm::SwarmSession>,
     pub share_links: Vec<ShareLinkItem>,
     pub last_created_share_url: Option<String>,
@@ -2695,19 +2674,7 @@ async fn handle_ui_command(
             fps,
             starter,
             attachments,
-            team,
-        } => {
-            projects::create(
-                &mut ctx,
-                prompt,
-                aspect_label,
-                fps,
-                starter,
-                attachments,
-                team,
-            )
-            .await
-        }
+        } => projects::create(&mut ctx, prompt, aspect_label, fps, starter, attachments).await,
         UiCommand::OpenProject { project_id } => projects::open(&mut ctx, project_id).await,
         UiCommand::DuplicateProject { project_id } => {
             projects::duplicate(&mut ctx, project_id).await
@@ -2891,15 +2858,6 @@ async fn handle_ui_command(
         }
         UiCommand::MarkRecording { label } => recorder::mark(&mut ctx, label).await,
         UiCommand::DismissLastRecording => recorder::dismiss_last(&mut ctx).await,
-
-        UiCommand::LaunchSwarm { goal, team } => swarm::launch(&mut ctx, goal, team).await,
-        UiCommand::SteerSwarm {
-            worker_id,
-            note,
-            go_on,
-        } => swarm::steer(&mut ctx, worker_id, note, go_on).await,
-        UiCommand::StopSwarmWorker { worker_id } => swarm::stop_worker(&mut ctx, worker_id).await,
-        UiCommand::StopAllSwarm => swarm::stop_all(&mut ctx).await,
 
         UiCommand::CreateShare { role, label } => shares::create(&mut ctx, role, label).await,
         UiCommand::RevokeShare { share_id } => shares::revoke(&mut ctx, share_id).await,
@@ -3181,8 +3139,8 @@ async fn build_workspace_snapshot_inner(
             active_chat_has_session_sync = t.session.is_some();
             active_chat_message_count_sync = t.messages.len();
         }
-        swarm_session_sync = service.swarm().list_recent_summaries(&pid);
-        own_done = at_work::own_done(thread.as_ref(), swarm_session_sync.as_ref());
+        swarm_session_sync = service.old_teams().of(&pid);
+        own_done = at_work::own_done(thread.as_ref());
         if let Some(ref t) = thread
             && t.state.is_alive()
         {
@@ -6261,7 +6219,6 @@ mod tests {
                     fps: 30,
                     starter: None,
                     attachments: Vec::new(),
-                    team: None,
                 });
                 let (patch, doc) = wait_for_sync_until(&bridge, &mut wake, |p, d| {
                     d.is_some() && !p.chat_messages.is_empty()

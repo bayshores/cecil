@@ -119,8 +119,8 @@ fn main() {
         cecil_ui::lettering::capture_lettering_qa_pngs(&PathBuf::from(dir));
         return;
     }
-    if std::env::var_os("CECIL_MODEL_SWARM_RECORDER_QA").is_some() {
-        capture_model_swarm_recorder_qa_pngs();
+    if std::env::var_os("CECIL_MODEL_RECORDER_QA").is_some() {
+        capture_model_recorder_qa_pngs();
         return;
     }
     let keep_dir = std::env::var_os("CECIL_KEEP_SNAPSHOT_DIR").map(PathBuf::from);
@@ -2159,16 +2159,14 @@ fn multi_prompt_queue_and_steer_renders_cleanly_dark_and_light(keep_dir: Option<
     }
 }
 
-fn capture_model_swarm_recorder_qa_pngs() {
-    use cecil_agent::providers::ProviderKind;
+fn capture_model_recorder_qa_pngs() {
     use cecil_agent::recorder::RecordingSnapshot;
-    use cecil_agent::swarm::{SwarmSession, SwarmWorkerSpec, SwarmWorkerState, SwarmWorkerStatus};
     use cecil_ui::state::{
         AgentModelChoice, AgentModelList, NewVideoPopover, PendingModelSwitch, RecorderTargetMode,
         RecorderTargetOption,
     };
 
-    let out_dir = match std::env::var_os("CECIL_MODEL_SWARM_RECORDER_QA") {
+    let out_dir = match std::env::var_os("CECIL_MODEL_RECORDER_QA") {
         Some(v) if !v.is_empty() && v != "1" => PathBuf::from(v),
         _ => temp_picture("cecil-ui-qa"),
     };
@@ -2284,80 +2282,7 @@ fn capture_model_swarm_recorder_qa_pngs() {
             capture_workspace_png(state, width, 900, &file).expect("agent picker png");
         }
 
-        // 3. Project chat with compact live Swarm strip (one worker expanded + steer target).
-        let mut s_live = AppState::demo_populated();
-        set_mode(&mut s_live);
-        s_live.agent_model_lists = base_models();
-        s_live.swarm_expanded_worker = Some("director-1".into());
-        s_live.swarm_steer_target = Some("director-1".into());
-        s_live.swarm_session = Some(SwarmSession {
-            id: "sw-qa".into(),
-            project_id: s_live.project.id.clone(),
-            goal: "Cut a punchy 40s teaser with beat-synced titles and tight SFX hits.".into(),
-            created_at: "2026-12-20T18:00:00Z".into(),
-            workers: vec![
-                SwarmWorkerState {
-                    spec: SwarmWorkerSpec {
-                        id: "director-1".into(),
-                        role: "director".into(),
-                        provider: ProviderKind::ClaudeCode,
-                        model: Some("opus-4.6".into()),
-                        effort: Some("high".into()),
-                        focus: "Pacing and scene flow".into(),
-                    },
-                    agent_name: "Agent 1".into(),
-                    status: SwarmWorkerStatus::Running,
-                    summary: Some("Locking storyboard beats around the 0:18 drop.".into()),
-                    output: None,
-                    error: None,
-                    started_at: Some("2026-12-20T18:00:01Z".into()),
-                    finished_at: None,
-                },
-                SwarmWorkerState {
-                    spec: SwarmWorkerSpec {
-                        id: "motion-2".into(),
-                        role: "motion".into(),
-                        provider: ProviderKind::Codex,
-                        model: Some("gpt-5-codex".into()),
-                        effort: Some("high".into()),
-                        focus: "Typography and transitions".into(),
-                    },
-                    agent_name: "Agent 2".into(),
-                    status: SwarmWorkerStatus::Paused,
-                    summary: Some("Waiting on title lock".into()),
-                    output: None,
-                    error: None,
-                    started_at: Some("2026-12-20T18:00:02Z".into()),
-                    finished_at: None,
-                },
-                SwarmWorkerState {
-                    spec: SwarmWorkerSpec {
-                        id: "sound-3".into(),
-                        role: "sound".into(),
-                        provider: ProviderKind::Agy,
-                        model: Some("gemini-3-pro".into()),
-                        effort: Some("low".into()),
-                        focus: "Beat sync and loudness".into(),
-                    },
-                    agent_name: "Agent 3".into(),
-                    status: SwarmWorkerStatus::Done,
-                    summary: Some("Beat grid mapped".into()),
-                    output: None,
-                    error: None,
-                    started_at: Some("2026-12-20T18:00:02Z".into()),
-                    finished_at: Some("2026-12-20T18:00:35Z".into()),
-                },
-            ],
-        });
-        capture_workspace_png(
-            s_live,
-            1440,
-            900,
-            &out_dir.join(format!("swarm-live-strip-{suffix}.png")),
-        )
-        .expect("swarm-live-strip png");
-
-        // 4. Unified Screen Recorder topbar pod + open setup popover with last-saved notice.
+        // 3. Unified Screen Recorder topbar pod + open setup popover with last-saved notice.
         let mut s_rec = AppState::demo_populated();
         set_mode(&mut s_rec);
         s_rec.recorder_popover_open = true;

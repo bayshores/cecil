@@ -2651,13 +2651,7 @@ where
 }
 
 /// What the empty composer asks, in the words of what goes on.
-fn composer_hint(state: &AppState, on_frame: bool, steered: Option<&str>) -> String {
-    if let Some(role) = steered {
-        return format!("What should {role} do?");
-    }
-    if crate::swarm_sheet::active_swarm_count(state) > 0 {
-        return "What should the team change?".to_string();
-    }
+fn composer_hint(state: &AppState, on_frame: bool) -> String {
     if let Some(or) = state.other_answer_words() {
         return or.to_string();
     }
@@ -2817,9 +2811,6 @@ where
     });
 
     // What is attached to the note: who it is for, the picked clips, the tools.
-    let steered = (crate::swarm_sheet::active_swarm_count(state) > 0)
-        .then(|| crate::swarm_sheet::active_steer_target_label(state))
-        .flatten();
     let removable = |id: SharedString, label: String, spoken: String, event: DrawerEvent| {
         let on_remove = on_event.clone();
         let place = id.to_string();
@@ -2841,14 +2832,6 @@ where
             .child(div().min_w(px(0.0)).truncate().child(label))
             .child(crate::path_marks::path_mark(REMOVE_MARK, 16.0, ink))
     };
-    let target_chip = steered.as_ref().map(|role| {
-        removable(
-            "chat-swarm-target-chip".into(),
-            format!("To {role}"),
-            format!("Clear steer target {role}"),
-            DrawerEvent::Swarm(crate::swarm_sheet::SwarmEvent::SetSteerTarget(None)),
-        )
-    });
     // Over a drawing the note is about that drawing, not about a moment of the video.
     let moment = match state.drawings_on_stage() {
         Some(shows) => format!("Drawing {}", shows.shown.number),
@@ -2890,8 +2873,7 @@ where
             )
         })
         .collect();
-    let attached = (target_chip.is_some()
-        || moment_chip.is_some()
+    let attached = (moment_chip.is_some()
         || pointed_chip.is_some()
         || tool_chips.is_some()
         || !file_chips.is_empty())
@@ -2905,7 +2887,6 @@ where
             .flex_wrap()
             .items_center()
             .gap(px(6.0))
-            .children(target_chip)
             .children(moment_chip)
             .children(pointed_chip)
             .children(file_chips)
@@ -2915,7 +2896,7 @@ where
     // The field is known by its hint, so a hint that names the time stays out while there are
     // words: the caret would jump to the end each second of a playing video.
     let hint = if input.composer_text.is_empty() {
-        composer_hint(state, input.comment_on_frame, steered.as_deref())
+        composer_hint(state, input.comment_on_frame)
     } else {
         "Your note".to_string()
     };

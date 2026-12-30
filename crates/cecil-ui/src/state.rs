@@ -1812,7 +1812,7 @@ pub struct AppState {
     /// The switch the picker asks about before it is made.
     #[serde(default)]
     pub model_switch_pending: Option<PendingModelSwitch>,
-    /// Session id dismissed from the live Swarm strip once all workers finish.
+    /// The old team that the person put away.
     #[serde(default)]
     pub swarm_strip_dismissed_id: Option<String>,
     /// Waiting cards dismissed from the drawer so an in-flight sync cannot restore them.

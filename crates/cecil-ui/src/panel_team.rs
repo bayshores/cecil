@@ -1,9 +1,9 @@
 //! The team in the side panel: one row for every agent that works on the open video.
 //!
-//! Two sources, one look: a swarm the person started (`AppState::swarm_session`), or separate
-//! agents that joined the video (`AppState::crew`). `team_rows` reads whichever there is into
-//! `TeamRow`, and `render_team` draws them. A click opens a row for its own Pause and Stop;
-//! Pause all and Stop all stand under the rows (`topbar::render_agent_controls`).
+//! Two sources, one look: separate agents that joined the video (`AppState::crew`), or a team that
+//! an older cecil started (`AppState::swarm_session`). `team_rows` reads whichever there is into
+//! `TeamRow`, and `render_team` draws them. Pause all and Stop all stand under the rows
+//! (`topbar::render_agent_controls`).
 //!
 //! The engine does not say how far one agent is, so a row never shows an invented amount: its
 //! words say what it does.
@@ -17,8 +17,7 @@ use crate::lettering::Ink;
 use crate::motion::{MotionSpec, entrance, presence_h};
 use crate::state::{AppState, CrewMember, format_agent_label};
 use crate::swarm_sheet::{
-    SwarmEvent, active_swarm_count, model_display_name, role_display_label, role_short_hint,
-    worker_status_word,
+    SwarmEvent, model_display_name, role_display_label, role_short_hint, worker_status_word,
 };
 use crate::theme::CecilTheme;
 
@@ -50,7 +49,7 @@ struct TeamRow {
     actions: Vec<RowAction>,
 }
 
-fn shown_swarm(state: &AppState) -> Option<&[SwarmWorkerState]> {
+fn shown_old_team(state: &AppState) -> Option<&[SwarmWorkerState]> {
     state
         .swarm_session
         .as_ref()
@@ -60,18 +59,11 @@ fn shown_swarm(state: &AppState) -> Option<&[SwarmWorkerState]> {
 
 /// How many agents work on the open video now. A pause of one agent that rests is no work.
 pub(crate) fn agents_at_work(state: &AppState) -> usize {
-    match active_swarm_count(state) {
-        0 => state.crew.iter().filter(|c| c.working).count(),
-        swarm => swarm,
-    }
+    state.crew.iter().filter(|c| c.working).count()
 }
 
 /// How many agents Pause and Stop act on, the paused ones too; 0 or 1 is no team.
 pub fn team_size(state: &AppState) -> usize {
-    let swarm = active_swarm_count(state);
-    if swarm > 0 {
-        return swarm;
-    }
     if state.show_crew_bar() {
         // Pause holds every agent at once, also one that rests.
         let crew = state.crew.iter();
@@ -91,24 +83,8 @@ fn role_words(role: &str) -> String {
 
 fn worker_row(state: &AppState, worker: &SwarmWorkerState) -> TeamRow {
     let id = worker.spec.id.clone();
-    let active = worker.status.is_active();
-    let steered = state.swarm_steer_target.as_deref() == Some(id.as_str());
     let swarm = |event| DrawerEvent::Swarm(event);
     let said = worker.error.as_deref().or(worker.summary.as_deref());
-    let mut actions = Vec::new();
-    if active {
-        let target = (!steered).then(|| id.clone());
-        actions.push((
-            "Steer only",
-            steered,
-            swarm(SwarmEvent::SetSteerTarget(target)),
-        ));
-        // A worker that already paused cannot be woken by the engine: only the pause is offered.
-        if worker.status == SwarmWorkerStatus::Running {
-            actions.push(("Pause", false, swarm(SwarmEvent::PauseWorker(id.clone()))));
-        }
-        actions.push(("Stop", false, swarm(SwarmEvent::StopWorker(id.clone()))));
-    }
     TeamRow {
         title: role_words(&worker.spec.role),
         words: said
@@ -118,10 +94,9 @@ fn worker_row(state: &AppState, worker: &SwarmWorkerState) -> TeamRow {
             .to_string(),
         since: None,
         doing: match worker.status {
-            SwarmWorkerStatus::Running => Doing::Working,
             SwarmWorkerStatus::Done => Doing::Done,
             SwarmWorkerStatus::Failed => Doing::Failed,
-            _ => Doing::Waiting,
+            SwarmWorkerStatus::Stopped => Doing::Waiting,
         },
         open: state.swarm_expanded_worker.as_deref() == Some(id.as_str()),
         toggle: swarm(SwarmEvent::ToggleExpandWorker(id.clone())),
@@ -133,7 +108,7 @@ fn worker_row(state: &AppState, worker: &SwarmWorkerState) -> TeamRow {
                 worker.spec.model.as_deref(),
             ),
         ],
-        actions,
+        actions: Vec::new(),
         id,
     }
 }
@@ -144,8 +119,10 @@ fn member_row(state: &AppState, member: &CrewMember) -> TeamRow {
         "Paused"
     } else if member.working && !member.task_summary.trim().is_empty() {
         member.task_summary.trim()
-    } else {
+    } else if member.working {
         member.status.trim()
+    } else {
+        "Done"
     };
     let role = member.role.trim();
     let mut facts: Vec<String> = [&member.app, &member.model]
@@ -188,15 +165,18 @@ fn member_row(state: &AppState, member: &CrewMember) -> TeamRow {
 }
 
 fn team_rows(state: &AppState) -> Vec<TeamRow> {
-    if let Some(workers) = shown_swarm(state) {
-        workers.iter().map(|w| worker_row(state, w)).collect()
-    } else if state.show_crew_bar() {
+    if state.show_crew_bar() {
+        // Nobody works anymore: there is nothing to say.
+        if agents_at_work(state) == 0 && !state.held {
+            return Vec::new();
+        }
         // Who is drawn as a character says it there.
         let drawn = |agent: &&CrewMember| crate::timeline::crew::is_drawn(state, agent);
         let rows = state.crew.iter().filter(|agent| !drawn(agent));
         rows.map(|c| member_row(state, c)).collect()
     } else {
-        Vec::new()
+        let old = shown_old_team(state).unwrap_or_default();
+        old.iter().map(|w| worker_row(state, w)).collect()
     }
 }
 
@@ -208,12 +188,12 @@ pub struct TeamView {
     finished: bool,
 }
 
-/// The team, or `None` with fewer than two agents. A finished swarm stays until it is dismissed.
+/// The team, or `None` with fewer than two agents. An old team stays until it is dismissed.
 pub fn team_view(state: &AppState) -> Option<TeamView> {
     let rows = team_rows(state);
     (!rows.is_empty()).then(|| TeamView {
         rows,
-        finished: shown_swarm(state).is_some() && active_swarm_count(state) == 0,
+        finished: shown_old_team(state).is_some() && !state.show_crew_bar(),
     })
 }
 
@@ -344,18 +324,6 @@ mod tests {
     fn a_team_row_says_what_its_agent_does_and_what_it_can_be_told() {
         let mut state = crate::fixtures::fixture("team").expect("team fixture");
         assert_eq!(team_size(&state), 3);
-        let rows = team_rows(&state);
-        assert_eq!(rows.len(), 4);
-        assert_eq!(rows[0].doing, Doing::Working);
-        assert_eq!(rows[0].actions.len(), 3);
-        assert_eq!(rows[3].doing, Doing::Done);
-        assert!(
-            rows[3].actions.is_empty(),
-            "a finished agent has nothing to stop"
-        );
-
-        // Without a swarm, the agents that joined on their own make the rows.
-        state.swarm_session = None;
         // Who works and has a character is drawn, and only the one that rests has a row.
         assert_eq!(team_rows(&state).len(), 1);
         for agent in &mut state.crew {
@@ -364,12 +332,38 @@ mod tests {
         let rows = team_rows(&state);
         assert_eq!(rows.len(), 4);
         assert_eq!(rows[0].words, "Trimming the graph to 5 seconds");
+        // The engine still says "Thinking" of an agent that rests between two jobs.
+        state.crew[3].status = "Thinking".into();
+        assert_eq!(team_rows(&state)[3].words, "Done");
         // The engine has one Pause and one Stop for everyone, so a row offers neither.
         let buttons: Vec<&str> = rows[0].actions.iter().map(|action| action.0).collect();
         assert_eq!(buttons, ["Watch"]);
         state.held = true;
         assert!(team_rows(&state).iter().all(|row| row.words == "Paused"));
-        state.crew.truncate(1);
-        assert!(team_rows(&state).is_empty());
+        state.held = false;
+        for agent in &mut state.crew {
+            agent.working = false;
+        }
+        assert!(team_rows(&state).is_empty(), "everyone is done");
+    }
+
+    #[test]
+    fn a_team_of_an_older_cecil_can_be_read_and_put_away() {
+        let mut state = crate::fixtures::fixture("team").expect("team fixture");
+        state.crew.clear();
+        state.swarm_session = serde_json::from_value(serde_json::json!({
+            "id": "t1",
+            "workers": [{
+                "spec": { "id": "w", "role": "sound", "provider": "codex" },
+                "status": "done", "summary": "Found a hit for 0:22",
+            }],
+        }))
+        .expect("an old team");
+        let view = team_view(&state).expect("its rows");
+        assert!(view.finished && view.rows[0].actions.is_empty());
+        assert_eq!(view.rows[0].words, "Found a hit for 0:22");
+        assert_eq!(team_size(&state), 0);
+        state.swarm_strip_dismissed_id = Some("t1".into());
+        assert!(team_view(&state).is_none());
     }
 }

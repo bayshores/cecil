@@ -1,10 +1,11 @@
 //! Videos: making, opening, copying, deleting and restoring them.
 
 use super::chat::{Outgoing, send_chat_message_live};
-use super::swarm::launch_swarm_on_project;
+use cecil_agent::helpers;
+
 use super::*;
 
-/// Makes a new video, saves its brief and sends the person's words to the agent or a swarm.
+/// Makes a new video, saves its brief and sends the person's words to the agent.
 pub(super) async fn create(
     ctx: &mut CommandCtx<'_>,
     prompt: String,
@@ -12,10 +13,11 @@ pub(super) async fn create(
     fps: u32,
     starter: Option<String>,
     attachments: Vec<String>,
-    team: Option<Vec<cecil_agent::swarm::SwarmWorkerSpec>>,
 ) {
     let (width, height) = parse_aspect_dimensions(&aspect_label);
-    let mut full_prompt = combine_prompt(&prompt, starter.as_deref());
+    let words = helpers::without_swarm(&prompt);
+    let wants_helpers = words != prompt;
+    let mut full_prompt = combine_prompt(&words, starter.as_deref());
     // The line with the picked tools is not part of the name.
     let words = full_prompt.split("\n\nUse: ").next().unwrap_or_default();
     let title = project_title::short_title(words, starter.as_deref());
@@ -76,37 +78,28 @@ pub(super) async fn create(
                 if let Err(why) = brief {
                     problems.push(format!("Could not save the brief: {why}"));
                 }
-                if let Some(team) = team.filter(|team| !team.is_empty()) {
-                    match launch_swarm_on_project(ctx.service, ctx.rt, &pid, &full_prompt, team)
-                        .await
-                    {
-                        Ok(count) => {
-                            flash =
-                                format!("Created \"{title}\". Launched swarm with {count} agents.");
-                        }
-                        Err(err) => problems.push(err),
+                let said = match wants_helpers {
+                    true => format!("{}{full_prompt}", helpers::SWARM),
+                    false => full_prompt,
+                };
+                let message = Outgoing {
+                    text: &said,
+                    ..Outgoing::default()
+                };
+                let sent = send_chat_message_live(
+                    ctx.service,
+                    ctx.rt,
+                    &pid,
+                    message,
+                    ctx.queue,
+                    ctx.notify,
+                );
+                match sent.await {
+                    Ok((note, start)) => {
+                        ctx.state.note_agent_start(&pid, &start);
+                        flash = format!("Created \"{title}\". {note}");
                     }
-                } else {
-                    let message = Outgoing {
-                        text: &full_prompt,
-                        ..Outgoing::default()
-                    };
-                    match send_chat_message_live(
-                        ctx.service,
-                        ctx.rt,
-                        &pid,
-                        message,
-                        ctx.queue,
-                        ctx.notify,
-                    )
-                    .await
-                    {
-                        Ok((note, start)) => {
-                            ctx.state.note_agent_start(&pid, &start);
-                            flash = format!("Created \"{title}\". {note}");
-                        }
-                        Err(err) => problems.push(err.why),
-                    }
+                    Err(err) => problems.push(err.why),
                 }
             }
             ctx.state.mark_storage_dirty();

@@ -337,8 +337,6 @@ fn status_line(state: &AppState) -> Option<StatusLine> {
         Situation::Working(_) => works(),
         // Between two steps of an agent the line stays.
         _ if state.just_worked => works(),
-        Situation::TeamFailed(1) => plain("1 agent did not finish"),
-        Situation::TeamFailed(failed) => plain(&format!("{failed} agents did not finish")),
         Situation::Empty => plain(next.unwrap_or("Nothing in this video yet")),
         // The draft is on the stage, and the agent works from it.
         Situation::Ready if state.shows_storyboard_film() => plain(next?),

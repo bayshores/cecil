@@ -13,6 +13,7 @@ use serde_json::Value;
 use tokio::sync::Notify;
 
 use crate::AgentService;
+use crate::providers::ProviderKind;
 use crate::types::{AgentError, CallerContext};
 
 /// How many helpers, and how many of their calls, are remembered. The oldest go first.
@@ -342,9 +343,51 @@ impl AgentService {
     }
 }
 
-/// How many helpers may work beside the agent that leads, when so many agents may work at once.
-pub fn beside_leader(agents_at_once: u8) -> u8 {
-    agents_at_once.saturating_sub(1).min(MAX_AT_ONCE)
+/// How many helpers may work beside an agent of `app` that leads, when so many agents may work at
+/// once. None where cecil cannot see and count them yet.
+pub fn beside_leader(app: ProviderKind, agents_at_once: u8) -> u8 {
+    match app {
+        ProviderKind::ClaudeCode => agents_at_once.saturating_sub(1).min(MAX_AT_ONCE),
+        ProviderKind::Codex | ProviderKind::Agy => 0,
+    }
+}
+
+/// What the person writes in front of a message to have the agent use helpers for it.
+pub const SWARM: &str = "/swarm ";
+
+/// True for a message of the person that asks for helpers, also behind what the app wrote in front
+/// of it: a moment (`[0:02] `) or a line with the clips that were picked.
+fn asks_for_helpers(message: &str) -> bool {
+    message.lines().any(|line| {
+        let after = line.strip_prefix('[').and_then(|tag| tag.split_once("] "));
+        after.map_or(line, |(_, said)| said).starts_with(SWARM)
+    })
+}
+
+/// `message` without the ask for helpers.
+pub fn without_swarm(message: &str) -> String {
+    match asks_for_helpers(message) {
+        true => message.replacen(SWARM, "", 1),
+        false => message.to_string(),
+    }
+}
+
+/// What the agent gets for `message` of the person when it may lead `most` helpers. The chat keeps
+/// only the message.
+pub fn told_agent(message: &str, most: u8) -> String {
+    if !asks_for_helpers(message) {
+        return message.to_string();
+    }
+    let ask = match most {
+        0 => "you cannot start any here. Do the work alone, and say so in your first sentence."
+            .to_string(),
+        _ => format!(
+            "split it into parts that do not touch each other and start one helper for each, at \
+             most {most} at once. When all are done, look at the whole video and fix what does not \
+             fit together."
+        ),
+    };
+    format!("The person wrote /swarm, so they want helpers for this: {ask}\n\n{message}")
 }
 
 /// What an agent hears about helpers: `most` may work at once. Nothing when it works alone.

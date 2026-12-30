@@ -25,6 +25,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 - The timeline writes a name on a shot only when it has one; "Scene 1" and "Shot 3" are gone and the picture stands alone (#499).
 
 ### Removed
+- `/swarm` no longer starts three equal agents, and the pick of one member of a team is gone: one agent leads and starts its own helpers (#519).
 - Settings > Performance, whose settings were saved and never read: the Quiet, Balanced and Full presets, frames at once, memory kept free, and graphics card or processor. Preview width is now in Settings > Video, and "Agents at once" in Settings > Agents (#494).
 
 ### Fixed

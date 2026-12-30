@@ -323,12 +323,9 @@ async fn action_add(
         .filter(|s| !s.is_empty())
         .ok_or_else(|| AgentError::InvalidInput("add requires non-empty text.".to_string()))?;
 
-    // to: the sessions of the agents the person writes to, one or a whole team.
-    let to: Vec<&str> = match &input["to"] {
-        Value::Array(many) => many.iter().filter_map(Value::as_str).collect(),
-        one => one.as_str().into_iter().collect(),
-    };
-    if !to.is_empty() {
+    // to: the session of the one agent the person writes to.
+    let to = input["to"].as_str();
+    if to.is_some() {
         person_only(caller, "say which agent a note is for")?;
     }
     let author = author_name(input, caller);
@@ -379,7 +376,7 @@ async fn action_add(
                 }),
                 author: Some(author.clone()),
                 text: text.to_string(),
-                to: (to.len() == 1).then(|| to[0].to_string()),
+                to: to.map(str::to_string),
                 extra: Default::default(),
             }
             .to_value();
@@ -405,7 +402,7 @@ async fn action_add(
             if let Some([x, y]) = point {
                 item["point"] = json!({ "x": x, "y": y });
             }
-            for one in &to {
+            if let Some(one) = to {
                 let id = item["id"].as_str().unwrap_or_default();
                 let at = match (range, time) {
                     (Some((start, end)), _) => {
@@ -740,32 +737,6 @@ pub(crate) fn read_inbox(
         }
     }
     read
-}
-
-impl AgentService {
-    /// The agent of `session` ended: what it did not read is for whoever calls next.
-    pub async fn free_notes_for(&self, project_id: &str, session: &str) -> Result<(), AgentError> {
-        let kept = self.agent_state().read(project_id).await?;
-        let left = |saved: &Value| saved["to"].as_str() == Some(session);
-        if !kept.inbox.iter().any(left) {
-            return Ok(());
-        }
-        self.agent_state()
-            .update(project_id, |state| {
-                let ids: Vec<Value> = (state.inbox.iter())
-                    .filter(|line| left(line))
-                    .map(|line| line["noteId"].clone())
-                    .collect();
-                let notes = state.notes.iter_mut().filter(|n| ids.contains(&n["id"]));
-                for saved in notes.chain(state.inbox.iter_mut().filter(|line| left(line))) {
-                    if let Some(fields) = saved.as_object_mut() {
-                        fields.remove("to");
-                    }
-                }
-            })
-            .await?;
-        Ok(())
-    }
 }
 
 fn person_only(caller: &CallerContext, what: &str) -> Result<(), AgentError> {

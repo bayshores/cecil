@@ -40,7 +40,7 @@ const SIDE_CHAT: PaletteCommand = PaletteCommand {
 const SWARM: PaletteCommand = PaletteCommand {
     id: "swarm",
     words: "swarm",
-    hint: "Have three AI agents work on the video together",
+    hint: "Get more AI agents to help with the video",
     keys: None,
 };
 
@@ -269,7 +269,7 @@ pub fn hold_note(typed: &str) -> Option<String> {
     words_after("hold", typed)
 }
 
-/// What the team is to make in a typed "swarm <words>" command, if the words are one.
+/// What the agent and its helpers are to make in a typed "swarm <words>" command, if the words are one.
 pub fn swarm_goal(typed: &str) -> Option<String> {
     words_after("swarm", typed)
 }

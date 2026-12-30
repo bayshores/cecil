@@ -117,8 +117,7 @@ pub(super) async fn asked_from_outside(
     if app.is_some_and(|app| app != thread.app) {
         return true;
     }
-    let swarm = service.swarm().list_recent_summaries(project);
-    let Some(own_done) = super::at_work::own_done(Some(thread), swarm.as_ref()) else {
+    let Some(own_done) = super::at_work::own_done(Some(thread)) else {
         return false;
     };
     let now = i64::try_from(now_epoch_ms()).unwrap_or(i64::MAX);

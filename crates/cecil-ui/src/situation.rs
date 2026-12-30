@@ -8,7 +8,7 @@
 
 use std::time::{Duration, Instant};
 
-use crate::panel_problem::{failed_agents, problem_of};
+use crate::panel_problem::problem_of;
 use crate::panel_team::agents_at_work;
 use crate::state::{AppScreen, AppState, DecisionKind, StageMode};
 
@@ -30,8 +30,6 @@ pub enum Situation {
     /// The agent needs a file, a permission or a sign-in.
     NeedsSomething,
     Working(Work),
-    /// The team ended, and this many of its agents did not finish.
-    TeamFailed(usize),
     /// Nothing is in the video yet.
     Empty,
     /// The cut is ready.
@@ -77,10 +75,9 @@ pub fn situation_of(state: &AppState) -> Situation {
     if let Some(work) = work_of(state) {
         return Situation::Working(work);
     }
-    match failed_agents(state) {
-        0 if state.video_empty() => Situation::Empty,
-        0 => Situation::Ready,
-        failed => Situation::TeamFailed(failed),
+    match state.video_empty() {
+        true => Situation::Empty,
+        false => Situation::Ready,
     }
 }
 
@@ -223,7 +220,7 @@ pub fn mood_of(state: &AppState) -> Mood {
         | Situation::PlanReady
         | Situation::NeedsSomething
         | Situation::Empty => Mood::Wait,
-        Situation::Problem | Situation::TeamFailed(_) => Mood::Stop,
+        Situation::Problem => Mood::Stop,
         Situation::Saving => Mood::Save,
         Situation::Saved | Situation::Ready => Mood::Done,
         Situation::Working(Work::Team(_)) => Mood::Team,
@@ -293,7 +290,6 @@ mod tests {
     use crate::state::{
         ActiveRender, OpenVideo, RenderDoneCard, RenderFailedCard, SettingsSection, WorkStep,
     };
-    use cecil_agent::swarm::{SwarmSession, SwarmWorkerState, SwarmWorkerStatus};
 
     #[test]
     fn the_mood_follows_what_the_app_really_does() {
@@ -306,7 +302,7 @@ mod tests {
                 ..Default::default()
             });
         }
-        let cases: [Case; 18] = [
+        let cases: [Case; 17] = [
             ("idle with a cut", Mood::Done, |_| {}),
             ("settings", Mood::Set, |s| {
                 s.screen = AppScreen::Settings(SettingsSection::General);
@@ -329,19 +325,14 @@ mod tests {
                 step(s, "Editing", false);
             }),
             ("a team", Mood::Team, |s| {
-                s.swarm_session = Some(swarm(SwarmWorkerStatus::Running));
-            }),
-            ("a team that failed", Mood::Stop, |s| {
-                s.swarm_session = Some(swarm(SwarmWorkerStatus::Failed));
+                s.crew = team(2);
             }),
             ("paused", Mood::Wait, |s| {
                 step(s, "Editing", false);
                 s.held = true;
             }),
             ("one agent of a team", Mood::Cut, |s| {
-                let mut team = swarm(SwarmWorkerStatus::Running);
-                team.workers[0].status = SwarmWorkerStatus::Failed;
-                s.swarm_session = Some(team);
+                s.crew = team(1);
             }),
             ("a question", Mood::Wait, |s| {
                 s.stage_mode = StageMode::Decision(DecisionKind::TryQuestion);
@@ -399,19 +390,14 @@ mod tests {
         assert_eq!(hold.step("b", Mood::Cut, at(2120)), (Mood::Cut, None));
     }
 
-    fn swarm(status: SwarmWorkerStatus) -> SwarmSession {
-        let worker: SwarmWorkerState = serde_json::from_value(serde_json::json!({
-            "spec": { "id": "w", "role": "Edit", "provider": "codex", "focus": "" },
-            "agentName": "Agent 1",
-            "status": status,
-        }))
-        .expect("worker");
-        SwarmSession {
-            id: "s".into(),
-            project_id: "p".into(),
-            goal: String::new(),
-            created_at: String::new(),
-            workers: vec![worker.clone(), worker],
-        }
+    /// Two agents of which `working` work.
+    fn team(working: usize) -> Vec<crate::state::CrewMember> {
+        (0..2)
+            .map(|index| crate::state::CrewMember {
+                id: format!("a{index}"),
+                working: index < working,
+                ..Default::default()
+            })
+            .collect()
     }
 }

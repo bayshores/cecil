@@ -218,7 +218,7 @@ it has: [rust-gpui-ux-spec.md](rust-gpui-ux-spec.md).
 ### 5.3 Other screens
 
 Settings, share links, the storyboard, the question or choice that waits for you, the page or app
-cecil is filming, and the team (every agent on the video, with pause, stop and a note to all).
+cecil is filming, and the team (every agent on the video, with pause and stop).
 
 ### 5.4 States
 

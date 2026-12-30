@@ -150,5 +150,5 @@ standalone local execution on the workspace data folder.
 
 Besides the chat of the prompt box ("In the cecil app" above), cecil tracks connected and helper
 agents in `crates/cecil-agent/src/crew.rs`, with per-part edit locks so parallel agents do not
-overwrite each other's layers. You can pause or stop any of them in the app at any time, and a note you
-send while a team works reaches every agent.
+overwrite each other's layers. You can pause or stop any of them in the app at any time. You write to one
+agent, the one that leads: `/swarm` in front of your words asks it to share the work with helpers.

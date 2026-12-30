@@ -97,7 +97,7 @@ Ask the AI a question while it works.
 - The agent's work now sits under the right message.
 - Flip one switch in setup to skip permission popups.
 - If cecil restarts mid-job, the agent keeps going.
-- Drop /swarm in first and three AI agents jump on it.
+- /swarm now has one AI agent in charge of the others.
 - The model menu looks the same wherever you open it.
 - If you switch to another AI, it gets the chat so far.
 - I can add real sounds now, like paper ripping.
