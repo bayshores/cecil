@@ -689,7 +689,7 @@ pub fn default_agent_tools() -> Vec<JsonNode> {
             (
                 "description",
                 JsonNode::s(
-                    "See frames. sheet (default): 12 by shot; from/to. video: watch mp4. review: moments/seams (final needs). frame: at t or times. frames: from/to, every:n, times. motion: graph+trace. audio: the sound as a picture. zoom: layer. strip: anim (every:true). compare: rev. changed: since last. variants. try: sketch clip. source: clips/layer; crop:[x,y,w,h]% close. board: storyboard. reference: ref at t. versus: vs refs; from/to runs both. viewer: fresh viewer. critique: P0s block final.",
+                    "See frames. sheet (default): 12 by shot; from/to. video: watch mp4. review: moments/seams (final needs). frame: at t or times. frames: from/to, every:n, times. motion: graph+trace. audio: the sound as a picture; ask:\"...\" has a model that hears answer. zoom: layer. strip: anim (every:true). compare: rev. changed: since last. variants. try: sketch clip. source: clips/layer; crop:[x,y,w,h]% close. board: storyboard. reference: ref at t. versus: vs refs; from/to runs both. viewer: fresh viewer. critique: P0s block final.",
                 ),
             ),
             (
@@ -1485,15 +1485,15 @@ mod tests {
             INSTRUCTIONS_CHAR_LIMIT
         );
         // Catalog hash for the ten cecil tools.
-        assert_eq!(tools_hash(&tools), "3faa20baf1b1279c");
+        assert_eq!(tools_hash(&tools), "12572a4a1c7d0b40");
         assert!(
             report.definition_tokens <= 5_400,
             "tool list is {} tokens ({} chars), over 5,400 target",
             report.definition_tokens,
             report.definition_chars
         );
-        assert_eq!(report.definition_chars, 10_846);
-        assert_eq!(report.definition_tokens, 5_165);
+        assert_eq!(report.definition_chars, 10_889);
+        assert_eq!(report.definition_tokens, 5_186);
 
         // No em dashes (U+2014) anywhere in instructions or tool definitions.
         assert!(!AGENT_INSTRUCTIONS.contains('\u{2014}'));

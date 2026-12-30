@@ -112,6 +112,9 @@ A video of 10 s or more with no song under it is never silent by accident:
 
 `look {mode:"audio", from?, to?, layer?}` draws it: frames, every pitch of the mix under them, a row for
 each layer, and in words the cuts nothing starts on. Does it fill, thin out and stop where the story does?
+You hear nothing? `ask:"<one question>"` on that call has a model that hears listen to at most 60 s and answer:
+"what do you hear, and when?", "is the voice clear over the music?". The person allows it once per video.
+Its times are rough (use the sharp starts), and it names sounds: the person says if they are right.
 A whole song, placed or not: `look {mode:"motion", ref:"sound", layer:"<the import's id or name, or a layer>"}`
 gives its tempo, parts with energy, drops, loudest hits, quiet parts and where two pieces join on the beat.
 `look {mode:"motion", ref:"sound"}` (the CLI also takes `mode:"sound"`) measures the mix (nothing

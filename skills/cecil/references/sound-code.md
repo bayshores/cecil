@@ -51,7 +51,8 @@ Starts should fall on what is seen. A level that stays flat while the picture ch
 it moves, means the numbers fed to it are too big or too small. Then see it with the rest:
 `look {mode:"audio", from?, to?, layer?}` draws the frames, every pitch of the mix under them, and a row
 for each layer. Even stripes for seconds are a drone; one block of color is noise that hides the rest;
-a gap where the picture moves is a missing sound. Then `check` for the mix.
+a gap where the picture moves is a missing sound. Add `ask:"what do you hear, and when?"` to learn what
+a model that hears takes it for (soundtrack.md). Then `check` for the mix.
 
 ## What makes it sound real
 

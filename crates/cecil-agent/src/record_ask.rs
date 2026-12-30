@@ -102,12 +102,24 @@ pub(crate) async fn person_says(
     input: &Value,
     after: &str,
 ) -> Result<Option<ToolResponse>, AgentError> {
+    let verb = ToolVerb::Project;
+    person_allows(svc, caller, question, project, (verb, input), after).await
+}
+
+/// The same for a call of any tool.
+pub(crate) async fn person_allows(
+    svc: &AgentService,
+    caller: &CallerContext,
+    question: ApprovalKindSpec,
+    project: Option<&str>,
+    (verb, input): (ToolVerb, &Value),
+    after: &str,
+) -> Result<Option<ToolResponse>, AgentError> {
     let covers = question.targets.as_deref().unwrap_or_default();
     let known = svc.dashboard_state();
     if project.is_some_and(|id| known.person_allowed(id, &question.kind, covers)) {
         return Ok(None);
     }
-    let verb = ToolVerb::Project;
     let mut answer = approval_for(svc, caller, vec![question], project, verb, input, None).await?;
     if let Some(answer) = &mut answer
         && answer.data["status"] == "awaiting_approval"

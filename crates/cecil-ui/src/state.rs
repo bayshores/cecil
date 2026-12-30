@@ -1448,6 +1448,9 @@ pub struct SettingsState {
     pub approval_film_app: String,
     pub approval_film_risky: String,
     pub approval_draw_picture: String,
+    pub approval_listen: String,
+    /// Who listens for an agent that cannot hear: a model id, `off`, or empty while cecil picks.
+    pub listener: String,
     pub limit_final_render_frames: u32,
     pub limit_import_mb: u32,
     // Export
@@ -1514,6 +1517,7 @@ impl SettingsState {
             "film-app" => &mut self.approval_film_app,
             "film-risky" => &mut self.approval_film_risky,
             "draw-picture" => &mut self.approval_draw_picture,
+            "listen" => &mut self.approval_listen,
             _ => return,
         };
         *rule = policy;
@@ -1567,6 +1571,8 @@ impl Default for SettingsState {
             approval_film_app: "ask".to_string(),
             approval_film_risky: "ask".to_string(),
             approval_draw_picture: "ask".to_string(),
+            approval_listen: "ask".to_string(),
+            listener: String::new(),
             limit_final_render_frames: 600,
             limit_import_mb: 200,
             export_encoder: "auto".to_string(),

@@ -111,6 +111,12 @@ fn plain_question(kinds: &[&str], facts: &Value) -> Option<String> {
             "Okay to send words and a few pictures from this video to Codex so it can draw?"
                 .to_string(),
         ),
+        ["listen"] => {
+            let who = if yes("deaf") { "Claude" } else { "Your agent" };
+            Some(format!(
+                "{who} can't hear. Okay to send the sound of this video to Gemini so it can listen?"
+            ))
+        }
         ["film-risky"] => {
             let press = format!(
                 "Press {} on {}?",
@@ -429,6 +435,10 @@ mod tests {
         assert_eq!(
             asked(&["draw-picture"], json!({})),
             "Okay to send words and a few pictures from this video to Codex so it can draw?"
+        );
+        assert_eq!(
+            asked(&["listen"], json!({ "deaf": true })),
+            "Claude can't hear. Okay to send the sound of this video to Gemini so it can listen?"
         );
         // The stage shows the same facts, when the question is to film clips.
         let site = json!({ "site": "a.dev", "clips": ["Home", "Prices"], "instead": "b.dev" });

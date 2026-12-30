@@ -60,6 +60,7 @@ pub fn call_result_line(verb: &str, data: &Value) -> Option<String> {
             .and_then(|m| m.get("name").or_else(|| m.get("fileName")))
             .and_then(Value::as_str)?
             .to_string(),
+        "listen" => data.get("heard").and_then(Value::as_str)?.to_string(),
         "render" => {
             let job = data.get("job").unwrap_or(data);
             let format = job.get("format").and_then(Value::as_str)?;

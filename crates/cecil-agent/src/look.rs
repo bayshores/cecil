@@ -1215,16 +1215,17 @@ pub async fn handle_look(
         return Ok(answer);
     }
     if mode == "audio" {
-        let mut answer = Box::pin(crate::sound_sheet::look_audio(
+        let call = crate::listener::SoundCall {
             svc,
-            &project_id,
+            caller,
+            project: &project_id,
             rev,
-            &doc,
-            &scene,
-            &codes,
+            doc: &doc,
+            scene: &scene,
+            codes: &codes,
             input,
-        ))
-        .await?;
+        };
+        let mut answer = Box::pin(call.look()).await?;
         attach_pictures(&mut answer, input)?;
         return Ok(answer);
     }

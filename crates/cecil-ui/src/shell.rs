@@ -5055,6 +5055,10 @@ impl CecilWorkspaceView {
                 self.state.settings.max_helper_agents = max_helpers.clamp(1, 6);
                 self.send_settings_sync();
             }
+            SettingsEvent::SetListener(who) => {
+                self.state.settings.listener = who;
+                self.send_settings_sync();
+            }
             SettingsEvent::ToggleStopStoryboard => {
                 self.state.settings.stop_on_storyboard = !self.state.settings.stop_on_storyboard;
                 self.send_settings_sync();

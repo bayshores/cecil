@@ -1,9 +1,10 @@
 //! What the messages of `agy acp` say, in the words and events of a turn.
 
-use serde_json::Value;
+use base64::Engine;
+use serde_json::{Value, json};
 
 use crate::helpers::HelperNews;
-use crate::providers::ChatStreamEvent;
+use crate::providers::{ChatStreamEvent, ProviderConfig};
 use crate::tool_target::{redact_secrets, said_and_target, short_target};
 
 /// The reason and target of one ACP `tool_call` update: `rawInput` (or `args`) first, then the
@@ -38,6 +39,18 @@ pub(crate) fn acp_tool_said_and_target(update: &Value) -> (Option<String>, Optio
     (said, target)
 }
 
+/// The first message of a turn, with the sound it is about in front of its words.
+pub(crate) fn first_message(mut params: Value, config: &ProviderConfig) -> Value {
+    if let Some(sound) = &config.hears
+        && let Some(parts) = params["prompt"].as_array_mut()
+    {
+        let data = base64::engine::general_purpose::STANDARD.encode(sound.as_slice());
+        let sound = json!({ "type": "audio", "mimeType": "audio/wav", "data": data });
+        parts.insert(0, sound);
+    }
+    params
+}
+
 /// Antigravity never says which helper started or ended: its files do.
 pub(crate) fn see_helpers(session: Option<&str>) -> ChatStreamEvent {
     let by = session.map(str::to_string);
@@ -57,8 +70,6 @@ pub(crate) fn acp_stop_reason_message(label: &str, reason: &str) -> String {
 
 #[cfg(test)]
 mod tests {
-    use serde_json::json;
-
     use super::*;
 
     #[test]

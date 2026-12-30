@@ -3762,6 +3762,8 @@ fn known_tool_words(name: &str) -> Option<&'static str> {
         "edit" => "Editing",
         "check" => "Checking the video",
         "look" => "Looking at frames",
+        "look-sound" => "Checking the sound",
+        "listen" => "Gemini listening",
         "render" => "Rendering",
         "project" => "Setting up the project",
         "record" => "Filming",

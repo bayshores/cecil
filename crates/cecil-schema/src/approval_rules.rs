@@ -3,7 +3,7 @@
 
 use serde::{Deserialize, Serialize};
 
-pub const APPROVAL_KINDS: [&str; 11] = [
+pub const APPROVAL_KINDS: [&str; 12] = [
     "final-render",
     "delete-scene",
     "delete-project",
@@ -18,6 +18,8 @@ pub const APPROVAL_KINDS: [&str; 11] = [
     "film-risky",
     // A picture made by the person's own Codex: words and pictures of the video go to its maker.
     "draw-picture",
+    // Sound of the video goes to a model that can hear it.
+    "listen",
 ];
 
 /// The kind of a final that goes out with known problems, by the person's click.

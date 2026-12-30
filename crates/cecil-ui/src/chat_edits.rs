@@ -367,6 +367,8 @@ fn did(summary: &str) -> &str {
         "Editing" => "Edited",
         "Checking the video" => "Checked the video",
         "Looking at frames" => "Looked at frames",
+        "Checking the sound" => "Checked the sound",
+        "Gemini listening" => "Gemini heard",
         "Rendering" => "Rendered",
         "Setting up the project" => "Set up the project",
         "Filming" => "Filmed",

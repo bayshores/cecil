@@ -54,6 +54,41 @@ fn heard(
     Ok(both.map(|(l, r)| (l + r) * 0.5).collect())
 }
 
+/// The layer a call names, by its id.
+pub(crate) fn asked_layer(
+    doc: &Document,
+    codes: &AgentCodes,
+    input: &Value,
+) -> Result<Option<String>, AgentError> {
+    (input["layer"].as_str())
+        .map(|name| RefResolver::new(doc, codes).resolve(name, RefKind::Layer))
+        .transpose()
+        .map_err(|e| AgentError::NotFound(e.message))
+}
+
+/// One stretch of the mix, or of one layer, as one channel, with its samples per second.
+pub(crate) async fn stretch_sound(
+    svc: &AgentService,
+    scene: &Scene,
+    layer: Option<String>,
+    span: (f64, f64),
+) -> Result<(Vec<f32>, f64), AgentError> {
+    let library = svc.media().as_ref().clone();
+    let scene = match layer {
+        Some(id) => only(scene, |l| l.id == id),
+        None => scene.clone(),
+    };
+    let made = tokio::task::spawn_blocking(move || {
+        heard(&library, &scene, &DecodedClipCache::default_budget(), span)
+    });
+    let samples = made
+        .await
+        .map_err(|e| AgentError::Internal(format!("the sound worker failed: {e}")))?
+        .map_err(|e| AgentError::Internal(format!("the sound could not be read: {e}")))?;
+    let rate = samples.len() as f64 / (span.1 - span.0);
+    Ok((samples, rate))
+}
+
 /// How strong each pitch is around sample `at`, in dB, from `size` samples.
 fn pitches(samples: &[f32], at: usize, size: usize) -> Vec<f64> {
     let mut re = vec![0.0; size];
@@ -332,10 +367,7 @@ pub(crate) async fn look_audio(
     input: &Value,
 ) -> Result<ToolResponse, AgentError> {
     let span = crate::review::stretch(input, scene)?.unwrap_or((0.0, scene.duration.max(0.1)));
-    let asked = (input["layer"].as_str())
-        .map(|name| RefResolver::new(doc, codes).resolve(name, RefKind::Layer))
-        .transpose()
-        .map_err(|e| AgentError::NotFound(e.message))?;
+    let asked = asked_layer(doc, codes, input)?;
     let sounding = |id: &str| asked.as_ref().is_none_or(|one| one == id);
     let lanes: Vec<(String, String)> = (scene.layers.iter())
         .filter(|l| l.visible && crate::sound_map::is_sound_layer(l) && sounding(&l.id))

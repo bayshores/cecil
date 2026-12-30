@@ -21,7 +21,9 @@ use tokio::sync::watch;
 
 use cecil_store::usage::{PlanLimit, UsageApp};
 
-use crate::acp_words::{acp_stop_reason_message, acp_tool_said_and_target, see_helpers};
+use crate::acp_words::{
+    acp_stop_reason_message, acp_tool_said_and_target, first_message, see_helpers,
+};
 pub use crate::agent_env::{PARENT_SESSION_ENV_VARS, apply_env_flag, sanitized_agent_env};
 use crate::helpers::{HelperNews, TurnHelpers};
 use crate::types::AgentError;
@@ -161,6 +163,8 @@ pub enum ProviderToolsMode {
     CecilOnly,
     /// cecil's MCP tools plus read-only file/web search tools.
     Read,
+    /// No tool at all, cecil's own neither: what the agent is given may be words of a stranger.
+    Nothing,
 }
 
 impl ProviderToolsMode {
@@ -174,7 +178,7 @@ impl ProviderToolsMode {
 }
 
 /// MCP server launch specification injected into a provider turn.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct McpServerSpec {
     pub command: String,
@@ -213,6 +217,10 @@ pub struct ProviderConfig {
     /// How many helper agents it may have at work at once; 0: it works alone.
     #[serde(default)]
     pub helpers: u8,
+    /// A sound (WAV) that the one message of this turn is about. The turn then gets no tool and no
+    /// rules of the chat (`listener`).
+    #[serde(skip)]
+    pub hears: Option<std::sync::Arc<Vec<u8>>>,
     #[serde(default)]
     pub env_overrides: BTreeMap<String, String>,
 }
@@ -942,7 +950,7 @@ pub fn may_run_acp_tool(tool_call: &Value, tools: ProviderToolsMode, server: &st
         .get("kind")
         .and_then(Value::as_str)
         .unwrap_or("other");
-    if ACP_CHANGING_KINDS.contains(&kind) {
+    if tools == ProviderToolsMode::Nothing || ACP_CHANGING_KINDS.contains(&kind) {
         return false;
     }
     if ACP_READING_KINDS.contains(&kind) {
@@ -1417,12 +1425,16 @@ where
         .iter()
         .map(|(name, value)| json!({ "name": name, "value": value }))
         .collect();
-    let mcp_servers = json!([{
+    let own_server = json!([{
         "name": ACP_SERVER_NAME,
         "command": config.mcp.command,
         "args": config.mcp.args,
         "env": env_entries,
     }]);
+    let mcp_servers = match config.hears {
+        Some(_) => json!([]),
+        None => own_server,
+    };
     let cwd_str = config.cwd.to_string_lossy().into_owned();
 
     let opened = if let Some(ref existing) = session_id
@@ -1602,7 +1614,7 @@ where
         reader,
         &mut next_id,
         "session/prompt",
-        prompt_params(Some(&active_session), prompt),
+        first_message(prompt_params(Some(&active_session), prompt), config),
         config.tools,
         live,
         Some(&active_session),
@@ -1735,7 +1747,7 @@ where
     }
     let config = &effective_config;
     // Claude Code takes the chat's rules as a system prompt (`build_claude_args`).
-    let ruled = (config.kind != ProviderKind::ClaudeCode).then(|| {
+    let ruled = (config.kind != ProviderKind::ClaudeCode && config.hears.is_none()).then(|| {
         let about_helpers = crate::helpers::helper_rules(config.kind, config.helpers);
         with_chat_rules(&format!("{}{about_helpers}", rules_of(config)), prompt)
     });
@@ -1988,6 +2000,7 @@ mod tests {
             watches_video: false,
             side_chat: false,
             helpers: 0,
+            hears: None,
             env_overrides: BTreeMap::new(),
         }
     }
@@ -2283,6 +2296,11 @@ mod tests {
         assert!(may_run_acp_tool(
             &cecil_tool,
             ProviderToolsMode::CecilOnly,
+            ACP_SERVER_NAME
+        ));
+        assert!(!may_run_acp_tool(
+            &cecil_tool,
+            ProviderToolsMode::Nothing,
             ACP_SERVER_NAME
         ));
 

@@ -43,6 +43,8 @@ pub const FILM_SITE: &str = "film-site";
 pub const FILM_RISKY: &str = "film-risky";
 /// Pictures drawn by the person's own Codex: words and pictures of the video are sent to it.
 pub const DRAW_PICTURE: &str = "draw-picture";
+/// Sound of the video goes to a model that can hear it.
+pub const LISTEN: &str = "listen";
 
 /// Outcome recorded on an approval once executed or closed.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]

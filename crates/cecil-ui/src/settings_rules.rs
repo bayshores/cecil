@@ -205,6 +205,7 @@ where
             "Draw with Codex",
             s.approval_draw_picture.as_str(),
         ),
+        ("listen", "Send sound to Gemini", s.approval_listen.as_str()),
     ] {
         let note = auto_note(state.approval_mode, key, current);
         rules = rules.child(rule_row(
