@@ -1551,7 +1551,11 @@ impl CecilWorkspaceView {
                 // The next draw collects the pictures (`request_shot_pictures`).
                 LiveEvent::ShotPictures => {}
                 LiveEvent::ChangePictures { ask, pair } => {
-                    if let Some(old) = crate::change_view::keep(&ask, pair) {
+                    let old = match crate::crew_pictures::waits_for(&ask) {
+                        true => crate::crew_pictures::keep(&ask, pair),
+                        false => crate::change_view::keep(&ask, pair),
+                    };
+                    if let Some(old) = old {
                         cx.drop_image(old.before, None);
                         cx.drop_image(old.after, None);
                     }
@@ -6725,6 +6729,7 @@ impl CecilWorkspaceView {
         if may_make
             && let Some(bridge) = &self.live_bridge
             && let Some(ask) = crate::change_view::next_ask(&self.state)
+                .or_else(|| crate::crew_pictures::next_ask(&self.state))
         {
             bridge.request_change_pictures(ask);
         }

@@ -11,6 +11,8 @@ mod board;
 pub(crate) mod crew;
 #[path = "timeline_layout.rs"]
 pub(crate) mod layout;
+#[path = "timeline_says.rs"]
+mod says;
 #[path = "song_rows.rs"]
 pub mod song_rows;
 #[path = "timeline_sound.rs"]
@@ -547,6 +549,7 @@ where
         turn,
         half,
         bars,
+        crew_h,
         visual,
         music,
         sound,
@@ -643,13 +646,15 @@ where
             track,
             top: y,
             shown: half,
+            height: crew_h,
+            pictures: crew::pictures(state, crew_h),
             moves: !state.playing && edit.preview.is_none() && edit.marquee.is_none(),
             on_event: Rc::new(on_event.clone()),
         }
         .into_any_element()
     });
     if crew_works {
-        y += crew::CREW_H + plan.group_gap;
+        y += crew_h + plan.group_gap;
     }
     for (id, blocks) in [
         ("timeline-caption", &lanes.captions),

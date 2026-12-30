@@ -8,6 +8,8 @@ use crate::state::WorkPlace;
 /// How long an agent is still listed after its last call. It thinks between two calls, and one
 /// that left does not say so.
 const STAYS: Duration = Duration::from_secs(2 * 60);
+/// How long a helper that is done stays in the timeline.
+const LINGERS: Duration = Duration::from_secs(12);
 
 /// An agent that works, or did a moment ago. Calls the app itself makes are no agent's.
 fn is_here(agent: &LivePresence, now_ms: i64) -> bool {
@@ -87,49 +89,93 @@ pub(super) fn crew_on(
     let live_list = agents_on(&snap.live, project, now_ms);
     let newest = live_list.iter().max_by(|a, b| a.at.cmp(&b.at));
     let newest = newest.map(|agent| agent.agent_id.clone());
-    for (idx, presence) in live_list.iter().enumerate() {
-        let busy = presence.running > 0;
+    for (index, presence) in live_list.iter().enumerate() {
         crew.push(CrewMember {
-            id: presence.agent_id.clone(),
-            index: idx,
-            status: (presence.active_tool.as_deref().filter(|_| busy))
-                .map(tool_words)
-                .unwrap_or_else(|| "Thinking".to_string()),
             working: works(presence, own_done),
-            since_ms: iso_ms(&presence.at).filter(|_| busy),
             watched: newest.as_deref() == Some(presence.agent_id.as_str()),
-            task_summary: presence
-                .why
-                .clone()
-                .or_else(|| presence.focused_layer.clone())
-                .unwrap_or_default(),
-            next: (presence.next.clone())
-                .filter(|_| !busy)
-                .unwrap_or_default(),
-            place: places.get(&presence.agent_id).cloned(),
-            last_call_ms: iso_ms(&presence.at).unwrap_or_default(),
-            looks_at: (presence.time_seconds)
-                .filter(|_| presence.active_tool.as_deref() == Some("look"))
-                .map(|time_secs| crate::stage_follow::LookedAt {
-                    scene: presence.focused_scene.clone(),
-                    time_secs,
-                }),
-            app: agent_app_label(&presence.kind).to_string(),
-            model: presence.model.clone().unwrap_or_default(),
-            role: presence.role.clone().unwrap_or_default(),
-            recent: recent_call_chips(&snap.calls, &presence.agent_id),
+            ..member_of(snap, presence, index, places)
         });
     }
     crew
 }
 
-/// When the first agent that rests now leaves the list. `None` while there is none.
-pub(super) fn next_leaves(live: &[LivePresence], now_ms: i64) -> Option<Instant> {
-    let stays = i64::try_from(STAYS.as_millis()).unwrap_or(i64::MAX);
-    let left = (live.iter())
+/// The helpers that were done with `project` a moment ago. They stay at their part until their
+/// last change was in view: most of them are done before they are there.
+pub(super) fn leaving_on(
+    snap: &cecil_agent::crew::CrewSnapshot,
+    project: Option<&str>,
+    places: &HashMap<String, WorkPlace>,
+    now_ms: i64,
+) -> Vec<CrewMember> {
+    (snap.left.iter())
+        .filter(|agent| agent.project_id.as_deref() == project && lingers(agent, now_ms))
+        .map(|agent| CrewMember {
+            working: true,
+            ..member_of(snap, agent, 0, places)
+        })
+        .collect()
+}
+
+fn lingers(agent: &LivePresence, now_ms: i64) -> bool {
+    let stays = i64::try_from(LINGERS.as_millis()).unwrap_or(i64::MAX);
+    iso_ms(&agent.at).is_some_and(|at| now_ms - at < stays)
+}
+
+fn member_of(
+    snap: &cecil_agent::crew::CrewSnapshot,
+    presence: &LivePresence,
+    index: usize,
+    places: &HashMap<String, WorkPlace>,
+) -> CrewMember {
+    let busy = presence.running > 0;
+    CrewMember {
+        id: presence.agent_id.clone(),
+        index,
+        status: (presence.active_tool.as_deref().filter(|_| busy))
+            .map(tool_words)
+            .unwrap_or_else(|| "Thinking".to_string()),
+        since_ms: iso_ms(&presence.at).filter(|_| busy),
+        task_summary: presence
+            .why
+            .clone()
+            .or_else(|| presence.focused_layer.clone())
+            .unwrap_or_default(),
+        next: (presence.next.clone())
+            .filter(|_| !busy)
+            .unwrap_or_default(),
+        place: places.get(&presence.agent_id).cloned(),
+        why: presence.why.clone().unwrap_or_default(),
+        saved_rev: (snap.calls.iter().rev())
+            .filter(|call| call.agent_id == presence.agent_id)
+            .find_map(|call| call.rev),
+        last_call_ms: iso_ms(&presence.at).unwrap_or_default(),
+        looks_at: (presence.time_seconds)
+            .filter(|_| presence.active_tool.as_deref() == Some("look"))
+            .map(|time_secs| crate::stage_follow::LookedAt {
+                scene: presence.focused_scene.clone(),
+                time_secs,
+            }),
+        app: agent_app_label(&presence.kind).to_string(),
+        model: presence.model.clone().unwrap_or_default(),
+        role: presence.role.clone().unwrap_or_default(),
+        recent: recent_call_chips(&snap.calls, &presence.agent_id),
+        ..CrewMember::default()
+    }
+}
+
+/// When the first agent that rests now leaves the list, or a helper that is done the timeline.
+/// `None` while there is none.
+pub(super) fn next_leaves(snap: &cecil_agent::crew::CrewSnapshot, now_ms: i64) -> Option<Instant> {
+    let after = |agent: &LivePresence, stays: Duration| {
+        Some(iso_ms(&agent.at)? + i64::try_from(stays.as_millis()).ok()? - now_ms)
+    };
+    let rests = (snap.live.iter())
         .filter(|agent| agent.running == 0 && is_here(agent, now_ms))
-        .filter_map(|agent| Some(iso_ms(&agent.at)? + stays - now_ms))
-        .min()?;
+        .filter_map(|agent| after(agent, STAYS));
+    let done = (snap.left.iter())
+        .filter(|agent| lingers(agent, now_ms))
+        .filter_map(|agent| after(agent, LINGERS));
+    let left = rests.chain(done).min()?;
     Some(Instant::now() + Duration::from_millis(u64::try_from(left).ok()? + 50))
 }
 
@@ -177,18 +223,21 @@ mod tests {
         assert!(works(&live[0], None) && works(&live[0], iso_ms("2026-12-29T10:03:00Z")));
         assert!(!works(&live[0], iso_ms("2026-12-29T10:04:01Z")));
 
+        let snapshot =
+            |live: &[LivePresence], left: &[LivePresence]| cecil_agent::crew::CrewSnapshot {
+                rules: Default::default(),
+                members: Vec::new(),
+                locks: Vec::new(),
+                live: live.to_vec(),
+                activity: Vec::new(),
+                calls: Vec::new(),
+                left: left.to_vec(),
+            };
         // While it calls, its card has the reason. What comes next is for the time between two calls.
         let next = |running: usize| {
             let mut said = agent("a1", "codex", running, "2026-12-29T10:04:00Z");
             said.next = Some("fix the title".into());
-            let snap = cecil_agent::crew::CrewSnapshot {
-                rules: Default::default(),
-                members: Vec::new(),
-                locks: Vec::new(),
-                live: vec![said],
-                activity: Vec::new(),
-                calls: Vec::new(),
-            };
+            let snap = snapshot(&[said], &[]);
             let now = iso_ms("2026-12-29T10:04:10Z").expect("a time");
             crew_on(&snap, Some("p1"), None, &HashMap::new(), now)[0]
                 .next
@@ -206,8 +255,17 @@ mod tests {
             agent_works_on(&live[..1], &videos, now).as_deref(),
             Some("p1")
         );
-        assert!(next_leaves(&live[..1], now).is_some());
-        assert_eq!(next_leaves(&live[5..], now), None);
+        assert!(next_leaves(&snapshot(&live[..1], &[]), now).is_some());
+        assert_eq!(next_leaves(&snapshot(&live[5..], &[]), now), None);
+        // A helper that is done is no row, but the timeline keeps it for a moment.
+        let done = snapshot(&[], &live[..1]);
+        let lingers = |at: &str| {
+            let now = iso_ms(at).expect("a time");
+            assert!(crew_on(&done, Some("p1"), None, &HashMap::new(), now).is_empty());
+            leaving_on(&done, Some("p1"), &HashMap::new(), now).len()
+        };
+        assert_eq!(lingers("2026-12-29T10:04:09Z"), 1);
+        assert_eq!(lingers("2026-12-29T10:04:13Z"), 0);
         videos[0].trashed = true;
         assert_eq!(agent_works_on(&live[..1], &videos, now), None);
     }

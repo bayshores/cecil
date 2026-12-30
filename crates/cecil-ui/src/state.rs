@@ -6,6 +6,7 @@
 //! - No `"A · B"` dot-separated label strings and no connection jargon.
 
 mod board_view;
+mod crew;
 mod edits;
 mod film_stage;
 mod on_stage;
@@ -13,6 +14,7 @@ pub mod song_stage;
 pub mod tries;
 
 pub use board_view::{BoardMoment, BoardVersion, BoardView, OpenVersions};
+pub use crew::{CREW_RECENT_SHOWN, CrewCallChip, CrewMember, WorkPlace};
 pub use edits::{ActivityTurn, EditState, InspectedFrame, ToolCallItem};
 pub use film_stage::{
     AddressChange, FilmAsk, FilmDesk, FilmMoment, FilmScene, ShootOver, film_place, plain_address,
@@ -1170,66 +1172,6 @@ pub struct EditingQueued {
     pub draft: String,
 }
 
-/// Active agent session. Its card shows for one agent too; the multi-agent controls (watch,
-/// pause, stop) only appear when `crew.len() >= 2`.
-#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
-pub struct CrewMember {
-    pub id: String,
-    pub index: usize,
-    pub status: String,
-    pub working: bool,
-    pub watched: bool,
-    pub task_summary: String,
-    /// The app the agent runs in ("Claude Code", "Codex"); empty when it did not say.
-    #[serde(default)]
-    pub app: String,
-    /// Optional model identifier reported by the agent (`CECIL_AGENT_MODEL`).
-    #[serde(default)]
-    pub model: String,
-    /// Optional role label reported by the agent (`CECIL_AGENT_ROLE`).
-    #[serde(default)]
-    pub role: String,
-    /// While it thinks between two calls: its own words for what it does next.
-    #[serde(default)]
-    pub next: String,
-    /// The part of the open video its last call names; `None` when it names none.
-    #[serde(default)]
-    pub place: Option<WorkPlace>,
-    /// When its last call began or ended, in Unix milliseconds.
-    #[serde(default)]
-    pub last_call_ms: i64,
-    /// The moment its look shows, until its next call.
-    #[serde(default)]
-    pub looks_at: Option<crate::stage_follow::LookedAt>,
-    /// Since when its call runs, in Unix milliseconds. `None` between two calls.
-    #[serde(default)]
-    pub since_ms: Option<i64>,
-    /// Its recent finished calls, newest first (at most `CREW_RECENT_SHOWN`).
-    #[serde(default)]
-    pub recent: Vec<CrewCallChip>,
-}
-
-/// What an agent works on: the kind of job, and the part of a scene in seconds.
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
-pub struct WorkPlace {
-    pub tool: cecil_agent::call_work::Tool,
-    pub scene_id: String,
-    pub start_secs: f64,
-    pub end_secs: f64,
-}
-
-/// Recent calls shown on an agent's card.
-pub const CREW_RECENT_SHOWN: usize = 4;
-
-/// One recent call on an agent's card: the tool, whether it worked, and the agent's reason.
-#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
-pub struct CrewCallChip {
-    pub verb: String,
-    pub ok: bool,
-    #[serde(default)]
-    pub why: String,
-}
-
 /// What the agent studies now: references this turn's inspire calls found, and the project's
 /// saved references with their frame strips and what each lends the video.
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
@@ -1763,6 +1705,9 @@ pub struct AppState {
     pub activity_raw_calls: bool,
     pub overlay: OverlayState,
     pub crew: Vec<CrewMember>,
+    /// Helpers that were done a moment ago: the timeline still shows their last change.
+    #[serde(default)]
+    pub crew_leaving: Vec<CrewMember>,
 
     // New Video composer state
     pub new_video_prompt: String,
@@ -2120,6 +2065,7 @@ impl AppState {
             activity_raw_calls: false,
             overlay: OverlayState::None,
             crew: Vec::new(),
+            crew_leaving: Vec::new(),
             new_video_prompt: String::new(),
             new_video_format: "16:9 1080p".to_string(),
             new_video_aspect: "16:9".to_string(),
@@ -2427,6 +2373,8 @@ impl AppState {
         state.crew = vec![
             CrewMember {
                 place: None,
+                why: String::new(),
+                saved_rev: None,
                 last_call_ms: 0,
                 looks_at: None,
                 id: "agent-1".to_string(),
@@ -2451,6 +2399,8 @@ impl AppState {
             },
             CrewMember {
                 place: None,
+                why: String::new(),
+                saved_rev: None,
                 last_call_ms: 0,
                 looks_at: None,
                 id: "agent-2".to_string(),

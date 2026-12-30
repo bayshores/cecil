@@ -529,6 +529,8 @@ pub struct WorkspaceSyncPayload {
     pub queued_messages: Vec<QueuedChatItem>,
     pub activity_turns: Vec<ActivityTurn>,
     pub crew: Vec<CrewMember>,
+    /// Helpers that were done a moment ago.
+    pub crew_leaving: Vec<CrewMember>,
     /// `None` until this revision has been checked.
     pub checks: Option<Vec<QualityCheck>>,
     pub stops: Vec<StopCheckpoint>,
@@ -671,6 +673,7 @@ impl WorkspaceSyncPayload {
         }
 
         state.crew = self.crew.clone();
+        state.crew_leaving = self.crew_leaving.clone();
         state.agent_works_on.clone_from(&self.agent_works_on);
         // Stops waiting in other projects still need the person, unless dismissed.
         state.needs_items = self
@@ -1004,6 +1007,7 @@ struct BridgeRuntimeState {
     before_build: Option<board_screen::BeforeBuild>,
     /// When an agent that rests leaves the list.
     agent_leaves: Option<Instant>,
+    places: work_place::Places,
     /// The storyboard's film as it was last asked about.
     asked_film: Option<board_screen::AskedFilm>,
     project_meta_cache: HashMap<String, CachedProjectDimensions>,
@@ -1593,6 +1597,7 @@ impl BridgeRuntimeState {
             spoken_cache: VecDeque::new(),
             before_build: None,
             agent_leaves: None,
+            places: Default::default(),
             asked_film: None,
             project_meta_cache: HashMap::new(),
             storage_cache: None,
@@ -2018,6 +2023,8 @@ impl LiveDesktopBridge {
             let (Some(before), Some(after)) =
                 (version(ask.before_rev).await, version(ask.after_rev).await)
             else {
+                let pair = None;
+                push_event(&queue, &notify, LiveEvent::ChangePictures { ask, pair });
                 return;
             };
             painter.paint_change(before, after, move |made| {
@@ -3113,7 +3120,12 @@ async fn build_workspace_snapshot_inner(
         if board_screen::turned_down(&agent_state) {
             doc.board = None;
         }
-        work_places = work_place::places(&crew_snap.live, &pid, &doc, &agent_state.codes);
+        work_places = bridge_state.places.follow(
+            crew_snap.live.iter().chain(&crew_snap.left),
+            &pid,
+            &doc,
+            &agent_state.codes,
+        );
         storyboard = storyboard_from_document(&doc);
         // The voice lane's sentences: kept transcripts, read once per revision.
         spoken = match bridge_state.get_cached_spoken(&pid, rev) {
@@ -3317,9 +3329,10 @@ async fn build_workspace_snapshot_inner(
 
     let now_ms = i64::try_from(now_epoch_ms()).unwrap_or(i64::MAX);
     let agent_works_on = at_work::agent_works_on(&crew_snap.live, &projects, now_ms);
-    bridge_state.agent_leaves = at_work::next_leaves(&crew_snap.live, now_ms);
+    bridge_state.agent_leaves = at_work::next_leaves(&crew_snap, now_ms);
     // Active crew presence across the workspace.
     let active_pid_ref = active_project.as_ref().map(|p| p.id.as_str());
+    let crew_leaving = at_work::leaving_on(&crew_snap, active_pid_ref, &work_places, now_ms);
     let crew = at_work::crew_on(&crew_snap, active_pid_ref, own_done, &work_places, now_ms);
 
     // The parts of the open video each agent holds, and the first scene's lanes.
@@ -3439,6 +3452,7 @@ async fn build_workspace_snapshot_inner(
         queued_messages,
         activity_turns,
         crew,
+        crew_leaving,
         checks,
         stops,
         needs_items,
@@ -5525,6 +5539,7 @@ impl WorkspaceSyncPayload {
             queued_messages: state.queued_messages.clone(),
             activity_turns: state.activity_turns.clone(),
             crew: state.crew.clone(),
+            crew_leaving: state.crew_leaving.clone(),
             checks: state.checks.clone(),
             stops: state.stops.clone(),
             needs_items: state.needs_items.clone(),
@@ -6768,8 +6783,10 @@ mod tests {
             project_id: Some(project.into()),
             at: at.into(),
             result: (verb == "edit").then(|| "2 changes".into()),
+            rev: None,
         };
         let snap = CrewSnapshot {
+            left: Vec::new(),
             rules: Default::default(),
             members: Vec::new(),
             locks: Vec::new(),
@@ -6871,6 +6888,7 @@ mod tests {
             run_started_at_ms: None,
         };
         let snap = cecil_agent::crew::CrewSnapshot {
+            left: Vec::new(),
             rules: Default::default(),
             members: Vec::new(),
             live: Vec::new(),
@@ -6910,6 +6928,7 @@ mod tests {
             project_id: Some("p1".into()),
             at: at.into(),
             result: None,
+            rev: None,
         };
         let calls = [
             cecil_call("status", "2026-12-18T10:01:04Z"),
@@ -7081,6 +7100,7 @@ mod tests {
             AgentService::open(cecil_agent::ServiceConfig::new(&temp.path)).expect("open service");
         let mut runtime = BridgeRuntimeState::new();
         let snap = cecil_agent::crew::CrewSnapshot {
+            left: Vec::new(),
             rules: Default::default(),
             members: Vec::new(),
             live: Vec::new(),

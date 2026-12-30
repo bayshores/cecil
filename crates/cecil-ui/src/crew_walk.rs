@@ -40,6 +40,12 @@ pub(crate) struct Worker {
     pub busy: bool,
     /// It has not called for a long time: it sits down.
     pub quiet: bool,
+    /// What it says now, and what it said about its last call.
+    pub words: String,
+    pub did: String,
+    /// The version of the video its last edit made, and whether that was a moment ago.
+    pub saved_rev: Option<u64>,
+    pub news: bool,
     /// What it is called: its job, else its app.
     pub name: String,
 }
@@ -166,6 +172,11 @@ impl Walks {
             .retain(|_, walk| !walk.leaves || beat < walk.since + walk.takes());
     }
 
+    /// It stands at its part.
+    pub(crate) fn is_there(&self, id: &str, beat: u64) -> bool {
+        (self.walks.get(id)).is_some_and(|walk| !walk.leaves && walk.x(beat) == walk.to)
+    }
+
     /// Everyone's drawing at `beat`, from left to right.
     pub(crate) fn drawn(&self, beat: u64, still: bool) -> Vec<Drawn> {
         let mut all: Vec<Drawn> = (self.walks.iter())
@@ -233,6 +244,10 @@ mod tests {
             tool: Tool::Hammer,
             busy,
             quiet: false,
+            words: String::new(),
+            did: String::new(),
+            saved_rev: None,
+            news: false,
             name: String::new(),
         }
     }

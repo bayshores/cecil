@@ -10,20 +10,63 @@ use cecil_store::AgentCodes;
 
 use crate::state::WorkPlace;
 
-/// The places of the agents on `project`, by agent.
-pub(super) fn places(
-    live: &[LivePresence],
-    project: &str,
-    doc: &Document,
-    codes: &AgentCodes,
-) -> HashMap<String, WorkPlace> {
-    (live.iter())
-        .filter(|agent| agent.project_id.as_deref() == Some(project))
-        .filter_map(|agent| {
-            let place = place_of(agent.work.as_ref()?, doc, codes)?;
-            Some((agent.agent_id.clone(), place))
+/// Where each agent worked last, by agent.
+#[derive(Default)]
+pub(super) struct Places {
+    project: String,
+    known: HashMap<String, WorkPlace>,
+}
+
+impl Places {
+    /// The places of the agents on `project`, by agent. One whose call names no part (a search in
+    /// the library, a look at the whole video) stays where it was.
+    pub(super) fn follow<'a>(
+        &mut self,
+        agents: impl Iterator<Item = &'a LivePresence>,
+        project: &str,
+        doc: &Document,
+        codes: &AgentCodes,
+    ) -> HashMap<String, WorkPlace> {
+        if self.project != project {
+            *self = Self {
+                project: project.to_string(),
+                known: HashMap::new(),
+            };
+        }
+        self.known = agents
+            .filter(|agent| agent.project_id.as_deref() == Some(project))
+            .filter_map(|agent| {
+                let work = agent.work.as_ref()?;
+                let last = self.known.get(&agent.agent_id);
+                let place = stays_or_goes(last, place_of(work, doc, codes), work.tool)?;
+                Some((agent.agent_id.clone(), place))
+            })
+            .collect();
+        self.known.clone()
+    }
+}
+
+/// A look at one moment of the part it works on is still that part.
+fn stays_or_goes(
+    last: Option<&WorkPlace>,
+    now: Option<WorkPlace>,
+    tool: cecil_agent::call_work::Tool,
+) -> Option<WorkPlace> {
+    let stays = |last: &WorkPlace| {
+        now.as_ref().is_none_or(|now| {
+            now.scene_id == last.scene_id
+                && now.start_secs == now.end_secs
+                && now.start_secs >= last.start_secs
+                && now.end_secs <= last.end_secs
         })
-        .collect()
+    };
+    match last.filter(|last| stays(last)) {
+        Some(last) => Some(WorkPlace {
+            tool,
+            ..last.clone()
+        }),
+        None => now,
+    }
 }
 
 /// `None` when the call names nothing that is in the video: nobody guesses where that is.
@@ -113,5 +156,25 @@ mod tests {
         let rain = place(&doc, None, Some("rain"), None);
         assert_eq!(rain, Some(("s-b".into(), 0.0, 4.0)));
         assert_eq!(place(&doc, None, None, Some(1.0)), None, "which scene?");
+    }
+    #[test]
+    fn a_call_that_names_no_part_leaves_the_agent_where_it_is() {
+        let at = |start_secs, end_secs| WorkPlace {
+            tool: Tool::Hammer,
+            scene_id: "s-a".into(),
+            start_secs,
+            end_secs,
+        };
+        let last = at(2.0, 5.0);
+        let goes = |now| {
+            let place = stays_or_goes(Some(&last), now, Tool::Magnifier)?;
+            Some((place.tool, place.start_secs, place.end_secs))
+        };
+        let stays = Some((Tool::Magnifier, 2.0, 5.0));
+        assert_eq!(goes(None), stays);
+        assert_eq!(goes(Some(at(3.0, 3.0))), stays);
+        assert_eq!(goes(Some(at(6.0, 6.0))), Some((Tool::Hammer, 6.0, 6.0)));
+        assert_eq!(goes(Some(at(2.0, 4.0))), Some((Tool::Hammer, 2.0, 4.0)));
+        assert_eq!(stays_or_goes(None, None, Tool::Hammer), None);
     }
 }

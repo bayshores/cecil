@@ -130,7 +130,8 @@ async fn a_helper_calls_as_itself_and_leaves_its_leaders_notes() {
     // Done, it is gone at once. An agent that only thinks stays.
     svc.hear_helper("chat", &news[5]);
     assert!(jobs().is_empty());
-    assert_eq!(svc.crew().snapshot().live.len(), before - 1);
+    let snap = svc.crew().snapshot();
+    assert_eq!((snap.live.len(), snap.left.len()), (before - 1, 1));
 }
 
 #[test]

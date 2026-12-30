@@ -9,7 +9,9 @@ use gpui::{
     div, fill, point, prelude::*, px, rgb, size,
 };
 
+use super::says::BubblePictures;
 use super::{Place, Sheet, TimelineEvent, Track, plain};
+use crate::crew_says::{Speaker, Talks, words};
 use crate::crew_walk::{Drawn, View, Walks, Worker};
 use crate::mascot_art::{Pose, runs};
 use crate::mascot_work::Who;
@@ -20,6 +22,10 @@ use crate::state::AppState;
 
 /// How high the row is: the tallest character with its headphones on.
 pub(super) const CREW_H: f32 = 76.0;
+/// The room over it for what they say.
+pub(super) const SAYS_H: f32 = super::says::HIGH;
+/// An edit is news for this long.
+const NEWS_MS: i64 = 12_000;
 /// A call that ended is still work for this long: most calls are shorter than a look at them.
 const STILL_BUSY_MS: i64 = 2_500;
 /// An agent that has not called for this long sits down.
@@ -28,13 +34,13 @@ const QUIET_MS: i64 = 45_000;
 /// The agents that have a place in the scene on the timeline. One alone has the big picture to
 /// itself (`stage_follow`) and is not drawn here.
 pub(crate) fn workers(state: &AppState) -> Vec<Worker> {
-    if state.crew.iter().filter(|agent| agent.working).count() < 2 {
+    let all = || (state.crew.iter().filter(|agent| agent.working)).chain(&state.crew_leaving);
+    if all().count() < 2 {
         return Vec::new();
     }
     let scene = state.scenes.get(state.active_scene_index);
     let now = i64::try_from(crate::live_bridge::now_epoch_ms()).unwrap_or(i64::MAX);
-    (state.crew.iter())
-        .filter(|agent| agent.working)
+    all()
         .filter_map(|agent| {
             let place = agent.place.as_ref()?;
             scene.filter(|scene| scene.id == place.scene_id)?;
@@ -44,14 +50,19 @@ pub(crate) fn workers(state: &AppState) -> Vec<Worker> {
                 "Antigravity" => UsageApp::Agy,
                 _ => UsageApp::Other,
             };
+            let lately = agent.since_ms.is_some() || now - agent.last_call_ms < STILL_BUSY_MS;
             Some(Worker {
+                words: words(agent, place.tool, lately),
+                did: words(agent, place.tool, true),
+                saved_rev: agent.saved_rev,
+                news: now - agent.last_call_ms < NEWS_MS,
                 id: agent.id.clone(),
                 who: Who::of(app)?,
                 at_secs: (place.start_secs + place.end_secs) / 2.0,
                 part: (place.start_secs, place.end_secs),
                 tool: place.tool,
                 quiet: agent.since_ms.is_none() && now - agent.last_call_ms > QUIET_MS,
-                busy: agent.since_ms.is_some() || now - agent.last_call_ms < STILL_BUSY_MS,
+                busy: lately,
                 name: [&agent.role, &agent.app]
                     .into_iter()
                     .find(|n| !n.is_empty())?
@@ -81,6 +92,16 @@ pub(super) fn mark_parts(
     }
 }
 
+/// What can stand in each worker's bubble, or nothing when the row has no room for bubbles.
+pub(super) fn pictures(state: &AppState, row_h: f32) -> Vec<BubblePictures> {
+    if row_h < CREW_H + SAYS_H {
+        return Vec::new();
+    }
+    (workers(state).iter())
+        .map(|worker| BubblePictures::of(state, worker))
+        .collect()
+}
+
 type OnEvent = Rc<dyn Fn(TimelineEvent, &mut Window, &mut App)>;
 
 /// The row of characters.
@@ -93,6 +114,9 @@ pub(super) struct CrewRow {
     pub moves: bool,
     /// How far the row is in view, 0 to 1.
     pub shown: f32,
+    pub height: f32,
+    /// What stands in each worker's bubble; none at all in a window without room for bubbles.
+    pub pictures: Vec<BubblePictures>,
     pub on_event: OnEvent,
 }
 
@@ -100,6 +124,9 @@ pub(super) struct CrewRow {
 struct Stage {
     walks: Walks,
     clock: Clock,
+    talks: Talks,
+    /// The agent under the pointer: its bubble is open.
+    over: Option<String>,
 }
 
 impl RenderOnce for CrewRow {
@@ -112,15 +139,34 @@ impl RenderOnce for CrewRow {
             seconds: self.track.seconds,
             width: self.track.width,
         };
-        let (drawn, due) = stage.update(cx, |stage, _| {
+        let speaks = |walks: &Walks, beat| -> Vec<Speaker> {
+            (self.workers.iter().zip(&self.pictures))
+                .filter(|(one, _)| !one.quiet)
+                .map(|(one, pictures)| Speaker {
+                    id: one.id.clone(),
+                    there: walks.is_there(&one.id, beat),
+                    part: one.part,
+                    words: one.words.clone(),
+                    did: one.did.clone(),
+                    busy: one.busy,
+                    saved: one.saved_rev.map(|rev| (rev, pictures.known)),
+                    news: one.news,
+                })
+                .collect()
+        };
+        let (drawn, mut said, over, due) = stage.update(cx, |stage, _| {
             let beat = stage.clock.beat(runs, crate::motion::now());
             stage.walks.follow(&self.workers, view, beat, still);
             let drawn = stage.walks.drawn(beat, still);
-            let next = (beat + 1..beat + 24).find(|at| stage.walks.drawn(*at, false) != drawn);
+            stage.talks.follow(&speaks(&stage.walks, beat), beat);
+            let said = stage.talks.said(beat, still);
+            let next = (beat + 1..beat + 24).find(|at| {
+                stage.walks.drawn(*at, false) != drawn || stage.talks.said(*at, false) != said
+            });
             // Once all are out, the bars wait for their place.
             let rest = if drawn.is_empty() { 1 } else { 24 };
             let due = runs.then(|| stage.clock.wait_for(next.unwrap_or(beat + rest)));
-            (drawn, due.flatten())
+            (drawn, said, stage.over.clone(), due.flatten())
         });
         if let Some(due) = due {
             wake_at(due, window, cx);
@@ -130,7 +176,7 @@ impl RenderOnce for CrewRow {
             .top(px(self.top))
             .left_0()
             .w_full()
-            .h(px(CREW_H))
+            .h(px(self.height))
             .opacity(self.shown);
         for one in &drawn {
             let Some(worker) = self.workers.iter().find(|worker| worker.id == one.id) else {
@@ -142,13 +188,29 @@ impl RenderOnce for CrewRow {
                 div()
                     .absolute()
                     .left(px(one.x - 34.0))
-                    .top_0()
+                    .bottom_0()
                     .w(px(68.0))
-                    .h_full()
+                    .h(px(CREW_H))
                     .id(SharedString::from(format!("crew-{}", one.id)))
                     .cursor_pointer()
+                    .on_hover({
+                        let (stage, id) = (stage.clone(), one.id.clone());
+                        move |on, _, cx| {
+                            stage.update(cx, |stage, cx| {
+                                if *on {
+                                    stage.over = Some(id.clone());
+                                } else if stage.over.as_ref() == Some(&id) {
+                                    stage.over = None;
+                                }
+                                cx.notify();
+                            });
+                        }
+                    })
                     .role(Role::Button)
-                    .aria_label(SharedString::from(worker.name.clone()))
+                    .aria_label(SharedString::from(format!(
+                        "{}: {}",
+                        worker.name, worker.words
+                    )))
                     .also_by_key(move |window, cx| on_key(TimelineEvent::SeekTo(at), window, cx))
                     .on_mouse_down(MouseButton::Left, move |_, window, cx| {
                         on_click(TimelineEvent::SeekTo(at), window, cx);
@@ -156,12 +218,26 @@ impl RenderOnce for CrewRow {
                     }),
             );
         }
+        for one in &mut said {
+            if over.as_ref() == Some(&one.id) {
+                one.since = u64::MAX;
+            }
+        }
+        let bubbles = super::says::Bubbles::of(
+            &said,
+            &drawn,
+            &self.workers,
+            &self.pictures,
+            (self.track.width, self.height),
+            window,
+        );
         let picture = canvas(
             |_, _, _| (),
-            move |bounds, (), window, _| {
+            move |bounds, (), window, cx| {
                 for one in &drawn {
                     paint(bounds, one, window);
                 }
+                bubbles.paint(bounds, window, cx);
             },
         );
         row.child(picture.absolute().inset_0())
@@ -214,6 +290,10 @@ mod tests {
         };
         state.crew = vec![agent("a", "Claude Code", at(&scene))];
         assert!(workers(&state).is_empty(), "the big picture follows it");
+        // A helper that was done a moment ago still counts.
+        state.crew_leaving = vec![agent("h", "Claude Code", at(&scene))];
+        assert_eq!(workers(&state).len(), 2);
+        state.crew_leaving.clear();
         state.crew.push(agent("b", "Codex", at("elsewhere")));
         state.crew.push(agent("c", "Codex", None));
         state.crew.push(agent("d", "Antigravity", at(&scene)));
