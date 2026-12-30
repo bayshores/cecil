@@ -238,6 +238,8 @@ pub(super) fn build_synced_settings(
     s.approval_film_app = pol_str("film-app");
     s.approval_film_risky = pol_str("film-risky");
     s.approval_draw_picture = pol_str("draw-picture");
+    s.approval_listen = pol_str("listen");
+    s.listener.clone_from(&dash.agents.listener);
     s.limit_final_render_frames = dash.limits.final_render_frames as u32;
     s.limit_import_mb = dash.limits.import_megabytes as u32;
 
@@ -374,6 +376,7 @@ pub(super) fn apply_ui_settings_to_schema(
         ("film-app", &ui.approval_film_app),
         ("film-risky", &ui.approval_film_risky),
         ("draw-picture", &ui.approval_draw_picture),
+        ("listen", &ui.approval_listen),
     ] {
         dst.approvals.insert(kind.to_string(), parse_pol(policy));
     }
@@ -414,6 +417,7 @@ pub(super) fn apply_ui_settings_to_schema(
     dst.notify.taps = ui.trackpad_taps;
     dst.sounds.search = ui.web_media_search;
     dst.agents.usage_from_terminal = ui.usage_from_terminal;
+    dst.agents.listener.clone_from(&ui.listener);
     if !ui.freesound_key.trim().is_empty() {
         dst.sounds.freesound_key = Some(ui.freesound_key.trim().to_string());
     }

@@ -330,6 +330,7 @@ fn shown_name(verb: ToolVerb, input: &Value) -> &'static str {
         ToolVerb::Project if action == Some("record") => "record",
         ToolVerb::Project if action == Some("draw") => "draw",
         ToolVerb::Notes => crate::notes::shown_name(action),
+        ToolVerb::Look if input["mode"] == "audio" => "look-sound",
         _ => verb.as_str(),
     }
 }

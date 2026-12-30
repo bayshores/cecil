@@ -1,14 +1,16 @@
 //! When two calls ask the person the same question, and when an earlier answer still counts.
 
 use crate::dashboard_state::{
-    ApprovalRecord, ApprovalRequest, DRAW_PICTURE, FILM_APP, FILM_RISKY, FILM_SITE,
+    ApprovalRecord, ApprovalRequest, DRAW_PICTURE, FILM_APP, FILM_RISKY, FILM_SITE, LISTEN,
 };
 
 /// The kind of a question that is about one target and not about one call (filming a place,
 /// drawing with an app), with what the yes would cover.
 pub(crate) fn target_asked(req: &ApprovalRequest) -> Option<(&str, &Vec<String>)> {
     (req.kinds.iter())
-        .find(|k| [FILM_APP, FILM_SITE, FILM_RISKY, DRAW_PICTURE].contains(&k.kind.as_str()))
+        .find(|k| {
+            [FILM_APP, FILM_SITE, FILM_RISKY, DRAW_PICTURE, LISTEN].contains(&k.kind.as_str())
+        })
         .and_then(|k| Some((k.kind.as_str(), k.targets.as_ref()?)))
 }
 

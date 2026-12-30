@@ -310,6 +310,10 @@ pub struct AgentsSettings {
     /// Count what agents started in a terminal use while they work with cecil.
     #[serde(default = "counts_terminal")]
     pub usage_from_terminal: bool,
+    /// The model that listens for an agent that cannot hear: its id, `off`, or empty while cecil
+    /// picks one.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub listener: String,
     #[serde(flatten)]
     pub extra: BTreeMap<String, Value>,
 }
@@ -326,6 +330,7 @@ impl Default for AgentsSettings {
             models: BTreeMap::new(),
             efforts: BTreeMap::new(),
             usage_from_terminal: counts_terminal(),
+            listener: String::new(),
             extra: BTreeMap::new(),
         }
     }

@@ -1166,6 +1166,14 @@ impl CrewRegistry {
         Some((helper.to_string(), self.agent_of(leader)))
     }
 
+    /// The last words of a helper, for its bubble.
+    pub(crate) fn helper_says(&self, member: &CrewMember, words: &str) {
+        let mut guard = self.inner.write().expect("crew lock poisoned");
+        if let Some(live) = guard.live.get_mut(&member.id) {
+            live.why = clean_why(Some(words));
+        }
+    }
+
     /// A helper is done: it is on no video anymore, unlike an agent that thinks between two calls.
     /// `shows_last`: the app still shows its last change for a moment.
     pub fn helper_left(&self, svc: &AgentService, helper: &str, shows_last: bool) {

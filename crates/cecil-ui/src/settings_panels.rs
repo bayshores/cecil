@@ -106,7 +106,7 @@ pub(crate) fn group_title(title: &str, fonts: &BundledFonts) -> Div {
 }
 
 /// Widest a row's control gets; the choices of every row share this edge.
-const CONTROL_W: f32 = 640.0;
+pub(crate) const CONTROL_W: f32 = 640.0;
 
 /// A setting: its name and a note on the left, what changes it on the right. In a narrow window
 /// the control goes under the name.

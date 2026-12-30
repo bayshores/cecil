@@ -124,6 +124,7 @@ mod line_peak;
 mod lines_heard;
 mod lip_look;
 mod lip_sync_op;
+pub mod listener;
 pub mod live_words;
 mod local_models;
 pub mod look;
@@ -386,6 +387,7 @@ pub struct AgentService {
     usage: usage_watch::UsageWatch,
     crew: Arc<crew::CrewRegistry>,
     helpers: Arc<helpers::HelperRegistry>,
+    heard_before: Arc<listener::HeardBefore>,
     chat: Arc<chat::ChatManager>,
     side_chats: Arc<chat::ChatManager>,
     old_teams: Arc<swarm::OldTeams>,
@@ -478,6 +480,7 @@ impl AgentService {
             usage,
             crew: crew_reg,
             helpers: Arc::default(),
+            heard_before: Arc::default(),
             chat: chat_mgr,
             side_chats,
             old_teams,
@@ -864,6 +867,11 @@ impl AgentService {
     /// The helper agents that cecil's own agents started.
     pub fn helpers(&self) -> &helpers::HelperRegistry {
         &self.helpers
+    }
+
+    /// What a listening model said before, by the sound and the question.
+    pub(crate) fn heard_before(&self) -> &listener::HeardBefore {
+        &self.heard_before
     }
 
     /// Access the multi-agent crew registry, presence tracker, and lock manager.

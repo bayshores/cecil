@@ -67,6 +67,8 @@ pub enum SettingsEvent {
     ConnectAgent(cecil_agent::setup::SingleClient),
     InstallCommand,
     SetMaxHelperAgents(u8),
+    /// Who listens for an agent that cannot hear: a model id, or `off`.
+    SetListener(String),
     // Stops
     ToggleStopStoryboard,
     ToggleStopRoughCut,

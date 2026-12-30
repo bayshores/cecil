@@ -4,13 +4,14 @@
 use std::rc::Rc;
 
 use cecil_agent::connections::{AgentLink, CommandLink, Connections};
+use cecil_agent::listener::{NOBODY, hearing_models};
 use cecil_agent::setup::SingleClient;
 use gpui::{App, Div, FontWeight, Hsla, IntoElement, RenderOnce, Window, div, prelude::*, px};
 
 use crate::mascots::{CAST, Front, Lineup};
 use crate::settings::SettingsEvent;
 use crate::settings_panels::{
-    button, group_title, noted_choices, rows, setting_row, side_by_side, switch, word,
+    CONTROL_W, button, group_title, noted_choices, rows, setting_row, side_by_side, switch, word,
 };
 use crate::state::AppState;
 use crate::theme::{BundledFonts, CecilTheme};
@@ -184,6 +185,36 @@ impl RenderOnce for Agents {
     }
 }
 
+/// Who listens for Claude. Nothing while no app here has a model that hears.
+fn who_listens<F>(state: &AppState, theme: &CecilTheme, on_event: &F) -> Option<Div>
+where
+    F: Fn(SettingsEvent, &mut Window, &mut App) + Clone + 'static,
+{
+    let listed = state.agent_model_lists.get("agy")?.models.iter();
+    let models = hearing_models(listed.map(|m| (&*m.id, &*m.name, m.watches_video)));
+    if models.is_empty() {
+        return None;
+    }
+    let off = (NOBODY.to_string(), "Off".to_string());
+    let options: Vec<(String, String)> = std::iter::once(off).chain(models).collect();
+    let setting = &state.settings.listener;
+    // Until the person picks, the first model listens.
+    let picked = (options.iter())
+        .position(|(id, _)| id == setting)
+        .unwrap_or(1);
+    let title = "Who listens for Claude";
+    let names: Vec<String> = options.iter().map(|(_, name)| name.clone()).collect();
+    let on_event = on_event.clone();
+    let row = crate::cinema::choice_row("settings-listener", title, names, picked, theme).on_pick(
+        move |i, window, cx| on_event(SettingsEvent::SetListener(options[i].0.clone()), window, cx),
+    );
+    Some(setting_row(
+        title,
+        Some("Claude can't hear, so another AI tells it what the sound is like.".into()),
+        div().w(px(CONTROL_W)).max_w_full().child(row),
+    ))
+}
+
 pub(crate) fn agents_panel<F>(
     state: &AppState,
     panel_w: f32,
@@ -214,6 +245,7 @@ where
             theme,
             on_event,
         ))
+        .children(who_listens(state, theme, on_event))
         .child(setting_row(
             "Read files and the web",
             None,
