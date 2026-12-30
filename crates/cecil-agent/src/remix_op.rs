@@ -8,9 +8,11 @@
 use std::fmt::Write as _;
 use std::path::{Path, PathBuf};
 
+use cecil_audio::remix_chords::Clash;
 use cecil_audio::remix_faults::Sung;
 use cecil_audio_plan::common::{is_effect, round3};
 use cecil_audio_plan::mix_song::{song_of, without_mixes};
+use cecil_audio_plan::music::SongShape;
 use cecil_audio_plan::remix_song::{SaidPiece, SongBars, even_bars, lay};
 use cecil_audio_plan::{SongPart, TranscriptWord, is_move_layer};
 use cecil_schema::{
@@ -132,7 +134,12 @@ pub(crate) async fn apply(
             .ok_or(said("start is a second of the scene."))?,
     };
     let (parts, rough) = crate::song_parts::get(svc, &bed.file, None).await?;
-    let (made_sound, faults, sung) = {
+    let crate::song_parts::Remixed {
+        made: made_sound,
+        faults,
+        clashes,
+        sung,
+    } = {
         let (remix, words) = (
             remix.clone(),
             sung_words(doc, &parts.of(SongPart::Vocals), &remix.song),
@@ -175,6 +182,7 @@ pub(crate) async fn apply(
         note.push_str(". Its beats moved: when it is done, detect_beats once for the cues");
     }
     note.push_str(&faults_told(&remix, sung));
+    note.push_str(&clashes_told(&remix, &clashes));
     if fills(scene, start, seconds) {
         note.push_str(ASK);
     }
@@ -356,6 +364,81 @@ fn faults_told(remix: &SongRemix, sung: Sung) -> String {
     told
 }
 
+/// Where parts from two places of the song are in different chords, and the bar that fits.
+fn clashes_told(remix: &SongRemix, clashes: &[Clash]) -> String {
+    /// The rest is found once these are moved.
+    const MOST: usize = 4;
+    let bar = |time: f64, first: f64| num(round((time - first) / remix.bar() + 1.0, 2));
+    let mut told = String::new();
+    for clash in clashes.iter().take(MOST) {
+        let song = |time: f64| bar(time, remix.first_bar);
+        let _ = write!(
+            told,
+            "\nchords clash at bar {}: {} from {} over {} from {}. From {} it fits",
+            bar(clash.at, 0.0),
+            clash.part.name(),
+            song(clash.from),
+            clash.under.name(),
+            song(clash.under_from),
+            song(clash.fits_from),
+        );
+    }
+    told
+}
+
+/// The song's phrases are this many bars.
+const PHRASE: i64 = 4;
+
+/// The bar each section of the song begins with. It is measured where the music changes, and the
+/// last beats before a phrase often lead into it, so it goes to the start of the phrase beside it.
+/// Also the bar the first phrase starts with, when most sections agree on it.
+fn section_bars(measured: &[f64]) -> (Vec<i64>, Option<i64>) {
+    let near = |bar: f64| bar.round() as i64;
+    let mut votes = [0_usize; PHRASE as usize];
+    // The first one is the start of the file.
+    for bar in measured
+        .iter()
+        .skip(1)
+        .filter(|bar| (*bar - bar.round()).abs() < 0.3)
+    {
+        votes[near(*bar).rem_euclid(PHRASE) as usize] += 1;
+    }
+    let most = votes.iter().copied().max().unwrap_or(0);
+    let phase = (0..PHRASE).find(|phase| votes[*phase as usize] == most);
+    let agreed = most >= 2 && votes.iter().filter(|votes| **votes == most).count() == 1;
+    let phase = phase.filter(|_| agreed);
+    let Some(phase) = phase else {
+        return (measured.iter().map(|bar| near(*bar).max(1)).collect(), None);
+    };
+    let to_phrase = |bar: f64| {
+        let phrases = ((bar - phase as f64) / PHRASE as f64).round() as i64;
+        let start = phrases * PHRASE + phase;
+        match (start as f64 - bar).abs() < 0.8 {
+            true => start,
+            false => near(bar),
+        }
+    };
+    let bars = measured.iter().map(|bar| to_phrase(*bar).max(1)).collect();
+    (bars, Some(if phase == 0 { PHRASE } else { phase }))
+}
+
+/// The sections of a song with the bar each begins with, and the bar of the first phrase.
+fn sections_of(song: &Path, bar_of: impl Fn(f64) -> f64) -> (Vec<(String, i64)>, Option<i64>) {
+    let shape = crate::timeline_ops::saved_song_shape(song)
+        .and_then(|shape| serde_json::from_value::<SongShape>(shape).ok());
+    if let Some(shape) = shape.filter(|shape| !shape.sections.is_empty()) {
+        let measured: Vec<f64> = shape.sections.iter().map(|s| bar_of(s.at)).collect();
+        let (bars, first) = section_bars(&measured);
+        let kinds = shape.sections.into_iter().map(|section| section.kind);
+        return (kinds.zip(bars).collect(), first);
+    }
+    // The music map has them in whole bars, so they say nothing about the phrases.
+    let map = crate::music_maps::saved_map(song);
+    let sections = map.iter().flat_map(|map| &map.sections);
+    let bars = sections.map(|s| (s.kind.clone(), bar_of(s.from).round() as i64));
+    (bars.collect(), None)
+}
+
 /// The song in words: what an agent needs to know to cut it.
 async fn map_of(
     svc: &AgentService,
@@ -376,11 +459,20 @@ async fn map_of(
         num(round(remix.first_bar, 2)),
     );
     let bar_of = |time: f64| ((time - remix.first_bar) / bar + 1.0).max(1.0);
-    if let Some(song) = crate::music_maps::saved_map(&bed.file) {
-        let sections = (song.sections.iter())
-            .map(|s| format!("{} {}", s.kind, bar_of(s.from + 0.05).floor()))
-            .collect::<Vec<_>>();
-        let _ = write!(map, "\nsections from bar: {}", sections.join(", "));
+    let (sections, first) = sections_of(&bed.file, bar_of);
+    if !sections.is_empty() {
+        let said: Vec<String> = (sections.iter())
+            .map(|(kind, bar)| format!("{kind} {bar}"))
+            .collect();
+        let _ = write!(map, "\nsections from bar: {}", said.join(", "));
+    }
+    if let Some(first) = first {
+        let _ = write!(
+            map,
+            "\nphrases of {PHRASE} bars start at bar {first}, {}, {} and so on: parts from different places fit together when they start at the same bar of a phrase",
+            first + PHRASE,
+            first + PHRASE * 2
+        );
     }
     let (parts, rough) = crate::song_parts::get(svc, &bed.file, None).await?;
     let singing = parts.of(SongPart::Vocals);
@@ -635,6 +727,19 @@ mod tests {
             edit(json!({ "op": "remix_song", "layer": "Song", "original": true })).await;
         assert!(back.ok, "{}", back.text);
         assert_eq!(scene.layers, before.layers);
+    }
+
+    #[test]
+    fn a_section_begins_with_the_phrase_it_leads_into() {
+        // The bass of the drop comes in half a bar early, and the build with its second beat.
+        let measured = [1.0, 8.38, 16.42, 49.0, 56.99, 83.9, 86.17];
+        assert_eq!(
+            section_bars(&measured),
+            (vec![1, 9, 17, 49, 57, 84, 86], Some(1))
+        );
+        let later = [1.0, 7.94, 15.98, 21.39, 23.76, 35.83];
+        assert_eq!(section_bars(&later), (vec![1, 8, 16, 21, 24, 36], Some(4)));
+        assert_eq!(section_bars(&[1.0, 5.1, 10.0]), (vec![1, 5, 10], None));
     }
 
     #[test]

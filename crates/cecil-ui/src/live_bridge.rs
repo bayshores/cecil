@@ -3107,6 +3107,7 @@ async fn build_workspace_snapshot_inner(
         cuts = cecil_agent::look::film_cuts(&doc);
 
         let agent_state = service.agent_state().read(&pid).await.unwrap_or_default();
+        cecil_agent::left_tries::finish(service, &pid, &agent_state).await;
         if board_screen::turned_down(&agent_state) {
             doc.board = None;
         }

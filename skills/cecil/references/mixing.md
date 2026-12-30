@@ -64,6 +64,9 @@ What people heard as mistakes: two drum fills over each other; one voice used in
 short spoken line that was moved, cut or turned up (leave it as it is); a hole where the song has none.
 `fit_music` does not cut a remix: lay the pieces so it ends with the video. After it, `detect_beats`.
 
+Parts from two places of the song go together when their chords do: the map says where its phrases
+start, and the answer names a clash with the bar that fits.
+
 How people liked it best: whole stretches with one short fill at a change, and most bars left as they
 are. The part everyone knows comes early and comes back at the end. A special voice is heard once.
 

@@ -19,6 +19,13 @@ pub(super) fn tell_work(
     true
 }
 
+/// A quiet voice is heard well beside loud drums, so in the rows of the parts it is drawn higher
+/// than its bare numbers. Next to nothing stays next to nothing.
+fn as_heard(mut peaks: cecil_audio::AudioPeaksSidecar) -> cecil_audio::AudioPeaksSidecar {
+    peaks.peaks.iter_mut().for_each(|peak| *peak = peak.sqrt());
+    peaks
+}
+
 impl LiveDesktopBridge {
     /// The waveform peaks of the library file a timeline sound clip plays: the kept ones, else
     /// made once on a blocking thread (one decode at a time, low priority). The answer is
@@ -57,7 +64,7 @@ impl LiveDesktopBridge {
                 let peaks = (parts.as_ref())
                     .map(|parts| parts[index].clone())
                     .filter(|peaks| peaks.available)
-                    .map(Arc::new);
+                    .map(|peaks| Arc::new(as_heard(peaks)));
                 let src = crate::timeline::song_rows::part_source(&src, part);
                 let beats = Vec::new();
                 push_event(&queue, &notify, LiveEvent::SoundPeaks { src, peaks, beats });
