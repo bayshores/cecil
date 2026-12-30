@@ -3,6 +3,8 @@
 use cecil_anim::EvaluatedEffect;
 
 use super::{EffectUniforms, color4, num};
+use crate::RenderError;
+use crate::gas_gpu::{Gases, Send};
 use crate::gpu_context::{GpuContext, RenderTarget};
 use cecil_schema::ColorSpace;
 
@@ -34,7 +36,7 @@ pub(super) fn settings(u: &mut EffectUniforms, fx: &EvaluatedEffect) {
         num(p, "fade", 0.0),
     ];
     // How long it lasts in all.
-    u.p2[0] = (fx.time / fx.progress.max(1e-6)) as f32;
+    u.p2[0] = fx.duration as f32;
     // How much it lights what is around it.
     if fx.effect != "smoke" {
         u.p2[1] = num(p, "light", 1.0);
@@ -223,31 +225,29 @@ fn sight(camera: [[f64; 4]; 3]) -> Option<([f64; 3], [[f64; 3]; 3])> {
 
 /// Draws it over the first of `pictures`. The second is what is under the layer, the third any
 /// picture with depth, for fire that has no gas of its own, the fourth what stands in front of it
-/// (when `p3.w` says so). `whose` names the effect.
+/// (when `p3.w` says so).
 pub(crate) fn draw(
     ctx: &GpuContext,
     enc: &mut wgpu::CommandEncoder,
     u: &EffectUniforms,
-    whose: &str,
+    (gases, send): (&mut Gases, &mut Send<'_>),
     [src, behind, solid, front]: [&wgpu::TextureView; 4],
     (to, space): (&RenderTarget, ColorSpace),
-) {
+) -> Result<(), RenderError> {
     use wgpu::BindingResource::{Sampler, TextureView};
     let mut u = *u;
-    let mut gases = ctx.gases.lock().unwrap_or_else(|e| e.into_inner());
-    let [now, before, lit] = if u.header[0] == EXPLOSION {
+    let of_gas = if u.header[0] == EXPLOSION {
         let seconds = u.header[3].clamp(0.0, 1.0) * LIFE;
-        let gas = gases.of(&ctx.device, whose);
-        let seen = gas.at(
-            (&ctx.device, &ctx.queue),
-            enc,
-            (u.meta[2] as u32, u.c2),
-            seconds,
-        );
+        let burst = (u.meta[2] as u32, u.c2);
+        let seen = gases.at(&ctx.device, enc, burst, seconds, send)?;
         u.p3[2] = seen.share;
-        [seen.gas, seen.before, seen.lit]
+        Some(seen)
     } else {
-        [solid; 3]
+        None
+    };
+    let [now, before, lit] = match &of_gas {
+        Some(seen) => [&seen.gas, &seen.before, &seen.lit],
+        None => [solid; 3],
     };
     let settings = wgpu::util::DeviceExt::create_buffer_init(
         &ctx.device,
@@ -274,6 +274,7 @@ pub(crate) fn draw(
         ],
     });
     crate::program_gpu::draw_full(enc, pipe, &bind, &to.view, None);
+    Ok(())
 }
 
 #[cfg(test)]

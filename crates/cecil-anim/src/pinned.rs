@@ -48,12 +48,14 @@ pub(crate) fn lay_on_pinned_surface(
     let room = (pin.toward.as_ref())
         .and_then(|rows| between(&pin.path, rows, t))
         .and_then(|toward| room_seen(&surface, toward, &on_page, place));
-    if let Some(room) = room {
-        (evaluated.extra).insert(ROOM.to_string(), serde_json::json!(room));
+    let seen_in_room = room.is_some();
+    // Beside the layer's own fields: in `extra` it would make every frame a new drawing.
+    if let Some(pin) = &mut evaluated.pin {
+        pin.room = room.map(Box::new);
     }
     let Some((flat, tilt)) = lay_on_surface(&surface, &on_page, &own, place) else {
         // Seen from its edge a flat layer is gone. Gas is as thick as it is wide.
-        evaluated.visible &= room.is_some() && evaluated.animations.iter().any(is_gas);
+        evaluated.visible &= seen_in_room && evaluated.animations.iter().any(is_gas);
         return;
     };
     (evaluated.x, evaluated.y) = (flat.x, flat.y);
@@ -64,14 +66,6 @@ pub(crate) fn lay_on_pinned_surface(
     evaluated.rotate_x = Some(tilt.rotate_x);
     evaluated.rotate_y = Some(tilt.rotate_y);
     evaluated.perspective = Some(tilt.perspective);
-}
-
-/// Where `lay_on_pinned_surface` leaves how the camera of the place sees the layer.
-const ROOM: &str = "seenInRoom";
-
-/// What `RenderTransform::room` holds.
-pub(crate) fn room_of(evaluated: &Layer) -> Option<[f64; 12]> {
-    serde_json::from_value(evaluated.extra.get(ROOM)?.clone()).ok()
 }
 
 fn is_gas(animation: &cecil_schema::Animation) -> bool {

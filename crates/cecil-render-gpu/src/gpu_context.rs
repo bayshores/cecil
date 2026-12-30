@@ -244,8 +244,6 @@ pub struct GpuContext {
     pub accum_resolve_pipeline: wgpu::RenderPipeline,
 
     pub dummy_2d: RenderTarget,
-    /// The bursts of gas being worked out.
-    pub(crate) gases: Mutex<crate::gas_gpu::Gases>,
 }
 
 /// Linux asks for no debug names on GPU objects. Naming one while another renderer is being made
@@ -681,7 +679,6 @@ impl GpuContext {
             accum_pipeline,
             accum_resolve_pipeline,
             dummy_2d,
-            gases: Default::default(),
         })
     }
 

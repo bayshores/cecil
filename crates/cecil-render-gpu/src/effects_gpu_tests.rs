@@ -6,7 +6,7 @@ use cecil_anim::{
     EffectDefinition, EffectParamSchema, EffectParamType, create_effect_animation, effects,
 };
 use cecil_schema::{
-    Animation, Gradient, GradientStop, GradientType, LayerType, Paint, create_document,
+    Animation, Document, Gradient, GradientStop, GradientType, LayerType, Paint, create_document,
     create_layer_with_id, create_scene_with_id, parse_document,
 };
 use serde_json::{Value, json};
@@ -305,4 +305,128 @@ fn a_blast_goes_behind_what_stands_in_front_of_it() {
     assert!(nearer < open / 10, "{nearer} of {open}");
     assert!(behind > open * 9 / 10, "{behind} of {open}");
     assert!(thrown < open / 10, "{thrown} of {open}");
+}
+
+/// A box (its x, y and side) and its effects, each with its start and settings.
+type Burning = ([f64; 3], Vec<(&'static str, f64, Settings)>);
+
+/// A square scene with these boxes.
+fn burning_scene(side: f64, layers: Vec<Burning>) -> Document {
+    let mut scene = create_scene_with_id("s");
+    (scene.width, scene.height, scene.duration) = (side, side, 6.0);
+    scene.background = Paint::solid("#8090A0");
+    for (n, ([x, y, box_side], effects)) in layers.into_iter().enumerate() {
+        let mut place = create_layer_with_id(LayerType::Rectangle, format!("place{n}"));
+        (place.x, place.y, place.width, place.height) = (x, y, box_side, box_side);
+        place.fill = Paint::solid("#00000000");
+        for (k, (effect, start, mut told)) in effects.into_iter().enumerate() {
+            let easing = told.remove("easing");
+            let mut made =
+                create_effect_animation(effect, &place, 0.0, 6.0, format!("fx{k}"), &told)
+                    .expect("a catalog effect");
+            (made.start, made.duration) = (start, 4.0);
+            if let Some(easing) = easing {
+                made.easing = serde_json::from_value(easing).expect("an easing");
+            }
+            place.animations.push(Animation::Effect(made));
+        }
+        scene.layers.push(place);
+    }
+    let mut doc = create_document();
+    doc.scenes = vec![scene];
+    doc
+}
+
+fn frame_of(comp: &mut GpuCompositor, doc: &Document, time: f64) -> Vec<u8> {
+    comp.render_frame_rgba(doc, "s", time, &RenderFrameOptions::default(), None)
+        .expect("a frame")
+}
+
+/// The largest difference between two pictures inside `[x, y, side]` of a picture `wide` across.
+fn most_apart(a: &[u8], b: &[u8], wide: usize, [x, y, side]: [usize; 3]) -> u8 {
+    (y..y + side)
+        .flat_map(|row| (row * wide + x) * 4..(row * wide + x + side) * 4)
+        .map(|at| a[at].abs_diff(b[at]))
+        .max()
+        .unwrap_or(0)
+}
+
+/// The settings of a blast of its own shape that lights nothing.
+fn seeded(seed: usize) -> Settings {
+    Settings::from([("seed".into(), json!(seed)), ("light".into(), json!(0))])
+}
+
+/// An echo works out earlier seconds of the blast for the frame that shows a later one.
+#[test]
+fn a_blast_keeps_its_gas_while_its_echo_works_out_earlier_seconds() {
+    let blast = || ("explosion", 0.0, seeded(1));
+    // Mixed in at 0 the echo is worked out and not seen.
+    let unseen = Settings::from([
+        ("mix".into(), json!(0)),
+        ("count".into(), json!(2)),
+        ("every".into(), json!(0.5)),
+    ]);
+    let [alone, echoed] = [vec![blast()], vec![blast(), ("echo", 0.0, unseen)]].map(|effects| {
+        let mut comp = GpuCompositor::new().expect("a GPU");
+        let doc = burning_scene(96.0, vec![([0.0, 0.0, 96.0], effects)]);
+        frame_of(&mut comp, &doc, 1.4)
+    });
+    let apart = most_apart(&alone, &echoed, 96, [0, 0, 96]);
+    assert!(apart <= 1, "{apart}");
+}
+
+/// The first blast looks the same however many burn far from it, more than are kept too.
+#[test]
+fn a_blast_keeps_its_gas_while_others_are_worked_out() {
+    let [alone, among] = [1, 11].map(|count| {
+        let place = |n: usize| [(n % 4) as f64 * 64.0, (n / 4) as f64 * 64.0, 40.0];
+        let one = |n: usize| (place(n), vec![("explosion", 0.0, seeded(n + 1))]);
+        let mut comp = GpuCompositor::new().expect("a GPU");
+        let doc = burning_scene(256.0, (0..count).map(one).collect());
+        frame_of(&mut comp, &doc, 1.0)
+    });
+    let apart = most_apart(&alone, &among, 256, [0, 0, 40]);
+    assert!(apart <= 3, "{apart}");
+}
+
+/// A fire that catches in no time burns in its first frame, and one with an easing dies at its end.
+#[test]
+fn a_fire_catches_and_dies_by_the_clock() {
+    let mut comp = GpuCompositor::new().expect("a GPU");
+    let mut burns = |told: Value, time: f64| {
+        let told: Settings = serde_json::from_value(told).expect("settings");
+        let doc = burning_scene(96.0, vec![([0.0, 0.0, 96.0], vec![("fire", 1.0, told)])]);
+        let frame = frame_of(&mut comp, &doc, time);
+        let hot = |p: &&[u8; 4]| p[0] > 180 && p[2] < 110;
+        frame.as_chunks::<4>().0.iter().filter(hot).count()
+    };
+    let full = burns(json!({"grow": 0, "fade": 0}), 3.0);
+    assert!(full > 250, "{full}");
+    let first = burns(json!({"grow": 0, "fade": 0}), 1.0);
+    assert!(first > full / 2, "{first} of {full}");
+    let late = burns(json!({"easing": "ease-out", "fade": 0.6}), 4.2);
+    assert!(late > full / 2, "{late} of {full}");
+    let gone = burns(json!({"easing": "ease-in", "fade": 0.6}), 4.98);
+    assert!(gone < full / 10, "{gone} of {full}");
+}
+
+/// A frame that a broken program stopped never reached the GPU: the blast in it is not taken as
+/// worked out by the next frame.
+#[test]
+fn a_blast_is_whole_after_a_frame_that_failed() {
+    let blast = || ([0.0, 0.0, 96.0], vec![("explosion", 0.0, seeded(1))]);
+    let mut comp = GpuCompositor::new().expect("a GPU");
+    let alone = burning_scene(96.0, vec![blast()]);
+    let expected = frame_of(&mut comp, &alone, 0.1);
+    let mut broken = burning_scene(96.0, vec![blast(), blast()]);
+    if let Animation::Effect(program) = &mut broken.scenes[0].layers[1].animations[0] {
+        program.effect = "program".into();
+        program.code = Some("fn paint(uv: vec2f) -> vec4f { return nothing; }".into());
+    }
+    let mut comp = GpuCompositor::new().expect("a GPU");
+    let options = RenderFrameOptions::default();
+    let failed = comp.render_frame_rgba(&broken, "s", 0.1, &options, None);
+    assert!(failed.is_err());
+    let apart = most_apart(&expected, &frame_of(&mut comp, &alone, 0.1), 96, [0, 0, 96]);
+    assert!(apart <= 1, "{apart}");
 }

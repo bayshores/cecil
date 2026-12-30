@@ -111,9 +111,11 @@ fn daylight() -> vec3f {
 
 const LIFE: f32 = 4.0;
 fn explodes() -> bool { return u.header.x < 100.5; }
-// How much of a fire burns: it catches in p1.z seconds and dies in the last p1.w.
+// How much of a fire burns: it catches in p1.z seconds and dies in the last p1.w. With 0 seconds
+// it burns from its first frame, or to its last.
 fn into() -> f32 {
-    return clamp(u.header.z / max(u.p1.z, 0.001), 0.0, 1.0) * clamp((u.p2.x - u.header.z) / max(u.p1.w, 0.001), 0.0, 1.0);
+    let caught = select(clamp(u.header.z / max(u.p1.z, 0.001), 0.0, 1.0), 1.0, u.p1.z <= 0.0);
+    return caught * select(clamp((u.p2.x - u.header.z) / max(u.p1.w, 0.001), 0.0, 1.0), 1.0, u.p1.w <= 0.0);
 }
 fn hearth() -> vec4f {
     if (!explodes()) {

@@ -24,7 +24,8 @@ use cecil_geom::modifiers::{RepeaterConfig, RepeaterResult, repeater_of};
 use cecil_geom::tilt::{Mat4, tilt_matrix4_around_pivot};
 use cecil_schema::{
     ColorSpace, DepthCutSpec, Document, GradientType, LayerMaterialKind, LayerMaterialSpec,
-    LayerType, MaskMode, Paint, ProceduralBackdropPreset, ProceduralBackdropSpec, SceneFinish,
+    LayerType, MAX_TIME, MaskMode, Paint, ProceduralBackdropPreset, ProceduralBackdropSpec,
+    SceneFinish,
 };
 use cecil_text::FontRegistry;
 
@@ -513,6 +514,10 @@ impl GpuCompositor {
             }
             let started = Instant::now();
             let drawn = draw(self);
+            if drawn.is_err() {
+                // The steps of gas in it may never have been sent.
+                self.rest();
+            }
             let Some(programs) = &mut self.programs else {
                 return drawn;
             };
@@ -527,6 +532,13 @@ impl GpuCompositor {
                 return drawn.and_then(|_| Err(looked.expect_err("it was stopped")));
             }
             again = true;
+        }
+    }
+
+    /// Frees what is large and quick to make again, for a renderer that is kept but not drawing.
+    pub fn rest(&mut self) {
+        if let Some(programs) = &mut self.programs {
+            programs.gases = Default::default();
         }
     }
 
@@ -830,6 +842,9 @@ impl GpuCompositor {
             pool.ensure_bloom(&self.ctx.device);
         }
 
+        if let Some(programs) = &mut self.programs {
+            programs.gases.start_picture();
+        }
         let pool = self.targets.as_ref().expect("target pool allocated");
         programs::build_all(
             &mut self.programs,
@@ -2908,21 +2923,9 @@ fn apply_post_stack(
                     .view
                     .clone();
                 if compiled.uniforms.header[0] >= burn::EXPLOSION {
-                    // Fire lights the picture under it.
-                    let front = programs::front::draw_front(p, enc, fx)?;
-                    copy_rt(enc, backdrop_dest, &p.pool.alt);
-                    compiled.uniforms.p3[3] = f32::from(u8::from(front.is_some()));
-                    let front = front.as_ref().map_or(&p.ctx.dummy_2d.view, |f| &f.view);
-                    let pictures = [&cur.view, &p.pool.alt.view, &lut_view, front];
-                    let whose = format!("{} {}", node.id, fx.operation_id);
-                    burn::draw(
-                        p.ctx,
-                        enc,
-                        &compiled.uniforms,
-                        &whose,
-                        pictures,
-                        (&nxt, p.color_space),
-                    );
+                    let pictures = [&cur.view, &lut_view];
+                    let uniforms = &mut compiled.uniforms;
+                    programs::front::burn(p, enc, fx, uniforms, pictures, backdrop_dest, &nxt)?;
                 } else {
                     encode_effect_pass(
                         p.ctx,
@@ -4731,6 +4734,7 @@ fn preset_value_to_evaluated(val: &serde_json::Value, time: f64) -> Option<Evalu
             parameters: BTreeMap::new(),
             time,
             progress: 1.0,
+            duration: MAX_TIME,
         });
     }
     let obj = val.as_object()?;
@@ -4759,5 +4763,6 @@ fn preset_value_to_evaluated(val: &serde_json::Value, time: f64) -> Option<Evalu
         parameters,
         time,
         progress,
+        duration: MAX_TIME,
     })
 }

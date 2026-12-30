@@ -567,6 +567,8 @@ pub struct EvaluatedEffect {
     pub parameters: BTreeMap<String, Value>,
     pub time: f64,
     pub progress: f64,
+    /// How many seconds it plays in all.
+    pub duration: f64,
     /// The GPU program to run, for effect `program`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub program: Option<Box<ProgramCall>>,
@@ -747,6 +749,7 @@ fn sample_effect(
         parameters,
         time: if runs_on(operation) { ran } else { seconds },
         progress,
+        duration: operation.duration,
         program: operation.code.as_ref().map(|code| {
             Box::new(ProgramCall {
                 code: code.clone(),

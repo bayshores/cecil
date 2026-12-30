@@ -444,6 +444,7 @@ pub(crate) fn pin_in_room(
         toward: (!script && !place.lies).then(|| room.rows.iter().map(nearer).collect()),
         camera: script.then(|| room.rows.iter().map(camera).collect()),
         fill: None,
+        room: None,
         extra: extra.map(|(k, v)| (k.to_string(), v)).into(),
     })
 }

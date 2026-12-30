@@ -149,6 +149,9 @@ fn paint(shared: &Shared, library: &MediaLibrary, tx: &mpsc::UnboundedSender<Sta
                 board = next;
                 if waited.timed_out() && board.ask.is_none() {
                     media.close_clips();
+                    if let Some(compositor) = &mut compositor {
+                        compositor.rest();
+                    }
                     open = false;
                 }
             } else {

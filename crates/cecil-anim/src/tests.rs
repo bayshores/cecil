@@ -723,6 +723,7 @@ fn motion_path_auto_orient_pin_last_and_inactive_box_styles() {
         toward: None,
         camera: None,
         fill: None,
+        room: None,
         extra: BTreeMap::new(),
     });
 
@@ -757,7 +758,8 @@ fn motion_path_auto_orient_pin_last_and_inactive_box_styles() {
     let ev = evaluate_layer(&layer, 1.0, &EvalContext::layer_default()).unwrap();
     assert!(ev.visible);
     // Its foot is at the offset, half its height lower; a step up is a step up the picture.
-    let room = crate::pinned::room_of(&ev).unwrap();
+    let room = ev.pin.as_ref().and_then(|pin| pin.room.clone()).unwrap();
+    assert_eq!(ev.extra, layer.extra, "what is drawn again when it changes");
     approx(
         room[7],
         200.0 + 0.2 * 5.0 + 2.0 * (-5.0 + layer.height / 2.0),

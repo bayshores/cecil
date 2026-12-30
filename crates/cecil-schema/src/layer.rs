@@ -336,6 +336,10 @@ pub struct LayerPin {
     /// The size on the surface that the layer is stretched to fill.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub fill: Option<[f64; 2]>,
+    /// How the camera of the filmed place sees the layer now (`RenderTransform::room`). Only the
+    /// evaluated layer of one moment has it; it is never saved.
+    #[serde(skip)]
+    pub room: Option<Box<[f64; 12]>>,
     #[serde(flatten)]
     pub extra: BTreeMap<String, Value>,
 }

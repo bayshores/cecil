@@ -1624,7 +1624,7 @@ fn build_node(
         has_tilt: tilted,
         tilt_state: tilted.then_some(tilt),
         tilt_matrix,
-        room: crate::pinned::room_of(&state).map(Box::new),
+        room: state.pin.as_ref().and_then(|pin| pin.room.clone()),
     };
 
     let effects = if opts.design {

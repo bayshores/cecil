@@ -27,6 +27,8 @@ Each fills its layer's box, so the box is the size. The middle of its bottom edg
   a fire seen from above looks like a flat card. 0 is not set.
 - `frontStands` (% of the picture's height) is where the `front` layer meets the floor. Set it when
   that layer leaves the floor: a barrel in the air is still as near as the place it stood on.
+- Up to 9 explosions can burn at once. More still draw right, but every frame takes much longer
+  (`check` says so). With the same `seed`, start and duration they share one gas and count as one.
 - Use the normal blend and a box about as wide as it is high. `seed` gives another shape: use a
   different one for each. Any fire can be `"color":"#4AA8FF"` for magic.
 
