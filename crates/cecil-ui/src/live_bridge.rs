@@ -37,8 +37,8 @@ use cecil_platform::{
 };
 use cecil_schema::{
     AgentTools, ApprovalMode, ApprovalPolicy, DashboardSettings, DockLayoutId, Document, FrameRate,
-    FramesAtOnce, FramesAtOnceAuto, LayerType, StageMode as SchemaStageMode,
-    StageMotion as SchemaStageMotion, ThreeStops, VideoEncoder, VideoQuality,
+    LayerType, StageMode as SchemaStageMode, StageMotion as SchemaStageMotion, ThreeStops,
+    VideoEncoder, VideoQuality,
 };
 use cecil_store::{
     AccessRole, AgentState, CachePruner, DraftRenderPruneOptions, EXPORT_ANYWAY, FILE_MODE,

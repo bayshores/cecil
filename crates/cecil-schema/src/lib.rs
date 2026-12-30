@@ -82,9 +82,8 @@ pub use remix::{RemixFault, RemixFaultKind, RemixHit, RemixPiece, SongRemix};
 pub use settings::{
     ALWAYS_ASK_KINDS, AUTO_KINDS, AgentTools, AgentsSettings, AppIcon, AppearanceSettings,
     ApprovalMode, ApprovalPolicy, ComputeSettings, DashboardSettings, ExportFormat, ExportSettings,
-    FramesAtOnce, FramesAtOnceAuto, LimitsSettings, MAX_STAGE_LIST, NotifySettings, NumericBound,
-    SettingsBounds, SoundsSettings, ThreeStops, VideoEncoder, VideoQuality, is_absolute_path,
-    is_valid_stage_id, load_settings,
+    LimitsSettings, MAX_STAGE_LIST, NotifySettings, NumericBound, SettingsBounds, SoundsSettings,
+    ThreeStops, VideoEncoder, VideoQuality, is_absolute_path, is_valid_stage_id, load_settings,
 };
 pub use stage_themes::{
     CORE_STAGE_THEME_IDS, CURATED_PACK_REGISTRY, CURATED_STAGE_PACKS, CuratedPackPalette,

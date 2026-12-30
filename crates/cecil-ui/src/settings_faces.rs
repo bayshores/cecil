@@ -458,39 +458,6 @@ pub(crate) fn notice(card: Div, w: f32, age: Age) -> AnyElement {
 }
 
 // ---------------------------------------------------------------------------
-// Performance
-// ---------------------------------------------------------------------------
-
-pub(crate) const BARS_SECS: f32 = 1.4;
-
-/// How high bar `i` is, from its own `rest`, and whether it is lit.
-fn bar_at(i: usize, rest: f32, lit: bool, age: Age) -> (f32, bool) {
-    let Some(age) = age else {
-        return (rest, lit);
-    };
-    let late = age - i as f32 * 0.04;
-    let (up, down) = (ease(late / 0.22), ease((late - 0.62) / 0.5));
-    let peak = 0.86 + 0.14 * (age * 34.0 + i as f32 * 1.9).sin();
-    (
-        rest + (peak - rest) * up * (1.0 - down),
-        lit || (up > 0.5 && down < 0.5),
-    )
-}
-
-/// The bars that show how hard cecil works; the first `on` are lit.
-pub(crate) fn bars(on: usize, bar_w: f32, h: f32, c: Inks, age: Age) -> AnyElement {
-    const HEIGHTS: [f32; 7] = [0.45, 0.83, 0.62, 1.0, 0.71, 0.36, 0.55];
-    drawing(h, move |pen| {
-        for (i, rest) in HEIGHTS.into_iter().enumerate() {
-            let (share, lit) = bar_at(i, rest, i < on, age);
-            let x = i as f32 * (bar_w + 6.0);
-            let bar = (x, h * (1.0 - share), bar_w, h * share);
-            pen.block(bar, 6.0, c.of(lit));
-        }
-    })
-}
-
-// ---------------------------------------------------------------------------
 // Storage
 // ---------------------------------------------------------------------------
 
@@ -746,9 +713,6 @@ mod tests {
         }
         near(notice_at(Some(ALERT_SECS)).0, 0.0);
         near(notice_at(Some(ALERT_SECS)).1, 1.0);
-        for i in 0..7 {
-            near(bar_at(i, 0.5, false, Some(BARS_SECS)).0, 0.5);
-        }
         for i in 0..2 {
             near(digit_ahead(i, Some(DIGITS_SECS)), 0.0);
         }

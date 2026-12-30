@@ -258,12 +258,6 @@ pub(super) fn build_synced_settings(
         VideoEncoder::Software => "software".to_string(),
         other => format!("{other:?}").to_ascii_lowercase(),
     };
-    s.render_gpu = dash.compute.graphics.clone();
-    s.render_frames_at_once = match dash.compute.frames_at_once {
-        FramesAtOnce::Auto(_) => 0,
-        FramesAtOnce::Count(n) => n as u8,
-    };
-    s.render_free_mem_pct = dash.compute.keep_free_percent as u8;
     s.max_helper_agents = dash.compute.max_helper_agents.clamp(1, 6);
     s.render_draft_size = dash.compute.draft_width as u16;
     s.preview_cache_enabled = dash.compute.preview_cache;
@@ -408,13 +402,6 @@ pub(super) fn apply_ui_settings_to_schema(
         _ => VideoEncoder::Auto,
     };
 
-    dst.compute.graphics = ui.render_gpu.clone();
-    dst.compute.frames_at_once = if ui.render_frames_at_once == 0 {
-        FramesAtOnce::Auto(FramesAtOnceAuto::Auto)
-    } else {
-        FramesAtOnce::Count(u32::from(ui.render_frames_at_once.clamp(1, 8)))
-    };
-    dst.compute.keep_free_percent = u64::from(ui.render_free_mem_pct.clamp(5, 60));
     dst.compute.max_helper_agents = ui.max_helper_agents.clamp(1, 6);
     dst.compute.draft_width = u32::from(ui.render_draft_size);
     dst.compute.preview_cache = ui.preview_cache_enabled;
@@ -729,8 +716,7 @@ mod tests {
     }
 
     #[test]
-    fn performance_and_the_agent_picked_last_survive_saving() {
-        use crate::settings::PerfPreset;
+    fn the_preview_width_and_the_agent_picked_last_survive_saving() {
         let storage = CachedStorageSnapshot {
             measured_at: Instant::now(),
             storage_bytes: 0,
@@ -740,15 +726,14 @@ mod tests {
             ffprobe_ok: true,
             gifski_ok: true,
         };
-        let data_dir = Path::new("/tmp/cecil-perf-roundtrip");
+        let data_dir = Path::new("/tmp/cecil-width-roundtrip");
         let agents = ["Claude Code", "Codex", "Antigravity"];
-        for (preset, agent) in PerfPreset::ALL.into_iter().zip(agents) {
-            let mut ui = SettingsState::default();
-            let (frames, free_mem, helpers) = preset.values();
-            ui.render_frames_at_once = frames;
-            ui.render_free_mem_pct = free_mem;
-            ui.max_helper_agents = helpers;
-            ui.selected_agent_app = agent.to_string();
+        for (width, agent) in [480, 640, 960].into_iter().zip(agents) {
+            let ui = SettingsState {
+                render_draft_size: width,
+                selected_agent_app: agent.to_string(),
+                ..SettingsState::default()
+            };
 
             let mut dash = cecil_schema::DashboardSettings::default();
             apply_ui_settings_to_schema(&ui, &mut dash);
@@ -762,7 +747,7 @@ mod tests {
                 Some(ThemePreference::Dark),
                 &[],
             );
-            assert_eq!(PerfPreset::of(&synced), Some(preset));
+            assert_eq!(synced.render_draft_size, width);
             assert_eq!(synced.selected_agent_app, agent);
         }
     }

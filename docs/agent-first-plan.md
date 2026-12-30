@@ -268,7 +268,7 @@ the command list, and `/` in the note box shows the same commands. Never bound: 
 ### 5.9 Settings
 
 Theme, Home, Agents (connect, sign-in, what an agent may read), Video (size, frame rate, quality,
-format, encoder), Stop to check (Ask or Auto, the stops, the approvals), Alerts, Performance,
+format, encoder, preview width), Stop to check (Ask or Auto, the stops, the approvals), Alerts,
 Storage, App icon and Updates.
 
 ### 5.10 Visual system

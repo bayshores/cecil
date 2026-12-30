@@ -11,7 +11,7 @@ use crate::components::{control_wash, optical_glass_slider_interactive};
 use crate::export_menu::{FORMATS, format_words};
 use crate::motion::{MotionSpec, lerp};
 use crate::new_video::load_stage_theme_assets_by_id;
-use crate::settings::{PerfPreset, SettingsEvent, format_bytes};
+use crate::settings::{SettingsEvent, format_bytes};
 use crate::state::{AppState, STAGE_THEMES, SettingsSection, StageBackgroundMode, StageMotionMode};
 use crate::theme::{BundledFonts, CecilTheme, ThemePreference, hex, hexa};
 use crate::tool_browser::check_mark;
@@ -81,7 +81,6 @@ where
         SettingsSection::Alerts => {
             crate::settings_alerts::alerts_panel(state, panel_w, theme, on_event)
         }
-        SettingsSection::Performance => performance_panel(state, theme, on_event),
         SettingsSection::Storage => {
             crate::settings_storage::storage_panel(state, panel_w, theme, fonts, on_event)
         }
@@ -1061,6 +1060,15 @@ where
             |val| SettingsEvent::SetExportEncoder(val.to_string()),
             theme,
             on_event,
+        ))
+        .child(choices(
+            "render-draft",
+            "Preview width",
+            &[("480", "480 px"), ("640", "640 px"), ("960", "960 px")],
+            |val| s.render_draft_size.to_string() == val,
+            |val| SettingsEvent::SetRenderDraftSize(val.parse().unwrap_or(640)),
+            theme,
+            on_event,
         ));
 
     // The media tools row only shows when cecil cannot export without one of them.
@@ -1178,109 +1186,6 @@ where
             .children(cards),
     )
     .items_start()
-}
-
-// ============================================================================
-// Performance
-// ============================================================================
-
-fn performance_panel<F>(state: &AppState, theme: &CecilTheme, on_event: &F) -> Div
-where
-    F: Fn(SettingsEvent, &mut Window, &mut App) + Clone + 'static,
-{
-    let s = &state.settings;
-    claim_control(ControlRole::PerformancePresets, "settings-perf");
-    let preset_of = |value: &str| match value {
-        "quiet" => PerfPreset::Quiet,
-        "max" => PerfPreset::Max,
-        _ => PerfPreset::Balanced,
-    };
-    // No marker shows when the numbers below are changed by hand.
-    let preset = PerfPreset::of(s);
-    let mut speed = choices(
-        "settings-perf",
-        "Speed",
-        &[
-            ("quiet", "Quiet"),
-            ("balanced", "Balanced"),
-            ("max", "Full"),
-        ],
-        |val| preset == Some(preset_of(val)),
-        |val| SettingsEvent::SetPerformancePreset(preset_of(val)),
-        theme,
-        on_event,
-    );
-    if let Some(preset) = preset {
-        speed = speed.child(div().w_full().text_size(px(15.0)).child(preset.caption()));
-    }
-    rows()
-        .child(speed)
-        .child(choices(
-            "render-par",
-            "Frames at once",
-            &[
-                ("0", "Auto"),
-                ("1", "1"),
-                ("2", "2"),
-                ("4", "4"),
-                ("6", "6"),
-                ("8", "8"),
-            ],
-            |val| s.render_frames_at_once.to_string() == val,
-            |val| SettingsEvent::SetRenderFramesAtOnce(val.parse().unwrap_or(0)),
-            theme,
-            on_event,
-        ))
-        .child(choices(
-            "settings-helper",
-            "Agents at once",
-            &[("1", "1"), ("2", "2"), ("3", "3"), ("4", "4"), ("5", "5")],
-            |val| s.max_helper_agents.to_string() == val,
-            |val| SettingsEvent::SetMaxHelperAgents(val.parse().unwrap_or(1)),
-            theme,
-            on_event,
-        ))
-        .child(choices(
-            "render-gpu",
-            "Draw films with",
-            &[("auto", "Graphics card"), ("processor", "Processor only")],
-            |val| s.render_gpu.eq_ignore_ascii_case(val),
-            |val| SettingsEvent::SetRenderGpu(val.to_string()),
-            theme,
-            on_event,
-        ))
-        .child(choices(
-            "render-draft",
-            "Preview width",
-            &[("480", "480 px"), ("640", "640 px"), ("960", "960 px")],
-            |val| s.render_draft_size.to_string() == val,
-            |val| SettingsEvent::SetRenderDraftSize(val.parse().unwrap_or(640)),
-            theme,
-            on_event,
-        ))
-        .child(setting_row(
-            "Memory kept free",
-            None,
-            stepper(
-                "render-mem",
-                format!("{}%", s.render_free_mem_pct),
-                SettingsEvent::StepRenderFreeMemPct(-5),
-                SettingsEvent::StepRenderFreeMemPct(5),
-                theme,
-                on_event,
-            ),
-        ))
-        .child(setting_row(
-            "Mac permissions",
-            Some("Screen Recording, Accessibility, Microphone and folders.".into()),
-            button(
-                "render-sys-screenrec",
-                "Check",
-                SettingsEvent::OpenPermissions,
-                theme,
-                on_event,
-            ),
-        ))
 }
 
 // ============================================================================

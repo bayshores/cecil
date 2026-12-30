@@ -420,10 +420,10 @@ fn main() {
             800,
         ),
         (
-            "settings-advanced",
+            "settings-storage",
             {
                 let mut s = AppState::demo_populated();
-                s.screen = AppScreen::Settings(SettingsSection::Performance);
+                s.screen = AppScreen::Settings(SettingsSection::Storage);
                 s.settings.render_cache_used_bytes = 248_000_000;
                 s.settings.preview_cache_used_bytes = 94_000_000;
                 s.settings.frame_cache_used_bytes = 42_000_000;
@@ -1633,9 +1633,9 @@ fn every_screen_has_no_redundant_controls() {
             s.screen = AppScreen::Settings(SettingsSection::General);
             s
         }),
-        ("settings-performance", {
+        ("settings-video", {
             let mut s = AppState::demo_populated();
-            s.screen = AppScreen::Settings(SettingsSection::Performance);
+            s.screen = AppScreen::Settings(SettingsSection::Video);
             s
         }),
     ];
