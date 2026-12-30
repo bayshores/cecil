@@ -408,18 +408,12 @@ pub(crate) fn cutout_helper(
         "redraw" => info.run && info.subject,
         _ => info.subject,
     };
-    let major = info.mac_os.split('.').next().and_then(|v| v.parse().ok());
-    if !able && feature == "people" && major.is_some_and(|v: u32| v < 15) {
-        return Err(format!(
-            "{what} needs macOS 15 or newer, and this Mac has {}. track {{at, point}} follows one person here.",
-            info.mac_os
-        ));
-    }
     if !able {
-        return Err(format!(
+        let old = crate::people_track::old_mac(&info.mac_os).filter(|_| feature == "people");
+        return Err(old.unwrap_or_else(|| format!(
             "{what}: this cecil-cutout helper (version {}, macOS {}) cannot {feature}; a newer cecil.app carries one that can.",
             info.version, info.mac_os
-        ));
+        )));
     }
     Ok((path, info))
 }

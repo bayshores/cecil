@@ -51,6 +51,16 @@ static RUNNING: LazyLock<Mutex<HashMap<String, Running>>> = LazyLock::new(Defaul
 /// One at a time: two share the graphics chip and both take twice as long.
 static TURN: tokio::sync::Semaphore = tokio::sync::Semaphore::const_new(1);
 
+/// What to say on a Mac too old for this, where a newer cecil.app would not help.
+pub(crate) fn old_mac(version: &str) -> Option<String> {
+    let major: u32 = version.split('.').next()?.parse().ok()?;
+    (major < 15).then(|| {
+        format!(
+            "Following people needs macOS 15 or newer, and this Mac has {version}. track {{at, point}} follows one person here."
+        )
+    })
+}
+
 /// The op's `people`: how many at most.
 pub(crate) fn asked(op: &Value) -> Result<Option<u64>, String> {
     match op.get("people") {
@@ -493,6 +503,7 @@ mod tests {
         let ask = |v: Value| asked(&json!({ "people": v }));
         assert_eq!(ask(json!(true)), Ok(Some(USUAL)));
         assert_eq!((ask(json!(3)), ask(json!(false))), (Ok(Some(3)), Ok(None)));
+        assert!(old_mac("14.6.1").is_some() && old_mac("15.0").is_none());
         assert!(ask(json!(0)).is_err() && ask(json!("all")).is_err());
     }
 }

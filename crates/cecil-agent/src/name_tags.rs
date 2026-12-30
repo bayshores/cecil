@@ -42,6 +42,16 @@ struct Tag {
 }
 
 impl Tag {
+    /// The tag's middle, moved so that all of it is in the safe part of the picture.
+    fn inside(&self, x: f64, wide: f64, edge: f64) -> f64 {
+        let side = edge + self.size[0] / 2.0;
+        if side * 2.0 < wide {
+            x.clamp(side, wide - side)
+        } else {
+            x
+        }
+    }
+
     /// The tag's middle at a level, or between two.
     fn place(&self, level: f64, i: usize) -> [f64; 2] {
         let [x, y, _, h, _] = self.head[i];
@@ -382,10 +392,7 @@ fn lay_scene(scene: &mut Scene, fonts: Option<&FontRegistry>) {
             }
             // Someone at the edge has their tag inside the picture, also on their way out.
             for (a, tag) in tags.iter().enumerate() {
-                let side = edge[0] + tag.size[0] / 2.0;
-                if side * 2.0 < frame[0] {
-                    x[a] = x[a].clamp(side, frame[0] - side);
-                }
+                x[a] = tag.inside(x[a], frame[0], edge[0]);
             }
         }
         for a in 0..tags.len() {
@@ -397,7 +404,8 @@ fn lay_scene(scene: &mut Scene, fonts: Option<&FontRegistry>) {
         let path = (0..count).map(|i| {
             let [x, y] = tag.place(levels[a][i], i);
             let away = [0, 1].map(|k| tag.offset[k] + tag.middle[k]);
-            let [x, y] = [x + moved[i] - away[0], y - away[1]];
+            let x = tag.inside(x + moved[i], frame[0], edge[0]);
+            let [x, y] = [x - away[0], y - away[1]];
             let [_, _, w, h, sure] = tag.head[i];
             let [x, y, w, h] = [x, y, w, h].map(|v| round(v, 1));
             [round(time(i), 3), x, y, w, h, round(sure, 2)]

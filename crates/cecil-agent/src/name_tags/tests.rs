@@ -130,6 +130,11 @@ fn someone_half_out_of_the_picture_has_no_tag() {
     let path = &pins[0].path;
     assert_eq!(path[0][5], 0.0);
     assert_eq!(path[path.len() - 1][5], 1.0);
+    let edge = 1920.0 * (1.0 - SAFE) - 100.0;
+    assert!(
+        path.iter().all(|row| row[1] <= edge + 0.1),
+        "all of it shows"
+    );
 }
 
 #[test]
