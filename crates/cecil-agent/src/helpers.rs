@@ -15,6 +15,11 @@ use tokio::sync::Notify;
 use crate::AgentService;
 use crate::providers::ProviderKind;
 use crate::types::{AgentError, CallerContext};
+use crate::usage_logs::LogHomes;
+use cecil_store::usage::UsageApp;
+
+mod codex;
+pub use codex::codex_news;
 
 /// How many helpers, and how many of their calls, are remembered. The oldest go first.
 const MAX_HELPERS: usize = 64;
@@ -60,11 +65,16 @@ pub enum HelperNews {
     Started {
         id: String,
         job: String,
+        /// The conversation that started it, in an app where each helper has its own.
+        #[serde(default)]
+        by: Option<String>,
     },
     Ended {
         id: String,
         state: HelperState,
     },
+    /// One of the helpers ended, and the app does not say which.
+    OneEnded,
     /// A tool call and whose it is: a helper's, or the agent's own.
     Calls {
         call: String,
@@ -91,6 +101,7 @@ pub fn claude_news(message: &Value) -> Vec<HelperNews> {
             let news = text("task_id").map(|id| HelperNews::Started {
                 id,
                 job: text("description").unwrap_or_default(),
+                by: None,
             });
             news.into_iter().collect()
         }
@@ -136,7 +147,7 @@ impl TurnHelpers {
             HelperNews::Ended { id, .. } => {
                 self.at_work.remove(id);
             }
-            HelperNews::Calls { .. } => {}
+            HelperNews::OneEnded | HelperNews::Calls { .. } => {}
         }
     }
 
@@ -154,6 +165,8 @@ impl TurnHelpers {
 struct Known {
     /// The run that started it: its chat, or its place in a team.
     run: String,
+    /// The conversation that started it, when its app names one.
+    by: Option<String>,
     helper: Helper,
 }
 
@@ -161,6 +174,8 @@ struct Known {
 struct Inner {
     helpers: VecDeque<Known>,
     calls: VecDeque<(String, Option<String>)>,
+    /// The Codex conversations that called, each with its cecil session.
+    threads: VecDeque<(String, String)>,
 }
 
 /// The helpers of every agent cecil runs.
@@ -178,9 +193,10 @@ impl HelperRegistry {
     pub fn hear(&self, run: &str, news: &HelperNews) {
         let mut inner = self.inner();
         match news {
-            HelperNews::Started { id, job } => {
+            HelperNews::Started { id, job, by } => {
                 inner.helpers.push_back(Known {
                     run: run.to_string(),
+                    by: by.clone(),
                     helper: Helper {
                         id: id.clone(),
                         job: job.clone(),
@@ -197,6 +213,7 @@ impl HelperRegistry {
                     known.helper.state = *state;
                 }
             }
+            HelperNews::OneEnded => {}
             HelperNews::Calls { call, helper } => {
                 inner.calls.push_back((call.clone(), helper.clone()));
                 if inner.calls.len() > MAX_CALLS {
@@ -279,7 +296,12 @@ impl HelperRegistry {
     pub async fn as_who_calls(
         &self,
         mut caller: CallerContext,
+        logs: &LogHomes,
     ) -> Result<CallerContext, AgentError> {
+        let codex = (caller.log.as_ref()).filter(|log| log.app == UsageApp::Codex);
+        if let Some(thread) = codex.and_then(|log| log.session.clone()) {
+            return self.codex_caller(&thread, caller, logs);
+        }
         let Some(call) = caller.call_id.as_deref() else {
             return Ok(caller);
         };
@@ -302,6 +324,12 @@ impl HelperRegistry {
 impl AgentService {
     /// Takes in what a run says about its helpers. One that ended leaves the video.
     pub fn hear_helper(&self, run: &str, news: &HelperNews) {
+        if *news == HelperNews::OneEnded {
+            for ended in self.helpers().which_ended(run, self.usage().logs()) {
+                self.hear_helper(run, &ended);
+            }
+            return;
+        }
         self.helpers().hear(run, news);
         if let HelperNews::Ended { id, state } = news {
             let shows_last = *state != HelperState::Stopped;
@@ -347,8 +375,10 @@ impl AgentService {
 /// once. None where cecil cannot see and count them yet.
 pub fn beside_leader(app: ProviderKind, agents_at_once: u8) -> u8 {
     match app {
-        ProviderKind::ClaudeCode => agents_at_once.saturating_sub(1).min(MAX_AT_ONCE),
-        ProviderKind::Codex | ProviderKind::Agy => 0,
+        ProviderKind::ClaudeCode | ProviderKind::Codex => {
+            agents_at_once.saturating_sub(1).min(MAX_AT_ONCE)
+        }
+        ProviderKind::Agy => 0,
     }
 }
 
@@ -390,18 +420,27 @@ pub fn told_agent(message: &str, most: u8) -> String {
     format!("The person wrote /swarm, so they want helpers for this: {ask}\n\n{message}")
 }
 
-/// What an agent hears about helpers: `most` may work at once. Nothing when it works alone.
-pub fn helper_rules(most: u8) -> String {
+/// What an agent of `app` hears about helpers: `most` may work at once. Nothing when it works
+/// alone.
+pub fn helper_rules(app: ProviderKind, most: u8) -> String {
     if most == 0 {
         return String::new();
     }
+    let (how, job_words, example) = match app {
+        ProviderKind::Codex => (codex::HOW, codex::JOB_WORDS, codex::JOB_EXAMPLE),
+        ProviderKind::ClaudeCode | ProviderKind::Agy => (
+            "with the Agent tool",
+            "Its description",
+            "Making the letters brighter",
+        ),
+    };
     format!(
-        "\n- You may start helpers with the Agent tool, at most {most} at once. Do it when parts of \
+        "\n- You may start helpers {how}, at most {most} at once. Do it when parts of \
          the job do not touch each other, never for one small change. Tell each its part of the \
          video, what it leaves alone, and what the whole video should be. Tell each also that a note \
-         of the person in the inbox of its cecil answers comes first, also outside its part. Its description is what \
+         of the person in the inbox of its cecil answers comes first, also outside its part, and that it starts no helpers itself. {job_words} is what \
          the person reads beside it: one everyday sentence of 40 characters or fewer about the \
-         video, like \"Making the letters brighter\". You alone talk with the person. When all are \
+         video, like \"{example}\". You alone talk with the person. When all are \
          done, look at the whole video and fix what does not fit together."
     )
 }

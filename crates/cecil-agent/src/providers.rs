@@ -424,7 +424,7 @@ pub fn build_claude_args(config: &ProviderConfig, prompt: &str) -> Vec<String> {
     args.push("--allowedTools".to_string());
     args.push([&["mcp__cecil"], &own[..]].concat().join(","));
     args.push("--append-system-prompt".to_string());
-    let about_helpers = crate::helpers::helper_rules(config.helpers);
+    let about_helpers = crate::helpers::helper_rules(config.kind, config.helpers);
     args.push(format!("{}{about_helpers}", rules_of(config)));
     if let Some(model) = &config.model {
         args.push("--model".to_string());
@@ -616,6 +616,12 @@ pub fn build_codex_args(config: &ProviderConfig, prompt: &str) -> Vec<String> {
     }
     settings.push("mcp_servers.cecil.default_tools_approval_mode=\"approve\"".to_string());
     settings.push("sandbox_mode=\"read-only\"".to_string());
+    // Codex has helpers unless told otherwise, and counts them without the one that leads.
+    settings.push(format!("agents.enabled={}", config.helpers > 0));
+    if config.helpers > 0 {
+        let most = config.helpers;
+        settings.push(format!("agents.max_concurrent_threads_per_session={most}"));
+    }
 
     let mut options = vec![
         "--skip-git-repo-check".to_string(),
@@ -666,6 +672,10 @@ pub fn parse_codex_stream_line(line: &str) -> Vec<ChatStreamEvent> {
     let Ok(parsed) = serde_json::from_str::<Value>(line.trim()) else {
         return Vec::new();
     };
+    let news = crate::helpers::codex_news(&parsed);
+    if !news.is_empty() {
+        return news.into_iter().map(ChatStreamEvent::Helper).collect();
+    }
     let kind = parsed.get("type").and_then(Value::as_str).unwrap_or("");
     match kind {
         "thread.started" => {
@@ -1756,8 +1766,10 @@ where
     }
     let config = &effective_config;
     // Claude Code takes the chat's rules as a system prompt (`build_claude_args`).
-    let ruled = (config.kind != ProviderKind::ClaudeCode)
-        .then(|| with_chat_rules(rules_of(config), prompt));
+    let ruled = (config.kind != ProviderKind::ClaudeCode).then(|| {
+        let about_helpers = crate::helpers::helper_rules(config.kind, config.helpers);
+        with_chat_rules(&format!("{}{about_helpers}", rules_of(config)), prompt)
+    });
     let prompt = ruled.as_deref().unwrap_or(prompt);
 
     if config.kind == ProviderKind::Agy {
