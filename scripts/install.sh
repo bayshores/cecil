@@ -2,15 +2,15 @@
 #
 # Install the command line program on Linux x86_64, into ~/.local, without sudo:
 #
-#   curl -fsSL https://raw.githubusercontent.com/bayshores/kino/main/scripts/install.sh | sh
+#   curl -fsSL https://raw.githubusercontent.com/bayshores/cecil/main/scripts/install.sh | sh
 #
 # Run it again to update. It never edits shell settings and never connects an agent.
 # scripts/package-linux.sh makes the archive it installs.
 
 set -eu
 
-PROGRAM="kino"
-REPO="bayshores/kino"
+PROGRAM="cecil"
+REPO="bayshores/cecil"
 RELEASES="https://github.com/${REPO}/releases"
 PREFIX="${HOME}/.local"
 # Beside it, share/<program> also holds the person's projects: only this folder is replaced.

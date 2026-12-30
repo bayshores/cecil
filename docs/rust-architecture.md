@@ -1,107 +1,107 @@
-# kino Rust and GPUI Architecture
+# cecil Rust and GPUI Architecture
 
-This guide explains how the Rust code of kino is organized, in plain English.
+This guide explains how the Rust code of cecil is organized, in plain English.
 For a file-by-file directory table, see [docs/code-map.md](code-map.md).
 
 ## Why the crates are layered
 
-Every piece of kino sits in a strict layer. Lower layers never import from higher layers. This
+Every piece of cecil sits in a strict layer. Lower layers never import from higher layers. This
 keeps core video math fast, easy to test on both Linux and macOS, and separate from macOS UI code.
 
 ```text
-Layer 5: Desktop App & UI         kino-app -> kino-ui
+Layer 5: Desktop App & UI         cecil-app -> cecil-ui
                                       |
-Layer 4: Agent & Interfaces       kino-cli, kino-mcp, kino-server -> kino-agent
+Layer 4: Agent & Interfaces       cecil-cli, cecil-mcp, cecil-server -> cecil-agent
                                       |
-Layer 3: Media, GPU & macOS       kino-render-gpu, kino-audio, kino-ml, kino-platform
+Layer 3: Media, GPU & macOS       cecil-render-gpu, cecil-audio, cecil-ml, cecil-platform
                                       |
-Layer 2: Storage and parity       kino-store, kino-parity
+Layer 2: Storage and parity       cecil-store, cecil-parity
                                       |
-Layer 1: Pure Core Engine         kino-quality, kino-blocks, kino-ops
-                                  kino-audio-plan, kino-anim, kino-text, kino-geom
-                                  kino-program, kino-schema (shared document types at the bottom)
+Layer 1: Pure Core Engine         cecil-quality, cecil-blocks, cecil-ops
+                                  cecil-audio-plan, cecil-anim, cecil-text, cecil-geom
+                                  cecil-program, cecil-schema (shared document types at the bottom)
 ```
 
 ### Layer 1: Pure Core Engine (9 crates)
 
 These crates are pure Rust with no network, disk, or macOS windowing dependencies. Every change is
-checked against frozen canonical fixtures by the `kino-parity` test crate (the pre-deletion
+checked against frozen canonical fixtures by the `cecil-parity` test crate (the pre-deletion
 JavaScript reference lives at git tag `archive/js-reference`).
 
-- **`kino-schema`**: Defines projects, scenes, layers, animations, paints, storyboards, settings,
+- **`cecil-schema`**: Defines projects, scenes, layers, animations, paints, storyboards, settings,
   and Stage Theme metadata. Handles document validation and legacy migrations.
-- **`kino-geom`**: Handles 2D and 3D transforms, bezier paths, shape math, SVG import, gradients,
+- **`cecil-geom`**: Handles 2D and 3D transforms, bezier paths, shape math, SVG import, gradients,
   and bounding boxes.
-- **`kino-text`**: Shapes real fonts using Rustybuzz and Skrifa, supports right-to-left text,
+- **`cecil-text`**: Shapes real fonts using Rustybuzz and Skrifa, supports right-to-left text,
   measures glyph ink boxes, and computes counter and text-change schedules.
-- **`kino-anim`**: Evaluates every layer at any frame time, including easing curves, presets,
+- **`cecil-anim`**: Evaluates every layer at any frame time, including easing curves, presets,
   linked components, effects, and audio-reactive behaviors.
-- **`kino-program`**: Checks the WGSL programs agents write (settings, loops, line-numbered
+- **`cecil-program`**: Checks the WGSL programs agents write (settings, loops, line-numbered
   mistakes) and turns them into full shaders with naga. It never touches the GPU.
-- **`kino-audio-plan`**: Plans beat grids, song section cuts, speech alignment, captions, and
+- **`cecil-audio-plan`**: Plans beat grids, song section cuts, speech alignment, captions, and
   music ducking before any audio samples are rendered.
-- **`kino-ops`**: Applies document edits (adding layers, grouping, masking, bulk CSV creation,
+- **`cecil-ops`**: Applies document edits (adding layers, grouping, masking, bulk CSV creation,
   copy/paste) through strict validation rules.
-- **`kino-blocks`**: Expands high-level creative building blocks (recipes, looks, moves, card
+- **`cecil-blocks`**: Expands high-level creative building blocks (recipes, looks, moves, card
   decks, and footage assembly) into standard edits.
-- **`kino-quality`**: Runs all 170 quality rules (31 errors, 93 warnings, 46 info), parallel
+- **`cecil-quality`**: Runs all 171 quality rules (31 errors, 94 warnings, 46 info), parallel
   scene checks, waivers, and automatic fixes.
 
 ### Layer 2: Storage and parity (2 crates)
 
-- **`kino-store`**: Saves and loads workspaces on disk using atomic writes (write to a temp file,
+- **`cecil-store`**: Saves and loads workspaces on disk using atomic writes (write to a temp file,
   then rename) and reentrant file locks so concurrent calls never corrupt data.
-- **`kino-parity`**: Tests that hold the engine to frozen results: golden frames, and what one tool
+- **`cecil-parity`**: Tests that hold the engine to frozen results: golden frames, and what one tool
   call may cost.
 
 ### Layer 3: Media, GPU, ML and macOS Platform (4 crates)
 
-- **`kino-render-gpu`**: Draws frames on the GPU using WGPU and Metal with WGSL shaders, caches
+- **`cecil-render-gpu`**: Draws frames on the GPU using WGPU and Metal with WGSL shaders, caches
   rasterized vectors, generates agent `look` contact sheets, and pipes raw frames directly into
   FFmpeg (plus Lottie, GIF/Gifski, and ZIP sequence export) with no Chromium process.
-- **`kino-audio`**: Decodes media with Symphonia, resamples with Rubato, measures EBU R128
+- **`cecil-audio`**: Decodes media with Symphonia, resamples with Rubato, measures EBU R128
   loudness, mixes tracks with limiting, and plays live audio through `cpal`.
-- **`kino-ml`**: Runs on-device models (ONNX Runtime, `nnnoiseless` voice cleanup, speech
+- **`cecil-ml`**: Runs on-device models (ONNX Runtime, `nnnoiseless` voice cleanup, speech
   transcription, and embeddings) locally with no cloud upload.
-- **`kino-platform`**: Wraps macOS system APIs for zero-copy CoreVideo/IOSurface video frames,
+- **`cecil-platform`**: Wraps macOS system APIs for zero-copy CoreVideo/IOSurface video frames,
   bundled font registration, accessibility, the Swift helpers (cut-outs, screen recording, filming a
   web page, script layers), and consent-first app updates (release feed, signature check, swap on
   restart).
 
 ### Layer 4: Agent Service, Server, MCP and CLI (4 crates)
 
-- **`kino-agent`**: Implements the ten agent tools (`status`, `edit`, `check`, `look`, `inspect`,
+- **`cecil-agent`**: Implements the ten agent tools (`status`, `edit`, `check`, `look`, `inspect`,
   `render`, `library`, `history`, `notes`, `project`), plus stops, briefs, storyboards, and crew. It also
-  connects agents to kino and keeps their skill copies current (`setup.rs`, `connections.rs`).
-- **`kino-server`**: Serves the agent tools, media, anonymous capability share links and the
-  `kino watch` snapshot and stream over Axum HTTP, Server-Sent Events (SSE), and WebSockets. The
+  connects agents to cecil and keeps their skill copies current (`setup.rs`, `connections.rs`).
+- **`cecil-server`**: Serves the agent tools, media, anonymous capability share links and the
+  `cecil watch` snapshot and stream over Axum HTTP, Server-Sent Events (SSE), and WebSockets. The
   native app does not use it for settings, approvals, notes or renders: it calls the service.
-- **`kino-mcp`**: Speaks stdio JSON-RPC 2.0 to coding agents, serving the exact 10-tool catalog
+- **`cecil-mcp`**: Speaks stdio JSON-RPC 2.0 to coding agents, serving the exact 10-tool catalog
   (a test holds its size under 5,800 tokens) and MCP preview payloads.
-- **`kino-cli`**: Parses terminal commands and forwards verbs or runs local workflows (`serve`,
+- **`cecil-cli`**: Parses terminal commands and forwards verbs or runs local workflows (`serve`,
   `mcp`, `setup`, `doctor`, `watch`).
 
 ### Layer 5: Native Desktop App (2 crates)
 
-- **`kino-ui`**: Builds the macOS interface in GPUI with shared sizing tokens, bundled typefaces
+- **`cecil-ui`**: Builds the macOS interface in GPUI with shared sizing tokens, bundled typefaces
   (`IBM Plex Sans Condensed`, `JetBrains Mono` for code), Dark and Light themes, and an offscreen
   Metal PNG snapshot test harness.
-- **`kino-app`**: Combines the GUI, embedded local server, CLI, and MCP server into one binary.
+- **`cecil-app`**: Combines the GUI, embedded local server, CLI, and MCP server into one binary.
 
-## Unified `kino` binary modes
+## Unified `cecil` binary modes
 
-Inside `kino.app/Contents/MacOS/kino` (built by `kino-app`), a single dispatcher
-(`crates/kino-app/src/dispatch.rs`) picks the right mode from command-line arguments:
+Inside `cecil.app/Contents/MacOS/cecil` (built by `cecil-app`), a single dispatcher
+(`crates/cecil-app/src/dispatch.rs`) picks the right mode from command-line arguments:
 
-1. **Desktop app mode** (`kino`, or flags like `--theme light --width 1440 --height 900`):
+1. **Desktop app mode** (`cecil`, or flags like `--theme light --width 1440 --height 900`):
    Starts the embedded Axum server and opens the native GPUI desktop window.
-2. **CLI and agent verb mode** (`kino status`, `kino edit ...`, `kino serve`, `kino setup`,
-   `kino doctor`, `kino watch`, `kino version`, `kino --help`):
+2. **CLI and agent verb mode** (`cecil status`, `cecil edit ...`, `cecil serve`, `cecil setup`,
+   `cecil doctor`, `cecil watch`, `cecil version`, `cecil --help`):
    Runs directly in the terminal without opening a desktop window.
-3. **MCP server mode** (`kino mcp`):
+3. **MCP server mode** (`cecil mcp`):
    Runs the stdio JSON-RPC 2.0 server that coding agents connect to (also used by
    `packaging/mcpb-manifest.json`).
-4. **Headless Metal snapshot mode** (`kino --snapshot <path> [--theme dark|light|both] [--matrix]`):
+4. **Headless Metal snapshot mode** (`cecil --snapshot <path> [--theme dark|light|both] [--matrix]`):
    Renders Retina PNG screenshots offscreen through Metal without opening a window or stealing
    focus, used to verify layout alignment in CI and local checks.
    Add `--drive <script>` to interact offscreen: one step per line (`move x y`, `click x y`,
@@ -109,24 +109,25 @@ Inside `kino.app/Contents/MacOS/kino` (built by `kino-app`), a single dispatcher
    `strip name frames every_ms`), coordinates in points. `strip` saves timed frames, which is
    how hover, press and transition motion is checked.
    Add `--data-dir <folder>` to play the script on that folder's real videos through the engine
-   link (no local server is started, so an open kino is not disturbed); without it a fixture is used.
+   link (no local server is started, so an open cecil is not disturbed); without it a fixture is used.
+   `--drive -` takes the steps one at a time while an agent works ([testing.md](testing.md)).
 
 ## The app window
 
 Home, the editor and Settings are the three screens. In the editor the stage changes by itself with
 the work: a new video, the live picture, a question, a reference, the storyboard, or the page or app
-kino is filming. The side panel holds the chat, notes and the agent's steps. Everything else opens
+cecil is filming. The side panel holds the chat, notes and the agent's steps. Everything else opens
 as a menu or dialog over the screen. Layout, look, movement and keys:
 [rust-gpui-ux-spec.md](rust-gpui-ux-spec.md).
 
 ## Zero-migration compatibility with `store.json`
 
-Workspaces made by kino before the Rust version open without conversion:
+Workspaces made by cecil before the Rust version open without conversion:
 
-- `kino-schema` reads and writes the exact same `DOCUMENT_VERSION` JSON format and preserves every
+- `cecil-schema` reads and writes the exact same `DOCUMENT_VERSION` JSON format and preserves every
   unknown or legacy field during round-trips.
-- `kino-store` stores untouched projects as `serde_json::value::RawValue`, so opening or editing
+- `cecil-store` stores untouched projects as `serde_json::value::RawValue`, so opening or editing
   one project never parses or rewrites the other projects in `store.json`. Call costs stay `O(1)`
-  whether a workspace holds 1 project or 20 (`crates/kino-store/tests/perf_budget.rs`).
-- Existing `media/`, `agent/`, `project-history/`, share tokens, and `.kinopiece` zip archives
-  work identically without migration (`crates/kino-store/tests/legacy_roundtrip.rs`).
+  whether a workspace holds 1 project or 20 (`crates/cecil-store/tests/perf_budget.rs`).
+- Existing `media/`, `agent/`, `project-history/`, share tokens, and `.cecilpiece` zip archives
+  work identically without migration (`crates/cecil-store/tests/legacy_roundtrip.rs`).
