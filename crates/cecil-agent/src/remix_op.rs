@@ -16,6 +16,7 @@ use cecil_audio_plan::{SongPart, TranscriptWord, is_move_layer};
 use cecil_schema::{
     Document, Layer, LayerType, MediaFreeze, RemixFault, RemixFaultKind, Scene, SongRemix,
 };
+use cecil_store::AgentState;
 use serde::Deserialize;
 use serde_json::{Map, Value, json};
 
@@ -23,6 +24,38 @@ use crate::AgentService;
 use crate::numbers::{clock, num, round};
 use crate::reach_ops::Reached;
 use crate::types::ToolResponse;
+
+/// The part of the video a remix plays through before the person is asked about it.
+const FILLED: f64 = 0.9;
+const ASK: &str =
+    ". It fills the video. When it is done, let the person pick by ear: notes try, kind sound";
+
+/// What comes after an edit of the sound: the person's pick, once a remix is done. When only sound
+/// changed, its picture shows where it fell.
+pub(crate) fn next_call(ops: &[Value], doc: &Document, state: &AgentState) -> Option<String> {
+    let laid = |op: &Value| op["op"] == "remix_song" && op["pieces"].is_array();
+    if ops.iter().any(laid)
+        && let Some((_, call)) = crate::two_mixes::pick_due(state, doc)
+    {
+        return Some(crate::brief_save::call_text(&call));
+    }
+    let sound =
+        |op: &Value| laid(op) || matches!(op["op"].as_str(), Some("make_sound" | "place_sounds"));
+    (ops.iter().all(sound)).then(|| r#"look {"mode":"audio"}"#.to_string())
+}
+
+/// A remix in `scene` that plays through the video and has nothing wrong with its sound.
+pub(crate) fn is_done(scene: &Scene) -> bool {
+    (scene.layers.iter()).any(|layer| {
+        layer.remix.as_ref().is_some_and(|remix| {
+            remix.faults.is_empty() && fills(scene, layer.media_start, remix.seconds())
+        })
+    })
+}
+
+fn fills(scene: &Scene, start: f64, seconds: f64) -> bool {
+    start + seconds >= scene.duration * FILLED
+}
 
 pub(crate) const HELP: &str = "remix_song {layer?, pieces?: [{parts?, from | off:true, bars | steps, at?, hits?, gain?, reverse?, speed?, echo?, clean?, why}], drop?: [\"p3\"], start?: s, original?: true}: cuts a song into pieces and lays them in a new order, in its own tempo. Without pieces it answers a map of the song: its bars, sections, which parts play, the words. parts: drums, bass, vocals, other (default all four). from is a bar of the song (9, or \"9:13\" for step 13 of 16), at a bar of the remix (default: after the last piece). A later piece takes the place of what its parts played there; off:true makes them silent. hits [[step it plays at, step of the piece it takes, steps long, gain?], ...] chop the piece up: bass notes ring until the next hit, hats go on under drum hits. gain: 1 is as recorded, or [start, end]. speed changes the pitch too. echo 0 to 1. clean:true takes out what leaked into the singing. Each edit adds to the remix; drop takes pieces out by id; original:true puts the song back.";
 
@@ -138,7 +171,13 @@ pub(crate) async fn apply(
         remix.before = bed.layers.clone();
     }
     let mut note = receipt(&layer, &remix, &made, scene.duration - start, rough);
+    if doc.rhythm.is_some() || doc.cues.as_ref().is_some_and(|cues| !cues.is_empty()) {
+        note.push_str(". Its beats moved: when it is done, detect_beats once for the cues");
+    }
     note.push_str(&faults_told(&remix, sung));
+    if fills(scene, start, seconds) {
+        note.push_str(ASK);
+    }
     layer.remix = Some(Box::new(remix));
     let old: Vec<String> = bed.layers.iter().map(|layer| layer.id.clone()).collect();
     let old = if song.remix.is_some() {
@@ -280,7 +319,6 @@ fn receipt(
     if let Some(rough) = rough {
         let _ = write!(note, ". {rough}");
     }
-    note.push_str(". Its beats moved: detect_beats again for cues");
     note
 }
 
@@ -346,6 +384,7 @@ async fn map_of(
     }
     let (parts, rough) = crate::song_parts::get(svc, &bed.file, None).await?;
     let singing = parts.of(SongPart::Vocals);
+    let mut sung = Vec::new();
     if let Some(peaks) = crate::audio_peaks::peaks_of_parts(parts).await {
         let loudest = (peaks.iter().flat_map(|p| &p.peaks)).fold(0.0_f32, |a, b| a.max(*b));
         for (part, peaks) in SongPart::ALL.into_iter().zip(&peaks) {
@@ -360,9 +399,21 @@ async fn map_of(
             };
             let bars: Vec<usize> = (0..count).filter(heard).map(|index| index + 1).collect();
             let _ = write!(map, "\n{} in bars {}", part.name(), runs(&bars));
+            if part == SongPart::Vocals {
+                sung = bars;
+            }
         }
     }
-    match words_of(doc, &singing, &remix.song).await {
+    // Where nobody sings, the speech model makes words up.
+    let words = match sung.is_empty() {
+        false => words_of(doc, &singing, &remix.song).await,
+        true => Ok(Vec::new()),
+    };
+    let words = words.map(|mut words| {
+        words.retain(|(at, _)| sung.contains(&(bar_of(*at).floor() as usize)));
+        words
+    });
+    match words {
         Ok(words) if words.is_empty() => {}
         Ok(words) => {
             let mut line = String::new();
@@ -467,6 +518,7 @@ pub(crate) fn record_fields(svc: &AgentService, song: &Layer) -> Map<String, Val
 mod tests {
     use super::*;
     use crate::test_support::{TempWorkspace, create_sample_project, edit_call};
+    use crate::{CallerContext, ToolVerb};
 
     #[tokio::test]
     async fn an_agent_cuts_a_song_hears_it_changes_it_and_puts_it_back() {
@@ -501,6 +553,8 @@ mod tests {
             "{}",
             map.text
         );
+        // What the splitter left over in a part is far too quiet to be called playing.
+        assert!(map.text.contains("vocals in bars none"), "{}", map.text);
         assert_eq!(same.layers, before.layers);
         assert!(map.text.contains("still rev 2"), "{}", map.text);
 
@@ -549,9 +603,20 @@ mod tests {
         assert_eq!(scene.layers[0].remix.as_ref().unwrap().faults.len(), 1);
         assert!(low(&scene, 2.6) > on * 0.9);
         let (less, scene) =
-            edit(json!({ "op": "remix_song", "layer": "Song", "drop": ["p3"] })).await;
+            edit(json!({ "op": "remix_song", "layer": "Song", "drop": ["p4"] })).await;
         assert!(less.ok && less.text.contains("2 pieces"), "{}", less.text);
         assert!(scene.layers[0].remix.as_ref().unwrap().faults.is_empty());
+        // It plays through the whole video now, so the check and the status say to let the person pick.
+        let (short, _) =
+            edit(json!({ "op": "update_scene", "properties": { "duration": 4 } })).await;
+        assert!(short.ok, "{}", short.text);
+        for tool in [ToolVerb::Check, ToolVerb::Status] {
+            let input = json!({ "project": pid, "pixels": false });
+            let said = svc.call(tool, input, CallerContext::for_channel("test"));
+            let said = Box::pin(said).await.unwrap();
+            let next = said.next.unwrap_or_default();
+            assert!(next.contains("\"kind\":\"sound\""), "{next}: {}", said.text);
+        }
         // What was measured of the song is still newer than its parts, so it is not made again.
         let parts = cecil_store::CachePruner::new(&ws.dir).stems_dir();
         let mut kept = 0;
@@ -570,5 +635,31 @@ mod tests {
             edit(json!({ "op": "remix_song", "layer": "Song", "original": true })).await;
         assert!(back.ok, "{}", back.text);
         assert_eq!(scene.layers, before.layers);
+    }
+
+    #[test]
+    fn a_remix_that_fills_the_video_is_offered_as_a_pick() {
+        let mut doc = cecil_schema::create_document();
+        doc.scenes[0].duration = 10.0;
+        let mut song = cecil_schema::create_layer_with_id(LayerType::Audio, "song");
+        let mut remix = SongRemix {
+            beat: 0.5,
+            ..SongRemix::default()
+        };
+        let mut lay_bars = |bars: u32| {
+            let said = json!([{ "from": 1, "bars": bars, "why": "The start" }]);
+            remix.song_seconds = 60.0;
+            lay(
+                &mut remix,
+                &serde_json::from_value::<Vec<SaidPiece>>(said).unwrap(),
+            )
+            .unwrap();
+            song.remix = Some(Box::new(remix.clone()));
+            doc.scenes[0].layers = vec![song.clone()];
+            let ops = [json!({ "op": "remix_song", "pieces": [] })];
+            next_call(&ops, &doc, &AgentState::default())
+        };
+        assert!(lay_bars(2).unwrap().contains("audio"));
+        assert!(lay_bars(3).unwrap().contains("\"kind\":\"sound\""));
     }
 }

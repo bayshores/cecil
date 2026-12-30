@@ -22,6 +22,11 @@ const LONGEST_WHY: usize = 160;
 const TOUCH: f64 = 0.002;
 /// How far a whole tempo may be from the measured one by the end of the song, in seconds.
 const WHOLE_TEMPO: f64 = 0.012;
+/// Beats closer together than this (over 150 a minute) are mostly half beats of a slower song. Its
+/// bars are then twice as long, which also fits a song that is really that fast.
+const HALF_BEAT: f64 = 0.4;
+/// How far from the start of a bar an onset counts for it, in seconds.
+const NEAR_BAR: f64 = 0.09;
 /// How far a beat may lie from an even grid, on average, before cuts sound off.
 const UNSTEADY: f64 = 0.035;
 
@@ -83,6 +88,23 @@ pub fn even_bars(analysis: &BeatAnalysis) -> Result<SongBars, AudioPlanError> {
     }
     let to_downbeat = ((grid.downbeat - first) / beat).round();
     let mut start = first + to_downbeat * beat;
+    if beat < HALF_BEAT {
+        let short_bar = beat * 4.0;
+        beat *= 2.0;
+        let begins = |start: f64| -> f64 {
+            let near = |time: f64| {
+                let bars = (time - start) / (beat * 4.0);
+                ((bars - bars.round()) * beat * 4.0).abs() < NEAR_BAR
+            };
+            (analysis.onsets.iter())
+                .filter(|onset| near(onset.time))
+                .map(|onset| onset.weight.unwrap_or(0.0))
+                .sum()
+        };
+        if begins(start + short_bar) > begins(start) {
+            start += short_bar;
+        }
+    }
     while start - beat * 4.0 > -0.02 {
         start -= beat * 4.0;
     }
@@ -202,8 +224,7 @@ pub fn lay(remix: &mut SongRemix, said: &[SaidPiece]) -> Result<Vec<String>, Aud
     let mut pieces = remix.pieces.clone();
     let mut next = (pieces.iter())
         .filter_map(|piece| piece.id.strip_prefix('p')?.parse::<usize>().ok())
-        .max()
-        .unwrap_or(0);
+        .fold(remix.laid, usize::max);
     let mut made = Vec::new();
     for (index, one) in said.iter().enumerate() {
         let told = |why: AudioPlanError| match why {
@@ -227,6 +248,7 @@ pub fn lay(remix: &mut SongRemix, said: &[SaidPiece]) -> Result<Vec<String>, Aud
         return Err(refuse(format!("a remix has up to {MOST_PIECES} pieces")));
     }
     remix.pieces = pieces;
+    remix.laid = next;
     Ok(made)
 }
 
@@ -546,8 +568,12 @@ mod tests {
         assert_eq!(bass.len(), 3);
         assert!(bass.windows(2).all(|pair| pair[0].joins(&pair[1])));
         // What is covered whole is gone from the list.
-        laid(&mut remix, whole).unwrap();
+        laid(&mut remix, whole.clone()).unwrap();
         assert_eq!(remix.pieces.len(), 1);
+        // The id of a piece that was taken out is not used again.
+        remix.pieces.clear();
+        laid(&mut remix, whole).unwrap();
+        assert_eq!(remix.pieces[0].id, "p4");
     }
 
     #[test]
@@ -622,6 +648,22 @@ mod tests {
             (bars.beat - 0.48).abs() < 1e-9 && bars.first < 1.92,
             "{bars:?}"
         );
+        // Counted twice as fast as people count it: a bar is as long as they hear it, and begins
+        // where the song is struck hardest.
+        let mut fast = analysis((0..160).map(|i| 0.1 + i as f64 * 0.355).collect());
+        (fast.period, fast.bpm) = (Some(0.355), Some(169.0));
+        fast.onsets = (0..160)
+            .map(|i| crate::beats::Onset {
+                time: 0.1 + i as f64 * 0.355,
+                strength: 1.0,
+                low: 0.5,
+                band: None,
+                weight: Some(if i % 8 == 4 { 0.9 } else { 0.4 }),
+            })
+            .collect();
+        let bars = even_bars(&fast).unwrap();
+        assert!((bars.beat - 0.71).abs() < 1e-3, "{bars:?}");
+        assert!((bars.first - 1.52).abs() < 0.01, "{bars:?}");
         let loose = (0..100).map(|i| i as f64 * 0.48 + (i as f64 * 1.7).sin() * 0.12);
         let told = even_bars(&analysis(loose.collect()))
             .unwrap_err()

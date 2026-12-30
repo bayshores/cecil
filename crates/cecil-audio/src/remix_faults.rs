@@ -23,6 +23,9 @@ const FALL_DB: f32 = 9.0;
 const NEAR: f64 = 0.25;
 /// Singing this far (dB) under the loudest is not missed.
 const SUNG_DB: f32 = 20.0;
+/// Under the loudest of the whole song by this much (dB), it is what the splitter left over and no
+/// singing at all.
+const LEFT_OVER_DB: f32 = 35.0;
 /// Louder than the loudest moment of the song by this much (dB).
 const LOUD_DB: f32 = 3.0;
 /// Over how long loudness is measured, in seconds.
@@ -40,7 +43,7 @@ pub fn faults(
 ) -> (Vec<RemixFault>, Sung) {
     let recorded = levels(&song);
     let singing = levels(&[song[2]]);
-    let loud = loudest(&singing) - SUNG_DB;
+    let loud = (loudest(&singing) - SUNG_DB).max(loudest(&recorded) - LEFT_OVER_DB);
     let heard = levels(&made.each_ref());
     let mut faults = holes(remix, &recorded, &heard);
     faults.extend(cut_words(remix, &singing, loud, words));
@@ -291,7 +294,7 @@ mod tests {
 
     /// Eight bars of 2 s: a steady tone in every part, and singing that is one held note a beat
     /// long and then one beat of nothing. The song itself stops for half a second in bar 7.
-    fn song() -> [StereoAudio; 4] {
+    fn song(singing: f64) -> [StereoAudio; 4] {
         [110.0, 60.0, 330.0, 220.0].map(|hz| {
             let sound: Vec<f32> = (0..RATE * 16)
                 .map(|at| {
@@ -299,6 +302,7 @@ mod tests {
                     let rests = hz == 330.0 && time % 1.0 >= 0.5;
                     let stops = (12.5..13.0).contains(&time);
                     let level = if rests || stops { 0.0 } else { 0.1 };
+                    let level = if hz == 330.0 { level * singing } else { level };
                     ((time * hz * std::f64::consts::TAU).sin() * level) as f32
                 })
                 .collect();
@@ -307,6 +311,14 @@ mod tests {
     }
 
     fn found(pieces: Value, words: &[[f64; 2]]) -> (Vec<(RemixFaultKind, f64)>, Sung) {
+        found_in(&song(1.0), pieces, words)
+    }
+
+    fn found_in(
+        song: &[StereoAudio; 4],
+        pieces: Value,
+        words: &[[f64; 2]],
+    ) -> (Vec<(RemixFaultKind, f64)>, Sung) {
         let mut remix = SongRemix {
             song_seconds: 16.0,
             beat: 0.5,
@@ -314,7 +326,6 @@ mod tests {
         };
         let pieces: Vec<SaidPiece> = serde_json::from_value(pieces).unwrap();
         lay(&mut remix, &pieces).unwrap();
-        let song = song();
         let made = remixed_parts(&remix, song.each_ref(), None).unwrap();
         let (faults, sung) = faults(&remix, song.each_ref(), &made, words);
         (faults.iter().map(|f| (f.kind, f.at)).collect(), sung)
@@ -331,25 +342,30 @@ mod tests {
             "{sung:?}"
         );
 
-        let song = json!({ "from": 1, "bars": 4, "why": "The song" });
+        let whole = json!({ "from": 1, "bars": 4, "why": "The song" });
         let stop = json!({ "at": "2:9", "steps": 4, "off": true, "why": "A stop" });
-        let (faults, _) = found(json!([song, stop]), &[]);
+        let (faults, _) = found(json!([whole, stop]), &[]);
         assert!(
             matches!(faults[..], [(Hole, at)] if (at - 3.0).abs() < 0.05),
             "{faults:?}"
         );
 
         // Step 3 of a beat is in the middle of the held note.
-        let cut = json!([song, { "at": "2:3", "steps": 14, "off": true, "parts": "vocals", "why": "Rest" }]);
+        let cut = json!([whole, { "at": "2:3", "steps": 14, "off": true, "parts": "vocals", "why": "Rest" }]);
         let (faults, _) = found(cut.clone(), &[]);
         assert!(
             matches!(faults[..], [(CutWord, at)] if (at - 2.0).abs() < 0.05),
             "{faults:?}"
         );
+        // What the splitter left over in the singing of a song without a singer is no word.
+        assert_eq!(
+            found_in(&song(0.003), cut.clone(), &[]),
+            (Vec::new(), Sung::default())
+        );
         // Where the words are known, a word that ends there is whole.
         assert_eq!(found(cut, &[[2.0, 2.27], [2.28, 2.5]]).0, []);
 
-        let loud = json!([song, { "from": 1, "at": 3, "bars": 1, "gain": 2.0, "why": "Loud" }]);
+        let loud = json!([whole, { "from": 1, "at": 3, "bars": 1, "gain": 2.0, "why": "Loud" }]);
         let (faults, sung) = found(loud, &[]);
         assert!(
             matches!(faults[..], [(TooLoud, at)] if (at - 4.0).abs() < 0.45),

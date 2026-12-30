@@ -82,6 +82,16 @@ pub fn check_song_join_defect(view: &CheckView, ctx: &CheckContext<'_>) -> Vec<F
     out
 }
 
+/// How a song that fades out in the middle of a phrase gets a real ending.
+pub(super) fn ending_fix(layer: &cecil_schema::Layer) -> FixSpec {
+    FixSpec::hint(match layer.remix.is_some() {
+        true => {
+            "End the remix with the video: lay the song's own ending as its last piece (remix_song), as long as the room that is left."
+        }
+        false => "Use fit_music to land the ending on a natural song phrase or ending.",
+    })
+}
+
 /// `remix_fault`: a remix is silent where its song is not, cuts a sung word off, or is louder than
 /// the song ever gets (measured when it was made).
 pub fn check_remix_fault(view: &CheckView, _: &CheckContext<'_>) -> Vec<Finding> {

@@ -243,6 +243,9 @@ pub struct AudioPeaksSidecar {
     pub duration: f64,
     pub seconds_per_peak: f64,
     pub peaks: Vec<f32>,
+    /// How loud the peak of 1 is in the sound itself. Files kept before this have none.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub largest: Option<f32>,
 }
 
 impl AudioPeaksSidecar {
@@ -255,6 +258,7 @@ impl AudioPeaksSidecar {
             duration: 0.0,
             seconds_per_peak: 1.0 / AUDIO_PEAKS_PER_SECOND as f64,
             peaks: Vec::new(),
+            largest: None,
         }
     }
 
@@ -353,6 +357,7 @@ pub fn extract_waveform_peaks(
         duration: total_frames as f64 / audio.sample_rate as f64,
         seconds_per_peak: frames_per_peak as f64 / audio.sample_rate as f64,
         peaks,
+        largest: Some(largest),
     }
 }
 

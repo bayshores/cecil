@@ -88,6 +88,11 @@ const CALLS: &[(&str, &str, &str)] = &[
         r##"edit {"ops":[{"op":"cut_out","layer":"<clip>","points":[["<x%>","<y%>"]],"output":"background"}]}"##,
     ),
     (
+        "remix a song",
+        "remix, chop, slice, cut up, flip, mash up or rearrange the song, music, track, beat or audio of a video as a DJ does, with its drums, bass and singing apart",
+        r##"edit {"ops":[{"op":"remix_song"}]}"##,
+    ),
+    (
         "archive",
         "delete, remove or trash a project: it can be restored",
         r#"project {"action":"archive","id":"<id>"}"#,
@@ -565,6 +570,14 @@ mod tests {
         for one in MISSING {
             let there = |entry: &Entry| (entry.kind, entry.name.as_str()) == one.closest;
             assert!(entries().iter().any(there), "{}", one.name);
+        }
+    }
+
+    #[test]
+    fn the_remix_is_found_by_the_words_people_say() {
+        for search in ["audio", "music", "song", "remix", "chop up the track", "dj"] {
+            let found = answer(search, None).text;
+            assert!(found.contains("- call remix a song"), "{search}: {found}");
         }
     }
 

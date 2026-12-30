@@ -300,6 +300,7 @@ mod tests {
             duration: 4.0,
             seconds_per_peak: 0.01,
             peaks: (0..400).map(|i| if i < 200 { 0.1 } else { 1.0 }).collect(),
+            largest: None,
         };
         let mut clip = sound("a", "/api/media/a", 1.0, 2.0);
         clip.media_offset = 1.0;

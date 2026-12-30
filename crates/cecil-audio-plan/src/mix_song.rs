@@ -196,7 +196,7 @@ pub fn song_mixes(layer: &Layer) -> Vec<PartMix> {
     mixes
 }
 
-/// A sound shorter than this is an effect, whatever it is called.
+/// A sound shorter than this is an effect, whatever it is called. A remix is a song however short.
 const SHORTEST_SONG: f64 = 8.0;
 
 /// The song of `scene`: the longest sound that is no effect and none of `spoken` (layer ids), one
@@ -208,7 +208,7 @@ pub fn song_of<'a>(scene: &'a Scene, spoken: &[String]) -> Option<&'a Layer> {
     (scene.layers.iter())
         .filter(|l| l.layer_type == LayerType::Audio && !l.src.is_empty() && l.volume > 0.0)
         .filter(|l| !is_move_layer(l) && !is_effect(l) && !spoken.contains(&l.id))
-        .filter(|l| seconds(l) >= SHORTEST_SONG)
+        .filter(|l| l.remix.is_some() || seconds(l) >= SHORTEST_SONG)
         .max_by(|a, b| {
             (is_measured(a).cmp(&is_measured(b))).then(seconds(a).total_cmp(&seconds(b)))
         })

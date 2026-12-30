@@ -19,6 +19,9 @@ pub struct SongRemix {
     pub beat: f64,
     /// In the order they were laid: a later piece takes the place of an earlier one.
     pub pieces: Vec<RemixPiece>,
+    /// How many pieces were ever laid: the id of one that was taken out is not used again.
+    #[serde(default)]
+    pub laid: usize,
     /// What is wrong with its sound, measured when it was made.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub faults: Vec<RemixFault>,

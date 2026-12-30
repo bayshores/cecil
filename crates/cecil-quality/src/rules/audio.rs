@@ -1417,9 +1417,7 @@ pub fn check_end_on_fade(view: &CheckView, ctx: &CheckContext<'_>) -> Vec<Findin
                 )
                 .with_item(layer.id.clone())
                 .with_time(end)
-                .with_fix(FixSpec::hint(
-                    "Use fit_music to land the ending on a natural song phrase or ending.",
-                )),
+                .with_fix(super::sound_craft::ending_fix(layer)),
             );
         }
     }
