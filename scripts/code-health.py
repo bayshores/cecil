@@ -37,7 +37,7 @@ BANNED = {
     RENAME: (
         # Called by its path, or imported in a group: use std::fs::{self, rename}.
         re.compile(r"\bfs::rename\b|\bfs::\{[^;]*\brename\b[^;]*;"),
-        "has its own fs::rename. Call kino_store instead (crates/kino-store/src/atomic.rs): "
+        "has its own fs::rename. Call cecil_store instead (crates/cecil-store/src/atomic.rs): "
         "write_atomic or write_atomic_fast saves a file and is safe when two saves run at once, "
         "move_into_place gives a finished file its name, replace_folder puts a new folder in place.",
     ),
@@ -48,7 +48,7 @@ BANNED = {
             re.M,
         ),
         "has its own function that finds the project or the scene of a call. Delete it and use "
-        "crates/kino-agent/src/call_target.rs, so that every tool finds the same project and scene.",
+        "crates/cecil-agent/src/call_target.rs, so that every tool finds the same project and scene.",
     ),
     DEAD_CODE: (
         re.compile(r"\b(?:allow|expect)\([^)]*\bdead_code\b"),
@@ -59,7 +59,7 @@ BANNED = {
             r"\bu8::from_str_radix\b"
             r"|\b[iu]\d+::from_str_radix\(\s*&?\s*(?:hex|color|digits|rgba?)\b"
         ),
-        "reads a hex color by itself. Call kino_schema::color::hex_rgba (or hex_byte for one byte): "
+        "reads a hex color by itself. Call cecil_schema::color::hex_rgba (or hex_byte for one byte): "
         "it reads #rgb, #rgba, #rrggbb and #rrggbbaa the same way everywhere.",
     ),
     SHARED_COUNT: (
@@ -136,7 +136,7 @@ class Source:
         self.code = "".join(code) + text[at:]
         self.words = "".join(words) + text[at:]
         parts = path.split("/")
-        self.is_test = "tests" in parts or "benches" in parts or parts[1] == "kino-parity"
+        self.is_test = "tests" in parts or "benches" in parts or parts[1] == "cecil-parity"
         self.live_words, self.test_spans = self.words, []
         for found in CFG_TEST.finditer(self.code):
             if self.test_spans and found.start() < self.test_spans[-1][1]:
@@ -212,7 +212,7 @@ def measure(root):
                 key = f"{path}::{name}"
                 now["functions"][key] = max(lines, now["functions"].get(key, 0))
         for rule, (pattern, _) in BANNED.items():
-            if rule == RENAME and path == "crates/kino-store/src/atomic.rs":
+            if rule == RENAME and path == "crates/cecil-store/src/atomic.rs":
                 continue
             # A test may move a file on purpose, or read the color it checks by itself.
             places = [source.in_test(hit.start()) for hit in pattern.finditer(source.code)]
@@ -247,6 +247,11 @@ def names_in(section, key):
     """What a record is about, without its file, so that moved code keeps its record."""
     if section == "copies":
         return sorted(place.split("::")[1] for place in key.split(" + "))
+    if section == "files":
+        parts = key.split("/", 2)
+        if len(parts) == 3 and "-" in parts[1]:
+            return f"{parts[1].split('-', 1)[1]}/{parts[2]}"
+        return None
     return key.split("::")[-1] if "::" in key else None
 
 
@@ -492,7 +497,7 @@ def self_test():
             failures.append(what)
 
     def problems_of(files, record=None):
-        with tempfile.TemporaryDirectory(prefix="kino-code-health-") as folder:
+        with tempfile.TemporaryDirectory(prefix="cecil-code-health-") as folder:
             for name, text in files.items():
                 path = Path(folder, "crates/demo/src", name)
                 path.parent.mkdir(parents=True, exist_ok=True)
@@ -543,7 +548,7 @@ def self_test():
     rename = "fn save() {\n    std::fs::rename(a, b);\n}\n"
     expect("a hand-written file save is caught", caught({"a.rs": rename}, RENAME))
     expect("a rename in a test passes", not problems_of({"a.rs": test_module % rename})[1])
-    home = {"../../kino-store/src/atomic.rs": rename}
+    home = {"../../cecil-store/src/atomic.rs": rename}
     expect("the shared save itself passes", not problems_of(home)[1])
     grouped = "use std::{\n    fs::{self, File, rename},\n    io,\n};\nfn save() {\n    rename(a, b);\n}\n"
     expect("a rename from a grouped import is caught", caught({"a.rs": grouped}, RENAME))
@@ -585,7 +590,7 @@ def self_test():
     expect("moved code keeps its record", not problems_of({"new.rs": long_function}, before)[1])
     expect("the record file reads back the same", read_record(record_text(high)) == high)
 
-    with tempfile.TemporaryDirectory(prefix="kino-code-health-") as folder:
+    with tempfile.TemporaryDirectory(prefix="cecil-code-health-") as folder:
         root = Path(folder)
         source = root / "crates/demo/src"
         source.mkdir(parents=True)

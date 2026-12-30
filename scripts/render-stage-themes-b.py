@@ -1,5 +1,5 @@
 """
-Render 5 calm dark-studio Stage Theme ambient loops for kino using Blender 4.5 EEVEE Next:
+Render 5 calm dark-studio Stage Theme ambient loops for cecil using Blender 4.5 EEVEE Next:
   - concrete: Tadao Ando dark board-formed concrete gallery wall with slowly shifting diagonal north-window skylight
   - seascape: dead-calm nocturnal ocean swell meeting mist-softened dark indigo-slate sky with subtle moonlight reflection
   - long-shutter: dark brutalist concrete tunnel with silky horizontal silver motion-blur light streaks
@@ -8,7 +8,7 @@ Render 5 calm dark-studio Stage Theme ambient loops for kino using Blender 4.5 E
 
 Usage:
   nice -n 10 /Applications/Blender.app/Contents/MacOS/Blender --background \
-    --python scripts/render-stage-themes-b.py -- --scene concrete --mode full --out-dir /tmp/kino-stage-b-frames
+    --python scripts/render-stage-themes-b.py -- --scene concrete --mode full --out-dir /tmp/cecil-stage-b-frames
 
 All loops render 144 frames at 24 fps (6.0 seconds, 1280x720) with exact 2*pi periodic motion.
 """
@@ -35,10 +35,10 @@ def parse_args():
         argv = argv[argv.index("--") + 1 :]
     else:
         argv = []
-    parser = argparse.ArgumentParser(description="Render kino Stage Theme loops (pack B)")
+    parser = argparse.ArgumentParser(description="Render cecil Stage Theme loops (pack B)")
     parser.add_argument("--scene", default="all", choices=list(SCENES) + ["all"])
     parser.add_argument("--mode", default="full", choices=["preview", "full"])
-    parser.add_argument("--out-dir", default="/tmp/kino-stage-b-frames")
+    parser.add_argument("--out-dir", default="/tmp/cecil-stage-b-frames")
     parser.add_argument("--samples", type=int, default=40)
     return parser.parse_args(argv)
 

@@ -21,7 +21,7 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 
 
-The weights kino uses were trained by ZFTurbo:
+The weights cecil uses were trained by ZFTurbo:
 
 MIT License
 

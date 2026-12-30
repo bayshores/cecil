@@ -1,13 +1,13 @@
 {
   "allowed": {
     "THIRD_PARTY_NOTICES.md": "license credits name the projects they are for",
-    "crates/kino-agent/src/direction_lock.rs": "the words are matched in a person's request",
-    "crates/kino-agent/src/footage_finder.rs": "the words are matched in video titles",
-    "crates/kino-agent/src/order.rs": "the words are matched in a person's request",
-    "crates/kino-agent/src/origin.rs": "the words are matched in video titles",
-    "crates/kino-agent/src/ref_fit.rs": "the words are matched in video titles",
-    "crates/kino-agent/src/seen_names.json": "the words are matched in a person's request",
-    "crates/kino-blocks/src/creative.rs": "the words are matched in a person's request"
+    "crates/cecil-agent/src/direction_lock.rs": "the words are matched in a person's request",
+    "crates/cecil-agent/src/footage_finder.rs": "the words are matched in video titles",
+    "crates/cecil-agent/src/order.rs": "the words are matched in a person's request",
+    "crates/cecil-agent/src/origin.rs": "the words are matched in video titles",
+    "crates/cecil-agent/src/ref_fit.rs": "the words are matched in video titles",
+    "crates/cecil-agent/src/seen_names.json": "the words are matched in a person's request",
+    "crates/cecil-blocks/src/creative.rs": "the words are matched in a person's request"
   },
   "names": [
     "05b44f4aa0e1b1de",
