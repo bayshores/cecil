@@ -1,6 +1,6 @@
 //! The part of the open video an agent's last call works on, from the names in the call.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
 use cecil_agent::call_work::CallWork;
 use cecil_agent::crew::LivePresence;
@@ -19,10 +19,12 @@ pub(super) struct Places {
 
 impl Places {
     /// The places of the agents on `project`, by agent. One whose call names no part (a search in
-    /// the library, a look at the whole video) stays where it was.
+    /// the library, a look at the whole video) stays where it was. One of `leaders` goes back to
+    /// the note box instead: it looks after the others there.
     pub(super) fn follow<'a>(
         &mut self,
         agents: impl Iterator<Item = &'a LivePresence>,
+        leaders: &HashSet<String>,
         project: &str,
         doc: &Document,
         codes: &AgentCodes,
@@ -37,7 +39,8 @@ impl Places {
             .filter(|agent| agent.project_id.as_deref() == Some(project))
             .filter_map(|agent| {
                 let work = agent.work.as_ref()?;
-                let last = self.known.get(&agent.agent_id);
+                let leads = leaders.contains(&agent.agent_id);
+                let last = self.known.get(&agent.agent_id).filter(|_| !leads);
                 let place = stays_or_goes(last, place_of(work, doc, codes), work.tool)?;
                 Some((agent.agent_id.clone(), place))
             })
@@ -157,6 +160,34 @@ mod tests {
         assert_eq!(rain, Some(("s-b".into(), 0.0, 4.0)));
         assert_eq!(place(&doc, None, None, Some(1.0)), None, "which scene?");
     }
+    #[test]
+    fn an_agent_with_helpers_goes_back_to_the_note_box() {
+        let (doc, codes) = (cecil_schema::create_document(), AgentCodes::default());
+        let at = WorkPlace {
+            tool: Tool::Hammer,
+            scene_id: "s-a".into(),
+            start_secs: 2.0,
+            end_secs: 5.0,
+        };
+        let looks = |leaders: &HashSet<String>| {
+            let mut places = Places {
+                project: "p1".into(),
+                known: HashMap::from([("a1".to_string(), at.clone())]),
+            };
+            let agent: LivePresence = serde_json::from_value(serde_json::json!({
+                "agentId": "a1", "name": "Agent", "colorIndex": 0, "color": "", "kind": "cli",
+                "projectId": "p1", "phase": "start", "running": 1, "at": "",
+                "work": { "tool": Tool::Magnifier },
+            }))
+            .expect("a presence");
+            places
+                .follow([&agent].into_iter(), leaders, "p1", &doc, &codes)
+                .len()
+        };
+        assert_eq!(looks(&HashSet::new()), 1);
+        assert_eq!(looks(&HashSet::from(["a1".to_string()])), 0);
+    }
+
     #[test]
     fn a_call_that_names_no_part_leaves_the_agent_where_it_is() {
         let at = |start_secs, end_secs| WorkPlace {

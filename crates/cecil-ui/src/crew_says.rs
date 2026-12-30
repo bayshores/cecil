@@ -35,11 +35,18 @@ pub(crate) fn words(agent: &CrewMember, tool: Tool, lately: bool) -> String {
     };
     // A helper's role is its job, a whole sentence; another agent's is only a title.
     let job = Some(agent.role.as_str()).filter(|role| role.trim().contains(' '));
+    if agent.leads && !lately {
+        // Why it made its last call is over by now.
+        return own(&agent.next).unwrap_or_else(|| "Waiting for the others to finish".to_string());
+    }
     own(first)
         .or_else(|| own(second))
         .or_else(|| job.and_then(own))
         .unwrap_or_else(|| {
             match tool {
+                // Without a part it is about the whole video.
+                Tool::Magnifier if agent.place.is_none() => "Looking over the video",
+                Tool::Hammer if agent.place.is_none() => "Editing the video",
                 Tool::Scissors => "Cutting the video",
                 Tool::Brush => "Changing how this looks",
                 Tool::Hammer => "Editing part of the video",
@@ -357,6 +364,11 @@ mod tests {
         assert_eq!(words(&agent, Tool::Brush, true), "Fix the lamp");
         agent.role = "Director".into();
         assert_eq!(words(&agent, Tool::Brush, true), "Changing how this looks");
+        // One that leads and makes no call waits; why it made its last call is over.
+        (agent.leads, agent.why) = (true, "Read the layers".into());
+        let waits = "Waiting for the others to finish";
+        assert_eq!(words(&agent, Tool::Magnifier, false), waits);
+        assert_eq!(words(&agent, Tool::Magnifier, true), "Read the layers");
     }
 
     #[test]
