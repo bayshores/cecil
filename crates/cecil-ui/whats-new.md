@@ -32,6 +32,7 @@ You can now see how much AI each video took and how much of your plan is left.
 - You can see every try of a drawing and compare two.
 - Click a spot in a drawing and say what to change.
 - Every edit is in the chat now. You can undo it there.
+- Your note to one agent no longer gets lost.
 
 ## 2026-12-28
 

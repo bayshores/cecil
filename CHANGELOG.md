@@ -15,6 +15,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 ### Fixed
 - Antigravity is counted from the database it keeps for each conversation, in a terminal too. The numbers cecil took from its own runs before missed part of the input and named no model (#474).
 - Helpers that Claude Code starts in a workflow are counted too (#474).
+- A note to a team, or to one agent of it, comes with that agent's next call. Before, it was only counted in `status`, and any agent could read it as its own (#483).
 - A pick on a question that an agent in a terminal asked no longer starts the app's own agent next to it (#472).
 - Compare stays on when the newest drawing is picked, and a drawing with a marked spot stays on the big picture when the next one is done (#472).
 
