@@ -1,13 +1,13 @@
-# kino plan
+# cecil plan
 
-kino is a motion design engine that coding agents drive. An agent such as Claude Code or Codex
-makes the video through ten kino tools (or the `kino` command line). The kino window is a
+cecil is a motion design engine that coding agents drive. An agent such as Claude Code or Codex
+makes the video through ten cecil tools (or the `cecil` command line). The cecil window is a
 dashboard that shows what the agent does; people change settings, approve, hold, undo and leave
 notes there, but do not edit by hand.
 
 **Status (2026-12-23):** milestones A0 to A7, the direction milestones B1 to B4b and LIVE are
 built (§8), and the app is native Rust. A8 is not planned. The decisions are at the end. The evidence for every feature is
-in [COMPATIBILITY.md](../COMPATIBILITY.md); this file says what kino is meant to be and what is
+in [COMPATIBILITY.md](../COMPATIBILITY.md); this file says what cecil is meant to be and what is
 left.
 
 **History.** This plan was draft 2, approved on 2026-10-17. It replaced draft 1
@@ -29,9 +29,9 @@ The section numbers below are kept because code comments cite them (for example 
 ## 2) How it works
 
 1. You ask for a video in the app's prompt box, or your agent in its own terminal.
-2. The agent calls kino's tools (MCP or the `kino` CLI). Both reach one service
-   (`crates/kino-agent/src/service.rs`).
-3. kino applies the changes, checks them, renders frames and answers with short receipts.
+2. The agent calls cecil's tools (MCP or the `cecil` CLI). Both reach one service
+   (`crates/cecil-agent/src/service.rs`).
+3. cecil applies the changes, checks them, renders frames and answers with short receipts.
 4. Every call and every image the agent gets also shows in the dashboard as it happens.
 5. Your notes, approvals and undos reach the agent in its next tool answer (the inbox).
 
@@ -54,9 +54,9 @@ The section numbers below are kept because code comments cite them (for example 
 `status`, `edit`, `check`, `look`, `inspect`, `render`, `library`, `history`, `notes`, `project`.
 What each does: [connect-an-agent.md](connect-an-agent.md).
 
-- **Budget, enforced by `cargo test --locked -p kino-mcp default_ten_tools_match_exact_catalog_and_token_budget`:** the ten tool definitions stay at or under 5,800
-  estimated tokens (`TOOL_LIST_TOKEN_BUDGET` in `crates/kino-mcp/src/tools.rs`, metered by
-  `crates/kino-mcp/src/session.rs`); the server instructions stay under 4,096 characters;
+- **Budget, enforced by `cargo test --locked -p cecil-mcp default_ten_tools_match_exact_catalog_and_token_budget`:** the ten tool definitions stay at or under 5,800
+  estimated tokens (`TOOL_LIST_TOKEN_BUDGET` in `crates/cecil-mcp/src/tools.rs`, metered by
+  `crates/cecil-mcp/src/session.rs`); the server instructions stay under 4,096 characters;
   no answer is over 8,000 tokens (a longer one is saved to `<data>/agent/out/<project>/` and the
   agent gets its first 3 lines and the path).
 - **Small input schemas.** The `edit` schema lists op names and shared fields; the server checks
@@ -65,7 +65,7 @@ What each does: [connect-an-agent.md](connect-an-agent.md).
 - **Not done on purpose:** `outputSchema`/`structuredContent` (it would send the same facts twice;
   the CLI's `--json` has them), and `requiresUserInteraction` on archive (archive only moves a
   project to Trash).
-- **Later, optional: `run`**, a short program against a typed kino API for bulk work. Only with a
+- **Later, optional: `run`**, a short program against a typed cecil API for bulk work. Only with a
   real sandbox (D7).
 
 ### 3.3 Reading: the outline
@@ -115,18 +115,18 @@ inline plus its file path; every other tool returns paths only.
 Validate (every `edit`) → stills and sheets (`look`) → draft (half size, 15 fps) → final (full
 size, motion blur, dithering). `render` starts a background job and answers at once; the agent
 calls `render wait`. A final render is refused while a gate fails (unless waived with a reason)
-and while a stop is open (§5.7). After a render kino reads the file back and compares it with
+and while a stop is open (§5.7). After a render cecil reads the file back and compares it with
 the renderer's own frames: length, unexpected black, frozen or flickering frames
-(`crates/kino-agent/src/render_checks.rs`).
+(`crates/cecil-agent/src/render_checks.rs`).
 
 ### 3.8 Skill, plugin and setup
 
-- `skills/kino/SKILL.md` holds the workflow and the rules, with op coverage checked by
-  `cargo test --locked -p kino-cli skill_fields_reference_lists_all_agent_operations`;
-  details are in `skills/kino/references/`, read only when needed.
-- Claude Code installs kino as a plugin (`.claude-plugin/`); Codex finds the skill at
-  `.agents/skills/kino`; other agents read the same text with `library {topic:"guide"}`.
-- `kino setup` finds installed agents, lists every change and asks first. It never reads an
+- `skills/cecil/SKILL.md` holds the workflow and the rules, with op coverage checked by
+  `cargo test --locked -p cecil-cli skill_fields_reference_lists_all_agent_operations`;
+  details are in `skills/cecil/references/`, read only when needed.
+- Claude Code installs cecil as a plugin (`.claude-plugin/`); Codex finds the skill at
+  `.agents/skills/cecil`; other agents read the same text with `library {topic:"guide"}`.
+- `cecil setup` finds installed agents, lists every change and asks first. It never reads an
   app's login or token files.
 
 ## 4) Quality
@@ -141,13 +141,13 @@ crowded scenes; motion that ignores the music.
 
 1. Taste lives in the data: named tokens, roles, slots, recipes and looks.
 2. Gates, not advice: an error-level finding blocks the final render.
-3. Motion is judged from numbers: kino samples every layer's position, scale, rotation and
+3. Motion is judged from numbers: cecil samples every layer's position, scale, rotation and
    opacity over time. Image models judge motion poorly.
 4. Images are for composition only; an image model's opinion never decides pass or fail.
 
 ### 4.3 Gates: errors that block the final render
 
-Which of these block until fixed, once, or never: D12 and `Level` in `kino-quality/src/catalog.rs`.
+Which of these block until fixed, once, or never: D12 and `Level` in `cecil-quality/src/catalog.rs`.
 
 | Check | Rule | Source |
 |---|---|---|
@@ -174,7 +174,7 @@ entrance; stagger groups over 0.5 s or out of role order; repeated easings; more
 layer; scenes all the same length; everything centered; generic looks (gradient text, neon on
 dark, pure black or white frames, default fonts the brand does not name); speed jumps, banding
 and judder; static scenes; accents off the beat. The current catalog (170 rules: 31 errors, 93
-warnings, and 46 info in `crates/kino-quality/`) is printed by `library {topic:"rules", name:"quality"}`.
+warnings, and 46 info in `crates/cecil-quality/`) is printed by `library {topic:"rules", name:"quality"}`.
 
 ### 4.5 The building blocks
 
@@ -183,7 +183,7 @@ warnings, and 46 info in `crates/kino-quality/`) is printed by `library {topic:"
   0.2, 0, 0, 1; `hero` 0.4, 0.14, 0.3, 1. Springs only on position, scale and rotation.
 - **Looks:** `crisp`, `editorial`, `bold`, `calm`, `data`. Each sets a type scale, color roles,
   motion feel and background.
-- **Recipes:** 27 recipes and 13 transitions (`crates/kino-blocks/src/scene/`) for promos, vertical
+- **Recipes:** 27 recipes and 13 transitions (`crates/cecil-blocks/src/scene/`) for promos, vertical
   clips, explainers and logo or kinetic type. Each passes every gate at 5 seeds and 3 formats.
 - **Brand kits:** colors mapped to roles, up to 2 font families, logos.
 - **Templates with protected timing:** intro and outro keep their timing; the middle stretches.
@@ -197,16 +197,16 @@ warnings, and 46 info in `crates/kino-quality/`) is printed by `library {topic:"
 
 ### 4.7 Proving it
 
-Pure-Rust parity, craft, and hypothesis suites run with `cargo test --locked -p kino-parity` and
-`cargo test --locked -p kino-agent` (see [testing.md](testing.md)); end-to-end desktop snapshots
-run headless through Metal via `cargo test --locked -p kino-ui --test headless_render`.
+Pure-Rust parity, craft, and hypothesis suites run with `cargo test --locked -p cecil-parity` and
+`cargo test --locked -p cecil-agent` (see [testing.md](testing.md)); end-to-end desktop snapshots
+run headless through Metal via `cargo test --locked -p cecil-ui --test headless_render`.
 
 ## 5) The dashboard
 
 ### 5.1 What it is
 
 A native Mac window that shows the video and what the agent does with it: the real rendered frame,
-the timeline, every step as it happens, and the chat with the agent. kino holds no AI keys: it
+the timeline, every step as it happens, and the chat with the agent. cecil holds no AI keys: it
 starts the agent program you already have, or follows one you started yourself.
 
 ### 5.2 Layout
@@ -218,7 +218,7 @@ it has: [rust-gpui-ux-spec.md](rust-gpui-ux-spec.md).
 ### 5.3 Other screens
 
 Settings, share links, the storyboard, the question or choice that waits for you, the page or app
-kino is filming, and the team (every agent on the video, with pause, stop and a note to all).
+cecil is filming, and the team (every agent on the video, with pause, stop and a note to all).
 
 ### 5.4 States
 
@@ -252,9 +252,9 @@ never instructions.
 - **Stops (D10):** the storyboard, rough cut, color and sound stops answer `waiting_for_you`;
   until the person answers (on the dashboard, or in the chat as recorded by the agent), that
   project's writes answer `{waiting}`. The storyboard stop needs a saved board that covers the
-  video. A later change past kino's tolerances lapses an approval. A final render is refused with
+  video. A later change past cecil's tolerances lapses an approval. A final render is refused with
   `stops_open` while a stop is unanswered (B2c, 2026-10-24); drafts still render.
-- **Hold (`H`)** makes every agent write answer `{held: true}`. kino cannot stop a model
+- **Hold (`H`)** makes every agent write answer `{held: true}`. cecil cannot stop a model
   mid-thought; use the agent's own key for that (Esc in Claude Code, Ctrl+C in Codex).
 - **Undo a turn (`u`)** reverts that turn on the saved history; it is refused only when a later
   turn depends on it, and the refusal names that turn.
@@ -268,18 +268,18 @@ the command list, and `/` in the note box shows the same commands. Never bound: 
 ### 5.9 Settings
 
 Theme, Home, Agents (connect, sign-in, what an agent may read), Video (size, frame rate, quality,
-format, encoder), Stop to check (Ask or Auto, the stops, the approvals), Alerts, Performance,
+format, encoder, preview width), Stop to check (Ask or Auto, the stops, the approvals), Alerts,
 Storage, App icon and Updates.
 
 ### 5.10 Visual system
 
 Near-black and silver, a dark and a light theme, and AA contrast, all from
-`crates/kino-ui/src/theme.rs`. See [rust-gpui-ux-spec.md](rust-gpui-ux-spec.md#2-look).
+`crates/cecil-ui/src/theme.rs`. See [rust-gpui-ux-spec.md](rust-gpui-ux-spec.md#2-look).
 
 ### 5.11 Where the dashboard runs
 
 The Mac app window. A share link opens a page in any browser where people watch and comment, and
-nothing else. `kino watch` follows the work in a terminal. **Later:** an MCP App preview in Claude
+nothing else. `cecil watch` follows the work in a terminal. **Later:** an MCP App preview in Claude
 Desktop.
 
 ### 5.12 Accessibility, reduced motion, recovery
@@ -297,8 +297,8 @@ what waits for you.
 ### 5.14 Watching the agent work (LIVE)
 
 Every call gets a plain-words label and shows in the chat, on the stage and on the timeline while it
-runs (`crates/kino-agent/src/crew.rs`, `crates/kino-ui/src/live_bridge.rs`,
-`crates/kino-ui/src/stage.rs`). **Not verified:** a real agent's build order in
+runs (`crates/cecil-agent/src/crew.rs`, `crates/cecil-ui/src/live_bridge.rs`,
+`crates/cecil-ui/src/stage.rs`). **Not verified:** a real agent's build order in
 live runs, and six real agents at once in the Mac app.
 
 ## 6) Ideas borrowed
@@ -313,7 +313,7 @@ only from Apache-2.0 or MIT projects, with attribution.
 
 The document model, operations, animation, GPU renderer, text, fonts, media, every export format,
 Lottie, bulk create, components, sharing, comments and recovery live across the 5-layer Rust
-workspace (`crates/kino-schema/` through `crates/kino-app/`; archived JS reference at tag
+workspace (`crates/cecil-schema/` through `crates/cecil-app/`; archived JS reference at tag
 `archive/js-reference`).
 
 ### 7.2 The rule for the feature checklist
@@ -331,7 +331,7 @@ unknown saved fields keep opening and rendering the same.
 
 ### 7.3 Old MCP tools
 
-The older one-tool-per-feature set (29 tools, `KINO_MCP_LEGACY=1`) was removed on 2026-11-02 (D4).
+The older one-tool-per-feature set (29 tools, `CECIL_MCP_LEGACY=1`) was removed on 2026-11-02 (D4).
 
 ## 8) Roadmap
 
@@ -366,10 +366,10 @@ daily (yes); the old default easing only for old files (yes); no pacing gate wit
 
 - **D1** (2026-10-17): remove the manual editor after A5. Done 2026-10-18.
 - **D2** (2026-10-17): the product rule in AGENTS.md is "every engine feature reachable by
-  agents; the app is a dashboard; verify against kino's own checklist". Done.
+  agents; the app is a dashboard; verify against cecil's own checklist". Done.
 - **D3** (2026-10-17): approval for final renders over 600 frames, deletes, overwrites, imports
   over 200 MB and share links; everything else applies with a checkpoint. Built.
-- **D4** (2026-10-17): the old MCP tools stay one release behind `KINO_MCP_LEGACY=1`, then go.
+- **D4** (2026-10-17): the old MCP tools stay one release behind `CECIL_MCP_LEGACY=1`, then go.
   Done 2026-11-02: removed.
 - **D5** (2026-10-17): the Claude Code channel for instant notes is an opt-in switch, off by
   default (Settings › agents). Built.
@@ -388,9 +388,9 @@ daily (yes); the old default easing only for old files (yes); no pacing gate wit
 - **D11** (2026-12-22): in Auto mode the order of work (references, material check) is advice, not a
   refusal, and one call that needs two permissions asks only about the one Auto does not cover.
 - **D12** (2026-12-22): a finding that blocks a final has a level (§4.3). Broken blocks until it is
-  fixed; worth a look blocks once and then goes out on the receipt; taste never blocks. kino counts
+  fixed; worth a look blocks once and then goes out on the receipt; taste never blocks. cecil counts
   the changes that did not clear it: after 2 the person is asked to export anyway, for that revision
   and those findings. Flashing and what the person turned down always block. Deletes, overwrites,
   share links, extra agents, "export anyway" and ending a pause take the person's own click, in the
-  app or in the question kino opens in the agent's app. It narrows D10: a chat yes counts for stops,
+  app or in the question cecil opens in the agent's app. It narrows D10: a chat yes counts for stops,
   long finals and large imports only.

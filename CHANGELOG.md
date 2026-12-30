@@ -1,16 +1,64 @@
 # Changelog
 
-All notable changes to kino are documented in this file.
+All notable changes to cecil are documented in this file.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
-This becomes 0.2.3.
+### Added
+- cecil counts the tokens agents use: `history {action:"usage"}` (`cecil history usage 30`) gives them by day, agent, model, video and step, with the cost at API prices and what is left of a plan. Of an agent in a terminal only the messages that used cecil count, read from its own log: numbers, never words. Setting `agents.usageFromTerminal` turns that off (#474).
+- `remix_song` cuts a song of the video into pieces and lays them in a new order in its own tempo: any of its drums, bass, singing and the rest, chopped, backward, faster or with an echo. Without pieces it answers a map of the song. The timeline shows every cut as a box in the song's parts, and a click tells its reason (#478).
+- While an agent cuts a song up, the song has the big picture: how far it is split into drums, bass, singing and the rest, then the recording on top, the remix below it and a ribbon from each stretch to the place it went, as it is laid. A click on a ribbon tells why it is there, plays what it was cut from and starts a note about it; a drag along the recording starts a note about that stretch. The chat stays beside it, and the video comes back when the agent is done (#478).
+- A pick whose clips were not finished when cecil closed is finished when the project is shown again (#478).
+- Remixes that are more than a shorter song: `remix_song` tells which bars are the recording as it is, how many have a cut inside, which stretches come back unchanged and where every part changes at once. The guide says how the remixes people liked were built: long stretches as the ground, small cuts on top (#478).
+- Build-ups that rise and endings that are chosen: a piece of a remix takes a `filter` that sweeps, `remix_song` tells how loud each bar is, whether anything rises into a jump and how it ends, and the song map says how loud each phrase is and on which steps the kick and the snare strike (#505).
+- A remix keeps its chords together: cecil measures the notes of the parts an agent lays over each other, names a clash and the bar that fits, and the song map says where the song's phrases start (#478).
+- Remixes of all kinds of songs: bars of a slow song that was counted twice as fast are its real bars, a part that is hardly there no longer looks or counts as playing, and `library` search finds `remix_song` by "audio", "music", "song" or "chop" (#478).
+- The person picks between a song as recorded and its remix by ear: both play over the same picture, equally loud and whole, with the names of the song's parts over the remix. `notes {action:"try", kind:"sound"}` asks it for a song that is cut up in the video (#478).
+- cecil names what sounds wrong in a remix, with its second: a hole the song does not have, a sung word that is cut off, a place louder than the song ever gets. A red frame stands there until it is fixed, a click plays it, and `check` holds the final render (`remix_fault`). After a note about the remix the pieces that changed stay bright, and "Hear last version" plays them as they were (#478).
+- Settings has a Usage page: one large number for the last 7, 30 or 90 days, each agent with what is left of its plan, bars per day, and the videos the tokens went into. A click on a day, an agent or a video shows only that. `/usage` in a video opens the page of that video (#474).
+- The panel shows the work as it goes on: what the agent does now, in its own words and for how long, and over it the last three things it did. Every edit is a row of the chat where it was made, with its Undo; a click opens what it saved. The separate view behind the Edits button is gone (#472).
+- While an agent thinks between two calls, the panel says what it does next, in its own words: the `next` it gave with its last call (#487).
+- Claude Code, started by cecil, may start helper agents for parts of a job that do not touch each other. The panel lists each with what it is for, a helper's calls count as its own, and the turn ends when the last one is done. "Agents at once" in Settings now sets how many (1: none), and goes up to 5 (#491).
+- The big picture goes with the one agent at work: to the moment it looks at, and to the shot it changed, where the old shot turns into the new one. It stays where it is while the person plays the video, moved to another moment, writes a note or has a question, and with several agents at work (#496).
+- The timeline writes a name on a shot only when it has one; "Scene 1" and "Shot 3" are gone and the picture stands alone (#499).
+
+### Removed
+- Settings > Performance, whose settings were saved and never read: the Quiet, Balanced and Full presets, frames at once, memory kept free, and graphics card or processor. Preview width is now in Settings > Video, and "Agents at once" in Settings > Agents (#494).
+
+### Fixed
+- A clip or song that is only cut in two sounds as before: the short fade at every cut is left out where the sound goes on (#478).
+- After each `remix_song` call the words and waves of the song were made again. Its map takes a moment now, not a new listen (#478).
+- Settings > Storage counts what Clear really frees: old drafts were looked for in a folder that does not exist, and most pictures were left out. Its limits and the switch for previews now work (#490).
+- An agent's own draft no longer sends an alert that a video was saved (#490).
+- Building the shots of an approved storyboard asks nothing before the rough cut, where the person sees them. What is really new is asked by the name of its shot, and that question no longer holds up the rough cut (#475).
+- Antigravity is counted from the database it keeps for each conversation, in a terminal too. The numbers cecil took from its own runs before missed part of the input and named no model (#474).
+- Helpers that Claude Code starts in a workflow are counted too (#474).
+- A note to a team, or to one agent of it, comes with that agent's next call. Before, it was only counted in `status`, and any agent could read it as its own (#483).
+- The sound file of a loud remix was cut off at its peaks. It is heard only while the parts are made again, and measured for its loudness (#478).
+- A pick on a question that an agent in a terminal asked no longer starts the app's own agent next to it (#472).
+- Compare stays on when the newest drawing is picked, and a drawing with a marked spot stays on the big picture when the next one is done (#472).
+
+## [0.2.3] - 2026-12-29
+
+The native Mac app (Rust), signed and notarized for Apple silicon: `cecil-0.2.3-mac-arm64.dmg`, with the zip and `cecil-update.json` that in-app updates read, plus the Linux x86_64 archive built by GitHub Actions.
 
 ### Added
-- kino films a web page or a Mac app: the agent opens it, clicks through it and records it, and the clips land in the video. It asks before it opens a Mac app. A red frame shows when the camera runs, and the person can pause it, stop it, send it to another address or have a clip filmed again (#243).
+- While an agent draws, every try stands in a row under the big picture with what changed in it. A click shows one large, Compare lays two over each other with a line to drag, a click on a spot starts a note about that spot of that drawing, and "Use this one" sends the agent on from it. The steps of a movement play (#455).
+- A question whose answers all make the same picture ("Yes, like this" or "No, change it") shows that picture once and large, with the answers in rows beside it (#469).
+- One agent is one line in the side panel, also when a script of it starts cecil once per call. A storyboard plays on the big picture while it is drawn. A note under a question goes to the agent that asked, and the question steps back until that agent answers (#468).
+- After an update or a restart cecil opens the video that was on screen, and Home has a button to the video an agent works on (#467).
+- Choices sent as text get their pictures too, choices without any are asked in words beside the video, and a question that is too long is refused, not cut off (#465).
+- An agent draws pictures from words with the person's own Codex (`project draw`), changes one try and keeps the rest of it, and goes by the project's own pictures. The person allows it once for each video (#455).
+- An agent numbers the drawings of a movement (`step`) and names a folder it draws into itself (`notes making`), so the app can list every try (#455).
+- cecil films a web page or a Mac app: the agent opens it, clicks through it and records it, and the clips land in the video. It asks before it opens a Mac app. A red frame shows when the camera runs, and the person can pause it, stop it, send it to another address or have a clip filmed again (#243).
+- `notes {action:"try", kind:"sound", ops}` puts the agent's remix of the song beside the song as recorded, over one picture and equally loud. The app shows both as waves; a switch keeps the place, and the picked one is in the video. It takes the place of three ready-made sound directions, and cecil no longer cuts up a song by itself (`place_sounds` does it with `song:true`). Agents see what their last remixes did (#454).
+- `mix_song {from, to, lanes, why}` turns a song's drums, bass, singing or the rest down, up or off for a stretch, on bars and beats, with the reason. The timeline opens the song into these four rows: each shows what is heard, each change shows its reason, one part can be heard alone, a stretch of one part can go with a note, and the original can be put back (#454).
+- Found songs are ranked by whether they can be cut cleanly to a drawn video, too: the answer says where the song would start, how it is joined, and how much the picture's speed changes (#323).
+- `fit_music {plan:"phrases"}` cuts a song by whole phrases for a drawn video: it starts where a phrase starts, has one join at most, and ends on the song's own last chord, which rings out. The song plays as recorded; the picture's length and speed change a little to follow it (#324).
 - Notes sent while a team of agents works reach every agent right away. Pause all and Stop all act on the whole team.
+- `/swarm` before a request starts a team of three agents on it, on Home and in the chat, each on the picked agent, model and effort (#435).
 - `/` in the note box lists every command, and Auto mode lets the agent ask less often. Permission questions have Allow, Always allow and Deny.
 - Paste pictures and files from the clipboard with `Cmd+V`.
 - VoiceOver names for every control, a visible focus line, and Mac notifications.
@@ -20,16 +68,20 @@ This becomes 0.2.3.
 - Songs are split into drums, bass, voice and the rest by a real model, on the computer: turn one part up, down or off, or let moves follow one part. It is a mod of 110 MB, for Macs; other computers split roughly, and the answer says so (#277).
 
 ### Changed
+- Settings > Storage, Stops and Alerts lead with one large number or picture: what cecil can make again, one shot at each step where cecil can stop, and each alert as it looks (#490).
 - A near-black and silver look for the whole app, a timeline as wide as the window with a picture for each second, and the whole video in view also when paused.
 - Six app icons to pick from in Settings.
 - 3D scenes export about a third faster, and final videos are about half the size.
 - What's new is a small card with pictures of the app.
-- The README, the UI doc and the other docs describe kino as it is now (#268).
+- The README, the UI doc and the other docs describe cecil as it is now (#268).
 
 ### Fixed
+- A song whose last chord rings out was read as a fade-out, so an ending on that chord was called a bad cut (34 of 212 songs tried) (#324).
+- The answer to `fit_music` shows its notes and the other plans; before, an agent never saw them (#324).
 - The first beat of a bar is found by where the chord and the bass note change, not by the hardest kick. Against a reference beat tracker it agreed on 61% of 84 songs, now on 90% of songs kept out of the tuning (#324). Songs measured before are measured once more.
 - A no to a song or a sound effect counts only in the video where it was said. It used to push that one, and others like it, down in every later video, and two noes closed a whole kind of music for good. A use still counts everywhere (#318).
-- The app icon picked in Settings stays in the Dock when kino is closed, and Finder and Spotlight show it too (#261).
+- An agent's song and undo answers no longer go in circles: `fit_music` takes a strong drop whose cut `check` accepts or names a payoff that passes, `check {fix:"auto"}` turns sounds down instead of making a song's level go up and down, and `history {action:"undo", rev}` takes back one edit.
+- The app icon picked in Settings stays in the Dock when cecil is closed, and Finder and Spotlight show it too (#261).
 - A song ended on a hit rings out: the edit `check` gives for the ending adds an echo of that hit, where it used to fade in a quarter of a second (#305).
 - Messages sent while an agent works are never lost, Stop works while Antigravity starts, and Cancel stops only its own video's export.
 - Moving a shot moves its clips with it, and Redo keeps newer work.
@@ -42,7 +94,7 @@ This becomes 0.2.3.
 
 ## [0.2.2] - 2026-12-19
 
-The native Mac app (Rust), signed and notarized for Apple silicon: `kino-0.2.2-mac-arm64.dmg`, with the zip and `kino-update.json` that in-app updates read.
+The native Mac app (Rust), signed and notarized for Apple silicon: `cecil-0.2.2-mac-arm64.dmg`, with the zip and `cecil-update.json` that in-app updates read.
 
 ### Added
 - Material desk stage: while building a new video, the stage shows what the agent opens (prompt, files, song waveform, searches) and chat steps say why each call ran and which macOS-guarded folders it reached.
@@ -65,15 +117,15 @@ The native Mac app (Rust), signed and notarized for Apple silicon: `kino-0.2.2-m
 
 ## [0.2.1] - 2026-12-19
 
-The native Mac app (Rust), signed and notarized for Apple silicon: `kino-0.2.1-mac-arm64.dmg`, with the zip and `kino-update.json` that in-app updates read.
+The native Mac app (Rust), signed and notarized for Apple silicon: `cecil-0.2.1-mac-arm64.dmg`, with the zip and `cecil-update.json` that in-app updates read.
 
 ### Added
 - Direct timeline editing for layers, sound, and film shots: multi-select (`Cmd+click`, `Shift+click`, marquee drag, `Cmd+A`), delete (`Backspace`/`Delete`), drag-to-move with snapping (`Alt` disables snap), edge trimming, film shot reordering, split at playhead (`S` or `Cmd+B`), duplicate (`Cmd+D`), mute/hide (`M`), removable `Ask Agent` selection chip in Notes, quiet ruler selection bar, and right-click context menu. Every edit commits through `ProjectStore` as its own `Cmd+Z` / `Cmd+Shift+Z` undo turn.
 - Live agent progress on a clean stage with unified Notes chat, clearer live work step grouping, and clean empty-video stages showing what the agent is working with.
-- Built-in macOS permissions setup redesigned as tactile tiles with one-click Allow all, live toggle detection via `kino-recorder`, steady local signing, and easy access from the menu bar, command palette, and Settings.
+- Built-in macOS permissions setup redesigned as tactile tiles with one-click Allow all, live toggle detection via `cecil-recorder`, steady local signing, and easy access from the menu bar, command palette, and Settings.
 - Drag-to-resize panels (right Notes drawer, timeline height, timeline label column, and stacked Notes height) with double-click reset and persistence in `ui-prefs.json`.
 - Selectable and copyable chat text, message Reply quoting, inline chat rewind picker, and Stop and Rewind controls.
-- Storyboard approval flow inside kino (`notes wait`) with short headlines, and native video-watching model support with `look video` mode.
+- Storyboard approval flow inside cecil (`notes wait`) with short headlines, and native video-watching model support with `look video` mode.
 - Local Reel Study auto-labeling and Tier-3 pre-final frame perception, plus P0-P3 agent-UX and engine improvements (valid-JSON `next` contracts, batch errors, edit receipts, spillover handling, auto A/B/C sketches, minimal board, shared 3-round auto-fix solver, Recall steering, and timing/loudness/craft guards).
 
 ### Changed
@@ -83,13 +135,13 @@ The native Mac app (Rust), signed and notarized for Apple silicon: `kino-0.2.1-m
 - Removed the legacy JavaScript workspace, evals, and spikes so the repo, CI, docs, and third-party notices are pure Rust.
 
 ### Fixed
-- Top bar groups (window buttons, the kino menu, the toolbar, Export, and the right buttons) keep their rounded boxes off the Home photo too (`components.rs` `page_shelter`).
+- Top bar groups (window buttons, the cecil menu, the toolbar, Export, and the right buttons) keep their rounded boxes off the Home photo too (`components.rs` `page_shelter`).
 - Fixed Antigravity connection setup, `dashboard.json` cross-process reloads with save locking, live-bridge `emit_full_sync` debug stack overflow, and `compose {footage}` card-move collisions.
 - Hardened watch-video cache keys, `perf_gate` locking, `check` delta `real_edit` flags, strict bold/italic aliases, punch-in rgb-split guards, and `render` extension checks.
 
 ## [0.2.0] - 2026-12-18
 
-The native Mac app (Rust), signed and notarized for Apple silicon: `kino-0.2.0-mac-arm64.dmg`, with the zip and `kino-update.json` that in-app updates read.
+The native Mac app (Rust), signed and notarized for Apple silicon: `cecil-0.2.0-mac-arm64.dmg`, with the zip and `cecil-update.json` that in-app updates read.
 
 ### Added
 - Native imports measure a sound's beats and song shape once in the background, and the order's drafted spine puts the payoff on a measured song's drop, as the original.
@@ -98,18 +150,18 @@ The native Mac app (Rust), signed and notarized for Apple silicon: `kino-0.2.0-m
 - Native app: the agent menu has an Effort row (Default plus the levels the chosen model takes, as each app lists them: Claude Code's `supportedEffortLevels`, Codex's `supportedReasoningEfforts`, and Antigravity's one-model-per-level list folded into one model). The pick is `agents.efforts` and starts Claude Code with `--effort`, Codex with `-c model_reasoning_effort`, and Antigravity on the level's listed model (or its session thinking level); a level the model does not take is left to the app.
 - Native storyboard ask attaches a style frame (the picked type direction over a real frame of the first footage shot), and a words-only signature's source starts from the project's own picture, as the original.
 - Native `project manage` runs export queues (`resource:"exports"`: start, status, wait, cancel, resume, zip, close, one render job per scene saved into one folder), and `library {topic:"inspire", name:"forget <n>"}` takes a search off the project's numbered list, which `library {topic:"inspire"}` now shows.
-- Native app: Settings, Agents, Claude Desktop has an Extension button that saves `kino.mcpb` to Downloads, so Claude Desktop adds kino's tools in one click; the extension starts the app's own `kino mcp`.
+- Native app: Settings, Agents, Claude Desktop has an Extension button that saves `cecil.mcpb` to Downloads, so Claude Desktop adds cecil's tools in one click; the extension starts the app's own `cecil mcp`.
 - Native try sketches are leveled by the loudness of their own stretch rather than the whole scene, look source's `heard` line names a found clip by its shot code (`F1.2`), and a `--drive` script's `keys` step sends key up too, so `keys enter` presses the focused button.
 - Native app: Tab and Shift+Tab reach the Use and No sound buttons in Activity's Studying, which show a focus ring and press with Return, and `--theme light` or `--theme dark` now holds in a normal launch and in `--snapshot` runs on a data folder instead of giving way to the folder's saved theme.
 - Native reference_drift also compares text alone on a plain frame, camera still and moving, cuts in motion and the longest still hold (optical flow read on the saved references and the render), and a rendered or leveled stretch that starts late plays the scene's sound from its own start.
 - Native reference_drift compares big type and word-by-word text entrances with the saved references, look versus reads the kept check without building fonts or gathering facts, and a quieter try sketch gets the loudest one's level by its sound alone, its video copied.
 - Native look versus says the reference_drift, reference_range and skeleton gap lines above its rows, look source of every clip names the shortest lines its videos say, and a try round without a measured reference levels its sketches to the loudest one.
-- What's new: after an update, Home shows a small card in its bottom right corner with the newest day's big changes (up to three), one at a time, each with a picture taken from the app (a small "What's new" button in a small window). Settings > Updates has every day with its pictures, and a button for the rest of its lines. The news and the way to take a picture (`scripts/whats-new-pictures.py`) are in `crates/kino-ui/whats-new.md`; a test fails when a big change has no picture.
+- What's new: after an update, Home shows a small card in its bottom right corner with the newest day's big changes (up to three), one at a time, each with a picture taken from the app (a small "What's new" button in a small window). Settings > Updates has every day with its pictures, and a button for the rest of its lines. The news and the way to take a picture (`scripts/whats-new-pictures.py`) are in `crates/cecil-ui/whats-new.md`; a test fails when a big change has no picture.
 - Native try rounds record the loudness they asked of their clips, look source of one clip says what it heard (level, voice and lines, muted here), and look versus reads the whole video across its scenes.
 - Native shape answer reshapes the scene itself (update_scene plus frame_shot in one edit, a saved board's crops re-framed and an approval kept), the dropped treatment becomes pick D from the origin search's word with the origin line above the picks, and publish offers a footage replacement call for a long official clip.
 - Native brief save runs the origin search (YouTube titles for the person's ask, kept for the board ask's ask line), and the answer to the board's shape question is saved as the brief's plays_on line in the person's words.
 - Native full check keeps the crop line (narrow shots with no face or subject found, and how each was marked) and the ask line (which shot shows what the person asked for) for its revision, the board ask prints both after the shape line, and look `source` on a layer writes the look down.
-- Native publish answer offers a library song swap near a found song's tempo (an import by `music:<id>` and the src update), the board ask says the shape kino guessed against the footage's majority shape, and the shown words of a staggered text change count lines and words with the loaded fonts.
+- Native publish answer offers a library song swap near a found song's tempo (an import by `music:<id>` and the src update), the board ask says the shape cecil guessed against the footage's majority shape, and the shown words of a staggered text change count lines and words with the loaded fonts.
 - Native board ask names the clips' lines when none is heard and lists the treatments to pick (with the dropped one as D when only it has a word of the person's message, which a pick can then take), and the board stop refuses with `move_needed` and the moves that fit while the hook, reveal and payoff all lack a designed move.
 - Native copies made with `count` or `at` can be named by later ops of the same edit; the storyboard look says whether sound search is on; the board ask adds the waived and guessed-bans lines; a final render's refusal and receipt say what is waived, and its check gate sends a blocking error's own fix as an edit.
 - Native check's `mix:` line and a try round's clips follow the saved references' loudness as a render does, and the app's Activity shows this turn's found sound effects with Use and No buttons that keep the person's sound taste.
@@ -118,9 +170,9 @@ The native Mac app (Rust), signed and notarized for Apple silicon: `kino-0.2.0-m
 - Native isolate_voice keeps its stems (at most 100 folders and 2 GB, least recently used deleted first) so a repeat answers at once; native cut_out picks the engine for `behind` from the clip's people scan, replaces another engine's cut-out in place, and answers after 50 s that a long cut-out is still being made.
 - Native cut_out gives the copy `subjectShapes` (how much of the frame the subject covers and how straight its outline is, over time) and says where Play shows frames without the subject and where a move on it fits; a native render fits its loudness gain with trials as the original does, and check's mix and cue lines say when "auto" was fitted.
 - Native look versus pairs its rows by kind of shot (opening, loudest change, ending, board pins first), says which board shots and pins it left out, adds hero fill and contrast gaps on matched rows and the softness and accent lines.
-- Native check warns `missing_glyphs` for text that draws as boxes, names the fonts that have those characters and fixes it with `fix:"auto"`; `library {topic:"fonts", search:"∞"}` names fonts with one character; `library {topic:"media"}` finds the shots of a video imported before kino found them.
+- Native check warns `missing_glyphs` for text that draws as boxes, names the fonts that have those characters and fixes it with `fix:"auto"`; `library {topic:"fonts", search:"∞"}` names fonts with one character; `library {topic:"media"}` finds the shots of a video imported before cecil found them.
 - Native `library {topic:"media"}` finds files by part of their name, 30 a page, with a video's shots; a scan of a video without captions offers a line the project's references say as a ready `said:` call; look versus says what is on the reference's screen at each labeled row; measured mixes are kept on disk (128 files, 32 MiB, least recently used deleted first) so a restarted app does not hear them again.
-- In the native app, set_font of a face that lacks a character of the text (such as "∞") sets the face anyway and draws only that character in a font whose glyphs have it, as the original does; with no such font it is refused with the fonts kino looked at.
+- In the native app, set_font of a face that lacks a character of the text (such as "∞") sets the face anyway and draws only that character in a font whose glyphs have it, as the original does; with no such font it is refused with the fonts cecil looked at.
 - The native footage finder listens to a found video with no captions when `said` asks for words (whisper on this computer, kept per video), hears imported clips the captions miss, matches said words with accents folded, and fetches the multilingual whisper model once when a clip speaks another language.
 - The native app finds installed fonts that look like the lettering in a picture (`library {topic:"fonts", like}`), its role_font_drift size check follows the original (body text, guessed bible sizes as information, its wording), and board page 1 says what the scanned footage holds for a face and the place.
 - The native footage finder narrows a scan with `filter` and `sort`, filters every saved scan with `scan:"all"`, says how many shots the video's song needs and lists that many picks, and answers a repeated search from the day's kept results without asking YouTube again.
@@ -130,9 +182,9 @@ The native Mac app (Rust), signed and notarized for Apple silicon: `kino-0.2.0-m
 - Native check prints the original's scene cue lines (what plays on the song's drop and section starts and the spine's payoff, whether it was shown before, and where a board-built scene disagrees with its saved board) from a kept song shape, a check with pixels adds how alike the first and last picture are to the `returns:` line, and a brief read deals the deck as the original.
 - The native footage finder searches YouTube (`library {topic:"footage", search, source:"youtube"}`) with the original's filters, ranking and F codes, scans a found video's best stretches at 360p in the background and saves the ranked shots as the original's scans, which the cue rows and the variety line read; `note`, `want` and the list follow. Importing a scanned shot is not native yet.
 - Native keep_line caps a lifted line's peak under the -1 dBFS limiter ceiling and says so on its receipt, an edit that moves a shot prints the `variety:` line when the edit is narrow, the final render refuses references saved after the first build of a briefed video (with a ready waiver call), and check makes a picked deck variant's deal the project's deck, as the original.
-- Native edits that set or change a text face say whether it is loaded (`font: ... loaded from kino's font catalog`, or `not loaded: drawn in ... now` with the call that loads it) and set a face kino can fetch at once, as the original; native `look {mode:"review"}` rows carry the person's viewing log and the answer ends with the returns, bare-background and made lines.
+- Native edits that set or change a text face say whether it is loaded (`font: ... loaded from cecil's font catalog`, or `not loaded: drawn in ... now` with the call that loads it) and set a face cecil can fetch at once, as the original; native `look {mode:"review"}` rows carry the person's viewing log and the answer ends with the returns, bare-background and made lines.
 - Native check prints the original's `variety:` line after the made line (sources, reshown file time, move stacks, card styles, and an offer when narrow), and the look board's cue rows and that offer name the unused shots of the project's kept footage finder scans, kept as the original (300 files, 200 MB, least recently used first).
-- Native check prints the original's `made:` line after the returns and bare lines: how much of the video scene (or the scene asked) kino made by time and frame area, by kind, with captions apart, the deck's unused cards and the saved references' own made share.
+- Native check prints the original's `made:` line after the returns and bare lines: how much of the video scene (or the scene asked) cecil made by time and frame area, by kind, with captions apart, the deck's unused cards and the saved references' own made share.
 - The native app ranks found sound effects by how they sound against the words with CLAP when it is installed (`library {topic:"inspire", name:"sounds <n>"}`), and the person's `use` and `no` on a sound are kept as their sound taste, reach the agent and rank later searches, as the original.
 - Native check names where the scene background shows between full-frame shots (`bare background @t:`, with the call that closes the gap) and full-frame pictures that leave an edge uncovered (`bare strip:`), as the original; its `mix:` line and place_sounds now name the limiter ceiling the native render really uses, -1 dBFS.
 - The native app finds sound effects on YouTube (`library {topic:"inspire", search, kind:"sounds"}`), measures each in the background and imports one with its credit (`project import source:"yt:<id>"`), and checks a piece's media files (type, size, first bytes, fonts and LUTs) before importing it, as the original.
@@ -149,7 +201,7 @@ The native Mac app (Rust), signed and notarized for Apple silicon: `kino-0.2.0-m
 - The native server takes .glb models and .riv files uploaded with no type, by their name's ending, and checks them as an import does; importing a piece checks its .glb and .riv files the same way.
 - Native `place_sounds` takes the agent's form as the original: `at` with action ids, seconds, `{at, sound, what, kind, under}` or `"all"` becomes sounds with their peaks, a loudness curve measured with 0.4 s of silence after each effect, their catalog level, the louder pool of their kind, their heard record and asked themes, plus the scene's beds and levels; `"all"` runs the synced pass with each sound as bright as the song at its hit, never twice in a row. Refusals and the not-found answer use the original's words.
 - Native check answers carry more of the original's lines: what a final render also needs on the counts line, waiver notes and stale waivers, the techniques used, which devices return and when, an early `next:`, and one line for the same check repeated at the same revision.
-- Native references close their gaps with the original: `reference_drift` runs against the saved references, a full check reads the text of references saved before text was kept and downloads a YouTube reference again when its kept copy is gone, and reading a YouTube reference prints its public Most Replayed humps beside what kino measured.
+- Native references close their gaps with the original: `reference_drift` runs against the saved references, a full check reads the text of references saved before text was kept and downloads a YouTube reference again when its kept copy is gone, and reading a YouTube reference prints its public Most Replayed humps beside what cecil measured.
 - Native references keep the text Apple Vision reads, as the original: measuring a reference reads its text 4 times a second (first 90 s) and keeps the shares, reveal counts and limits on its record, so `reference_range`'s text row runs for native-measured references.
 - Native references are heard as the original: a full check that listens measures each saved reference's sound once in the background (voice spans, first lines, loudest change, LUFS), counted as pending until kept, so `reference_range`'s voice row runs; the scan keeps each reference's dark share for its dark row, and YouTube downloads pause 15 minutes after a bot check unless `measure` asks.
 - Native `notes checkpoint {id:"board"}` asks the storyboard stop as the original: the board's shots in its wording, its refusals, and after a redo which named shots changed, changed without being asked or were missed; status shows the `to final:` line once the video is built and checked, and a final render's refusal lists every gate left with its call (`A final render still needs: ...`).
@@ -165,7 +217,7 @@ The native Mac app (Rust), signed and notarized for Apple silicon: `kino-0.2.0-m
 - Native `project import` takes .glb models and .riv files with the original's checks and refusals: a model's record counts its meshes, nodes, materials, images and animations, and a .riv answers with the ready Rive player edit sized to the first scene, so model and Rive inputs draw in look frames and renders.
 - Native sound files imported before peaks were kept get their `.peaks` on demand, as the original: `manage media peaks` keeps them from the decode it already does, a full check and place_sounds make them for the sounds they read, and the app's timeline asks for the shown sound clips in the background (one file at a time, nearest the playhead first, only while the window is in front with the timeline open) and draws their real loudness instead of placeholder bars.
 - Native YouTube references are downloaded and studied as the original does: saving `yt:<id>` downloads a 360p copy (never over 1080p) of its first 90 s once with yt-dlp (no config, cookies or cache; one job at a time, low priority, 180 s limit), keeps it in a 512 MiB clip cache (oldest deleted first) and makes its strips, cuts and length, so `measure` and `borrow_rhythm` work on it; without yt-dlp the save and `measure` give the install hint.
-- Native script layers draw: look, check, the app's stage and native renders run Canvas2D and three.js scripts in one shared `kino-script-host` (offscreen, one picture per time, frames kept up to 96 MB, closed after a quiet minute), where before they answered "this kino cannot run scripts yet". A 2 s 1080p draft with a 1000 by 800 px 3D layer renders in 0.93 s against 0.53 s without it (debug build). The app bundle now carries `script-libraries`.
+- Native script layers draw: look, check, the app's stage and native renders run Canvas2D and three.js scripts in one shared `cecil-script-host` (offscreen, one picture per time, frames kept up to 96 MB, closed after a quiet minute), where before they answered "this cecil cannot run scripts yet". A 2 s 1080p draft with a 1000 by 800 px 3D layer renders in 0.93 s against 0.53 s without it (debug build). The app bundle now carries `script-libraries`.
 - Native `look {mode:"sound"}` and `look {mode:"motion", ref:"sound"}` draw the scene's sound map (mix, music and the rest measured in process, lines over music, beats, song sections, dips, cuts, mix check), and `look {mode:"motion", ref:"lines"}` hears each kept line in the mix with whisper; before, `motion` ignored `ref`.
 - Native `check` answers in the original's words (the `rev · err · warn` header, one line a finding with its ref, time, fix and auto-fix ops, ten findings at most, the advice and auto-fix summary, the Rules line on the first check), checks every scene and runs pixel checks unless `pixels:false` (about 0.45 s on a short project, 0 s for the same revision again), and the final render gate reuses that full check; `listen` is true or false.
 - Native `inspect {targets:["cuts"]}` (and `cuts[from=N]`) lists every cut of the video with the clips on each side, the kept words around it (MID-SENTENCE when a sentence is cut) and the loudness change, as the original does; before, it was refused. Named layers past the first 10 now stop at the original's 12,000 characters, with the call that reads the rest.
@@ -173,7 +225,7 @@ The native Mac app (Rust), signed and notarized for Apple silicon: `kino-0.2.0-m
 - The native app keeps waveform peaks beside each imported clip or sound (`<file>.peaks`, the original's format and resolution, decoded from the sound only at low priority, once per file), so `inspect cuts` gives each cut's dB change on native imports instead of `dB unknown`; importing a 1.5 s clip takes about 30 ms longer.
 - Native `library {topic:"inspire"}` answers `seen` (labels a saved reference's moment after a look showed it, stored as the original stores it, read by check's type rules, `look reference` and the order's label step), `measure` (scans a video on this Mac again), `cancel`, and refuses `forget`, `use` and `no` with the reason; before, these names fell through to a reference lookup.
 - Native `notes {action:"deck"}` deals, rerolls and swaps the project's hand of techniques and set piece as the original does (stored where check and `variants {vary:"deck"}` read it), and `notes {action:"publish", where}` answers the 9 platforms' facts, the video's found sources and a trim call for a long official clip; before, both answered `unavailable`.
-- Native `check` flags a text in one of kino's own fonts (the treatment and kind pairs, the looks' fonts, Noto Serif) once the project has a measured saved reference, unless a style line at a saved reference's moment, the person's own style fonts or their words (not after a "no") chose it, with the original's message and fix; before, `default_font` read only the common default fonts and matched names inside other words.
+- Native `check` flags a text in one of cecil's own fonts (the treatment and kind pairs, the looks' fonts, Noto Serif) once the project has a measured saved reference, unless a style line at a saved reference's moment, the person's own style fonts or their words (not after a "no") chose it, with the original's message and fix; before, `default_font` read only the common default fonts and matched names inside other words.
 - Native `notes {action:"answer"}` records the person's chat reply to a stop, an approval or the treatment pick as the original does, so the edit it held goes on; `withdraw`, `plan_done {step}` and `release` work too, and `judge {videos}`, `publish`, `deck` and `helper` say why this app cannot do them yet.
 - Mac app: a panic on any thread leaves a crash log in the data folder's `logs` (newest 10 kept), and the next launch offers Show log; Settings, Agents adds Cursor and VS Code install links and a Claude Desktop config block to copy.
 - Native renders draw `motionBlur` (or `options.shutterAngle`, `options.motionSamples`) and `dither` as the original does: a final blurs half a frame and dithers, a draft neither, the scene's shutter replaces the default, and only frames that move are drawn more than once; before, native renders ignored both. The loudness check's warning says why the gain held.
@@ -187,10 +239,10 @@ The native Mac app (Rust), signed and notarized for Apple silicon: `kino-0.2.0-m
 - Native `look {mode:"board", page?}` draws the saved storyboard (4 shots a page with crops, subjects, stills and measured flags, the text within 200 tokens a page) instead of even frames of the scene, and refuses with no storyboard, as the original does.
 - Native order and board gates: a briefed video's first build waits for 2 studied references (`order_needed`) and its first build, first cut and drafts for the storyboard (`board_needed`), as the original does; status names the next order step.
 - Native treatments: `notes brief {treatments}` saves 5 treatments and a pick as the original does, and the order asks for them, their pick and the signature and spine the pick drafts before the first build; a full check by the agent records its revision.
-- Native footage plan (`kino_blocks::footage_plan`): the whole `compose {footage}` plan (moments, song seams, pace, burst, impact cuts, layouts, transitions, captions, deck cards, words) and the reference pace, matching the original plan for plan; `compose {footage}` does not use it yet.
+- Native footage plan (`cecil_blocks::footage_plan`): the whole `compose {footage}` plan (moments, song seams, pace, burst, impact cuts, layouts, transitions, captions, deck cards, words) and the reference pace, matching the original plan for plan; `compose {footage}` does not use it yet.
 - Native `look {mode:"motion"}` reads the model (trace text and four-lane graph, no render), and a review moment's key holds missing fonts and the words a changing text shows then, as the original does.
 - Native `look {mode:"review"}` shows the key moments (riskiest full size), saves which it showed and repeats only what changed; a final render lists unreviewed moments in its Open notes, as the original does.
-- Native footage plan (`kino_blocks::footage_plan`): the whole `compose {footage}` plan (moments, song seams, pace, burst, impact cuts, layouts, transitions, captions, deck cards, words) and the reference pace, matching the original plan for plan.
+- Native footage plan (`cecil_blocks::footage_plan`): the whole `compose {footage}` plan (moments, song seams, pace, burst, impact cuts, layouts, transitions, captions, deck cards, words) and the reference pace, matching the original plan for plan.
 - Native `compose {footage}`: measures the clips, music and voice, plans the edit, writes its ops, brand kit, end card room and cues into a new or rebuilt scene, then runs match_references, as the original does.
 - Native `compose {footage}` finishes the edit before saving (match_references unless `match:false`, then check's safe fixes in up to three rounds) and reports `finished`; a dry run lists the whole plan in words. `check {fix:"auto"}` now builds one scene view per version instead of one per finding.
 - Native notes needs finishes a need (status made with layers, sent with media or layers), and a final render waits on needs_open and needs_unchecked, as the original does.
@@ -216,8 +268,8 @@ The native Mac app (Rust), signed and notarized for Apple silicon: `kino-0.2.0-m
 - Native compose from the board lifts dark shots marked lift, as the original does.
 - The native app tracks each frame note (queued, working, fixed, done) with Looks good, Not yet and Always; holds with a note ("hold keep the logo"); answers stopped edits and material needs; and lists stops waiting in other projects.
 - The native app steps through scenes with `{` and `}`, draws a full quality frame with `o`, zooms the stage with `+` and `_`, filters the Activity log with `/`, and closes its window with Cmd+W (the Dock icon opens it again). Timeline zoom moved to `<` and `>`.
-- Settings > Agents connects Claude Code, Codex and Antigravity to kino and shows which are up to date. After an app update, kino replaces each agent's older copy of its instructions by itself; a copy you changed waits for your click and is backed up first.
-- Settings > Agents installs the `kino` command for Terminal as a link to the app, so it is always the app's own version.
+- Settings > Agents connects Claude Code, Codex and Antigravity to cecil and shows which are up to date. After an app update, cecil replaces each agent's older copy of its instructions by itself; a copy you changed waits for your click and is backed up first.
+- Settings > Agents installs the `cecil` command for Terminal as a link to the app, so it is always the app's own version.
 - `move` in the native app runs all 63 moves the JavaScript engine has, from your layers, pictures, brand and fonts (before, a move made simplified layers). The same id makes a move again with your changes; `remove:true` takes it away; a move at a cue lands on it; its cues are written and taken away with it.
 - `library {topic:"moves"}` in the native app lists every move's fields, and with a name gives one move's fields and an example.
 - `render` in the native app writes caption files (`.srt`, `.vtt`) beside a video by default (`captions:false` leaves them out), a `.credits.json` of the found files it plays beside each picture or video file, and a `.credits.txt` to paste beside a final video.
@@ -254,17 +306,17 @@ The native Mac app (Rust), signed and notarized for Apple silicon: `kino-0.2.0-m
 - The native app's `project share` makes a view, comment or edit link once the person allows it; the app keeps the link.
 - In the native app, an agent's archive, delete forever and folder delete wait for the person to allow them, and allowing runs the call.
 - The native app's `project {action:"manage"}` works: folders, the project list, Trash, comments, saved easings and text effects, and media credits.
-- Importing a kino render into the native app keeps the credits of what it plays (its `.credits.json`), and a render of a video that plays it lists them again.
+- Importing a cecil render into the native app keeps the credits of what it plays (its `.credits.json`), and a render of a video that plays it lists them again.
 - A final render in the native app waits while a check error, or in a real edit a warning that is not taste, is open, and names each (a draft is allowed).
 - A final render in the native app says the `publish:` line (what it plays, the credits file to paste, what each platform usually does), and its gate counts warnings only in a real edit (a brief and enough layers) and judges at the render's own frame rate, as the original.
-- The native app updates itself: it finds a new release, downloads and verifies it after a click, and installs it on Restart to update (Settings, Updates, and kino, Check for Updates).
+- The native app updates itself: it finds a new release, downloads and verifies it after a click, and installs it on Restart to update (Settings, Updates, and cecil, Check for Updates).
 - `scripts/release-macos-app.sh` builds the signed and notarized release files.
-- The native app and the `kino` command draw text, pictures, clips, GIFs and LUTs, and import media, fonts and LUT files. The app plays the video on its stage, with its sound.
+- The native app and the `cecil` command draw text, pictures, clips, GIFs and LUTs, and import media, fonts and LUT files. The app plays the video on its stage, with its sound.
 - Add footage, and files dropped on a video, join the video's media; files given to a new video do too.
 - Exports carry the full sound mix: volume moves, fades, filters and speed changes.
 - `look` in the native app sends agents the picture itself, not only the path of a file.
 - `look` in the native app has `frames`, `changed`, `variants` and `source`, and follows its fields: `layer`, `anim`, `rev`, `times`, `every`, `grid`, `width` and `page`.
-- `edit` in the native app refuses fields an op does not have and names them, honors `retry` with `fix` (also from the `kino` command), and has `set_font`, `variants` and `pick_variant`.
+- `edit` in the native app refuses fields an op does not have and names them, honors `retry` with `fix` (also from the `cecil` command), and has `set_font`, `variants` and `pick_variant`.
 - `compose`, `recipe`, `transition`, `format`, `variants` and `apply_look` in the native app build the scenes the JavaScript engine builds: your text, pictures, brand and fonts in all 24 recipes, 3 transitions and 5 whole-video formats (before, a recipe drew placeholder text). A recipe on an empty scene brings a background its text can be read on.
 - `library` in the native app lists each recipe's fields with their limits, each video format's slots with an example, and the fields of the ops that build scenes.
 - `check` in the native app knows media sizes, the brief's length, style and requests, and the house memory; `fix: "auto"` applies its fixes.
@@ -273,13 +325,13 @@ The native Mac app (Rust), signed and notarized for Apple silicon: `kino-0.2.0-m
 ### Fixed
 - Home's Start button is the word alone, with no arrow inside it. Once there is a prompt, a band of light crosses it and a glow blooms; while the pointer is over it a light circles its edge; a press sends out a ring. It asks for frames only then, and holds still under Reduce Motion.
 - The Videos page showed plain colored blocks for videos made of pictures. Each video's picture is now made again from its real frames.
-- The packaged app includes the kino skill, so `kino setup` works outside the project folder.
-- Settings' copied MCP configuration names the app's real path, not a `kino` command that may not exist.
+- The packaged app includes the cecil skill, so `cecil setup` works outside the project folder.
+- Settings' copied MCP configuration names the app's real path, not a `cecil` command that may not exist.
 - The Project tab's check findings read as rows (rule and time on one line, what it found below in quieter ink, a hairline between), Ask to fix is a bordered button that eases in only under the pointer or with Tab, and a finding repeated in each format scene shows once.
 - `check` no longer calls words `lopsided` that rest on the center line and then drift off it slowly.
 - The share link the native app copies now opens the shared video.
 - Named animations and effects play as themselves in the native app; they were all plain fades.
-- An export that needs something kino cannot draw or hear stops and names the layer.
+- An export that needs something cecil cannot draw or hear stops and names the layer.
 
 ### Removed
 - `place_move` and `remove_move` in the native app: `move` with an id makes a move again, and `move {remove:true}` takes it away.
@@ -294,7 +346,7 @@ The native Mac app (Rust), signed and notarized for Apple silicon: `kino-0.2.0-m
 
 ## [0.1.2] - 2026-12-15
 
-Signed and notarized macOS Apple silicon disk image (`kino-0.1.2-arm64.dmg`), with the zip and `latest-mac.yml` that in-app updates read.
+Signed and notarized macOS Apple silicon disk image (`cecil-0.1.2-arm64.dmg`), with the zip and `latest-mac.yml` that in-app updates read.
 
 ### Added
 - `check` names lopsided layouts (`lopsided`): what is almost centered, level, one size or evenly spaced, with the move in pixels that makes it exact; `check {fix:"auto"}` applies it.
@@ -315,10 +367,10 @@ Signed and notarized macOS Apple silicon disk image (`kino-0.1.2-arm64.dmg`), wi
 
 ## [0.1.1] - 2026-12-12
 
-Signed and notarized macOS Apple silicon disk image (`kino-0.1.1-arm64.dmg`).
+Signed and notarized macOS Apple silicon disk image (`cecil-0.1.1-arm64.dmg`).
 
 ### Added
-- `look {mode:"try", option?}` across CLI and MCP for inspecting rendered sketch and try clips, plus `move:"none"` documentation in `skills/kino/SKILL.md`.
+- `look {mode:"try", option?}` across CLI and MCP for inspecting rendered sketch and try clips, plus `move:"none"` documentation in `skills/cecil/SKILL.md`.
 - Fast `macos` CI job in `.github/workflows/ci.yml` to build the dashboard, compile all five native Swift helpers, and run Electron desktop shell and macOS platform smoke tests.
 - Automated live preview test for playing video inputs on 3D script layers (`tests/script-preview-sandbox.test.mjs`).
 - `SECURITY.md` vulnerability reporting policy and `CHANGELOG.md`.
@@ -333,14 +385,14 @@ Signed and notarized macOS Apple silicon disk image (`kino-0.1.1-arm64.dmg`).
 
 ## [0.1.0] - 2026-12-11
 
-First public early-alpha release, including the signed and notarized macOS Apple silicon disk image (`kino-0.1.0-arm64.dmg`).
+First public early-alpha release, including the signed and notarized macOS Apple silicon disk image (`cecil-0.1.0-arm64.dmg`).
 
 ### Added
 - **Motion engine (`engine/`):** layers, keyframes and easings, text animations, 68 effects, masks, components, templates, captions, beat detection, optical-flow morph cuts, CSV bulk create, 24 `compose` recipes, and 63 `move` set pieces.
-- **Agent interface (`backend/agent/`, `bin/kino.mjs`, `skills/kino/`):** 10 MCP tools within a 5,800-token budget, `kino` CLI, Claude Code and Codex plugins, Claude Desktop extension packaging (`npm run mcpb:pack`), and a quality checker with automated fixes.
+- **Agent interface (`backend/agent/`, `bin/cecil.mjs`, `skills/cecil/`):** 10 MCP tools within a 5,800-token budget, `cecil` CLI, Claude Code and Codex plugins, Claude Desktop extension packaging (`npm run mcpb:pack`), and a quality checker with automated fixes.
 - **Chat-first studio dashboard (`frontend/dashboard/`):** live stage preview, First-Open 3D composer, Studio Library, storyboard (`board`), approval stops and sketches, timeline, follow-agent views, revocable capability share links, and in-app chat launch for installed Claude Code, Codex, or Antigravity apps.
 - **Exports and media pipeline (`backend/`):** MP4 (VideoToolbox and `libx264`), WebM, ProRes 4444 MOV (with alpha), GIF (Gifski), APNG, PNG, PNG sequences, Lottie, local voice isolation (DPDFNet, Apple sound isolation, RNNoise), audio ducking and loudness limiting, and video inputs on 3D script layers.
-- **macOS desktop app and native helpers (`desktop/`, `scripts/release-mac.mjs`):** isolated Electron shell, signed and notarized arm64 DMG release pipeline (`npm run desktop:release`), and five native Swift helpers (`kino-voice`, `kino-cutout`, `kino-measure`, `kino-recorder`, `kino-frames`).
+- **macOS desktop app and native helpers (`desktop/`, `scripts/release-mac.mjs`):** isolated Electron shell, signed and notarized arm64 DMG release pipeline (`npm run desktop:release`), and five native Swift helpers (`cecil-voice`, `cecil-cutout`, `cecil-measure`, `cecil-recorder`, `cecil-frames`).
 
 ### Changed
 - Decomposed engine, backend, and dashboard hotspots into focused domain modules, shared engine settings schema, and unified agent app adapters (`GLOSSARY.md`, `docs/code-map.md`).
@@ -348,6 +400,6 @@ First public early-alpha release, including the signed and notarized macOS Apple
 ### Security
 - Updated dependencies with security advisories (`vite` 6.4.6, Electron 44.12.2, `ws`, `cross-spawn`), hardened local owner-token/origin and Electron preload/navigation boundaries, and finalized AGPL-3.0-only licensing and third-party notices.
 
-[Unreleased]: https://github.com/bayshores/kino/compare/v0.2.2...HEAD
-[0.1.1]: https://github.com/bayshores/kino/compare/v0.1.0...v0.1.1
-[0.1.0]: https://github.com/bayshores/kino/releases/tag/v0.1.0
+[Unreleased]: https://github.com/bayshores/cecil/compare/v0.2.2...HEAD
+[0.1.1]: https://github.com/bayshores/cecil/compare/v0.1.0...v0.1.1
+[0.1.0]: https://github.com/bayshores/cecil/releases/tag/v0.1.0

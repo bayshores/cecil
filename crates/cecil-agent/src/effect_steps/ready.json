@@ -1,0 +1,62 @@
+[
+  {
+    "name": "Neon outline",
+    "group": "People",
+    "description": "a glowing line around a person, the rest of the shot dark",
+    "words": "neon, glowing edge, light line, glow around the body, aura, electric outline",
+    "settings": [
+      {"name": "who", "kind": "person", "say": "Who should glow?"},
+      {"name": "color", "kind": "color", "say": "Color", "default": "#39f3ff"},
+      {"name": "glow", "kind": "number", "say": "How strong the glow is", "default": 1, "min": 0, "max": 3},
+      {"name": "width", "kind": "number", "say": "How thick the line is", "default": 5, "min": 1, "max": 20},
+      {"name": "smoothness", "kind": "number", "say": "How smooth the line is", "default": 12, "min": 0, "max": 40},
+      {"name": "dark", "kind": "number", "say": "How dark the rest gets; 0 when another effect darkens it already", "default": 0.72, "min": 0, "max": 1}
+    ],
+    "steps": [
+      {"op": "add_layer", "layerType": "rectangle", "name": "night", "start": "$clip.start", "duration": "$clip.length", "properties": {"x": "$clip.x", "y": "$clip.y", "width": "$clip.width", "height": "$clip.height", "rotation": "$clip.rotation", "fill": "#070318", "opacity": "$dark"}},
+      {"op": "reorder_layer", "layer": "night", "above": "$clip"},
+      {"op": "cut_out", "layer": "$clip", "points": "$who", "name": "person", "above": "night"},
+      {"op": "add_animation", "layer": "person", "effect": "program", "name": "look", "duration": "$clip.length", "hold": true, "code": "file:neon-outline.wgsl", "params": {"color": "$color", "glow": "$glow", "width": "$width", "smoothness": "$smoothness"}}
+    ]
+  },
+  {
+    "name": "Color copies",
+    "group": "People",
+    "description": "a row of flat colored copies of a person opens behind them and closes again",
+    "words": "colored copies, clones, rainbow, fan, duplicate person, row of silhouettes",
+    "settings": [
+      {"name": "who", "kind": "person", "say": "Who should be copied?"},
+      {"name": "first", "kind": "color", "say": "First color", "default": "#ffdb29"},
+      {"name": "middle", "kind": "color", "say": "Middle color", "default": "#ff406b"},
+      {"name": "last", "kind": "color", "say": "Last color", "default": "#4733f2"},
+      {"name": "spread", "kind": "number", "say": "How far apart the copies are; below 0 they go left", "default": 0.072, "min": -0.2, "max": 0.2},
+      {"name": "opens", "kind": "moment", "say": "When the copies come out", "default": "25%"},
+      {"name": "closes", "kind": "moment", "say": "When they go back", "default": "75%"}
+    ],
+    "steps": [
+      {"op": "cut_out", "layer": "$clip", "points": "$who", "name": "person", "above": "$clip"},
+      {"op": "add_animation", "layer": "person", "effect": "program", "name": "look", "duration": "$clip.length", "hold": true, "code": "file:color-copies.wgsl", "params": {"first": "$first", "middle": "$middle", "last": "$last", "spread": "$spread", "opens": "$opens", "closes": "$closes"}}
+    ]
+  },
+  {
+    "name": "Turn to dust",
+    "group": "People",
+    "description": "a person breaks into small bits that blow away and leave the empty place behind",
+    "words": "dust, disintegrate, dissolve, vanish, disappear, crumble, turn to ash, blow away, snap",
+    "settings": [
+      {"name": "who", "kind": "person", "say": "Who should turn to dust?"},
+      {"name": "starts", "kind": "moment", "say": "When it starts", "default": "35%"},
+      {"name": "takes", "kind": "number", "say": "How many seconds it takes", "default": 1.2, "min": 0.2, "max": 10},
+      {"name": "wind", "kind": "number", "say": "How hard the wind blows; below 0 it blows left", "default": -0.2, "min": -0.5, "max": 0.5},
+      {"name": "bits", "kind": "number", "say": "How big the bits are", "default": 4, "min": 1, "max": 12}
+    ],
+    "steps": [
+      {"op": "cut_out", "layer": "$clip", "points": "$who", "output": "background", "name": "empty", "above": "$clip"},
+      {"op": "cut_out", "layer": "$clip", "points": "$who", "name": "shape", "above": "empty"},
+      {"op": "update_layer", "layer": "shape", "properties": {"visible": false}},
+      {"op": "add_animation", "layer": "empty", "effect": "program", "name": "place", "duration": "$clip.length", "hold": true, "code": "file:empty-place.wgsl", "inputs": {"who": "shape"}},
+      {"op": "cut_out", "layer": "$clip", "points": "$who", "name": "person", "above": "empty"},
+      {"op": "add_animation", "layer": "person", "effect": "program", "name": "look", "duration": "$clip.length", "hold": true, "code": "file:turn-to-dust.wgsl", "params": {"starts": "$starts", "takes": "$takes", "wind": "$wind", "bits": "$bits"}}
+    ]
+  }
+]

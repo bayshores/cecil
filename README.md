@@ -1,12 +1,12 @@
 <div align="center">
 
-# kino
+# cecil
 
 **An open-source motion design engine that coding agents drive.**<br>
 Claude Code, Codex, Antigravity or any MCP client makes the video. You watch, approve, undo and leave notes.
 
-[![Alpha v0.2.2](https://img.shields.io/badge/alpha-v0.2.2-C9D3DE?style=flat-square&labelColor=111111)](https://github.com/bayshores/kino/releases/tag/v0.2.2)
-[![CI](https://github.com/bayshores/kino/actions/workflows/ci.yml/badge.svg)](https://github.com/bayshores/kino/actions/workflows/ci.yml)
+[![Alpha v0.2.2](https://img.shields.io/badge/alpha-v0.2.2-C9D3DE?style=flat-square&labelColor=111111)](https://github.com/bayshores/cecil/releases/tag/v0.2.2)
+[![CI](https://github.com/bayshores/cecil/actions/workflows/ci.yml/badge.svg)](https://github.com/bayshores/cecil/actions/workflows/ci.yml)
 ![License: AGPL-3.0](https://img.shields.io/badge/license-AGPL--3.0-C9D3DE?style=flat-square&labelColor=111111)
 ![macOS arm64](https://img.shields.io/badge/macOS-arm64-C9D3DE?style=flat-square&labelColor=111111)
 ![Rust + GPUI](https://img.shields.io/badge/Rust-GPUI-C9D3DE?style=flat-square&labelColor=111111)
@@ -15,20 +15,20 @@ Claude Code, Codex, Antigravity or any MCP client makes the video. You watch, ap
 
 </div>
 
-<img width="100%" src="docs/demos/app.webp" alt="The kino Mac app: Home with its prompt box, the videos lining up in a row, then one opening in the editor and playing above a timeline with a picture per second">
+<img width="100%" src="docs/demos/app.webp" alt="The cecil Mac app: Home with its prompt box, the videos lining up in a row, then one opening in the editor and playing above a timeline with a picture per second">
 
-## Made with kino
+## Made with cecil
 
-<img width="100%" src="docs/demos/film.webp" alt="An 11 second film made with kino: a ring of pleated black cloth twists, a cursor crosses a tilted window hung with the same cloth, a disc is cut out of it, and the word kino appears in white pleats">
+<img width="100%" src="docs/demos/film.webp" alt="An 11 second film made with cecil: a ring of pleated black cloth twists, a cursor crosses a tilted window hung with the same cloth, a disc is cut out of it, and the word cecil appears in white pleats">
 
-An agent wrote each shot as a GPU program, and kino drew every frame of it. No stock footage, and no
+An agent wrote each shot as a GPU program, and cecil drew every frame of it. No stock footage, and no
 picture from an image generator.
 
 ## What you get
 
-- **Agents do the editing.** Type what you want in the app and kino starts your own Claude Code,
+- **Agents do the editing.** Type what you want in the app and cecil starts your own Claude Code,
   Codex or Antigravity (no plugin, no setup). Or work from the agent's own app: ten MCP tools, a
-  `kino` command line and a skill file. Several agents can share one video, each on its own part.
+  `cecil` command line and a skill file. Several agents can share one video, each on its own part.
 - **You stay in charge.** Approve the storyboard and each stop, answer questions, pin notes to a
   frame, pause or stop an agent, undo its turn. In Auto it asks less often.
 - **A quality checker.** 170 rules: 31 errors that block a final render, 93 warnings and 46 notes
@@ -39,7 +39,7 @@ picture from an image generator.
 - **The full engine.** Layers, keyframes and easings, text animations, 71 effects, masks,
   components, captions, beat detection, and bulk create from a CSV. Agents can also draw frame by
   frame, write their own GPU effects, and fly a camera through 3D scenes.
-- **Films your site or Mac app.** kino opens a web page, or a Mac app once you allow it, out of your
+- **Films your site or Mac app.** cecil opens a web page, or a Mac app once you allow it, out of your
   way, clicks through it, films it and puts the clips in the video. It can record your screen too.
 - **Footage.** Imported videos are split into shots, subjects can be cut out and followed, and a
   storyboard lists every shot for you to approve before the build.
@@ -53,10 +53,10 @@ picture from an image generator.
 
 ## Quick start
 
-### Install `kino.app` (macOS arm64)
+### Install `cecil.app` (macOS arm64)
 
-Download `kino.app` from [GitHub Releases](https://github.com/bayshores/kino/releases) and drag it
-into `/Applications`. The packaged app bundles its native binary (`kino.app/Contents/MacOS/kino`),
+Download `cecil.app` from [GitHub Releases](https://github.com/bayshores/cecil/releases) and drag it
+into `/Applications`. The packaged app bundles its native binary (`cecil.app/Contents/MacOS/cecil`),
 macOS helpers, fonts, Stage Themes, and media tools.
 
 ### Build from source
@@ -67,85 +67,85 @@ filters), and **Gifski**:
 
 ```sh
 brew install ffmpeg gifski
-cargo run --release -p kino-app          # build and open the native Mac app
-./scripts/package-macos-app.sh           # assemble and sign target/bundle/kino.app
+cargo run --release -p cecil-app          # build and open the native Mac app
+./scripts/package-macos-app.sh           # assemble and sign target/bundle/cecil.app
 ```
 
 | Command | What it does |
 |---|---|
-| `cargo run --release -p kino-app` | Builds and opens the native macOS GPUI app with the local server in-process |
-| `cargo run --release -p kino-app -- mcp` | Runs the native stdio MCP server (`status`, `edit`, `check`, `look`, `render`, etc. work the same way) |
-| `./scripts/package-macos-app.sh` | Builds and signs `target/bundle/kino.app` (pass `--bundle-ffmpeg` or `--symlink-ffmpeg`, or `--sign "<identity>"` for Developer ID signing) |
-| `./scripts/release-macos-app.sh` | Builds a signed, notarized `kino.dmg` for distribution (needs a Developer ID certificate) |
+| `cargo run --release -p cecil-app` | Builds and opens the native macOS GPUI app with the local server in-process |
+| `cargo run --release -p cecil-app -- mcp` | Runs the native stdio MCP server (`status`, `edit`, `check`, `look`, `render`, etc. work the same way) |
+| `./scripts/package-macos-app.sh` | Builds and signs `target/bundle/cecil.app` (pass `--bundle-ffmpeg` or `--symlink-ffmpeg`, or `--sign "<identity>"` for Developer ID signing) |
+| `./scripts/release-macos-app.sh` | Builds a signed, notarized `cecil.dmg` for distribution (needs a Developer ID certificate) |
 | `cargo test --workspace` | Runs unit, integration, parity, MCP budget, and headless Metal UI tests across every Rust crate |
 
 The app opens on the dashboard, which shows what the agent is doing. The agent does
 the editing: you answer approvals and stops, leave notes on the frame, pause it, or undo its turn.
-Projects are saved in `~/Library/Application Support/kino/data`. Settings, data folders and
+Projects are saved in `~/Library/Application Support/cecil/data`. Settings, data folders and
 rendering: [docs/running.md](docs/running.md).
 
 ## Connect an agent
 
-**In the app, with nothing to set up.** Open kino, pick Claude Code, Codex or Antigravity under
-the prompt box and type what you want. kino starts the program you already have installed, signed
-in the way you already are there (your own subscription), with kino's tools for that chat only.
-kino has no login of its own and reads no token. Details and limits:
-[docs/connect-an-agent.md](docs/connect-an-agent.md#in-the-kino-app).
+**In the app, with nothing to set up.** Open cecil, pick Claude Code, Codex or Antigravity under
+the prompt box and type what you want. cecil starts the program you already have installed, signed
+in the way you already are there (your own subscription), with cecil's tools for that chat only.
+cecil has no login of its own and reads no token. Details and limits:
+[docs/connect-an-agent.md](docs/connect-an-agent.md#in-the-cecil-app).
 
 **From the agent's own app** (a plugin or an MCP server entry). In the Mac app, open Settings,
-Agents and click **Connect**. Or run `kino setup` using the installed app binary (or `cargo run -p kino-app --`):
+Agents and click **Connect**. Or run `cecil setup` using the installed app binary (or `cargo run -p cecil-app --`):
 
 ```sh
-/Applications/kino.app/Contents/MacOS/kino setup --dry-run   # preview changes without writing
-/Applications/kino.app/Contents/MacOS/kino setup             # connect Claude Code / Codex and install the skill
+/Applications/cecil.app/Contents/MacOS/cecil setup --dry-run   # preview changes without writing
+/Applications/cecil.app/Contents/MacOS/cecil setup             # connect Claude Code / Codex and install the skill
 ```
 
-`setup` finds Claude Code and Codex, asks before every change, adds kino's MCP server and copies
-the kino skill. It never opens an agent's login or credential files.
+`setup` finds Claude Code and Codex, asks before every change, adds cecil's MCP server and copies
+the cecil skill. It never opens an agent's login or credential files.
 
-- **Claude Code plugin:** `/plugin marketplace add /path/to/kino`, then `/plugin install kino@kino`
-- **Codex:** `codex mcp add kino -- /Applications/kino.app/Contents/MacOS/kino mcp`. Codex started in this folder
-  finds the skill at `.agents/skills/kino`.
-- **Cursor and VS Code:** Settings, Agents opens the app's own install prompt with kino's MCP server
+- **Claude Code plugin:** `/plugin marketplace add /path/to/cecil`, then `/plugin install cecil@cecil`
+- **Codex:** `codex mcp add cecil -- /Applications/cecil.app/Contents/MacOS/cecil mcp`. Codex started in this folder
+  finds the skill at `.agents/skills/cecil`.
+- **Cursor and VS Code:** Settings, Agents opens the app's own install prompt with cecil's MCP server
   (no file to edit). Claude Desktop is in the same list.
-- **Any other MCP client:** run `/Applications/kino.app/Contents/MacOS/kino mcp` (or `kino mcp` once on `PATH`) as a stdio server.
+- **Any other MCP client:** run `/Applications/cecil.app/Contents/MacOS/cecil mcp` (or `cecil mcp` once on `PATH`) as a stdio server.
 
-The same verbs work from a terminal once `kino` is on your `PATH` (or via `/Applications/kino.app/Contents/MacOS/kino`):
+The same verbs work from a terminal once `cecil` is on your `PATH` (or via `/Applications/cecil.app/Contents/MacOS/cecil`):
 
 ```sh
-kino status
-kino edit '[{"op":"update_layer","layer":"title","properties":{"fill":"#ff5500"}}]'
-kino look sheet                                  # prints the path of the saved PNG
-kino render start quality=final && kino render wait
+cecil status
+cecil edit '[{"op":"update_layer","layer":"title","properties":{"fill":"#ff5500"}}]'
+cecil look sheet                                  # prints the path of the saved PNG
+cecil render start quality=final && cecil render wait
 ```
 
 The ten tools, the checker and the CLI: [docs/connect-an-agent.md](docs/connect-an-agent.md).
-Agent instructions: [skills/kino/SKILL.md](skills/kino/SKILL.md).
+Agent instructions: [skills/cecil/SKILL.md](skills/cecil/SKILL.md).
 
 ## How it works
 
-kino is a layered Rust workspace (`crates/`). Lower layers never import from higher layers.
+cecil is a layered Rust workspace (`crates/`). Lower layers never import from higher layers.
 Full architecture guide: [docs/rust-architecture.md](docs/rust-architecture.md).
 
 ```mermaid
 flowchart TB
-    agents["Your coding agent"] -->|"MCP tools or the kino command"| l4
-    person["You"] --> l5["Mac app<br/>kino-app, kino-ui"]
-    l5 --> l4["Agent service<br/>kino-agent, kino-mcp, kino-cli, kino-server"]
-    l4 --> l3["Picture, sound, on-device models, macOS<br/>kino-render-gpu, kino-audio, kino-ml, kino-platform"]
-    l3 --> l2["Storage and frozen tests<br/>kino-store, kino-parity"]
-    l2 --> l1["Core engine<br/>kino-schema, kino-geom, kino-text, kino-program, kino-anim,<br/>kino-audio-plan, kino-ops, kino-blocks, kino-quality"]
+    agents["Your coding agent"] -->|"MCP tools or the cecil command"| l4
+    person["You"] --> l5["Mac app<br/>cecil-app, cecil-ui"]
+    l5 --> l4["Agent service<br/>cecil-agent, cecil-mcp, cecil-cli, cecil-server"]
+    l4 --> l3["Picture, sound, on-device models, macOS<br/>cecil-render-gpu, cecil-audio, cecil-ml, cecil-platform"]
+    l3 --> l2["Storage and frozen tests<br/>cecil-store, cecil-parity"]
+    l2 --> l1["Core engine<br/>cecil-schema, cecil-geom, cecil-text, cecil-program, cecil-anim,<br/>cecil-audio-plan, cecil-ops, cecil-blocks, cecil-quality"]
 ```
 
 | Folder | What it holds |
 | --- | --- |
-| `crates/kino-schema` .. `kino-quality` | Pure-Rust core engine (9 crates): document schema, geometry, text shaping, GPU program checks, animation, audio planning, edit ops, building blocks, and 170 quality rules |
-| `crates/kino-store`, `kino-parity` | Atomic workspace storage (`store.json`, media, agent state, `.kinopiece`) and frozen parity fixtures |
-| `crates/kino-render-gpu`, `kino-audio`, `kino-ml`, `kino-platform` | WGPU/Metal compositor and streaming export, Symphonia/Rubato/cpal audio, local ONNX/voice ML, and macOS native Swift/CoreVideo bridges |
-| `crates/kino-agent`, `kino-server`, `kino-mcp`, `kino-cli` | The ten agent tools, Axum HTTP/SSE/WS server, stdio JSON-RPC MCP server, and CLI |
-| `crates/kino-ui`, `kino-app` | Native GPUI desktop app and unified `kino` binary entrypoint |
+| `crates/cecil-schema` .. `cecil-quality` | Pure-Rust core engine (9 crates): document schema, geometry, text shaping, GPU program checks, animation, audio planning, edit ops, building blocks, and 170 quality rules |
+| `crates/cecil-store`, `cecil-parity` | Atomic workspace storage (`store.json`, media, agent state, `.cecilpiece`) and frozen parity fixtures |
+| `crates/cecil-render-gpu`, `cecil-audio`, `cecil-ml`, `cecil-platform` | WGPU/Metal compositor and streaming export, Symphonia/Rubato/cpal audio, local ONNX/voice ML, and macOS native Swift/CoreVideo bridges |
+| `crates/cecil-agent`, `cecil-server`, `cecil-mcp`, `cecil-cli` | The ten agent tools, Axum HTTP/SSE/WS server, stdio JSON-RPC MCP server, and CLI |
+| `crates/cecil-ui`, `cecil-app` | Native GPUI desktop app and unified `cecil` binary entrypoint |
 | `assets/`, `packaging/`, `scripts/` | Bundled fonts, Stage Themes, licenses, macOS plist/MCPB metadata, and shell packagers |
-| `skills/kino/` | The agent skill and per-topic reference sheets |
+| `skills/cecil/` | The agent skill and per-topic reference sheets |
 
 Which crate does what: [docs/code-map.md](docs/code-map.md).
 
@@ -155,15 +155,15 @@ Which crate does what: [docs/code-map.md](docs/code-map.md).
 cargo fmt --all -- --check
 cargo clippy --locked --no-deps --workspace --all-targets -- -D warnings
 cargo test --locked --workspace
-cargo test --locked -p kino-mcp default_ten_tools_match_exact_catalog_and_token_budget
-cargo run --release -p kino-app -- --snapshot /tmp/kino-snap.png
+cargo test --locked -p cecil-mcp default_ten_tools_match_exact_catalog_and_token_budget
+cargo run --release -p cecil-app -- --snapshot /tmp/cecil-snap.png
 ```
 
 More: [docs/testing.md](docs/testing.md). Every feature and its evidence: [COMPATIBILITY.md](COMPATIBILITY.md).
 
 ## Status
 
-kino is in **alpha** (`v0.2.2`).
+cecil is in **alpha** (`v0.2.2`).
 
 Built: the Rust engine, the Metal renderer, sound, on-device models, the ten agent tools, the quality
 rules, the building blocks and the Mac app. What is left:
@@ -180,7 +180,7 @@ history under the tag `archive/js-reference`.
 | [docs/connect-an-agent.md](docs/connect-an-agent.md) | Agent setup, the ten tools, quality checks, the CLI |
 | [docs/rust-gpui-ux-spec.md](docs/rust-gpui-ux-spec.md) | How the app looks, moves and which keys it has |
 | [docs/testing.md](docs/testing.md) | Tests, frozen parity fixtures, and headless Metal snapshots |
-| [AGENTS.md](AGENTS.md) | Rules and commands for contributors and coding agents working on kino |
+| [AGENTS.md](AGENTS.md) | Rules and commands for contributors and coding agents working on cecil |
 | [docs/bundled-tools.md](docs/bundled-tools.md) | The FFmpeg, Gifski and Swift helper builds inside the Mac app |
 | [COMPATIBILITY.md](COMPATIBILITY.md) | The evidence ledger |
 
@@ -188,8 +188,8 @@ history under the tag `archive/js-reference`.
 
 The voice cleanup chain, equal-power fades, audio ducking, shot color match, speed-matched joins
 of `speed_jump`, text range selector and wiggly shape, octave wiggle noise, move alignment, spring
-and back-out easings, and morph cut optical flow (implemented in `crates/kino-anim`,
-`crates/kino-audio-plan`, `crates/kino-blocks`, `crates/kino-quality`, and `crates/kino-ml`) are
+and back-out easings, and morph cut optical flow (implemented in `crates/cecil-anim`,
+`crates/cecil-audio-plan`, `crates/cecil-blocks`, `crates/cecil-quality`, and `crates/cecil-ml`) are
 ported from the ArtCraft Team's FilmCraft, EffectCraft and SoundCraft
 ([github.com/storytold](https://github.com/storytold)), MIT OR Apache-2.0, Copyright (c) the
 ArtCraft authors (full MIT notice in
@@ -206,19 +206,19 @@ DM Mono, JetBrains Mono, Unbounded, and Bodoni Moda keep their SIL Open Font Lic
 [assets/licenses/BodoniModa-OFL.txt](assets/licenses/BodoniModa-OFL.txt)).
 Animated GIF encoding links the [`gifski`](https://github.com/ImageOptim/gifski/blob/main/LICENSE)
 (AGPL-3.0-or-later) and `imagequant` (GPL-3.0-or-later, [assets/licenses/GPL-3.0.txt](assets/licenses/GPL-3.0.txt))
-Rust crates in `kino-render-gpu` (compatible with kino's AGPL-3.0-only), and the external `gifski`
+Rust crates in `cecil-render-gpu` (compatible with cecil's AGPL-3.0-only), and the external `gifski`
 CLI is also supported. Voice isolation uses the DPDFNet
 model by Ceva and sherpa-onnx by k2-fsa (both Apache-2.0, the model downloaded on first use),
 ONNX Runtime (MIT) and the RNNoise model (BSD-3-Clause) ([assets/voice](assets/voice/README.md)).
 
 ## Legal notice
 
-**Your media and rights.** kino runs locally on your computer. Default built-in libraries and web
+**Your media and rights.** cecil runs locally on your computer. Default built-in libraries and web
 searches use open-licensed Creative Commons and Wikimedia Commons sources. Optional external tools
 (such as user-installed `yt-dlp`) run only when you provide a URL or explicitly request an external
 source. You are solely responsible for ensuring you hold all required rights or permissions before
 importing, modifying or publishing any third-party video, audio, font or other media.
 
-**No affiliation.** kino is an independent open-source project. It is not affiliated with, endorsed
-by or sponsored by Lux Optics Incorporated, Kino AI, Apple Inc., Anthropic, OpenAI, Google LLC,
+**No affiliation.** cecil is an independent open-source project. It is not affiliated with, endorsed
+by or sponsored by Apple Inc., Anthropic, OpenAI, Google LLC,
 YouTube or any other third-party company, product or trademark holder mentioned in this repository.

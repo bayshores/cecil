@@ -1,15 +1,15 @@
 {
   "manifest_version": "0.3",
-  "name": "kino",
-  "display_name": "kino",
+  "name": "cecil",
+  "display_name": "cecil",
   "version": "0.2.0",
-  "description": "Connect Claude Desktop to the kino Mac app to make and edit motion videos.",
+  "description": "Connect Claude Desktop to the cecil Mac app to make and edit motion videos.",
   "author": {
-    "name": "kino contributors"
+    "name": "cecil contributors"
   },
   "repository": {
     "type": "git",
-    "url": "https://github.com/bayshores/kino"
+    "url": "https://github.com/bayshores/cecil"
   },
   "license": "AGPL-3.0-only",
   "keywords": [
@@ -22,7 +22,7 @@
     "type": "binary",
     "entry_point": "server/README.txt",
     "mcp_config": {
-      "command": "${user_config.app_path}/Contents/MacOS/kino",
+      "command": "${user_config.app_path}/Contents/MacOS/cecil",
       "args": [
         "mcp"
       ]
@@ -31,9 +31,9 @@
   "user_config": {
     "app_path": {
       "type": "directory",
-      "title": "kino app",
-      "description": "Where the kino Mac app is installed.",
-      "default": "/Applications/kino.app",
+      "title": "cecil app",
+      "description": "Where the cecil Mac app is installed.",
+      "default": "/Applications/cecil.app",
       "required": true
     }
   },
