@@ -5,17 +5,17 @@
   <key>CFBundleDevelopmentRegion</key>
   <string>en</string>
   <key>CFBundleDisplayName</key>
-  <string>kino</string>
+  <string>cecil</string>
   <key>CFBundleExecutable</key>
-  <string>kino</string>
+  <string>cecil</string>
   <key>CFBundleIconFile</key>
-  <string>kino-icon.icns</string>
+  <string>cecil-icon.icns</string>
   <key>CFBundleIdentifier</key>
-  <string>org.kino.motion</string>
+  <string>org.cecil.motion</string>
   <key>CFBundleInfoDictionaryVersion</key>
   <string>6.0</string>
   <key>CFBundleName</key>
-  <string>kino</string>
+  <string>cecil</string>
   <key>CFBundlePackageType</key>
   <string>APPL</string>
   <key>CFBundleShortVersionString</key>
@@ -27,47 +27,47 @@
   <key>LSMinimumSystemVersion</key>
   <string>14.0</string>
   <key>NSDockTilePlugIn</key>
-  <string>kino-dock-tile.docktileplugin</string>
+  <string>cecil-dock-tile.docktileplugin</string>
   <key>NSHighResolutionCapable</key>
   <true/>
   <key>NSSupportsAutomaticGraphicsSwitching</key>
   <true/>
   <key>NSHumanReadableCopyright</key>
-  <string>Copyright (c) kino contributors. Licensed under AGPL-3.0-only.</string>
+  <string>Copyright (c) cecil contributors. Licensed under AGPL-3.0-only.</string>
   <key>CFBundleURLTypes</key>
   <array>
     <dict>
       <key>CFBundleTypeRole</key>
       <string>Viewer</string>
       <key>CFBundleURLName</key>
-      <string>org.kino.motion.link</string>
+      <string>org.cecil.motion.link</string>
       <key>CFBundleURLSchemes</key>
       <array>
-        <string>kino</string>
+        <string>cecil</string>
       </array>
     </dict>
   </array>
   <key>NSMicrophoneUsageDescription</key>
-  <string>kino records your microphone only when an agent screen recording explicitly asks for microphone audio.</string>
+  <string>cecil records your microphone only when an agent screen recording explicitly asks for microphone audio.</string>
   <key>NSScreenCaptureUsageDescription</key>
-  <string>kino captures your screen only when an agent screen recording is explicitly requested.</string>
+  <string>cecil captures your screen only when an agent screen recording is explicitly requested.</string>
   <key>NSDesktopFolderUsageDescription</key>
-  <string>Your kino agent wants to look in your Desktop folder, or kino is importing footage or saving a video there. kino's chat shows what the agent opens and why.</string>
+  <string>Your cecil agent wants to look in your Desktop folder, or cecil is importing footage or saving a video there. cecil's chat shows what the agent opens and why.</string>
   <key>NSDocumentsFolderUsageDescription</key>
-  <string>Your kino agent wants to look in your Documents folder, or kino is importing footage or saving a video there. kino's chat shows what the agent opens and why.</string>
+  <string>Your cecil agent wants to look in your Documents folder, or cecil is importing footage or saving a video there. cecil's chat shows what the agent opens and why.</string>
   <key>NSDownloadsFolderUsageDescription</key>
-  <string>Your kino agent wants to look in your Downloads folder, or kino is importing footage or saving a video there. kino's chat shows what the agent opens and why.</string>
+  <string>Your cecil agent wants to look in your Downloads folder, or cecil is importing footage or saving a video there. cecil's chat shows what the agent opens and why.</string>
   <key>NSAppleMusicUsageDescription</key>
-  <string>Your kino agent wants to look in your Music library for a song you asked for. kino's chat shows what it opens and why.</string>
+  <string>Your cecil agent wants to look in your Music library for a song you asked for. cecil's chat shows what it opens and why.</string>
   <key>NSPhotoLibraryUsageDescription</key>
-  <string>Your kino agent wants to look in your Photos library for a picture or clip you asked for. kino's chat shows what it opens and why.</string>
+  <string>Your cecil agent wants to look in your Photos library for a picture or clip you asked for. cecil's chat shows what it opens and why.</string>
   <key>NSRemovableVolumesUsageDescription</key>
-  <string>Your kino agent wants to look on an external drive for something you asked for. kino's chat shows what it opens and why.</string>
+  <string>Your cecil agent wants to look on an external drive for something you asked for. cecil's chat shows what it opens and why.</string>
   <key>NSNetworkVolumesUsageDescription</key>
-  <string>Your kino agent wants to look on a network drive for something you asked for. kino's chat shows what it opens and why.</string>
+  <string>Your cecil agent wants to look on a network drive for something you asked for. cecil's chat shows what it opens and why.</string>
   <key>NSFileProviderDomainUsageDescription</key>
-  <string>Your kino agent wants to look in a cloud folder (such as Google Drive, Dropbox or iCloud Drive) for something you asked for. kino's chat shows what it opens and why.</string>
+  <string>Your cecil agent wants to look in a cloud folder (such as Google Drive, Dropbox or iCloud Drive) for something you asked for. cecil's chat shows what it opens and why.</string>
   <key>NSAppDataUsageDescription</key>
-  <string>Your kino agent wants to look in another app's files for something you asked for. kino's chat shows what it opens and why.</string>
+  <string>Your cecil agent wants to look in another app's files for something you asked for. cecil's chat shows what it opens and why.</string>
 </dict>
 </plist>

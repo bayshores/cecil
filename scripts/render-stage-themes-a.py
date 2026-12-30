@@ -11,7 +11,7 @@ ambient loops (Batch A):
 Usage:
   nice -n 10 /Applications/Blender.app/Contents/MacOS/Blender --background \
     --python scripts/render-stage-themes-a.py -- --scene rain-glass \
-    --out-dir /tmp/kino-stage-a
+    --out-dir /tmp/cecil-stage-a
 
 Optional flags:
   --scene <id|all>       Scene id or 'all' (default: all)
@@ -50,7 +50,7 @@ def parse_args():
         default="all",
         choices=["all", "rain-glass", "still-water", "mist-pine", "silk-shadow", "studio-glass"],
     )
-    parser.add_argument("--out-dir", default="/tmp/kino-stage-a")
+    parser.add_argument("--out-dir", default="/tmp/cecil-stage-a")
     parser.add_argument("--frames", default="")
     parser.add_argument("--samples", type=int, default=56)
     return parser.parse_args(argv)

@@ -1,0 +1,141 @@
+use serde_json::json;
+
+use super::*;
+use crate::providers::{ChatStreamEvent, parse_claude_stream_line};
+use crate::test_support::{TempWorkspace, create_sample_project};
+use crate::types::ToolVerb;
+
+/// Lines as Claude Code 2.1 writes them: two helpers, one is stopped, the other hands back.
+fn saved_lines() -> Vec<Value> {
+    let call = |id: &str, name: &str, helper: Option<&str>| {
+        json!({
+            "type": "assistant", "agent_id": helper, "parent_tool_use_id": helper.map(|_| "call-1"),
+            "message": { "content": [
+                { "type": "text", "text": format!("words of {}", helper.unwrap_or("the agent")) },
+                { "type": "tool_use", "id": id, "name": name, "input": {} },
+            ]},
+        })
+    };
+    let started = |id: &str, job: &str| {
+        json!({ "type": "system", "subtype": "task_started", "task_id": id, "description": job,
+            "task_type": "local_agent", "tool_use_id": "call-1" })
+    };
+    let ended = |id: &str, status: &str| json!({ "type": "system", "subtype": "task_notification", "task_id": id, "status": status });
+    vec![
+        call("call-1", "Agent", None),
+        started("h1", "Making the letters brighter"),
+        started("h2", "Pulling the camera back a bit"),
+        call("call-2", "mcp__cecil__look", Some("h1")),
+        ended("h2", "stopped"),
+        json!({ "type": "system", "subtype": "task_progress", "task_id": "h1" }),
+        json!({ "type": "system", "subtype": "something_new", "task_id": "h1" }),
+        ended("h1", "completed"),
+    ]
+}
+
+fn news() -> Vec<HelperNews> {
+    saved_lines().iter().flat_map(claude_news).collect()
+}
+
+#[test]
+fn the_stream_says_which_helpers_work_and_whose_a_call_is() {
+    let registry = HelperRegistry::default();
+    let (now, later) = (news(), news());
+    now[..4].iter().for_each(|one| registry.hear("chat", one));
+    let states = |registry: &HelperRegistry| -> Vec<(String, HelperState)> {
+        let known = registry.inner();
+        let all = known.helpers.iter().map(|known| &known.helper);
+        all.map(|helper| (helper.job.clone(), helper.state))
+            .collect()
+    };
+    let (letters, camera) = (
+        "Making the letters brighter".to_string(),
+        "Pulling the camera back a bit".to_string(),
+    );
+    let working = HelperState::Working;
+    let both = [(letters.clone(), working), (camera.clone(), working)];
+    assert_eq!(states(&registry), both);
+    assert_eq!(registry.caller_of("call-1"), Some(None), "the agent's own");
+    let whose = registry.caller_of("call-2").flatten().map(|h| h.job);
+    assert_eq!(whose.as_ref(), Some(&letters));
+    assert_eq!(registry.caller_of("call-9"), None, "nobody said it yet");
+    later[4..].iter().for_each(|one| registry.hear("chat", one));
+    let ends = [(letters, HelperState::Done), (camera, HelperState::Stopped)];
+    assert_eq!(states(&registry), ends);
+    // A run that ends takes the helpers along that still worked.
+    registry.hear("chat", &now[1]);
+    registry.run_ended("chat");
+    assert!(states(&registry).iter().all(|(_, state)| *state != working));
+}
+
+#[test]
+fn a_helpers_words_never_stand_in_the_chat() {
+    let lines = saved_lines();
+    let events: Vec<ChatStreamEvent> = (lines.iter())
+        .flat_map(|line| parse_claude_stream_line(&line.to_string()))
+        .collect();
+    let said: Vec<&str> = (events.iter())
+        .filter_map(|event| match event {
+            ChatStreamEvent::Said { text } => Some(text.as_str()),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(said, ["words of the agent"]);
+    let tools = |event: &&ChatStreamEvent| matches!(event, ChatStreamEvent::Tool { .. });
+    assert_eq!(events.iter().filter(tools).count(), 1);
+}
+
+#[tokio::test]
+async fn a_helper_calls_as_itself_and_leaves_its_leaders_notes() {
+    let ws = TempWorkspace::new("helper-calls");
+    let svc = ws.service();
+    let pid = create_sample_project(&svc, "Helper Calls").await;
+    let news = news();
+    news[..3]
+        .iter()
+        .for_each(|one| svc.helpers().hear("chat", one));
+    let caller = |call: &str| CallerContext {
+        session_id: Some("lead".into()),
+        call_id: Some(call.into()),
+        ..CallerContext::for_channel("mcp")
+    };
+    let list = json!({ "action": "list", "project": pid });
+    let add = |text: &str, to: Option<&str>| {
+        let note = json!({ "action": "add", "project": pid, "text": text, "to": to });
+        svc.call(ToolVerb::Notes, note, CallerContext::for_channel("desktop"))
+    };
+    add("Make it louder", Some("lead")).await.unwrap();
+    add("Make the lamp blue", Some("lead/h1")).await.unwrap();
+    // The call comes first, the line that says whose it is a moment later.
+    let late = async {
+        tokio::time::sleep(Duration::from_millis(20)).await;
+        svc.helpers().hear("chat", &news[3]);
+    };
+    let call = svc.call(ToolVerb::Notes, list.clone(), caller("call-2"));
+    let helper = tokio::join!(call, late).0.unwrap().text;
+    assert!(
+        helper.contains("lamp") && !helper.contains("louder"),
+        "{helper}"
+    );
+    // A call nobody claims is the leader's.
+    let lead = svc.call(ToolVerb::Notes, list, caller("call-9")).await;
+    let lead = lead.unwrap().text;
+    assert!(lead.contains("louder") && !lead.contains("lamp"), "{lead}");
+    let jobs = || -> Vec<String> {
+        let live = svc.crew().snapshot().live;
+        live.into_iter().filter_map(|agent| agent.role).collect()
+    };
+    let before = svc.crew().snapshot().live.len();
+    assert_eq!(jobs(), ["Making the letters brighter"]);
+    // Done, it is gone at once. An agent that only thinks stays.
+    svc.hear_helper("chat", &news[5]);
+    assert!(jobs().is_empty());
+    let snap = svc.crew().snapshot();
+    assert_eq!((snap.live.len(), snap.left.len()), (before - 1, 1));
+}
+
+#[test]
+fn so_many_helpers_work_beside_the_agent_that_leads() {
+    let helpers = [1, 2, 5, 6].map(beside_leader);
+    assert_eq!(helpers, [0, 1, 4, 4]);
+}

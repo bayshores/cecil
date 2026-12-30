@@ -31,7 +31,7 @@ env:
 jobs:
   build:
     name: Linux download
-    # A release of kino is named v0.2.3. Others hold files that kino fetches, such as its models.
+    # A release of cecil is named v0.2.3. Others hold files that cecil fetches, such as its models.
     if: github.event_name != 'release' || startsWith(github.event.release.tag_name, 'v')
     # The program needs the C library (glibc) of this machine or a newer one: 2.35.
     runs-on: ubuntu-22.04
@@ -58,12 +58,12 @@ jobs:
           export HOME="$RUNNER_TEMP/person"
           mkdir -p "$HOME"
           sh scripts/install.sh --archive "$archive"
-          "$HOME/.local/bin/kino" --version
-          test -f "$HOME/.local/share/kino/resources/skills/kino/SKILL.md"
+          "$HOME/.local/bin/cecil" --version
+          test -f "$HOME/.local/share/cecil/resources/skills/cecil/SKILL.md"
 
       - name: Check that the version is the release's
         if: env.TAG != ''
-        run: test -f "target/release-files/kino-${TAG#v}-linux-x86_64.tar.gz"
+        run: test -f "target/release-files/cecil-${TAG#v}-linux-x86_64.tar.gz"
 
       - uses: actions/upload-artifact@v4
         with:

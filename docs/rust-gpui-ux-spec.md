@@ -1,7 +1,7 @@
-# How the kino app looks and behaves
+# How the cecil app looks and behaves
 
-The design of the native Mac app (`crates/kino-ui`), read from the code. The numbers live in
-`crates/kino-ui/src/theme.rs` (colors, sizes) and `crates/kino-ui/src/motion.rs` (movement): when a
+The design of the native Mac app (`crates/cecil-ui`), read from the code. The numbers live in
+`crates/cecil-ui/src/theme.rs` (colors, sizes) and `crates/cecil-ui/src/motion.rs` (movement): when a
 number here differs from the code, the code is right. What the dashboard is for:
 [agent-first-plan.md](agent-first-plan.md#5-the-dashboard).
 
@@ -12,11 +12,13 @@ number here differs from the code, the code is right. What the dashboard is for:
 | Home | The question "what's the edit?", the prompt box, tools to add, and your projects as pictures. The pictures float at the bottom; a click lines them up in one row. | `new_video.rs`, `home_shelf.rs`, `home_tools.rs` |
 | Editor | The video, the timeline across the full width under it, and the side panel beside the video. There is no top bar: the title and the buttons stand on the background. | `shell_layout.rs`, `stage.rs`, `timeline.rs`, `drawer.rs` |
 | Full window video | The video over the whole window, with one play bar. Play never forces it. | `shell_film.rs`, `stage_film.rs` |
+| Agents at work | Two or more agents stand under the shots, each at the part its last call names, with the tool for that job; that part has a line in the agent's color. They take the place of the bars until they are done or a clip is picked. A speech bubble over each says its job in its own words, with a small picture where its change wipes in; at most four are open. A finished helper stays 12 seconds. One agent alone moves the big picture instead. | `crew_walk.rs`, `timeline_crew.rs`, `mascot_work.rs`, `crew_says.rs`, `timeline_says.rs` |
+| Side chat | Between the video and the main chat from 1160 wide, in the main chat's place below that, with "Back to main chat" over it. A wide video shrinks for it and the timeline stands under the video; a tall or square one keeps its size. | `side_chat.rs`, `shell_side_chat.rs`, `theme.rs` |
 | Filming | A red frame and the running time while the camera records, one strip per clip in the timeline's place, and buttons to pause, stop, change the address or film a clip again. | `shell_shoot.rs`, `stage_shoot.rs`, `shoot_row.rs` |
 | Settings | One page of tiles. Each tile draws its setting as it is now; a click opens it in place with every option. | `settings.rs`, `settings_tiles.rs`, `settings_panels.rs` |
 
 The stage changes by itself with the work: a new video, the live picture, a question, a reference,
-the storyboard, or the page or app kino is filming. The side panel holds the chat, your notes, the
+the storyboard, or the page or app cecil is filming. The side panel holds the chat, your notes, the
 agent's steps and its questions. Menus and dialogs open over the screen they belong to
 (`overlays.rs`).
 
@@ -58,9 +60,14 @@ on the light theme.
 Facts a person needs, such as the length of the video, are full size and in full-strength ink.
 
 **2C Pictures.** Drawn lettering is for titles and moments, never for a button. Drawings on tiles
-and cards are kino's own. No control or panel takes its colors or pictures from the open video.
+and cards are cecil's own. No control or panel takes its colors or pictures from the open video.
 
 ## 3) Sizes
+
+**3A Icons.** Only controls everyone knows are round buttons without a word: full screen, pause,
+stop, close, edit and remove (`icon_button.rs`). Under the pointer one glides open over its row
+and shows its word; the buttons beside it stay.
+Every other button has its words.
 
 **3A Parts.** Buttons are 34 high (32 in tight places), rows have 6 between them, panels 12 inside,
 pages 20 at the edge (14 below 900 wide). Corners are 10.
@@ -105,7 +112,7 @@ Single keys work when no text box has the cursor. `?` shows the whole list in th
 | `[` `]`, `{` `}` | Older or newer turn, previous or next scene |
 | `1`, `2`, `3` | Video, side panel, timeline |
 | `<` `>`, `+` `_` | Zoom the timeline, zoom the video |
-| `a`, `d` | Approve, or ask for a redo |
+| `a`, `d` | Say that this frame is good, or bad |
 | `h`, `Esc`, `Esc Esc` | Pause the agent, stop it, go back to an earlier note |
 | `Cmd+Z` or `u` | Undo the last edit |
 | `r`, `x` | Export the final video, cancel an export |
@@ -115,7 +122,7 @@ Single keys work when no text box has the cursor. `?` shows the whole list in th
 | `Cmd+K` or `:`, `Cmd+,`, `Cmd+P` | Commands, Settings, projects |
 | `Cmd+V` | Add a copied file or picture to the video |
 
-The bindings are in `crates/kino-ui/src/shell.rs`.
+The bindings are in `crates/cecil-ui/src/shell.rs`.
 
 ## 6) Everyone can use it
 
@@ -127,10 +134,11 @@ The bindings are in `crates/kino-ui/src/shell.rs`.
 
 ## 7) How it is checked
 
-- `cargo test --locked -p kino-ui`: the layout rules, one control per job on a screen, the names
+- `cargo test --locked -p cecil-ui`: the layout rules, one control per job on a screen, the names
   VoiceOver reads.
-- `cargo test --locked -p kino-ui --test headless_render`: draws every screen offscreen on Metal in
+- `cargo test --locked -p cecil-ui --test headless_render`: draws every screen offscreen on Metal in
   both themes.
-- `kino --snapshot <folder> --drive <script>`: photographs hover, press and movement
-  ([rust-architecture.md](rust-architecture.md#unified-kino-binary-modes)).
+- `cecil --snapshot <folder> --drive <script>`: photographs hover, press and movement
+  ([rust-architecture.md](rust-architecture.md#unified-cecil-binary-modes)).
 - The rules for new UI are in [AGENTS.md](../AGENTS.md) (Engineering rules).
+- Whether a screen is easy to understand: [clear-screens.md](clear-screens.md).
