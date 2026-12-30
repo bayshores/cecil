@@ -79,6 +79,8 @@ pub enum StageEvent {
     AddFrameNote,
     MarkGoodFrame,
     MarkBadFrame,
+    /// The person saw what the agent changed.
+    MarkSeen,
     ToggleLockBeat,
     /// Open the music row into the song's parts, or close it.
     ToggleSongParts,
@@ -1223,6 +1225,9 @@ fn render_transport_row(
             .flex_shrink_0()
             .items_center()
             .gap(px(if tight { 4.0 } else { 8.0 }))
+            .child(crate::turn_review::new_changes(
+                state, size, theme, on_event,
+            ))
             .children(stop_saving)
             .children((state.offers_drawings() && !film_alone && !tight).then(|| {
                 pill("drawings-show", "See the drawings")

@@ -62,7 +62,10 @@ impl Purpose {
     /// take.
     pub(crate) fn saved(state: &AgentState, id: &str, footage: bool) -> Self {
         let every = Self::of("", footage);
-        let bare = id.strip_prefix("yt:").unwrap_or(id);
+        let web = ["yt:", "tt:", "ig:"]
+            .iter()
+            .find_map(|site| id.strip_prefix(site));
+        let bare = web.unwrap_or(id);
         let asks = (state.brief.as_ref())
             .and_then(|brief| brief["fields"]["ask"].as_array().cloned())
             .unwrap_or_default();
