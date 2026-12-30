@@ -291,6 +291,9 @@ impl CecilWorkspaceView {
                 });
             }
             PanelEvent::SaveAgain => self.save_again(None),
+            PanelEvent::StopHelper(agent) => {
+                self.send_bridge_cmd(UiCommand::StopHelper(agent));
+            }
             PanelEvent::SaveElsewhere => {
                 let wanted = PathPromptOptions {
                     files: false,

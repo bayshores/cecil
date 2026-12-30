@@ -16,6 +16,7 @@ newest day's big changes once, one at a time; Settings > Updates has every day.
 
 - Claude can't hear, so now Gemini can listen for it.
 - The timeline is just your shots now. Click for more.
+- You can stop one agent and let the others keep going.
 
 ## 2026-12-29
 

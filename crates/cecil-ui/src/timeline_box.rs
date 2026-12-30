@@ -1,15 +1,24 @@
 //! The agents at work without a part of the film: they stand on the note box. The one that leads
 //! is first and says what it does.
 
-use gpui::{App, Hsla, IntoElement, RenderOnce, Role, Window, canvas, div, prelude::*, px, rgb};
+use std::time::Duration;
+
+use gpui::{
+    App, Hsla, IntoElement, RenderOnce, Role, SharedString, Window, canvas, div, prelude::*, px,
+    rgb,
+};
 
 use super::Place;
-use super::crew::paint;
+pub(crate) use super::card::OnStop;
+use super::card::{Beside, Pointed, Spot, card};
+use super::crew::{now_ms, paint};
 use super::says::{body, ink_words, side_tail, words_width};
 use crate::crew_says::{Said, Speaker, Talks, wrap_in};
 use crate::crew_walk::{Walks, Worker};
 use crate::mascots::Clock;
 use crate::motion::{motion_reduced, wake_at};
+use crate::reach::Reach;
+use crate::theme::CecilTheme;
 use crate::timeline_paint::Mark;
 
 /// How high the row is. The tallest tool reaches a little over it.
@@ -47,6 +56,7 @@ struct Stage {
     walks: Walks,
     clock: Clock,
     talks: Talks,
+    pointed: Pointed,
 }
 
 /// The row of agents on the note box.
@@ -55,6 +65,8 @@ pub(crate) struct BoxRow {
     /// The one that leads first.
     pub workers: Vec<Worker>,
     pub width: f32,
+    pub theme: CecilTheme,
+    pub on_stop: OnStop,
 }
 
 impl RenderOnce for BoxRow {
@@ -65,7 +77,7 @@ impl RenderOnce for BoxRow {
         let (xs, room) = stand(self.workers.len(), self.width);
         let placed: Vec<(Worker, f32)> = self.workers.iter().cloned().zip(xs).collect();
         let first = self.workers.first().filter(|_| room > 0.0);
-        let (drawn, said, due) = stage.update(cx, |stage, _| {
+        let (drawn, said, open, due) = stage.update(cx, |stage, _| {
             let beat = stage.clock.beat(runs, crate::motion::now());
             let out = self.width + EACH;
             stage.walks.follow_to(placed, out, beat, still);
@@ -80,13 +92,14 @@ impl RenderOnce for BoxRow {
                 news: false,
             });
             stage.talks.follow(speaker.as_slice(), beat);
+            (stage.pointed).keep(|id| self.workers.iter().any(|worker| worker.id == id));
             let drawn = stage.walks.drawn(beat, still);
             let said = stage.talks.said(beat, still);
             let next = (beat + 1..beat + 24).find(|at| {
                 stage.walks.drawn(*at, false) != drawn || stage.talks.said(*at, false) != said
             });
             let due = runs.then(|| stage.clock.wait_for(next.unwrap_or(beat + 24)));
-            (drawn, said, due.flatten())
+            (drawn, said, stage.pointed.open(), due.flatten())
         });
         if let Some(due) = due {
             wake_at(due, window, cx);
@@ -103,6 +116,59 @@ impl RenderOnce for BoxRow {
             .map(|one| format!("{}: {}", one.name, one.words))
             .collect::<Vec<_>>()
             .join(". ");
+        let points = |spot: Spot, id: &str| {
+            let (stage, id) = (stage.clone(), id.to_string());
+            move |on: &bool, _: &mut Window, cx: &mut App| {
+                stage.update(cx, |stage, cx| {
+                    stage.pointed.point(*on, spot, &id);
+                    cx.notify();
+                });
+            }
+        };
+        // Who has a bubble says it already.
+        let silent = (self.workers.iter()).filter(|one| first.is_none_or(|it| it.id != one.id));
+        let places: Vec<_> = silent
+            .filter_map(|one| {
+                let x = drawn.iter().find(|drawn| drawn.id == one.id)?.x;
+                let (stage, id) = (stage.clone(), one.id.clone());
+                let place = div()
+                    .absolute()
+                    .left(px(x - 34.0))
+                    .top_0()
+                    .w(px(68.0))
+                    .h_full()
+                    .id(SharedString::from(format!("note-box-{}", one.id)))
+                    .on_hover(points(Spot::Body, &one.id))
+                    .control(
+                        Role::Button,
+                        format!("{}: {}", one.name, one.words),
+                        &self.theme,
+                    )
+                    .also_by_key(move |_, cx| {
+                        stage.update(cx, |stage, cx| {
+                            stage.pointed.pick(&id);
+                            cx.notify();
+                        });
+                    });
+                Some(place)
+            })
+            .collect();
+        let card = open.and_then(|id| {
+            let worker = self.workers.iter().find(|worker| worker.id == id)?;
+            let x = drawn.iter().find(|one| one.id == id)?.x;
+            // Its seconds go on.
+            wake_at(crate::motion::now() + Duration::from_secs(1), window, cx);
+            let beside = Beside {
+                x,
+                width: self.width,
+                height: HIGH,
+                now_ms: now_ms(),
+                pictures: None,
+            };
+            let hover = points(Spot::Card, &id);
+            let on_stop = self.on_stop.clone();
+            Some(card(worker, beside, &self.theme, hover, on_stop, window))
+        });
         let picture = canvas(
             |_, _, _| (),
             move |bounds, (), window, cx| {
@@ -120,7 +186,10 @@ impl RenderOnce for BoxRow {
             .aria_label(spoken)
             .w_full()
             .h(px(HIGH))
-            .child(picture.size_full())
+            .relative()
+            .child(picture.absolute().inset_0())
+            .children(places)
+            .children(card)
     }
 }
 
@@ -155,7 +224,66 @@ fn bubble(said: &Said, room: f32, color: Hsla, measure: &dyn Fn(&str) -> f32) ->
 
 #[cfg(test)]
 mod tests {
+    use std::cell::RefCell;
+    use std::rc::Rc;
+
+    use gpui::{Modifiers, Render, TestAppContext, point};
+
     use super::*;
+    use crate::crew_walk::Helping;
+    use crate::crew_walk::tests::worker;
+    use crate::motion::MotionPrefs;
+
+    /// The row under 200 points of chat.
+    struct Panel {
+        workers: Vec<Worker>,
+        stopped: Rc<RefCell<Vec<String>>>,
+    }
+
+    impl Render for Panel {
+        fn render(&mut self, _: &mut Window, _: &mut gpui::Context<Self>) -> impl IntoElement {
+            let stopped = self.stopped.clone();
+            div().w(px(340.0)).pt(px(200.0)).child(BoxRow {
+                workers: self.workers.clone(),
+                width: 340.0,
+                theme: CecilTheme::dark(),
+                on_stop: Rc::new(move |id, _, _| stopped.borrow_mut().push(id)),
+            })
+        }
+    }
+
+    #[gpui::test]
+    fn pointing_at_a_helper_shows_its_card_over_the_box_and_stops_it(cx: &mut TestAppContext) {
+        cx.update(|cx| cx.set_global(MotionPrefs { reduce: true }));
+        let helper = Worker {
+            did: "Checking the red word".into(),
+            helper: Some(Helping {
+                since_ms: now_ms() - 5_000,
+                left_ms: None,
+            }),
+            ..worker("h", 0.0, true)
+        };
+        let workers = vec![worker("lead", 0.0, true), helper];
+        let stopped = Rc::<RefCell<Vec<String>>>::default();
+        let panel = Panel {
+            workers: workers.clone(),
+            stopped: stopped.clone(),
+        };
+        let (_, cx) = cx.add_window_view(|_, _| panel);
+        let (xs, _) = stand(2, 340.0);
+        let mut point_at = |x: f32, y: f32| {
+            cx.simulate_mouse_move(point(px(x), px(y)), None, Modifiers::default());
+            cx.run_until_parked();
+            cx.debug_bounds("crew-card-stop")
+        };
+        assert!(point_at(xs[0], 240.0).is_none(), "it has a bubble");
+        let stop = point_at(xs[1], 240.0).expect("the card is open");
+        assert!(f32::from(stop.bottom()) < 200.0, "it leaves the row free");
+        let (x, y) = (f32::from(stop.center().x), f32::from(stop.center().y));
+        assert!(point_at(x, y).is_some(), "it stays under the pointer");
+        cx.simulate_click(stop.center(), Modifiers::default());
+        assert_eq!(*stopped.borrow(), ["h"]);
+    }
 
     #[test]
     fn everyone_on_the_note_box_is_in_it_and_the_first_has_room_to_talk() {

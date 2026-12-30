@@ -1,6 +1,7 @@
 //! The card of the agent under the pointer: its last change large, its words, how long it has been
 //! at it, and Stop for a helper.
 
+use std::rc::Rc;
 use std::sync::Arc;
 
 use gpui::{
@@ -8,9 +9,9 @@ use gpui::{
     deferred, div, prelude::*, px, rgb,
 };
 
-use super::TimelineEvent;
-use super::crew::OnEvent;
-use super::says::{BubblePictures, INK, body, ink_words, picture, side_tail, words_width};
+use super::says::{
+    BubblePictures, INK, TAIL_H, body, ink_words, picture, shape, side_tail, words_width,
+};
 use crate::crew_says::wrap_in;
 use crate::crew_walk::Worker;
 use crate::reach::Reach;
@@ -21,6 +22,9 @@ const WIDE: f32 = 280.0;
 /// With one line of words. The foot has the time and Stop, which only a helper has.
 const HIGH: f32 = 138.0;
 const FOOT: f32 = 22.0;
+/// The same without pictures: the words alone, and what the foot adds.
+const LOW: f32 = 42.0;
+const LOW_FOOT: f32 = 35.0;
 const TAIL_W: f32 = 12.0;
 const PAD: f32 = 12.0;
 const LINE_H: f32 = 20.0;
@@ -28,6 +32,56 @@ const LINE_H: f32 = 20.0;
 const BESIDE: f32 = 30.0;
 /// How far the tail is over the ground the agents stand on.
 const TAIL_UP: f32 = 30.0;
+/// How near the end of a card its tail may stand under it.
+const TAIL_IN: f32 = 18.0;
+
+/// Stops the helper with this id.
+pub(crate) type OnStop = Rc<dyn Fn(String, &mut Window, &mut App)>;
+
+/// What of an agent the pointer is on.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum Spot {
+    Body,
+    Bubble,
+    Card,
+}
+
+/// Whose card is open in a row of agents.
+#[derive(Default)]
+pub(super) struct Pointed {
+    /// The agents under the pointer, the newest last: its card is open.
+    under: Vec<(Spot, String)>,
+    /// The agent whose card the keyboard opened.
+    picked: Option<String>,
+}
+
+impl Pointed {
+    pub(super) fn point(&mut self, on: bool, spot: Spot, agent: &str) {
+        (self.under).retain(|(at, id)| (*at, id.as_str()) != (spot, agent));
+        if on {
+            self.picked = None;
+            self.under.push((spot, agent.to_string()));
+        }
+    }
+
+    /// The keyboard opens the card of `agent`, or closes it again.
+    pub(super) fn pick(&mut self, agent: &str) {
+        let opens = self.picked.as_deref() != Some(agent);
+        self.picked = opens.then(|| agent.to_string());
+    }
+
+    /// Forgets everyone who is not `here` any more.
+    pub(super) fn keep(&mut self, here: impl Fn(&str) -> bool) {
+        self.under.retain(|(_, id)| here(id));
+        self.picked = self.picked.take().filter(|id| here(id));
+    }
+
+    /// Whose card is open.
+    pub(super) fn open(&self) -> Option<String> {
+        let under = self.under.last().map(|(_, id)| id);
+        under.or(self.picked.as_ref()).cloned()
+    }
+}
 
 /// Where the card stands in a row `width` wide: its left end, and whether it is right of the agent.
 fn stands(x: f32, width: f32) -> (f32, bool) {
@@ -56,25 +110,49 @@ fn time_words(worker: &Worker, now_ms: i64) -> Option<String> {
     })
 }
 
-/// The marks of the card, from its own top left corner, and how high it is.
+/// Where a card over its agent starts, and where its tail is from there.
+fn stands_over(x: f32, width: f32) -> (f32, f32) {
+    let left = (x - WIDE / 2.0).clamp(0.0, (width - WIDE).max(0.0));
+    (left, (x - left).clamp(TAIL_IN, WIDE - TAIL_IN))
+}
+
+/// Where the tail of a card is.
+#[derive(Clone, Copy)]
+enum Tail {
+    /// At its side, so far from the top. `right`: the card stands right of the agent.
+    Side { right: bool, down: f32 },
+    /// Under it, so far from its left end.
+    Under(f32),
+}
+
+/// The marks of the card, from its own top left corner, and how high its paper is. An agent
+/// without a part of the film has no pictures.
 fn marks(
     worker: &Worker,
-    pictures: &BubblePictures,
-    (right, tail): (bool, f32),
+    pictures: Option<&BubblePictures>,
+    tail: Tail,
     now_ms: i64,
     window: &Window,
 ) -> (Vec<Mark>, f32) {
     let measure = |text: &str| words_width(text, window);
     let lines = wrap_in(&worker.did, WIDE - 2.0 * PAD, &measure);
     let words_h = (lines.len() - 1) as f32 * LINE_H;
-    let foot = worker.helper.as_ref().map_or(0.0, |_| FOOT);
-    let high = HIGH + words_h + foot;
+    let (high, foot) = pictures.map_or((LOW, LOW_FOOT), |_| (HIGH, FOOT));
+    let high = high + words_h + worker.helper.as_ref().map_or(0.0, |_| foot);
     let color: Hsla = rgb(worker.who.color()).into();
     let mut marks = Vec::new();
-    let start = if right { TAIL_W } else { 0.0 };
-    body(&mut marks, (start, 0.0), (WIDE, high), color);
-    let edge = if right { start } else { start + WIDE };
-    side_tail(&mut marks, (edge, tail), right, color);
+    let start = match tail {
+        Tail::Side { right: true, .. } => TAIL_W,
+        _ => 0.0,
+    };
+    match tail {
+        Tail::Side { right, down } => {
+            body(&mut marks, (start, 0.0), (WIDE, high), color);
+            let edge = if right { start } else { start + WIDE };
+            side_tail(&mut marks, (edge, down), right, color);
+        }
+        Tail::Under(at) => shape(&mut marks, (0.0, high + TAIL_H), (WIDE, high), at, color),
+    }
     let left = start + PAD;
     for (index, line) in lines.into_iter().enumerate() {
         let place = Place::new(left, 11.0 + index as f32 * LINE_H, WIDE - PAD, LINE_H);
@@ -91,10 +169,10 @@ fn marks(
         });
         marks.push(ink_words(Place::new(x, top + h + 1.0, w, 18.0), name, 15.0));
     };
-    if let Some(pair) = &pictures.change {
+    if let Some(pair) = pictures.and_then(|pictures| pictures.change.as_ref()) {
         show(left, 126.0, 71.0, &pair.before, "Before");
         show(left + 130.0, 126.0, 71.0, &pair.after, "After");
-    } else {
+    } else if let Some(pictures) = pictures {
         picture(
             &mut marks,
             Place::new(left, top, 128.0, 72.0),
@@ -115,37 +193,51 @@ fn marks(
 }
 
 /// What the row tells the card.
-pub(super) struct Beside {
+pub(super) struct Beside<'a> {
     /// The agent's middle, and the row's width and height.
     pub x: f32,
     pub width: f32,
     pub height: f32,
     pub now_ms: i64,
+    /// Its part of the film. An agent without one has its card over it, not beside it.
+    pub pictures: Option<&'a BubblePictures>,
 }
 
 /// The card, over everything else in the row and always whole in the window.
 pub(super) fn card(
     worker: &Worker,
-    pictures: &BubblePictures,
-    beside: Beside,
+    beside: Beside<'_>,
     theme: &CecilTheme,
     on_hover: impl Fn(&bool, &mut Window, &mut App) + 'static,
-    on_event: OnEvent,
+    on_stop: OnStop,
     window: &Window,
 ) -> AnyElement {
-    let (left, right) = stands(beside.x, beside.width);
-    let tail = (beside.height - TAIL_UP).clamp(40.0, HIGH - 40.0);
-    let (marks, high) = marks(worker, pictures, (right, tail), beside.now_ms, window);
+    let (left, tail) = if beside.pictures.is_some() {
+        let (left, right) = stands(beside.x, beside.width);
+        let down = (beside.height - TAIL_UP).clamp(40.0, HIGH - 40.0);
+        (left, Tail::Side { right, down })
+    } else {
+        let (left, at) = stands_over(beside.x, beside.width);
+        (left, Tail::Under(at))
+    };
+    let (marks, high) = marks(worker, beside.pictures, tail, beside.now_ms, window);
+    // The room of the tail, at the right and under the paper.
+    let (after, under, wide, anchor) = match tail {
+        Tail::Side { right: true, .. } => (0.0, 0.0, WIDE + TAIL_W, Anchor::TopLeft),
+        Tail::Side { right: false, .. } => (TAIL_W, 0.0, WIDE + TAIL_W, Anchor::TopLeft),
+        Tail::Under(_) => (0.0, TAIL_H, WIDE, Anchor::BottomLeft),
+    };
     let stop = (worker.helper.as_ref())
         .filter(|helper| helper.left_ms.is_none())
         .map(|_| {
             let id = worker.id.clone();
             div()
                 .id("crew-card-stop")
+                .debug_selector(|| "crew-card-stop".into())
                 .control(Role::Button, format!("Stop: {}", worker.name), theme)
                 .absolute()
-                .right(px(if right { PAD } else { TAIL_W + PAD }))
-                .bottom(px(8.0))
+                .right(px(after + PAD))
+                .bottom(px(under + 8.0))
                 .h(px(32.0))
                 .px(px(18.0))
                 .rounded(px(16.0))
@@ -159,7 +251,7 @@ pub(super) fn card(
                 .text_color(rgb(0xffffff))
                 .child("Stop")
                 .on_click(move |_, window, cx| {
-                    on_event(TimelineEvent::StopHelper(id.clone()), window, cx);
+                    on_stop(id.clone(), window, cx);
                 })
         });
     let paper = canvas(
@@ -178,8 +270,8 @@ pub(super) fn card(
             worker.name, worker.did
         )))
         .relative()
-        .w(px(WIDE + TAIL_W))
-        .h(px(high))
+        .w(px(wide))
+        .h(px(high + under))
         .occlude()
         // What is drawn over everything does not have the row's letters by itself.
         .font_family(window.text_style().font_family)
@@ -193,7 +285,7 @@ pub(super) fn card(
         .child(
             deferred(
                 anchored()
-                    .anchor(Anchor::TopLeft)
+                    .anchor(anchor)
                     .snap_to_window_with_margin(px(4.0))
                     .child(card),
             )
@@ -214,5 +306,30 @@ mod tests {
             let tip = if right { left } else { left + WIDE + TAIL_W };
             assert_eq!((tip - x).abs(), BESIDE);
         }
+        // Over a narrow row it stays in it, and its tail is at the agent.
+        for (x, width) in [
+            (40.0, 364.0),
+            (228.0, 364.0),
+            (312.0, 364.0),
+            (150.0, 284.0),
+        ] {
+            let (left, tail) = stands_over(x, width);
+            assert!(left >= 0.0 && left + WIDE <= width, "{x}: {left}");
+            assert_eq!(left + tail, x);
+        }
+    }
+
+    #[test]
+    fn the_card_stays_while_the_pointer_goes_from_the_agent_to_it() {
+        let mut pointed = Pointed::default();
+        pointed.pick("a");
+        assert_eq!(pointed.open().as_deref(), Some("a"), "by the keyboard");
+        pointed.point(true, Spot::Body, "b");
+        // Which of the two the pointer tells first is not known.
+        pointed.point(true, Spot::Card, "b");
+        pointed.point(false, Spot::Body, "b");
+        assert_eq!(pointed.open().as_deref(), Some("b"));
+        pointed.point(false, Spot::Card, "b");
+        assert_eq!(pointed.open(), None);
     }
 }

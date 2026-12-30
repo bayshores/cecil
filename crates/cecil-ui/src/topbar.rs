@@ -324,6 +324,9 @@ where
     } else {
         ("Stop", "Stop agent")
     };
+    // The rest of a double click was meant for what stood here before, like Stop on the card of one
+    // helper.
+    let first = |click: &gpui::ClickEvent| click.click_count() < 2;
     let on_stop = on_event.clone();
     div()
         .flex()
@@ -335,13 +338,21 @@ where
                 .size(ButtonSize::Small)
                 .lit(if held { 0.6 } else { 0.0 })
                 .spoken(spoken)
-                .on_click(move |_, window, cx| on_event(TopbarEvent::ToggleHold, window, cx)),
+                .on_click(move |click, window, cx| {
+                    if first(click) {
+                        on_event(TopbarEvent::ToggleHold, window, cx);
+                    }
+                }),
         )
         .child(
             icon_button("topbar-stop", Icon::Stop, stop_word, theme)
                 .size(ButtonSize::Small)
                 .spoken(stop_spoken)
-                .on_click(move |_, window, cx| on_stop(TopbarEvent::StopAgent, window, cx)),
+                .on_click(move |click, window, cx| {
+                    if first(click) {
+                        on_stop(TopbarEvent::StopAgent, window, cx);
+                    }
+                }),
         )
 }
 
@@ -424,4 +435,50 @@ where
         .child(left)
         .child(right)
         .into_any_element()
+}
+
+#[cfg(test)]
+mod tests {
+    use std::cell::RefCell;
+    use std::rc::Rc;
+
+    use super::*;
+
+    struct Controls(Rc<RefCell<Vec<TopbarEvent>>>);
+
+    impl gpui::Render for Controls {
+        fn render(&mut self, _: &mut Window, _: &mut gpui::Context<Self>) -> impl IntoElement {
+            let controls = AgentControls {
+                held: false,
+                team: true,
+            };
+            let got = self.0.clone();
+            render_agent_controls(controls, &CecilTheme::dark(), move |event, _, _| {
+                got.borrow_mut().push(event);
+            })
+        }
+    }
+
+    #[gpui::test]
+    fn the_second_press_of_a_double_click_pauses_and_stops_nobody(cx: &mut gpui::TestAppContext) {
+        let got = Rc::<RefCell<Vec<TopbarEvent>>>::default();
+        let (_, cx) = cx.add_window_view(|_, _| Controls(got.clone()));
+        // The first press was on something that went away, like Stop on a helper's card.
+        for click_count in [2, 1] {
+            for name in ["topbar-hold", "topbar-stop"] {
+                let position = cx.debug_bounds(name).expect(name).center();
+                cx.simulate_event(gpui::MouseDownEvent {
+                    position,
+                    click_count,
+                    ..Default::default()
+                });
+                cx.simulate_event(gpui::MouseUpEvent {
+                    position,
+                    click_count,
+                    ..Default::default()
+                });
+            }
+            assert_eq!(got.borrow().len(), if click_count == 1 { 2 } else { 0 });
+        }
+    }
 }

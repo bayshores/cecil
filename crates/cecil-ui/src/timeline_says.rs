@@ -21,7 +21,7 @@ use crate::timeline_paint::{Mark, Place};
 pub(super) const HIGH: f32 = 60.0;
 const BODY_H: f32 = 52.0;
 const CLOSED_H: f32 = 44.0;
-const TAIL_H: f32 = 12.0;
+pub(super) const TAIL_H: f32 = 12.0;
 /// The bubbles' cells, and how thick their edge is.
 const CELL: f32 = 4.0;
 /// Air between a head and the tail over it.
@@ -237,7 +237,7 @@ pub(super) fn side_tail(marks: &mut Vec<Mark>, (edge, at): (f32, f32), to_left: 
 }
 
 /// The empty bubble: a body `w` by `h` whose tail ends at `foot`, `tail` from its left end.
-fn shape(
+pub(super) fn shape(
     marks: &mut Vec<Mark>,
     (left, foot): (f32, f32),
     (w, h): (f32, f32),
