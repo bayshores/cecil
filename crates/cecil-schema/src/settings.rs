@@ -262,14 +262,14 @@ impl Default for ComputeSettings {
     fn default() -> Self {
         Self {
             draft_width: 960,
-            frame_cache_megabytes: 1024,
+            frame_cache_megabytes: 512,
             graphics: "auto".to_string(),
             frames_at_once: FramesAtOnce::default(),
             keep_free_percent: 20,
             max_helper_agents: default_max_helper_agents(),
-            render_cache_megabytes: 512,
+            render_cache_megabytes: 2048,
             preview_cache: true,
-            preview_cache_megabytes: 2048,
+            preview_cache_megabytes: 512,
             extra: BTreeMap::new(),
         }
     }

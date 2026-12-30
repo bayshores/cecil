@@ -101,10 +101,7 @@ fn clear_cache_target(data_dir: &Path, target: &str) -> (usize, u64) {
             }
         }
         "render" | "renders" => {
-            let report = pruner.prune_renders(&DraftRenderPruneOptions {
-                limit_bytes: 0,
-                ..DraftRenderPruneOptions::default()
-            });
+            let report = pruner.prune_renders(&DraftRenderPruneOptions::keep(0));
             files = files.saturating_add(report.count);
             bytes = bytes.saturating_add(report.bytes);
         }
@@ -123,10 +120,7 @@ fn clear_cache_target(data_dir: &Path, target: &str) -> (usize, u64) {
                 pruner
                     .prune_shot_pictures(Some(0), now_ms)
                     .unwrap_or_default(),
-                pruner.prune_renders(&DraftRenderPruneOptions {
-                    limit_bytes: 0,
-                    ..DraftRenderPruneOptions::default()
-                }),
+                pruner.prune_renders(&DraftRenderPruneOptions::keep(0)),
             ] {
                 files = files.saturating_add(report.count);
                 bytes = bytes.saturating_add(report.bytes);

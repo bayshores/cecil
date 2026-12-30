@@ -347,7 +347,11 @@ pub(crate) async fn run_verb(
         ToolVerb::Edit => Box::pin(handle_edit(svc, input, caller)).await,
         ToolVerb::Check => Box::pin(handle_check(svc, input, caller)).await,
         ToolVerb::Inspect => Box::pin(handle_inspect(svc, input, caller)).await,
-        ToolVerb::Look => Box::pin(handle_look(svc, input, caller)).await,
+        ToolVerb::Look => {
+            let seen = Box::pin(handle_look(svc, input, caller)).await;
+            crate::look::prune_pictures(svc);
+            seen
+        }
         ToolVerb::Render => Box::pin(handle_render(svc, input, caller)).await,
         ToolVerb::Notes => Box::pin(handle_notes(svc, input, caller)).await,
         ToolVerb::Library => Box::pin(handle_library(svc, input, caller)).await,

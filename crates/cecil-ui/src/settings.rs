@@ -618,6 +618,8 @@ where
 
 /// Widest a panel gets.
 const PANEL_MAX_W: f32 = 960.0;
+/// A panel with pictures or numbers side by side.
+const WIDE_W: f32 = 1008.0;
 pub(crate) const PANEL_RADIUS: f32 = 28.0;
 
 /// How much of a growing panel shows at `t`: its surface first, then its rows once the travelling
@@ -637,7 +639,8 @@ fn panel_fade(
     base: gpui::Hsla,
     light: gpui::Background,
 ) -> Div {
-    const STEPS: usize = 12;
+    // Two points each at full depth: thicker ones show as stripes over a light picture.
+    const STEPS: usize = 36;
     let strip = div()
         .absolute()
         .left_0()
@@ -666,7 +669,7 @@ fn panel_fade(
             .left_0()
             .right_0()
             .bottom(px(up))
-            .h(px(step + 0.5))
+            .h(px(step))
             .overflow_hidden()
             .opacity(near * near * (3.0 - 2.0 * near) * strength)
             .child(surface)
@@ -711,7 +714,13 @@ where
     };
     // The Mods panel's pictures reach its edges; its title and Done stand over them.
     let fills = body_section == Some(SettingsSection::Mods);
-    let widest = if fills { MODS_W } else { PANEL_MAX_W };
+    let widest = match body_section {
+        Some(SettingsSection::Mods) => MODS_W,
+        Some(SettingsSection::Storage | SettingsSection::AskFirst | SettingsSection::Alerts) => {
+            WIDE_W
+        }
+        _ => PANEL_MAX_W,
+    };
     let panel_w = (window_w - 48.0).clamp(280.0, widest);
     let max_h = (window_h - 2.0 * Geometry::TOPBAR_H).clamp(200.0, 760.0);
     let (pad, body) = match fills {

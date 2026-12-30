@@ -29,6 +29,26 @@ pub(crate) struct Shot {
     file: &'static [u8],
 }
 
+impl Shot {
+    pub(crate) const fn new(name: &'static str, file: &'static [u8]) -> Self {
+        Self { name, file }
+    }
+}
+
+/// Two calm pictures for things that stand on one: hills over the clouds, and a dark forest.
+pub(crate) fn grounds() -> [Option<&'static Shot>; 2] {
+    let made = |key| example(key).map(|one| &one.made);
+    let hills = match made("painter") {
+        Some(Made::Change(_, after)) => Some(after),
+        _ => None,
+    };
+    let forest = match made("search") {
+        Some(Made::Found(_, found)) => Some(&found[2].1),
+        _ => None,
+    };
+    [hills, forest]
+}
+
 macro_rules! shot {
     ($name:literal) => {
         Shot {
@@ -154,7 +174,7 @@ fn picture(shot: &Shot, window: &mut Window, cx: &mut App) -> Option<Arc<RenderI
 }
 
 /// The picture filling its `relative` parent and cut to it.
-fn cover(shot: &'static Shot, corners: Corners<Pixels>) -> impl IntoElement {
+pub(crate) fn cover(shot: &'static Shot, corners: Corners<Pixels>) -> impl IntoElement {
     canvas(
         |_, _, _| (),
         move |bounds, (), window, cx| {

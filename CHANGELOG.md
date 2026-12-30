@@ -19,6 +19,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 ### Fixed
 - A clip or song that is only cut in two sounds as before: the short fade at every cut is left out where the sound goes on (#478).
 - After each `remix_song` call the words and waves of the song were made again. Its map takes a moment now, not a new listen (#478).
+- Settings > Storage counts what Clear really frees: old drafts were looked for in a folder that does not exist, and most pictures were left out. Its limits and the switch for previews now work (#490).
+- An agent's own draft no longer sends an alert that a video was saved (#490).
 - Building the shots of an approved storyboard asks nothing before the rough cut, where the person sees them. What is really new is asked by the name of its shot, and that question no longer holds up the rough cut (#475).
 - Antigravity is counted from the database it keeps for each conversation, in a terminal too. The numbers cecil took from its own runs before missed part of the input and named no model (#474).
 - Helpers that Claude Code starts in a workflow are counted too (#474).
@@ -55,6 +57,7 @@ The native Mac app (Rust), signed and notarized for Apple silicon: `cecil-0.2.3-
 - Songs are split into drums, bass, voice and the rest by a real model, on the computer: turn one part up, down or off, or let moves follow one part. It is a mod of 110 MB, for Macs; other computers split roughly, and the answer says so (#277).
 
 ### Changed
+- Settings > Storage, Stops and Alerts lead with one large number or picture: what cecil can make again, one shot at each step where cecil can stop, and each alert as it looks (#490).
 - A near-black and silver look for the whole app, a timeline as wide as the window with a picture for each second, and the whole video in view also when paused.
 - Six app icons to pick from in Settings.
 - 3D scenes export about a third faster, and final videos are about half the size.

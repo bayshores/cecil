@@ -6,7 +6,7 @@ use std::sync::Arc;
 use cecil_agent::usage_report::{Ask, UsageReport, add_up, cost};
 use cecil_store::usage::{PlanLimit, StartedBy, Tokens, UsageApp, UsageRow, WorkKind};
 
-use super::settings;
+use super::settings::settings;
 use crate::settings_usage::week;
 use crate::state::{AppState, SettingsSection};
 

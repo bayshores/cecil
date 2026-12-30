@@ -973,9 +973,7 @@ impl LiveDesktopBridge {
 struct CachedStorageSnapshot {
     measured_at: Instant,
     storage_bytes: u64,
-    preview_cache_used_bytes: u64,
-    frame_cache_used_bytes: u64,
-    render_cache_used_bytes: u64,
+    caches: cecil_store::CacheSizes,
     installed_stage_packs: Vec<InstalledStagePack>,
     ffmpeg_ok: bool,
     ffprobe_ok: bool,
@@ -1629,11 +1627,7 @@ impl BridgeRuntimeState {
         let snap = CachedStorageSnapshot {
             measured_at: Instant::now(),
             storage_bytes: directory_size_bytes(data_dir),
-            preview_cache_used_bytes: directory_size_bytes(
-                &data_dir.join("cache").join("segments"),
-            ),
-            frame_cache_used_bytes: directory_size_bytes(&data_dir.join("cache").join("flow")),
-            render_cache_used_bytes: directory_size_bytes(&data_dir.join("renders")),
+            caches: CachePruner::new(data_dir).sizes(),
             installed_stage_packs: scan_installed_stage_packs(data_dir),
             ffmpeg_ok: media_tool_ready("ffmpeg"),
             ffprobe_ok: media_tool_ready("ffprobe"),
@@ -2572,7 +2566,7 @@ async fn tell_export(service: &AgentService, bridge_state: &mut BridgeRuntimeSta
         .ok()
         .flatten();
     let name = project.as_ref().map_or("", |p| p.document.name.as_str());
-    let renders_dir = service.config().data_dir.join("renders");
+    let renders_dir = CachePruner::new(&service.config().data_dir).renders_dir();
     let notice = export_notice(event, job.as_ref(), name, &renders_dir, asked_here);
     bridge_state.notice_outbox.post.extend(notice);
 }
