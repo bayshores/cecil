@@ -43,6 +43,7 @@ You can now see how much AI each video took and how much of your plan is left.
 - Each agent tells you what it is working on.
 - You can stop one helper while the others keep going.
 - Your agent can put a name tag on people. It moves along.
+- You can see what the lead agent is doing.
 
 ## 2026-12-28
 
