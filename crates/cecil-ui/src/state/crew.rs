@@ -33,6 +33,12 @@ pub struct CrewMember {
     /// Another agent started it, and it still works: it can be stopped alone.
     #[serde(default)]
     pub helper: bool,
+    /// It started helpers that still work.
+    #[serde(default)]
+    pub leads: bool,
+    /// The kind of its last call that was a job, also when it named no part.
+    #[serde(default)]
+    pub tool: Option<cecil_agent::call_work::Tool>,
     /// When it came, in Unix milliseconds.
     #[serde(default)]
     pub came_ms: i64,

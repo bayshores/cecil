@@ -19,11 +19,12 @@ const OVER_BOX: f32 = 12.0;
 
 /// What stands over the note box. Every part eases its room in and out: at rest there is only the
 /// box.
-/// `show_controls` is false while Pause and Stop stand elsewhere.
+/// `show_controls` is false while Pause and Stop stand elsewhere, `width` what the note box has.
 pub(crate) fn render_work_head<F>(
     state: &AppState,
     theme: &CecilTheme,
     show_controls: bool,
+    width: f32,
     on_event: F,
 ) -> Div
 where
@@ -95,7 +96,11 @@ where
     let why = splits
         .map(|_| "into drums, bass and singing".into())
         .or(why);
+    // The agents on the note box say it themselves.
+    let crew = crate::timeline::crew::on_note_box(state);
+    let crew = Some(crew).filter(|crew| works && !crew.is_empty());
     let next = why.or_else(|| state.next_to_see().filter(|_| works).map(Into::into));
+    let next = next.filter(|_| crew.is_none());
     let next = div()
         .pl(px(BAR_ROOM))
         .child(render_words("panel-next-room", next, &theme));
@@ -115,9 +120,21 @@ where
         .child(asks_mac)
         .child(next)
         .child(render_fix(state, &theme, on_event))
-        .child(crate::motion::presence_h("panel-over-box", any, |_| {
-            div().h(px(OVER_BOX))
-        }))
+        .child(crate::motion::presence_h(
+            "panel-over-box",
+            any && crew.is_none(),
+            |_| div().h(px(OVER_BOX)),
+        ))
+        .child(presence_keep_h(
+            "panel-crew-room",
+            crew,
+            move |workers, t| {
+                div()
+                    .w_full()
+                    .opacity(t)
+                    .child(crate::timeline::note_box::BoxRow { workers, width })
+            },
+        ))
 }
 
 /// The bar before what the agent does now: it grows and shrinks slowly while the work goes on.
@@ -313,7 +330,8 @@ fn status_line(state: &AppState) -> Option<StatusLine> {
         Situation::PlanReady => plain("The plan is ready to read"),
         Situation::NeedsSomething => plain("The agent needs something"),
         Situation::Working(Work::Team(team)) => StatusLine {
-            words: format!("{team} agents working"),
+            words: team_words(state, team),
+            wraps: true,
             ..StatusLine::default()
         },
         Situation::Working(_) => works(),
@@ -326,6 +344,21 @@ fn status_line(state: &AppState) -> Option<StatusLine> {
         Situation::Ready if state.shows_storyboard_film() => plain(next?),
         Situation::Ready => return None,
     })
+}
+
+/// Who works: the agent that leads by its app, and how many are with it.
+fn team_words(state: &AppState, team: usize) -> String {
+    let leader = state.crew.iter().find(|agent| agent.leads);
+    match leader.map(|agent| agent.app.as_str()) {
+        Some(app) if !app.is_empty() => {
+            let app = if app == "Claude Code" { "Claude" } else { app };
+            match team - 1 {
+                1 => format!("{app} and 1 other are editing your video"),
+                others => format!("{app} and {others} others are editing your video"),
+            }
+        }
+        _ => format!("{team} agents working"),
+    }
 }
 
 /// The state in words and how far it is: at the right, or `beside` buttons under the words. The

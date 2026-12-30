@@ -144,6 +144,7 @@ fn member_of(
             .filter(|_| !busy)
             .unwrap_or_default(),
         place: places.get(&presence.agent_id).cloned(),
+        tool: presence.work.as_ref().map(|work| work.tool),
         why: presence.why.clone().unwrap_or_default(),
         saved_rev: (snap.calls.iter().rev())
             .filter(|call| call.agent_id == presence.agent_id)
