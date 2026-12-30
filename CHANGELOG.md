@@ -23,6 +23,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 - Claude Code, started by cecil, may start helper agents for parts of a job that do not touch each other. The panel lists each with what it is for, a helper's calls count as its own, and the turn ends when the last one is done. "Agents at once" in Settings now sets how many (1: none), and goes up to 5 (#491).
 - The big picture goes with the one agent at work: to the moment it looks at, and to the shot it changed, where the old shot turns into the new one. It stays where it is while the person plays the video, moved to another moment, writes a note or has a question, and with several agents at work (#496).
 - The timeline writes a name on a shot only when it has one; "Scene 1" and "Shot 3" are gone and the picture stands alone (#499).
+- Coming back to a video that changed while the person was gone shows up to three parts before and after on the big picture (#520).
 
 ### Removed
 - `/swarm` no longer starts three equal agents, and the pick of one member of a team is gone: one agent leads and starts its own helpers (#519).

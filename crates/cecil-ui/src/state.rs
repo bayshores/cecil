@@ -1684,6 +1684,9 @@ pub struct AppState {
     pub timeline_open: bool,
     #[serde(default)]
     pub panel_sizes: PanelSizes,
+    /// The version of each video the person had in front of them last.
+    #[serde(default)]
+    pub seen_versions: crate::away::SeenVersions,
     pub follow_agent: bool,
     pub held: bool,
     /// Whether cecil asks the person at each stop (Ask), or lets the safe ones go on (Auto). Each
@@ -2054,6 +2057,7 @@ impl AppState {
             drawer_open: false,
             timeline_open: false,
             panel_sizes: PanelSizes::default(),
+            seen_versions: Default::default(),
             follow_agent: true,
             held: false,
             approval_mode: cecil_schema::ApprovalMode::Ask,

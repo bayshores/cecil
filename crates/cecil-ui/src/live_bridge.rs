@@ -117,9 +117,9 @@ pub use renders::RenderOutcome;
 use renders::{cancel_render, forward_render_event, start_render};
 use settings::build_synced_settings;
 pub use settings::{
-    read_dismissed_needs, read_panel_sizes, read_permissions_prefs, read_place,
+    read_dismissed_needs, read_panel_sizes, read_permissions_prefs, read_place, read_seen_versions,
     read_whats_new_seen, save_dismissed_need, save_panel_sizes, save_permissions_prefs, save_place,
-    save_whats_new_seen,
+    save_seen_version, save_whats_new_seen,
 };
 pub use side_chat::SideChatCommand;
 pub(crate) use stop_words::{stop_headline, stop_person_lines};
@@ -147,6 +147,8 @@ pub enum UiCommand {
     SavePanelSizes(crate::state::PanelSizes),
     /// The video on screen, `None` on Home: where cecil opens after a restart.
     KeepPlace(Option<String>),
+    /// The version of a video the person had in front of them last.
+    KeepSeen(String, crate::away::SeenVersion),
     /// Saves the macOS permissions onboarding dismissal and checked folder list.
     SavePermissionsPrefs(PermissionsPrefs),
     /// Hides a waiting review card from the side panel, dock badge, and notifications.
@@ -850,10 +852,11 @@ pub enum LiveEvent {
     },
     /// Small pictures of the open video's shots were made: the next draw collects them.
     ShotPictures,
-    /// The pictures of what the newest change did; `None` when it cannot be seen.
+    /// The pictures of what a change did; none when it cannot be seen.
     ChangePictures {
         ask: crate::change_view::ChangeAsk,
-        pair: Option<crate::change_view::ChangePair>,
+        shows: cecil_agent::change_pictures::ChangeShown,
+        pairs: Vec<crate::change_view::ChangePair>,
     },
     /// The film or the picture of one version of a storyboard's shot.
     Version {
@@ -905,6 +908,9 @@ struct UiPrefsFile {
     /// The video that was on screen last; absent on Home and after the person quit.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     video_on_screen: Option<String>,
+    /// The version of each video the person had in front of them last (bounded oldest-first).
+    #[serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")]
+    seen_versions: crate::away::SeenVersions,
     /// macOS permissions onboarding dismissal and previously probed folders.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     permissions: Option<PermissionsPrefs>,
@@ -1991,7 +1997,11 @@ impl LiveDesktopBridge {
 
     /// Makes the two pictures of what changed between the versions in `ask`, on the same thread as
     /// the shot pictures.
-    pub fn request_change_pictures(&self, ask: crate::change_view::ChangeAsk) {
+    pub fn request_change_pictures(
+        &self,
+        ask: crate::change_view::ChangeAsk,
+        shows: cecil_agent::change_pictures::ChangeShown,
+    ) {
         let service = Arc::clone(&self.service);
         let queue = Arc::clone(&self.event_rx);
         let notify = self.notify_tx.clone();
@@ -2008,13 +2018,23 @@ impl LiveDesktopBridge {
             let (Some(before), Some(after)) =
                 (version(ask.before_rev).await, version(ask.after_rev).await)
             else {
-                let pair = None;
-                push_event(&queue, &notify, LiveEvent::ChangePictures { ask, pair });
+                let pairs = Vec::new();
+                push_event(
+                    &queue,
+                    &notify,
+                    LiveEvent::ChangePictures { ask, shows, pairs },
+                );
                 return;
             };
-            painter.paint_change(before, after, move |made| {
-                let pair = made.and_then(crate::change_view::ChangePair::from_pictures);
-                push_event(&queue, &notify, LiveEvent::ChangePictures { ask, pair });
+            painter.paint_change(before, after, shows, move |made| {
+                let pairs = made.into_iter();
+                let pairs = pairs.filter_map(crate::change_view::ChangePair::from_pictures);
+                let pairs = pairs.collect();
+                push_event(
+                    &queue,
+                    &notify,
+                    LiveEvent::ChangePictures { ask, shows, pairs },
+                );
             });
         });
     }
@@ -2877,6 +2897,11 @@ async fn handle_ui_command(
         UiCommand::SavePanelSizes(sizes) => settings::keep_panel_sizes(&mut ctx, sizes),
         UiCommand::KeepPlace(video) => {
             if let Err(err) = save_place(&ctx.service.config().data_dir, video) {
+                ctx.fail(err);
+            }
+        }
+        UiCommand::KeepSeen(video, seen) => {
+            if let Err(err) = save_seen_version(&ctx.service.config().data_dir, video, seen) {
                 ctx.fail(err);
             }
         }

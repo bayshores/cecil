@@ -18,6 +18,7 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use cecil_agent::AgentService;
+use cecil_agent::change_pictures::ChangeShown;
 use cecil_agent::helpers::SWARM;
 use cecil_agent::shoot_screen::ShootButton;
 use cecil_platform::{AmbientLoopPlayer, VideoSurfaceProvider};
@@ -70,6 +71,8 @@ use crate::topbar::{TopbarEvent, render_page_strip};
 
 // Parts of this view, in flat files beside this one: `ui_rules` reads only the files right in
 // `src/`, so a `shell/` folder would skip its rules.
+#[path = "shell_away.rs"]
+mod away;
 #[path = "shell_board.rs"]
 pub(crate) mod board;
 #[path = "shell_choices.rs"]
@@ -407,6 +410,8 @@ pub struct CecilWorkspaceView {
     /// The delayed send of the viewing log, when one waits its turn.
     viewing_task: Option<Task<()>>,
     window_active: bool,
+    /// What changed in the video while the person was gone.
+    away: crate::away::Away,
     live_ambient_enabled: bool,
     ambient_player: Option<AmbientLoopPlayer>,
     ambient_theme_id: Option<String>,
@@ -564,6 +569,20 @@ fn reply_draft(words: &str, draft: &str) -> String {
 }
 
 impl CecilWorkspaceView {
+    fn take_signal(&mut self, signal: ShellSignal, cx: &mut Context<Self>) {
+        match signal {
+            ShellSignal::Stage(event) => self.handle_stage_event(event, cx),
+            ShellSignal::FocusField(field) => {
+                self.active_field = field;
+                if field.is_active() {
+                    self.pending_focus_window = true;
+                }
+            }
+            ShellSignal::PressEnded => self.new_video_popover_at_press = None,
+        }
+        cx.notify();
+    }
+
     /// Creates a new workspace view for live desktop execution or headless snapshots.
     pub fn new(
         state: AppState,
@@ -576,17 +595,7 @@ impl CecilWorkspaceView {
             while let Some(signal) = signal_rx.recv().await {
                 let alive = weak
                     .update(cx, |this, cx| {
-                        match signal {
-                            ShellSignal::Stage(event) => this.handle_stage_event(event, cx),
-                            ShellSignal::FocusField(field) => {
-                                this.active_field = field;
-                                if field.is_active() {
-                                    this.pending_focus_window = true;
-                                }
-                            }
-                            ShellSignal::PressEnded => this.new_video_popover_at_press = None,
-                        }
-                        cx.notify();
+                        this.take_signal(signal, cx);
                     })
                     .is_ok();
                 if !alive {
@@ -663,6 +672,7 @@ impl CecilWorkspaceView {
             viewing: crate::viewing_log::ViewingLog::default(),
             viewing_task: None,
             window_active: true,
+            away: Default::default(),
             choices,
             making: making::MakingView::new(),
             song_stage: song_stage::SongStageView::new(),
@@ -1547,7 +1557,15 @@ impl CecilWorkspaceView {
                 }
                 // The next draw collects the pictures (`request_shot_pictures`).
                 LiveEvent::ShotPictures => {}
-                LiveEvent::ChangePictures { ask, pair } => {
+                LiveEvent::ChangePictures {
+                    ask,
+                    shows: ChangeShown::AFew,
+                    pairs,
+                } => {
+                    self.take_away_pictures(&ask, pairs, cx);
+                }
+                LiveEvent::ChangePictures { ask, pairs, .. } => {
+                    let pair = pairs.into_iter().next();
                     let old = match crate::crew_pictures::waits_for(&ask) {
                         true => crate::crew_pictures::keep(&ask, pair),
                         false => crate::change_view::keep(&ask, pair),
@@ -3504,13 +3522,7 @@ impl CecilWorkspaceView {
                 }
                 self.set_follow(true);
             }
-            DrawerEvent::WatchChange(moment) => {
-                self.show_scene(moment.scene_index);
-                // A second of run-up, so the change is seen as it comes.
-                self.seek_to((moment.time_secs - 1.0).max(0.0));
-                self.state.playing = true;
-                self.sync_playback_loop(cx);
-            }
+            DrawerEvent::WatchChange(moment) => self.watch_change(moment, cx),
             DrawerEvent::SeekToTime(secs) => {
                 self.seek_to(secs);
             }
@@ -4471,6 +4483,7 @@ impl CecilWorkspaceView {
             StageEvent::MarkGoodFrame => self.mark_reaction(ReactionKind::Good),
             StageEvent::MarkBadFrame => self.mark_reaction(ReactionKind::Bad),
             StageEvent::ToggleSongParts => self.toggle_song_parts(),
+            StageEvent::WatchChange(moment) => self.watch_change(moment, cx),
             StageEvent::MarkSeen => crate::turn_review::mark_seen(&mut self.state),
             StageEvent::ToggleLockBeat => {
                 let t = self
@@ -6352,6 +6365,20 @@ impl CecilWorkspaceView {
         cx.notify();
     }
 
+    /// Plays the part of the video that a change is in.
+    fn watch_change(
+        &mut self,
+        moment: cecil_agent::change_pictures::ChangedMoment,
+        cx: &mut Context<Self>,
+    ) {
+        self.leave_away(cx);
+        self.show_scene(moment.scene_index);
+        // A second of run-up, so the change is seen as it comes.
+        self.seek_to((moment.time_secs - 1.0).max(0.0));
+        self.state.playing = true;
+        self.sync_playback_loop(cx);
+    }
+
     fn on_close_overlay(&mut self, _: &CloseOverlay, _: &mut Window, cx: &mut Context<Self>) {
         // A text field of the stage keeps no hold on Escape once another screen is showing.
         let stale_stage_field = self.state.screen != AppScreen::YourVideo
@@ -6390,6 +6417,9 @@ impl CecilWorkspaceView {
         } else if film::film_grown(&self.state) && self.state.overlay == OverlayState::None {
             // The film over the window closes before anything under it is touched or stopped.
             self.leave_film(cx);
+            cx.notify();
+        } else if self.state.overlay == OverlayState::None && self.leave_away(cx) {
+            // Only the pictures of what changed: the video comes back.
             cx.notify();
         } else if self.state.overlay == OverlayState::None && self.leave_film_desk(cx) {
             // The address field or the filmed clip on the stage, and the agent goes on.
@@ -6688,7 +6718,7 @@ impl CecilWorkspaceView {
             && let Some(ask) = crate::change_view::next_ask(&self.state)
                 .or_else(|| crate::crew_pictures::next_ask(&self.state))
         {
-            bridge.request_change_pictures(ask);
+            bridge.request_change_pictures(ask, ChangeShown::TheMost);
         }
     }
 
@@ -6796,6 +6826,7 @@ impl Render for CecilWorkspaceView {
         self.refresh_desk_sounds();
         self.refresh_sound_waves();
         self.request_sound_peaks();
+        self.aim_away(cx);
         self.request_shot_pictures();
         self.focus_lost.get_or_insert_with(|| {
             cx.on_focus_lost(window, |view, window, cx| {

@@ -37,7 +37,7 @@ use sha2::{Digest, Sha256};
 
 use crate::AgentService;
 use crate::call_target::{call_scene, need_project, worked_on_scene};
-use crate::change_pictures::{ChangePictures, draw_change};
+use crate::change_pictures::{ChangePictures, ChangeShown};
 use crate::look_frames::{FRAME_MODES, LookAt, Looked, SEEN_KEY, earlier_look};
 use crate::refs::{RefKind, RefResolver, assign_codes};
 use crate::stage_media::StageMedia;
@@ -525,7 +525,8 @@ struct ShotPictureJob {
 struct ChangeJob {
     before: Arc<Document>,
     after: Arc<Document>,
-    made: Box<dyn FnOnce(Option<ChangePictures>) + Send>,
+    shows: ChangeShown,
+    made: Box<dyn FnOnce(Vec<ChangePictures>) + Send>,
 }
 
 enum PictureJob {
@@ -572,17 +573,19 @@ impl ShotPicturePainter {
         }));
     }
 
-    /// Makes the pictures of what changed from `before` to `after` (at most six small frames).
-    /// `made` gets `None` when the change cannot be seen, and nothing when drawing broke.
+    /// Makes the pictures of what changed from `before` to `after` (at most twelve small frames).
+    /// `made` gets none when the change cannot be seen, and is not called when drawing broke.
     pub fn paint_change(
         &self,
         before: Arc<Document>,
         after: Arc<Document>,
-        made: impl FnOnce(Option<ChangePictures>) + Send + 'static,
+        shows: ChangeShown,
+        made: impl FnOnce(Vec<ChangePictures>) + Send + 'static,
     ) {
         let _ = self.jobs.send(PictureJob::Change(ChangeJob {
             before,
             after,
+            shows,
             made: Box::new(made),
         }));
     }
@@ -614,7 +617,8 @@ fn paint_shot_pictures(library: &MediaLibrary, asked: &mpsc::Receiver<PictureJob
             PictureJob::Shots(job) => paint_shot_picture_job(library, job, kept),
             PictureJob::Change(job) => {
                 let mut kept = kept;
-                (job.made)(draw_change(library, &job.before, &job.after, &mut kept));
+                let versions = (&*job.before, &*job.after);
+                (job.made)(job.shows.draw(library, versions, &mut kept));
                 kept
             }
         });

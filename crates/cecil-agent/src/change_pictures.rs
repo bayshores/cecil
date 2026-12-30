@@ -1,4 +1,5 @@
-//! What a change looks like: one moment of the video before it and after it, for the chat.
+//! What a change looks like: moments of the video before it and after it. The chat shows the one
+//! that changed the most, and a video somebody comes back to shows a few.
 
 use cecil_render_gpu::GpuCompositor;
 use cecil_render_gpu::ffmpeg_pipe::RgbaFrameBuffer;
@@ -14,6 +15,9 @@ use crate::timeline_edit::layer_time_span;
 const EDGE: u32 = 400;
 /// Most moments drawn to find the one that changed the most.
 const TRIES: usize = 3;
+/// The same for the pictures of all that changed while the person was gone, and how many are kept.
+const AWAY_TRIES: usize = 6;
+pub const AWAY_SHOWN: usize = 3;
 /// A smaller share of changed pixels cannot be seen in a small picture.
 const LEAST_SHARE: f64 = 0.004;
 
@@ -33,9 +37,40 @@ pub struct ChangePictures {
     pub after: RgbaFrameBuffer,
 }
 
+/// How much of a change is drawn.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ChangeShown {
+    /// The one moment that changed the most.
+    TheMost,
+    /// A few moments, in the order of the video.
+    AFew,
+}
+
+impl ChangeShown {
+    /// None when nothing in the picture changed.
+    pub(crate) fn draw(
+        self,
+        library: &MediaLibrary,
+        versions: (&Document, &Document),
+        compositor: &mut Option<GpuCompositor>,
+    ) -> Vec<ChangePictures> {
+        match self {
+            Self::TheMost => (draw_change(library, versions, compositor))
+                .into_iter()
+                .collect(),
+            Self::AFew => draw_away(library, versions, compositor),
+        }
+    }
+}
+
 /// The moments that look different now, at the middle of each layer that changed. Nothing is
 /// drawn for it. A scene that was empty or not there has no "before" to show.
 pub fn changed_moments(before: &Document, after: &Document) -> Vec<(usize, ChangedMoment)> {
+    spread_moments(before, after, TRIES)
+}
+
+/// At most `most` of them, spread over all that changed.
+fn spread_moments(before: &Document, after: &Document, most: usize) -> Vec<(usize, ChangedMoment)> {
     let mut found: Vec<(usize, ChangedMoment)> = Vec::new();
     for (scene_index, scene) in after.scenes.iter().enumerate() {
         let Some(was_index) = before.scenes.iter().position(|was| was.id == scene.id) else {
@@ -70,21 +105,51 @@ pub fn changed_moments(before: &Document, after: &Document) -> Vec<(usize, Chang
         let old = shot_picture_key(before, *was_index, now.time_secs);
         old.is_some() && old != shot_picture_key(after, now.scene_index, now.time_secs)
     });
-    // A big change has many moments: these are spread over all of them.
-    let step = found.len().div_ceil(TRIES).max(1);
+    // A big change has many moments.
+    let step = found.len().div_ceil(most).max(1);
     found.into_iter().step_by(step).collect()
 }
 
 /// Draws the moment that changed the most. `None` when nothing in the picture changed.
-pub(crate) fn draw_change(
+fn draw_change(
     library: &MediaLibrary,
-    before: &Document,
-    after: &Document,
+    (before, after): (&Document, &Document),
     compositor: &mut Option<GpuCompositor>,
 ) -> Option<ChangePictures> {
     let moments = changed_moments(before, after);
+    let drawn = draw_moments(library, (before, after), &moments, compositor);
+    let (_, pictures) = drawn.into_iter().max_by_key(|(changed, _)| *changed)?;
+    Some(pictures)
+}
+
+/// Draws the few moments that changed the most, in the order of the video.
+fn draw_away(
+    library: &MediaLibrary,
+    (before, after): (&Document, &Document),
+    compositor: &mut Option<GpuCompositor>,
+) -> Vec<ChangePictures> {
+    let moments = spread_moments(before, after, AWAY_TRIES);
+    let mut drawn = draw_moments(library, (before, after), &moments, compositor);
+    drawn.sort_by_key(|(changed, _)| std::cmp::Reverse(*changed));
+    drawn.truncate(AWAY_SHOWN);
+    let mut shown: Vec<_> = drawn.into_iter().map(|(_, pictures)| pictures).collect();
+    shown.sort_by(|a, b| {
+        let place = |pictures: &ChangePictures| pictures.moment;
+        let (a, b) = (place(a), place(b));
+        (a.scene_index.cmp(&b.scene_index)).then(a.time_secs.total_cmp(&b.time_secs))
+    });
+    shown
+}
+
+/// Both pictures of each moment that can be seen to have changed, and how many pixels did.
+fn draw_moments(
+    library: &MediaLibrary,
+    (before, after): (&Document, &Document),
+    moments: &[(usize, ChangedMoment)],
+    compositor: &mut Option<GpuCompositor>,
+) -> Vec<(usize, ChangePictures)> {
     if moments.is_empty() {
-        return None;
+        return Vec::new();
     }
     let mut draw = |doc: &Document, places: Vec<(usize, f64)>| {
         let media = StageMedia::new(library);
@@ -102,18 +167,19 @@ pub(crate) fn draw_change(
     };
     let old = draw(before, at(|(was, _)| *was));
     let new = draw(after, at(|(_, now)| now.scene_index));
-    let (changed, moment, before, after) = (moments.iter().zip(old).zip(new))
+    (moments.iter().zip(old).zip(new))
         .filter_map(|(((_, moment), old), new)| {
-            let (old, new) = (old?, new?);
-            Some((changed_pixels(&old, &new), *moment, old, new))
+            let (before, after) = (old?, new?);
+            let changed = changed_pixels(&before, &after);
+            let all = f64::from(after.width) * f64::from(after.height);
+            let pictures = ChangePictures {
+                moment: *moment,
+                before,
+                after,
+            };
+            (changed as f64 >= all * LEAST_SHARE).then_some((changed, pictures))
         })
-        .max_by_key(|(changed, ..)| *changed)?;
-    let all = f64::from(after.width) * f64::from(after.height);
-    (changed as f64 >= all * LEAST_SHARE).then_some(ChangePictures {
-        moment,
-        before,
-        after,
-    })
+        .collect()
 }
 
 #[cfg(test)]
@@ -145,9 +211,27 @@ mod tests {
 
         let root = std::env::temp_dir().join(format!("cecil-change-{}", uuid::Uuid::new_v4()));
         let library = MediaLibrary::open(root.join("media")).expect("library");
-        let drawn = draw_change(&library, &before, &after, &mut None).expect("it can be seen");
+        let drawn = draw_change(&library, (&before, &after), &mut None).expect("it can be seen");
         assert_eq!(drawn.before.width, EDGE);
         assert!(changed_pixels(&drawn.before, &drawn.after) > 0);
+
+        // Whoever was gone sees a few of the moments, in the order of the video.
+        let titles = |size: f64| {
+            let mut doc = after.clone();
+            doc.scenes = (0..5)
+                .map(|at| {
+                    let mut scene = after.scenes[0].clone();
+                    scene.id = format!("s{at}");
+                    scene.layers[0].font_size = size * f64::from(at + 1);
+                    scene
+                })
+                .collect();
+            doc
+        };
+        let away = draw_away(&library, (&titles(20.0), &titles(40.0)), &mut None);
+        assert_eq!(away.len(), AWAY_SHOWN);
+        assert!(away.is_sorted_by_key(|pictures| pictures.moment.scene_index));
+        assert!(draw_away(&library, (&after, &after), &mut None).is_empty());
         let _ = std::fs::remove_dir_all(root);
     }
 }

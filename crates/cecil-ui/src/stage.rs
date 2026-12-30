@@ -79,6 +79,8 @@ pub enum StageEvent {
     AddFrameNote,
     MarkGoodFrame,
     MarkBadFrame,
+    /// Play the part that changed.
+    WatchChange(cecil_agent::change_pictures::ChangedMoment),
     /// The person saw what the agent changed.
     MarkSeen,
     ToggleLockBeat,
@@ -185,6 +187,8 @@ pub struct StageOptions {
     pub picture_away: bool,
     /// The picture shown before this one, how much of it is left, and how it goes.
     pub leaving: Option<(Arc<RenderImage>, f32, crate::stage_film::Leaves)>,
+    /// What changed while the person was gone: it has the picture's place.
+    pub away: Vec<crate::change_view::ChangePair>,
     /// A drawing that is compared with the one on the stage.
     pub beside: Option<Beside>,
     /// The word that plays over the stage while something new begins (`stage_word.rs`).
@@ -394,6 +398,10 @@ pub fn render_live_stage(
     let desk_top = options.desk_top;
     let show_prep = prep.is_some();
 
+    let away_top = frame_y.max(desk_top);
+    let away_room = (stage_w, desk_h - away_top);
+    let away = crate::away::over_stage(state, options, away_top, away_room, theme);
+
     let stage_word = options.word;
     let word_on_dark = theme.mode.is_dark() || !show_prep;
 
@@ -409,7 +417,7 @@ pub fn render_live_stage(
                 .absolute()
                 .left(px(frame_x))
                 .top(px(frame_y))
-                .when(show_prep, |d| d.opacity(0.0))
+                .when(show_prep || away.is_some(), |d| d.opacity(0.0))
                 .child(render_video_canvas(
                     state,
                     &dark_theme,
@@ -420,6 +428,7 @@ pub fn render_live_stage(
                     options,
                 )),
         )
+        .children(away)
         // Until the first visual layer the desk fills the stage; the first real frame
         // cross-fades in once any visual layer exists.
         .child(crate::motion::presence(

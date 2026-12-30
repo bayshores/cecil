@@ -31,6 +31,7 @@ You can now see how much AI each video took and how much of your plan is left.
 - Watch your agent cut up a song and rearrange it.
 - You can see how much space cecil uses, and clear it.
 - After an update, cecil opens the video you were in.
+- You can see what your agent did while you were gone.
 - You can watch the storyboard while it is being made.
 - You can see every try of a drawing and compare two.
 - Click a spot in a drawing and say what to change.
