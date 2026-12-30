@@ -47,6 +47,7 @@ You can now see how much AI each video took and how much of your plan is left.
 - Draw scribbles around a person that move with them.
 - Copy an effect from a TikTok, Reel or YouTube link.
 - You can see what the lead agent is doing.
+- Text and people you add match the clip's lighting.
 - Your agent can add fire, smoke and explosions now.
 - The chat tells you when an edit didn't work.
 
