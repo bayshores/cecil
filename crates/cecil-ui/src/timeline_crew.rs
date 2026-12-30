@@ -2,6 +2,7 @@
 //! where and how; this draws them, 12 drawings a second at most and only when one differs.
 
 use std::rc::Rc;
+use std::time::Duration;
 
 use cecil_store::usage::UsageApp;
 use gpui::{
@@ -12,13 +13,14 @@ use gpui::{
 use super::says::BubblePictures;
 use super::{Place, Sheet, TimelineEvent, Track, plain};
 use crate::crew_says::{Speaker, Talks, words};
-use crate::crew_walk::{Drawn, View, Walks, Worker};
+use crate::crew_walk::{Drawn, Helping, View, Walks, Worker};
 use crate::mascot_art::{Pose, runs};
 use crate::mascot_work::Who;
 use crate::mascots::Clock;
 use crate::motion::{motion_reduced, wake_at};
 use crate::reach::Reach;
 use crate::state::AppState;
+use crate::theme::CecilTheme;
 
 /// How high the row is: the tallest character with its headphones on.
 pub(super) const CREW_H: f32 = 76.0;
@@ -31,6 +33,10 @@ const STILL_BUSY_MS: i64 = 2_500;
 /// An agent that has not called for this long sits down.
 const QUIET_MS: i64 = 45_000;
 
+fn now_ms() -> i64 {
+    i64::try_from(crate::live_bridge::now_epoch_ms()).unwrap_or(i64::MAX)
+}
+
 /// The agents that have a place in the scene on the timeline. One alone has the big picture to
 /// itself (`stage_follow`) and is not drawn here.
 pub(crate) fn workers(state: &AppState) -> Vec<Worker> {
@@ -39,7 +45,8 @@ pub(crate) fn workers(state: &AppState) -> Vec<Worker> {
         return Vec::new();
     }
     let scene = state.scenes.get(state.active_scene_index);
-    let now = i64::try_from(crate::live_bridge::now_epoch_ms()).unwrap_or(i64::MAX);
+    let now = now_ms();
+    let leaving = |id: &str| state.crew_leaving.iter().any(|agent| agent.id == id);
     all()
         .filter_map(|agent| {
             let place = agent.place.as_ref()?;
@@ -56,6 +63,10 @@ pub(crate) fn workers(state: &AppState) -> Vec<Worker> {
                 did: words(agent, place.tool, true),
                 saved_rev: agent.saved_rev,
                 news: now - agent.last_call_ms < NEWS_MS,
+                helper: (agent.helper || leaving(&agent.id)).then(|| Helping {
+                    since_ms: agent.came_ms,
+                    left_ms: leaving(&agent.id).then_some(agent.last_call_ms),
+                }),
                 id: agent.id.clone(),
                 who: Who::of(app)?,
                 at_secs: (place.start_secs + place.end_secs) / 2.0,
@@ -92,17 +103,14 @@ pub(super) fn mark_parts(
     }
 }
 
-/// What can stand in each worker's bubble, or nothing when the row has no room for bubbles.
-pub(super) fn pictures(state: &AppState, row_h: f32) -> Vec<BubblePictures> {
-    if row_h < CREW_H + SAYS_H {
-        return Vec::new();
-    }
+/// What can stand in each worker's bubble and on its card.
+pub(super) fn pictures(state: &AppState) -> Vec<BubblePictures> {
     (workers(state).iter())
         .map(|worker| BubblePictures::of(state, worker))
         .collect()
 }
 
-type OnEvent = Rc<dyn Fn(TimelineEvent, &mut Window, &mut App)>;
+pub(super) type OnEvent = Rc<dyn Fn(TimelineEvent, &mut Window, &mut App)>;
 
 /// The row of characters.
 #[derive(IntoElement)]
@@ -115,8 +123,9 @@ pub(super) struct CrewRow {
     /// How far the row is in view, 0 to 1.
     pub shown: f32,
     pub height: f32,
-    /// What stands in each worker's bubble; none at all in a window without room for bubbles.
+    /// What can stand in each worker's bubble and on its card.
     pub pictures: Vec<BubblePictures>,
+    pub theme: CecilTheme,
     pub on_event: OnEvent,
 }
 
@@ -125,8 +134,35 @@ struct Stage {
     walks: Walks,
     clock: Clock,
     talks: Talks,
-    /// The agent under the pointer: its bubble is open.
-    over: Option<String>,
+    /// The agents under the pointer, the newest last: its card is open.
+    pointed: Vec<(Spot, String)>,
+    /// The agent whose card the keyboard opened.
+    picked: Option<String>,
+}
+
+/// What of an agent the pointer is on.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Spot {
+    Body,
+    Bubble,
+    Card,
+}
+
+impl Stage {
+    fn point(&mut self, on: bool, spot: Spot, agent: &str) {
+        self.pointed
+            .retain(|(at, id)| (*at, id.as_str()) != (spot, agent));
+        if on {
+            self.picked = None;
+            self.pointed.push((spot, agent.to_string()));
+        }
+    }
+
+    /// Whose card is open.
+    fn open(&self) -> Option<String> {
+        let pointed = self.pointed.last().map(|(_, id)| id);
+        pointed.or(self.picked.as_ref()).cloned()
+    }
 }
 
 impl RenderOnce for CrewRow {
@@ -141,7 +177,7 @@ impl RenderOnce for CrewRow {
         };
         let speaks = |walks: &Walks, beat| -> Vec<Speaker> {
             (self.workers.iter().zip(&self.pictures))
-                .filter(|(one, _)| !one.quiet)
+                .filter(|(one, _)| !one.quiet && self.height >= CREW_H + SAYS_H)
                 .map(|(one, pictures)| Speaker {
                     id: one.id.clone(),
                     there: walks.is_there(&one.id, beat),
@@ -154,9 +190,12 @@ impl RenderOnce for CrewRow {
                 })
                 .collect()
         };
-        let (drawn, mut said, over, due) = stage.update(cx, |stage, _| {
+        let (drawn, mut said, open, due) = stage.update(cx, |stage, _| {
             let beat = stage.clock.beat(runs, crate::motion::now());
             stage.walks.follow(&self.workers, view, beat, still);
+            let here = |id: &String| self.workers.iter().any(|worker| worker.id == *id);
+            stage.pointed.retain(|(_, id)| here(id));
+            stage.picked = stage.picked.take().filter(here);
             let drawn = stage.walks.drawn(beat, still);
             stage.talks.follow(&speaks(&stage.walks, beat), beat);
             let said = stage.talks.said(beat, still);
@@ -166,11 +205,22 @@ impl RenderOnce for CrewRow {
             // Once all are out, the bars wait for their place.
             let rest = if drawn.is_empty() { 1 } else { 24 };
             let due = runs.then(|| stage.clock.wait_for(next.unwrap_or(beat + rest)));
-            (drawn, said, stage.over.clone(), due.flatten())
+            // While the person plays or drags, nothing opens.
+            let open = stage.open().filter(|_| self.moves);
+            (drawn, said, open, due.flatten())
         });
         if let Some(due) = due {
             wake_at(due, window, cx);
         }
+        let points = |spot: Spot, id: &str| {
+            let (stage, id) = (stage.clone(), id.to_string());
+            move |on: &bool, _: &mut Window, cx: &mut App| {
+                stage.update(cx, |stage, cx| {
+                    stage.point(*on, spot, &id);
+                    cx.notify();
+                });
+            }
+        };
         let mut row = div()
             .absolute()
             .top(px(self.top))
@@ -193,25 +243,23 @@ impl RenderOnce for CrewRow {
                     .h(px(CREW_H))
                     .id(SharedString::from(format!("crew-{}", one.id)))
                     .cursor_pointer()
-                    .on_hover({
+                    .on_hover(points(Spot::Body, &one.id))
+                    .control(
+                        Role::Button,
+                        format!("{}: {}", worker.name, worker.words),
+                        &self.theme,
+                    )
+                    .also_by_key({
                         let (stage, id) = (stage.clone(), one.id.clone());
-                        move |on, _, cx| {
+                        move |window, cx| {
                             stage.update(cx, |stage, cx| {
-                                if *on {
-                                    stage.over = Some(id.clone());
-                                } else if stage.over.as_ref() == Some(&id) {
-                                    stage.over = None;
-                                }
+                                let opens = stage.picked.as_ref() != Some(&id);
+                                stage.picked = opens.then(|| id.clone());
                                 cx.notify();
                             });
+                            on_key(TimelineEvent::SeekTo(at), window, cx);
                         }
                     })
-                    .role(Role::Button)
-                    .aria_label(SharedString::from(format!(
-                        "{}: {}",
-                        worker.name, worker.words
-                    )))
-                    .also_by_key(move |window, cx| on_key(TimelineEvent::SeekTo(at), window, cx))
                     .on_mouse_down(MouseButton::Left, move |_, window, cx| {
                         on_click(TimelineEvent::SeekTo(at), window, cx);
                         cx.stop_propagation();
@@ -219,7 +267,7 @@ impl RenderOnce for CrewRow {
             );
         }
         for one in &mut said {
-            if over.as_ref() == Some(&one.id) {
+            if open.as_ref() == Some(&one.id) {
                 one.since = u64::MAX;
             }
         }
@@ -229,8 +277,44 @@ impl RenderOnce for CrewRow {
             &self.workers,
             &self.pictures,
             (self.track.width, self.height),
+            open.as_deref(),
             window,
         );
+        for (id, place) in &bubbles.places {
+            row = row.child(
+                div()
+                    .absolute()
+                    .left(px(place.x))
+                    .top(px(place.y))
+                    .w(px(place.w))
+                    .h(px(place.h))
+                    .id(SharedString::from(format!("crew-says-{id}")))
+                    .on_hover(points(Spot::Bubble, id)),
+            );
+        }
+        let card = open.and_then(|id| {
+            let index = self.workers.iter().position(|worker| worker.id == id)?;
+            let x = drawn.iter().find(|one| one.id == id)?.x;
+            let worker = &self.workers[index];
+            if (worker.helper.as_ref()).is_some_and(|helper| helper.left_ms.is_none()) {
+                // Its seconds go on.
+                wake_at(crate::motion::now() + Duration::from_secs(1), window, cx);
+            }
+            Some(super::card::card(
+                worker,
+                self.pictures.get(index)?,
+                super::card::Beside {
+                    x,
+                    width: self.track.width,
+                    height: self.height,
+                    now_ms: now_ms(),
+                },
+                &self.theme,
+                points(Spot::Card, &id),
+                self.on_event.clone(),
+                window,
+            ))
+        });
         let picture = canvas(
             |_, _, _| (),
             move |bounds, (), window, cx| {
@@ -240,7 +324,7 @@ impl RenderOnce for CrewRow {
                 bubbles.paint(bounds, window, cx);
             },
         );
-        row.child(picture.absolute().inset_0())
+        row.child(picture.absolute().inset_0()).children(card)
     }
 }
 
@@ -267,6 +351,22 @@ mod tests {
 
     use super::*;
     use crate::state::WorkPlace;
+
+    #[test]
+    fn the_card_stays_while_the_pointer_goes_from_the_agent_to_it() {
+        let mut stage = Stage {
+            picked: Some("a".into()),
+            ..Stage::default()
+        };
+        assert_eq!(stage.open().as_deref(), Some("a"), "opened by the keyboard");
+        stage.point(true, Spot::Body, "b");
+        // Which of the two the pointer tells first is not known.
+        stage.point(true, Spot::Card, "b");
+        stage.point(false, Spot::Body, "b");
+        assert_eq!(stage.open().as_deref(), Some("b"));
+        stage.point(false, Spot::Card, "b");
+        assert_eq!(stage.open(), None);
+    }
 
     #[test]
     fn agents_stand_at_real_places_of_this_scene_and_one_alone_does_not() {

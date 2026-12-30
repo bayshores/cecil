@@ -1144,8 +1144,17 @@ impl CrewRegistry {
         presence
     }
 
+    /// The helper that is agent `member`; `None` when that agent is no helper.
+    pub fn helper_of(&self, member: &str) -> Option<String> {
+        let guard = self.inner.read().expect("crew lock poisoned");
+        let mut sessions = guard.session_map.iter();
+        let (session, _) = sessions.find(|(session, id)| *id == member && session.contains('/'))?;
+        Some(session.rsplit_once('/')?.1.to_string())
+    }
+
     /// A helper is done: it is on no video anymore, unlike an agent that thinks between two calls.
-    pub fn helper_left(&self, svc: &AgentService, helper: &str) {
+    /// `shows_last`: the app still shows its last change for a moment.
+    pub fn helper_left(&self, svc: &AgentService, helper: &str, shows_last: bool) {
         let gone = {
             let mut guard = self.inner.write().expect("crew lock poisoned");
             let mut sessions = guard.session_map.iter();
@@ -1154,7 +1163,7 @@ impl CrewRegistry {
             };
             let member = sessions.find(own).map(|(_, member)| member.clone());
             let gone = member.and_then(|member| guard.live.remove(&member));
-            if let Some(gone) = &gone {
+            if let Some(gone) = gone.as_ref().filter(|_| shows_last) {
                 let at = Utc::now().to_rfc3339();
                 guard.left.push_back(LivePresence { at, ..gone.clone() });
                 if guard.left.len() > MAX_LEFT {

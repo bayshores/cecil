@@ -8,6 +8,7 @@ use std::path::{Path, PathBuf};
 use std::process::Stdio;
 use std::time::Duration;
 
+use crate::live_words::{LiveWord, NoteReceiver, claude_input_line, claude_stop_line, next_note};
 use crate::tool_target::{redact_secrets, said_and_target, short_target};
 use crate::turn_words::{CHAT_RULES, live_note, with_chat_rules};
 use cecil_store::{ensure_private_dir, write_atomic};
@@ -16,7 +17,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use tokio::io::{AsyncBufRead, AsyncBufReadExt, AsyncWrite, AsyncWriteExt, BufReader};
 use tokio::process::Command;
-use tokio::sync::{mpsc, watch};
+use tokio::sync::watch;
 
 use cecil_store::usage::{PlanLimit, UsageApp};
 
@@ -444,17 +445,6 @@ pub fn build_claude_args(config: &ProviderConfig, prompt: &str) -> Vec<String> {
         args.extend(["--output-format".to_string(), "json".to_string()]);
     }
     args
-}
-
-/// One message for `claude -p --input-format stream-json`: the line to write and its id.
-fn claude_input_line(text: &str) -> (String, String) {
-    let id = uuid::Uuid::new_v4().to_string();
-    let message = json!({
-        "type": "user",
-        "uuid": id,
-        "message": { "role": "user", "content": [{ "type": "text", "text": text }] },
-    });
-    (format!("{message}\n"), id)
 }
 
 /// Parse one JSON line printed by `claude -p --output-format stream-json --verbose`.
@@ -1218,8 +1208,8 @@ where
                             continue;
                         }
                         if let Some(rx) = notes.as_deref_mut() {
-                            while let Ok(text) = rx.try_recv() {
-                                held.push(text);
+                            while let Ok(word) = rx.try_recv() {
+                                held.extend(word.note());
                             }
                         }
                         if held.is_empty() || cancel_sent {
@@ -1703,17 +1693,6 @@ where
     }
 }
 
-/// Notes the person adds while a turn runs. A turn that can take them reads them from here.
-pub type NoteReceiver = mpsc::UnboundedReceiver<String>;
-
-/// The next live note, or never when this step takes none.
-async fn next_note(notes: &mut Option<&mut NoteReceiver>) -> Option<String> {
-    match notes {
-        Some(rx) => rx.recv().await,
-        None => std::future::pending().await,
-    }
-}
-
 /// Whether an ACP capability is offered: agents send either `true` or an object (`{}`).
 fn acp_offers(capability: Option<&Value>) -> bool {
     capability.is_some_and(|v| v.is_object() || v.as_bool() == Some(true))
@@ -1892,7 +1871,10 @@ where
         tokio::select! {
             note = notes.recv(), if notes_open && stdin.is_some() => {
                 match (note, &mut stdin) {
-                    (Some(text), Some(pipe)) => {
+                    (Some(LiveWord::StopHelper(helper)), Some(pipe)) => {
+                        let _ = pipe.write_all(claude_stop_line(&helper).as_bytes()).await;
+                    }
+                    (Some(LiveWord::Note(text)), Some(pipe)) => {
                         let (message, id) = claude_input_line(&live_note(&text));
                         if pipe.write_all(message.as_bytes()).await.is_ok() {
                             unread.push(id);
@@ -1998,6 +1980,8 @@ fn acp_effort_option(opened: &Value, effort: &str) -> Option<String> {
 
 #[cfg(test)]
 mod tests {
+    use tokio::sync::mpsc;
+
     use super::*;
 
     fn test_mcp() -> McpServerSpec {
@@ -2599,7 +2583,9 @@ mod tests {
                         let done =
                             |id: &Value| json!({"id": id, "result": {"stopReason": "end_turn"}});
                         match (prompts.len(), refuses) {
-                            (1, _) => tell.send("make it blue".to_string()).unwrap(),
+                            (1, _) => tell
+                                .send(LiveWord::Note("make it blue".to_string()))
+                                .unwrap(),
                             (2, true) => {
                                 out.push(json!({"id": req["id"], "error": {"code": -32603, "message": "busy"}}));
                                 out.push(done(&prompts[0].0));
@@ -2677,11 +2663,42 @@ cat > /dev/null
         .unwrap();
         let (_tx, rx) = watch::channel(false);
         let (tell, mut notes) = mpsc::unbounded_channel();
-        tell.send("make it blue".to_string()).unwrap();
+        tell.send(LiveWord::Note("make it blue".to_string()))
+            .unwrap();
         let turn = run_provider_turn(&cfg, "Build intro", |_| {}, rx, &mut notes);
         let result = tokio::time::timeout(Duration::from_secs(5), turn).await;
         let result = result.expect("the turn ended").expect("stub turn");
         assert_eq!((result.ok, result.text.as_str()), (true, "Two"));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[tokio::test]
+    async fn claude_hears_which_helper_to_end() {
+        let dir = std::env::temp_dir().join(format!("cecil-stop-{}", uuid::Uuid::new_v4()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let mut cfg = test_config(ProviderKind::ClaudeCode, &dir);
+        cfg.program = dir.join("claude-stub");
+        cecil_platform::shell::write_script(
+            &cfg.program,
+            r#"#!/bin/sh
+read -r first; read -r second
+printf '%s' "$second" > "$(dirname "$0")/heard"
+echo '{"type":"result","subtype":"success","is_error":false,"result":"One"}'
+cat > /dev/null
+"#,
+        )
+        .unwrap();
+        let (_tx, rx) = watch::channel(false);
+        let (tell, mut notes) = mpsc::unbounded_channel();
+        tell.send(LiveWord::StopHelper("h1".to_string())).unwrap();
+        let turn = run_provider_turn(&cfg, "Build intro", |_| {}, rx, &mut notes);
+        let result = tokio::time::timeout(Duration::from_secs(5), turn).await;
+        assert!(result.expect("the turn ended").expect("stub turn").ok);
+        let heard = std::fs::read_to_string(dir.join("heard")).unwrap();
+        let heard: Value = serde_json::from_str(&heard).unwrap();
+        assert_eq!(heard["type"], "control_request");
+        let request = json!({ "subtype": "stop_task", "task_id": "h1" });
+        assert_eq!(heard["request"], request);
         let _ = std::fs::remove_dir_all(&dir);
     }
 

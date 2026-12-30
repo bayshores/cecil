@@ -4,7 +4,10 @@
 use std::sync::Arc;
 
 use cecil_agent::call_work::Tool;
-use gpui::{App, Bounds, FontWeight, Hsla, Pixels, RenderImage, TextRun, Window, hsla, px, rgb};
+use gpui::{
+    App, Bounds, FontWeight, Hsla, Pixels, RenderImage, SharedString, TextRun, Window, hsla, px,
+    rgb,
+};
 
 use crate::change_view::ChangePair;
 use crate::crew_says::{Bubble, Pictures, Said, arrange};
@@ -26,8 +29,8 @@ const AIR: f32 = 4.0;
 const WORDS: f32 = 16.0;
 const LINE_H: f32 = 18.0;
 const PICTURE: (f32, f32) = (64.0, 36.0);
-const PAPER: u32 = 0xf3f6fa;
-const INK: u32 = 0x0c1016;
+pub(super) const PAPER: u32 = 0xf3f6fa;
+pub(super) const INK: u32 = 0x0c1016;
 const NIGHT: u32 = 0x0b0f14;
 
 /// What can stand in one agent's bubble.
@@ -36,7 +39,7 @@ pub(super) struct BubblePictures {
     /// The part it works on, as it is now.
     now: Option<Arc<RenderImage>>,
     /// Its last change.
-    change: Option<ChangePair>,
+    pub change: Option<ChangePair>,
     pub known: Pictures,
     /// The sound at its part, when that is what it works on.
     sound: Vec<f32>,
@@ -103,6 +106,8 @@ fn sound_at(state: &AppState, at: f64) -> Vec<f32> {
 /// All bubbles of one drawing, ready to paint.
 pub(super) struct Bubbles {
     marks: Vec<Mark>,
+    /// Where each agent's bubble is, for the pointer.
+    pub places: Vec<(String, Place)>,
 }
 
 impl Bubbles {
@@ -112,6 +117,7 @@ impl Bubbles {
         workers: &[Worker],
         pictures: &[BubblePictures],
         (width, row_h): (f32, f32),
+        hidden: Option<&str>,
         window: &Window,
     ) -> Self {
         // Who talks has a place, a worker and pictures; the three lists are about the same agents.
@@ -128,14 +134,20 @@ impl Bubbles {
             .map(|(one, (_, _, pictures))| pictures.any(one))
             .collect();
         let measure = |text: &str| words_width(text, window);
-        let mut marks = Vec::new();
+        let (mut marks, mut places) = (Vec::new(), Vec::new());
         for bubble in arrange(&said, &xs, &pictured, width, &measure) {
             let (_, worker, pictures) = about[bubble.of];
             let foot = row_h - head(worker) - AIR;
+            let place = Place::new(bubble.left, foot - HIGH, bubble.width, HIGH);
+            places.push((worker.id.clone(), place));
+            // Its card says it all.
+            if hidden == Some(worker.id.as_str()) {
+                continue;
+            }
             let color: Hsla = rgb(worker.who.color()).into();
             draw(&mut marks, &bubble, &said[bubble.of], pictures, foot, color);
         }
-        Self { marks }
+        Self { marks, places }
     }
 
     pub(super) fn paint(&self, bounds: Bounds<Pixels>, window: &mut Window, cx: &mut App) {
@@ -145,7 +157,7 @@ impl Bubbles {
     }
 }
 
-fn words_width(text: &str, window: &Window) -> f32 {
+pub(super) fn words_width(text: &str, window: &Window) -> f32 {
     let mut font = window.text_style().font();
     font.weight = FontWeight::BOLD;
     let run = TextRun {
@@ -167,12 +179,41 @@ fn head(worker: &Worker) -> f32 {
     cells as f32 * worker.who.cell()
 }
 
-fn cell_box(x: f32, y: f32, w: f32, h: f32, fill: Hsla) -> Mark {
+pub(super) fn cell_box(x: f32, y: f32, w: f32, h: f32, fill: Hsla) -> Mark {
     Mark::Box {
         place: Place::new(x, y, w, h),
         radius: 0.0,
         fill,
         line: None,
+    }
+}
+
+/// Dark words on paper.
+pub(super) fn ink_words(place: Place, text: impl Into<SharedString>, size: f32) -> Mark {
+    Mark::Words {
+        place,
+        text: text.into(),
+        size,
+        weight: FontWeight::BOLD,
+        color: rgb(INK).into(),
+    }
+}
+
+/// Paper `w` by `h` with an edge, its corners in whole cells.
+pub(super) fn body(
+    marks: &mut Vec<Mark>,
+    (left, top): (f32, f32),
+    (w, h): (f32, f32),
+    color: Hsla,
+) {
+    let mut fill = |x: f32, y: f32, w: f32, h: f32, color| {
+        marks.push(cell_box(left + x, top + y, w, h, color));
+    };
+    for (e, color) in [(0.0, color), (CELL, rgb(PAPER).into())] {
+        let (w, h) = (w - 2.0 * e, h - 2.0 * e);
+        fill(e + 8.0, e, w - 16.0, h, color);
+        fill(e + 4.0, e + 4.0, w - 8.0, h - 8.0, color);
+        fill(e, e + 8.0, w, h - 16.0, color);
     }
 }
 
@@ -186,20 +227,10 @@ fn shape(
 ) {
     let paper: Hsla = rgb(PAPER).into();
     let top = foot - TAIL_H - h;
+    body(marks, (left, top), (w, h), color);
     let mut fill = |x: f32, y: f32, w: f32, h: f32, color| {
         marks.push(cell_box(left + x, top + y, w, h, color));
     };
-    for (e, color) in [(0.0, color), (CELL, paper)] {
-        fill(e + 8.0, e, w - 2.0 * e - 16.0, h - 2.0 * e, color);
-        fill(
-            e + 4.0,
-            e + 4.0,
-            w - 2.0 * e - 8.0,
-            h - 2.0 * e - 8.0,
-            color,
-        );
-        fill(e, e + 8.0, w - 2.0 * e, h - 2.0 * e - 16.0, color);
-    }
     for (step, wide) in [20.0, 12.0, 4.0].into_iter().enumerate() {
         fill(tail - wide / 2.0, h + step as f32 * CELL, wide, CELL, color);
     }
@@ -240,25 +271,16 @@ fn draw(
         // Closed, the picture is smaller, inside the edge.
         let size = if open { PICTURE } else { (56.0, 28.0) };
         let place = Place::new(left + 8.0, top + 8.0, size.0, size.1);
-        picture(marks, place, said, pictures, color);
+        picture(marks, place, said.change, pictures, color);
     }
     let first = top + (body_h - bubble.lines.len() as f32 * LINE_H) / 2.0;
     let mut out = said.out;
     for (index, line) in bubble.lines.iter().enumerate() {
         let shown: Vec<&str> = line.split_whitespace().take(out).collect();
         out -= shown.len();
-        marks.push(Mark::Words {
-            place: Place::new(
-                left + start,
-                first + index as f32 * LINE_H,
-                bubble.width - start,
-                LINE_H,
-            ),
-            text: shown.join(" ").into(),
-            size: WORDS,
-            weight: FontWeight::BOLD,
-            color: rgb(INK).into(),
-        });
+        let y = first + index as f32 * LINE_H;
+        let place = Place::new(left + start, y, bubble.width - start, LINE_H);
+        marks.push(ink_words(place, shown.join(" "), WORDS));
     }
     if said.done && open {
         // A small sign on the edge, away from the tail.
@@ -270,21 +292,19 @@ fn draw(
         let (x, y) = (left + x, top + body_h - CELL);
         marks.push(cell_box(x, y, 52.0, 12.0, color));
         marks.push(cell_box(x + CELL, y, 44.0, 16.0, color));
-        marks.push(Mark::Words {
-            place: Place::new(x + 11.0, y - 1.0, 40.0, 15.0),
-            text: "Done".into(),
-            size: 14.0,
-            weight: FontWeight::BOLD,
-            color: rgb(INK).into(),
-        });
+        marks.push(ink_words(
+            Place::new(x + 11.0, y - 1.0, 40.0, 15.0),
+            "Done",
+            14.0,
+        ));
     }
 }
 
-/// The small picture: the change wiping in, the sound, or the part as it is.
-fn picture(
+/// The picture: the change wiping in, the sound, or the part as it is.
+pub(super) fn picture(
     marks: &mut Vec<Mark>,
     place: Place,
-    said: &Said,
+    change: Option<(u64, f32)>,
     pictures: &BubblePictures,
     color: Hsla,
 ) {
@@ -297,7 +317,7 @@ fn picture(
             image: image.clone(),
         });
     };
-    if let (Some((_, part)), Some(pair)) = (said.change, &pictures.change) {
+    if let (Some((_, part)), Some(pair)) = (change, &pictures.change) {
         let seen = (w * part).round();
         show(&pair.before, place);
         if seen > 0.0 {
@@ -308,10 +328,13 @@ fn picture(
         }
     } else if !pictures.sound.is_empty() {
         marks.push(cell_box(x, y, w, h, rgb(NIGHT).into()));
-        for (bar, level) in pictures.sound.iter().take((w / CELL) as usize).enumerate() {
+        // As many bars as fit, each on whole points.
+        let each = (w / pictures.sound.len() as f32).floor().max(CELL);
+        for (bar, level) in pictures.sound.iter().take((w / each) as usize).enumerate() {
             let tall = (level * (h - 4.0)).max(2.0);
-            let bar_x = x + 1.0 + bar as f32 * CELL;
-            marks.push(cell_box(bar_x, y + (h - tall) / 2.0, 2.0, tall, color));
+            let bar_x = x + 1.0 + bar as f32 * each;
+            let wide = (each / 2.0).floor();
+            marks.push(cell_box(bar_x, y + (h - tall) / 2.0, wide, tall, color));
         }
     } else if let Some(now) = &pictures.now {
         show(now, place);

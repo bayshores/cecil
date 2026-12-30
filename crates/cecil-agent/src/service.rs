@@ -384,7 +384,7 @@ pub async fn dispatch(
         return crate::side_call::run(svc, verb, &input, &caller, project_id.as_deref()).await;
     }
 
-    let caller = svc.helpers().as_who_calls(caller).await;
+    let caller = svc.helpers().as_who_calls(caller).await?;
     let shown_name = shown_name(verb, &input);
 
     // 1. Register/touch crew presence for this caller.

@@ -30,6 +30,12 @@ pub struct CrewMember {
     /// Why it made its last call, in its own words.
     #[serde(default)]
     pub why: String,
+    /// Another agent started it, and it still works: it can be stopped alone.
+    #[serde(default)]
+    pub helper: bool,
+    /// When it came, in Unix milliseconds.
+    #[serde(default)]
+    pub came_ms: i64,
     /// The version of the video its last edit made.
     #[serde(default)]
     pub saved_rev: Option<u64>,

@@ -17,7 +17,8 @@ use uuid::Uuid;
 
 use crate::AgentService;
 use crate::crew::fallback_agent_name;
-use crate::providers::{ChatStreamEvent, NoteReceiver, ProviderKind};
+use crate::live_words::{LiveWord, NoteReceiver};
+use crate::providers::{ChatStreamEvent, ProviderKind};
 use crate::types::AgentError;
 
 mod handover;
@@ -457,7 +458,7 @@ pub fn resolve_routing(text: &str, default_provider: ProviderKind) -> MentionRou
 pub struct RunCancelHandle {
     tx: watch::Sender<bool>,
     /// The running app and its ear for live notes, when it can hear the person mid-turn.
-    notes: Option<(ProviderKind, mpsc::UnboundedSender<String>)>,
+    notes: Option<(ProviderKind, mpsc::UnboundedSender<LiveWord>)>,
 }
 
 impl RunCancelHandle {
@@ -881,7 +882,19 @@ impl ChatManager {
             return false;
         };
         resolve_routing(text, *app).target_provider == Some(*app)
-            && tx.send(text.to_string()).is_ok()
+            && tx.send(LiveWord::Note(text.to_string())).is_ok()
+    }
+
+    /// Tells the agent's app on `chat_id` to end one of its helpers. An app that cannot hear it
+    /// goes on, and the helper's next call is refused.
+    pub(crate) fn stop_running_helper(&self, chat_id: &str, helper: &str) {
+        let cancels = self
+            .active_cancels
+            .read()
+            .expect("active cancels lock poisoned");
+        if let Some((_, tx)) = cancels.get(chat_id).and_then(|(_, h)| h.notes.as_ref()) {
+            let _ = tx.send(LiveWord::StopHelper(helper.to_string()));
+        }
     }
 
     /// Return whether `run_id` is still the current active run for `chat_id`.

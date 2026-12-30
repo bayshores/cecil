@@ -134,6 +134,43 @@ async fn a_helper_calls_as_itself_and_leaves_its_leaders_notes() {
     assert_eq!((snap.live.len(), snap.left.len()), (before - 1, 1));
 }
 
+#[tokio::test]
+async fn a_helper_the_person_stopped_makes_no_more_calls_and_its_leader_goes_on() {
+    let ws = TempWorkspace::new("helper-stops");
+    let svc = ws.service();
+    let pid = create_sample_project(&svc, "Helper Stops").await;
+    let news = news();
+    (news[..4].iter()).for_each(|one| svc.helpers().hear("chat", one));
+    let calls = |call: &str| {
+        let caller = CallerContext {
+            session_id: Some("lead".into()),
+            call_id: Some(call.into()),
+            ..CallerContext::for_channel("mcp")
+        };
+        let list = json!({ "action": "list", "project": pid });
+        svc.call(ToolVerb::Notes, list, caller)
+    };
+    calls("call-2").await.unwrap();
+    calls("call-1").await.unwrap();
+    let live = || svc.crew().snapshot().live;
+    let is_helper = |agent: &crate::crew::LivePresence| agent.role.is_some();
+    let (helper, leader) = (
+        live().into_iter().find(is_helper).unwrap().agent_id,
+        live().into_iter().find(|a| !is_helper(a)).unwrap().agent_id,
+    );
+    assert!(!svc.stop_helper(&leader), "only a helper is stopped alone");
+    assert!(svc.stop_helper(&helper));
+    assert!(!svc.stop_helper(&helper), "it is stopped already");
+    let snap = svc.crew().snapshot();
+    assert!(!snap.live.iter().any(is_helper) && snap.left.is_empty());
+    // Refused although no other helper works: it is not taken for its leader.
+    svc.hear_helper("chat", &news[4]);
+    let refused = calls("call-2").await.unwrap_err();
+    assert!(refused.to_string().contains("stopped you"), "{refused}");
+    calls("call-1").await.unwrap();
+    assert!(!live().iter().any(is_helper));
+}
+
 #[test]
 fn so_many_helpers_work_beside_the_agent_that_leads() {
     let helpers = [1, 2, 5, 6].map(beside_leader);

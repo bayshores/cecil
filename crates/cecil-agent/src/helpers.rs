@@ -13,7 +13,7 @@ use serde_json::Value;
 use tokio::sync::Notify;
 
 use crate::AgentService;
-use crate::types::CallerContext;
+use crate::types::{AgentError, CallerContext};
 
 /// How many helpers, and how many of their calls, are remembered. The oldest go first.
 const MAX_HELPERS: usize = 64;
@@ -22,14 +22,25 @@ const MAX_CALLS: usize = 256;
 const MAX_AT_ONCE: u8 = 4;
 /// A call can reach cecil a moment before the line that says whose it is.
 const WAIT_FOR_NEWS: Duration = Duration::from_millis(250);
+/// What a helper hears that the person stopped.
+const STOPPED: &str = "The person stopped you. Make no more calls, start nothing again, and end your work. What you changed before stays.";
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "kebab-case")]
 pub enum HelperState {
     Working,
+    /// The person stopped it, and its app has not said yet that it ended.
+    Stopping,
     Done,
     Failed,
     Stopped,
+}
+
+impl HelperState {
+    /// True until its app said that it ended: it can still make calls.
+    fn is_at_work(self) -> bool {
+        matches!(self, Self::Working | Self::Stopping)
+    }
 }
 
 /// One helper of an agent.
@@ -196,11 +207,21 @@ impl HelperRegistry {
         self.heard.notify_waiters();
     }
 
+    /// The person stops helper `id`: its next call is refused. Gives the run that started it.
+    fn stop(&self, id: &str) -> Option<String> {
+        let mut inner = self.inner();
+        let mut known = inner.helpers.iter_mut();
+        let known = known
+            .find(|known| known.helper.id == id && known.helper.state == HelperState::Working)?;
+        known.helper.state = HelperState::Stopping;
+        Some(known.run.clone())
+    }
+
     /// The run is over, so its helpers are too. Gives those that still worked.
     fn run_ended(&self, run: &str) -> Vec<String> {
         let mut inner = self.inner();
         let own = inner.helpers.iter_mut().filter(|known| known.run == run);
-        let left = own.filter(|known| known.helper.state == HelperState::Working);
+        let left = own.filter(|known| known.helper.state.is_at_work());
         left.map(|known| {
             known.helper.state = HelperState::Stopped;
             known.helper.id.clone()
@@ -221,7 +242,7 @@ impl HelperRegistry {
 
     fn any_at_work(&self) -> bool {
         let inner = self.inner();
-        (inner.helpers.iter()).any(|known| known.helper.state == HelperState::Working)
+        (inner.helpers.iter()).any(|known| known.helper.state.is_at_work())
     }
 
     /// The helper that makes `call`; `None` for a call of the agent itself.
@@ -243,11 +264,18 @@ impl HelperRegistry {
     }
 
     /// The caller as the one who really calls: a helper has its own session, beside its leader's.
-    pub async fn as_who_calls(&self, mut caller: CallerContext) -> CallerContext {
+    /// Refused for a helper that the person stopped.
+    pub async fn as_who_calls(
+        &self,
+        mut caller: CallerContext,
+    ) -> Result<CallerContext, AgentError> {
         let Some(call) = caller.call_id.as_deref() else {
-            return caller;
+            return Ok(caller);
         };
         if let Some(helper) = self.who_calls(call).await {
+            if helper.state == HelperState::Stopping {
+                return Err(AgentError::Stopped(STOPPED.to_string()));
+            }
             let leader = caller.session_id.unwrap_or_default();
             caller.session_id = Some(format!("{leader}/{}", helper.id));
             caller.leader = Some(leader);
@@ -256,7 +284,7 @@ impl HelperRegistry {
                 caller.agent_name = Some(helper.job);
             }
         }
-        caller
+        Ok(caller)
     }
 }
 
@@ -264,15 +292,41 @@ impl AgentService {
     /// Takes in what a run says about its helpers. One that ended leaves the video.
     pub fn hear_helper(&self, run: &str, news: &HelperNews) {
         self.helpers().hear(run, news);
-        if let HelperNews::Ended { id, .. } = news {
-            self.crew().helper_left(self, id);
+        if let HelperNews::Ended { id, state } = news {
+            let shows_last = *state != HelperState::Stopped;
+            self.crew().helper_left(self, id, shows_last);
         }
+    }
+
+    /// The helper that is `agent` and still works; `None` for any other agent.
+    pub fn helper_at_work(&self, agent: &str) -> Option<String> {
+        let id = self.crew().helper_of(agent)?;
+        let inner = self.helpers().inner();
+        let at_work =
+            |known: &&Known| known.helper.id == id && known.helper.state == HelperState::Working;
+        inner.helpers.iter().find(at_work)?;
+        drop(inner);
+        Some(id)
+    }
+
+    /// Stops one helper for the person. An app that can hear it ends the helper; in every app its
+    /// next call is refused. `false` when `agent` is no helper at work.
+    pub fn stop_helper(&self, agent: &str) -> bool {
+        let Some(id) = self.helper_at_work(agent) else {
+            return false;
+        };
+        let Some(run) = self.helpers().stop(&id) else {
+            return false;
+        };
+        self.chat().stop_running_helper(&run, &id);
+        self.crew().helper_left(self, &id, false);
+        true
     }
 
     /// A run is over, and with it every helper it still had.
     pub fn helpers_ended(&self, run: &str) {
         for id in self.helpers().run_ended(run) {
-            self.crew().helper_left(self, &id);
+            self.crew().helper_left(self, &id, true);
         }
     }
 }

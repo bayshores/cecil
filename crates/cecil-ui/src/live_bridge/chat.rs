@@ -26,6 +26,16 @@ pub(super) async fn stop_agent(ctx: &mut CommandCtx<'_>) {
     ctx.say(msg);
 }
 
+/// Stops one helper of an agent; what it changed before stays.
+pub(super) async fn stop_helper(ctx: &mut CommandCtx<'_>, agent: &str) {
+    let stopped = ctx.service.stop_helper(agent);
+    ctx.sync().await;
+    ctx.say(match stopped {
+        true => "Stopped that helper.".to_string(),
+        false => "That helper was already done.".to_string(),
+    });
+}
+
 /// Switches the agent app, model or effort of the open video's chat.
 pub(super) async fn switch_model(
     ctx: &mut CommandCtx<'_>,
@@ -734,8 +744,8 @@ pub(super) fn start_agent_run<'a>(
             // A note that arrived just as the turn ended was not read: it gets the next turn.
             notes.close();
             let mut missed = Vec::new();
-            while let Ok(text) = notes.try_recv() {
-                missed.push(text);
+            while let Ok(word) = notes.try_recv() {
+                missed.extend(word.note());
             }
             if ended_cleanly
                 && !missed.is_empty()
@@ -1188,7 +1198,14 @@ mod tests {
             &notify,
         )
         .await;
-        assert_eq!(notes.try_recv().as_deref(), Ok("warmer light"));
+        assert_eq!(
+            notes
+                .try_recv()
+                .ok()
+                .and_then(|word| word.note())
+                .as_deref(),
+            Some("warmer light")
+        );
         assert!(!*cancel_live.borrow_and_update());
         assert!(service.chat().is_active_run(&thread.id, run_live));
         // A note for another app is not handed to this one.

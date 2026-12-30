@@ -2372,6 +2372,8 @@ impl AppState {
         }];
         state.crew = vec![
             CrewMember {
+                helper: false,
+                came_ms: 0,
                 place: None,
                 why: String::new(),
                 saved_rev: None,
@@ -2398,6 +2400,8 @@ impl AppState {
                     .collect(),
             },
             CrewMember {
+                helper: false,
+                came_ms: 0,
                 place: None,
                 why: String::new(),
                 saved_rev: None,

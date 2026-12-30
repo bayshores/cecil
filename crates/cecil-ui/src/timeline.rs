@@ -7,6 +7,8 @@
 
 #[path = "timeline_board.rs"]
 mod board;
+#[path = "timeline_card.rs"]
+mod card;
 #[path = "timeline_crew.rs"]
 pub(crate) mod crew;
 #[path = "timeline_layout.rs"]
@@ -215,6 +217,8 @@ pub(crate) fn preview_shot_spans(
 #[derive(Clone, Debug, PartialEq)]
 pub enum TimelineEvent {
     SeekTo(f64),
+    /// Stops one helper, by its agent id.
+    StopHelper(String),
     /// The dragged playhead is at `secs`; it rests on a cut or a locked beat within `reach`
     /// seconds of it, unless `free`.
     DragPlayhead {
@@ -647,7 +651,8 @@ where
             top: y,
             shown: half,
             height: crew_h,
-            pictures: crew::pictures(state, crew_h),
+            pictures: crew::pictures(state),
+            theme: *theme,
             moves: !state.playing && edit.preview.is_none() && edit.marquee.is_none(),
             on_event: Rc::new(on_event.clone()),
         }

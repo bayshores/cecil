@@ -122,6 +122,7 @@ mod line_peak;
 mod lines_heard;
 mod lip_look;
 mod lip_sync_op;
+pub mod live_words;
 mod local_models;
 pub mod look;
 mod look_frames;
