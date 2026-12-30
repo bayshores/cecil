@@ -4,7 +4,7 @@
 //! plays before it. Cuts that go on where the last one stopped are played as one, untouched.
 
 use cecil_audio_plan::remix_song::{Cut, cuts_of};
-use cecil_schema::{SongPart, SongRemix};
+use cecil_schema::{FilterKeeps, RemixFilter, SongPart, SongRemix};
 
 use crate::AudioError;
 use crate::decode::StereoAudio;
@@ -20,6 +20,10 @@ const TOPS_HZ: f64 = 4_500.0;
 const TOPS_GAIN: f64 = 0.8;
 /// Seconds a filter runs before what it is used for, so it has settled.
 const SETTLE: f64 = 0.4;
+/// The two halves of a steep filter with the corner of a Butterworth one.
+const STEEP: [f64; 2] = [0.541, 1.307];
+/// A sweep moves on every this many frames.
+const SWEEP_FRAMES: usize = 32;
 /// The echo repeats after three steps of a bar's sixteen, each time darker and on the other side.
 const ECHO_BEATS: f64 = 0.75;
 const ECHO_REPEATS: usize = 7;
@@ -143,14 +147,14 @@ fn read(run: &[Cut], song: &StereoAudio, frames: usize) -> (usize, Pair) {
         (_, false) => (first.from + (frame / sr - first.at) * first.speed) * sr,
         (_, true) => (first.from + (first.end() - frame / sr) * first.speed) * sr,
     };
-    let settle = if first.tops {
+    let settle = if first.tops || first.filter.is_some() {
         (SETTLE * sr) as usize
     } else {
         0
     };
     let mut sound: Pair = [Vec::with_capacity(count), Vec::with_capacity(count)];
-    // Two in a row make it steep, with the corner of a Butterworth filter.
-    let mut filters = [0.541, 1.307].map(|q| {
+    let mut sweep = first.filter.map(|filter| Sweep::new(filter, sr));
+    let mut filters = STEEP.map(|q| {
         StereoBiquad::new(BiquadCoeffs::design(
             BiquadMode::Highpass,
             sr,
@@ -168,6 +172,10 @@ fn read(run: &[Cut], song: &StereoAudio, frames: usize) -> (usize, Pair) {
                 (left, right) = filter.process_sample(left, right);
             }
             both = ((left * TOPS_GAIN) as f32, (right * TOPS_GAIN) as f32);
+        }
+        if let Some(sweep) = &mut sweep {
+            let along = (time / sr - first.at) / first.seconds.max(1e-9);
+            both = sweep.pass(both, frame, along);
         }
         if frame >= settle {
             sound[0].push(both.0);
@@ -192,6 +200,47 @@ fn read(run: &[Cut], song: &StereoAudio, frames: usize) -> (usize, Pair) {
         }
     }
     (start, sound)
+}
+
+/// A filter that moves while it plays.
+struct Sweep {
+    filter: RemixFilter,
+    rate: f64,
+    steps: [StereoBiquad; 2],
+}
+
+impl Sweep {
+    fn new(filter: RemixFilter, rate: f64) -> Self {
+        let steps = Self::at(&filter, rate, 0.0).map(StereoBiquad::new);
+        Self {
+            filter,
+            rate,
+            steps,
+        }
+    }
+
+    fn at(filter: &RemixFilter, rate: f64, along: f64) -> [BiquadCoeffs; 2] {
+        let mode = match filter.keeps {
+            FilterKeeps::Above => BiquadMode::Highpass,
+            FilterKeeps::Below => BiquadMode::Lowpass,
+        };
+        let hz = filter.hz_at(along).min(rate * 0.45);
+        STEEP.map(|q| BiquadCoeffs::design(mode, rate, hz, q, 0.0))
+    }
+
+    fn pass(&mut self, both: (f32, f32), frame: usize, along: f64) -> (f32, f32) {
+        if frame.is_multiple_of(SWEEP_FRAMES) {
+            let now = Self::at(&self.filter, self.rate, along);
+            for (step, now) in self.steps.iter_mut().zip(now) {
+                step.set_coeffs(now);
+            }
+        }
+        let (mut left, mut right) = (f64::from(both.0), f64::from(both.1));
+        for step in &mut self.steps {
+            (left, right) = step.process_sample(left, right);
+        }
+        (left as f32, right as f32)
+    }
 }
 
 fn add(out: &mut Pair, (start, sound): &(usize, Pair), gain: f64) {
@@ -323,5 +372,30 @@ mod tests {
         let late = (3.2 * f64::from(RATE)) as usize;
         let loud = |sound: &StereoAudio| sound.left[late..].iter().any(|s| s.abs() > 0.005);
         assert!(loud(&made[2]) && !loud(&made[0]) && made[2].duration_seconds() > 5.0);
+    }
+
+    #[test]
+    fn a_sweep_takes_the_low_out_and_lets_it_back() {
+        let mut remix = SongRemix {
+            song_seconds: 16.0,
+            beat: 0.5,
+            ..SongRemix::default()
+        };
+        let said = json!([
+            { "from": 1, "bars": 2, "filter": { "above": [20, 2000] }, "why": "It rises" },
+            { "from": 3, "bars": 1, "why": "All of it again" }
+        ]);
+        let said: Vec<SaidPiece> = serde_json::from_value(said).unwrap();
+        lay(&mut remix, &said).unwrap();
+        let song = parts();
+        let made = remixed_parts(&remix, song.each_ref(), None).unwrap();
+        let loud = |from: f64| {
+            let from = (from * f64::from(RATE)) as usize;
+            let some = &made[1].left[from..from + RATE as usize / 4];
+            (some.iter().map(|s| s * s).sum::<f32>() / some.len() as f32).sqrt()
+        };
+        let as_recorded = loud(4.5);
+        assert!(loud(0.1) > as_recorded * 0.9, "the bass is there at first");
+        assert!(loud(3.6) < as_recorded * 0.02, "and gone before the drop");
     }
 }

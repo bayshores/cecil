@@ -132,7 +132,7 @@ An `easing` is a name (CSS `ease-in-out`, `easeOutCubic`, `backOut`), `cubic-bez
 - `credit {layer | layers | media, credit: {title, maker, license, link} | "own"}` (who made a file already in the project: goes into the credits file, no new revision: [workspace](workspace.md))
 - `place_sounds {scene?, at, under?, pump?, swell?, song?} or {from:"dna", ref?, scene?}`
 - `mix_song {scene?, layer?, from, to, lanes: {drums?, bass?, vocals?, other?: level | [levels]}, why, fade?, snap?}` (one part of a song changes for a stretch: [sound](sound.md))
-- `remix_song {scene?, layer?, pieces?: [{parts?, from | off: true, bars | steps, at?, hits?, gain?, reverse?, speed?, echo?, clean?, why}], drop?: [id], start?, original?: true}` (cuts a song into pieces and lays them in a new order; without pieces it answers a map of the song: [mixing](mixing.md))
+- `remix_song {scene?, layer?, pieces?: [{parts?, from | off: true, bars | steps, at?, hits?, gain?, reverse?, speed?, echo?, filter?: {above | below: Hz | [start, end]}, clean?, why}], drop?: [id], start?, original?: true}` (cuts a song into pieces and lays them in a new order; without pieces it answers a map of the song: [mixing](mixing.md))
 - `song_move {scene?, layer?, move, at, beats?, slice?} or {moves} or {move:"auto"}`
 - `match_color {scene?, layer? | layers?, to: layer | "dna" | "yt:<id>" | "file:<hash>", at?, optics?:true}` (alias `color_match`)
 - `match_cut {scene?, pair:"C1", at} or {from:{clip | layer, t?}, to:{clip | layer, t?}, at?}` (a cut where one shot carries into the next: [match-cuts](match-cuts.md))

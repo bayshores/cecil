@@ -46,7 +46,8 @@ bars. Its tempo and key stay, so it is still that song.
    the next hit and hats go on under drum hits, so a chop leaves no hole.
 5. Pieces that follow each other in the song join untouched. `gain` `[1,0]` falls, `echo` rings out
    in the song's tempo, `speed` 0.5 to 2 bends the pitch too, `reverse` pulls into the next bar,
-   `clean:true` takes out the drums that leaked into a voice that will stand alone.
+   `clean:true` takes out the drums that leaked into a voice that will stand alone. `filter`
+   `{"above":[30,1200]}` sweeps the low end away, `{"below":[400,16000]}` opens a dull sound up.
 
 6. The person watches the pieces land on the big picture: lay two to four per call, in the order they
    play, each `why` in words a listener understands. When the song has no steady beat, ask what to do.
@@ -69,6 +70,25 @@ start, and the answer names a clash with the bar that fits.
 
 How people liked it best: whole stretches with one short fill at a change, and most bars left as they
 are. The part everyone knows comes early and comes back at the end. A special voice is heard once.
+
+## A build-up, a drop, an ending
+
+You cannot hear the remix, so the answer gives it in numbers: how loud each bar is, whether anything
+rises into a jump, how it ends. Read them against what you wanted. They are facts and no faults.
+
+- **A build-up** goes somewhere: each bar is a step on from the one before. The low end leaves and stays
+  away until the drop, a sound opens up, cuts get twice as short, a voice is left alone, a riser of your
+  own climbs (`make_sound`). One or two of these, over the bars that are left, another choice each time.
+  A sweep that takes the low end away also makes it quieter, so something else has to grow by more. The map
+  names the steps where kick and snare strike: a roll is made of the snare's step, not of a kick without its low end.
+- **A drop** is as big as what was missing just before it. It brings back all of that at once, on bar 1 of
+  a phrase. A later one needs something the earlier one did not have, or the first one gives less.
+- **An ending** is chosen. The recording's own last bars are often a fade-out: after its quiet part they
+  close the song, after a loud part they sound like it broke. A last hit that rings (`echo`), or parts
+  that leave one by one, end a loud remix.
+
+People called these weak: four flat bars before a drop, three drops of the same size, and a loud part that
+fell into the recording's fade-out.
 
 ## Let the person pick
 

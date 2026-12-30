@@ -11,6 +11,7 @@ use std::time::Duration;
 
 use cecil_audio::remix_chords::Clash;
 use cecil_audio::remix_faults::Sung;
+use cecil_audio::remix_shape::Shape;
 use cecil_audio::song_mix::ExternalStemBuffers;
 use cecil_audio::{DecodedClipCache, StereoAudio, WavSampleFormat};
 use cecil_audio_plan::SongPart;
@@ -292,6 +293,7 @@ pub(crate) struct Remixed {
     pub faults: Vec<RemixFault>,
     pub clashes: Vec<Clash>,
     pub sung: Sung,
+    pub shape: Shape,
 }
 
 /// The four parts of a remix from the parts of its song. `words`: when the song's words are sung.
@@ -313,6 +315,7 @@ pub(crate) fn remixed(
     let (faults, sung) = cecil_audio::remix_faults::faults(remix, song.each_ref(), &made, words);
     Ok(Remixed {
         clashes: cecil_audio::remix_chords::clashes(remix, song.each_ref()),
+        shape: cecil_audio::remix_shape::shape(&made, remix.bar()),
         made,
         faults,
         sung,

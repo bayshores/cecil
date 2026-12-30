@@ -69,11 +69,45 @@ pub struct RemixPiece {
     /// How much of it goes into the echo, 0 to 1.
     #[serde(default, skip_serializing_if = "is_zero")]
     pub echo: f64,
+    /// What of its sound is kept, moving from its start to its end.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub filter: Option<RemixFilter>,
     /// The singing without what leaked into it from the drums and the rest.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub clean: bool,
     /// The reason the person reads.
     pub why: String,
+}
+
+/// The sweep of a filter: the frequency (Hz) at its start and at its end.
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct RemixFilter {
+    pub keeps: FilterKeeps,
+    pub hz: [f64; 2],
+}
+
+impl RemixFilter {
+    /// The frequency at a share (0 to 1) of the way, as the ear hears an even sweep.
+    pub fn hz_at(&self, along: f64) -> f64 {
+        self.hz[0] * (self.hz[1] / self.hz[0]).powf(along.clamp(0.0, 1.0))
+    }
+
+    /// The part of the sweep between two shares of the way.
+    pub fn between(&self, from: f64, to: f64) -> Self {
+        Self {
+            hz: [self.hz_at(from), self.hz_at(to)],
+            ..*self
+        }
+    }
+}
+
+/// The side of its frequency that a filter lets through.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum FilterKeeps {
+    Above,
+    Below,
 }
 
 /// One short cut inside a piece, in seconds from the piece's own start on both sides.
