@@ -43,6 +43,7 @@ You can now see how much AI each video took and how much of your plan is left.
 - Each agent tells you what it is working on.
 - You can stop one helper while the others keep going.
 - You can see what the lead agent is doing.
+- Your agent can add fire, smoke and explosions now.
 
 ## 2026-12-28
 
