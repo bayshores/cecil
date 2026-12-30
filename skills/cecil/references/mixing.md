@@ -84,7 +84,7 @@ rises into a jump, how it ends. Read them against what you wanted. They are fact
   away until the drop, a sound opens up, cuts get twice as short, a voice is left alone, a riser of your
   own climbs (`make_sound`). One or two of these, over the bars that are left, another choice each time.
   A sweep that takes the low end away also makes it quieter, so something else has to grow by more. The map
-  names the steps where kick and snare strike: a roll is made of the snare's step, not of a kick without its low end.
+  names the steps where kick, snare and bass notes begin: a roll is made of the snare's step, not of a kick without its low end.
 - **A drop** is as big as what was missing just before it. It brings back all of that at once, on bar 1 of
   a phrase. A later one needs something the earlier one did not have, or the first one gives less.
 - **An ending** is chosen. The recording's own last bars are often a fade-out: after its quiet part they

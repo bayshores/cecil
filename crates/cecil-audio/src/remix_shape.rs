@@ -94,70 +94,68 @@ pub fn shape(parts: &[StereoAudio; 4], bar: f64) -> Shape {
     }
 }
 
-/// The steps of a bar (1 to 16) where the drums strike, by the kind of drum.
+/// The steps of a bar (1 to 16) where a sound begins, by what plays it.
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
-pub struct DrumSteps {
+pub struct Steps {
     pub kick: Vec<usize>,
     pub snare: Vec<usize>,
+    pub bass: Vec<usize>,
 }
 
-/// Where the drums strike in the bars that begin at `starts`.
-pub fn drum_steps(drums: &StereoAudio, starts: &[f64], bar: f64) -> Vec<DrumSteps> {
-    /// The kick is low. A snare or a clap is loudest here, under the hats.
-    const KICK_HZ: f64 = 120.0;
-    const SNARE_HZ: [f64; 2] = [900.0, 4_000.0];
-    /// A strike is this near (dB) to the loudest one of its kind in the song.
+/// Where the drums strike and the bass notes begin in the bars that start at `starts`.
+pub fn steps(drums: &StereoAudio, bass: &StereoAudio, starts: &[f64], bar: f64) -> Vec<Steps> {
+    use BiquadMode::{Highpass, Lowpass};
+    // The kick is low. A snare or a clap is loudest in the middle, under the hats.
+    let kick = begins(drums, [(Lowpass, 120.0), (Lowpass, 120.0)], starts, bar);
+    let snare = begins(drums, [(Highpass, 900.0), (Lowpass, 4_000.0)], starts, bar);
+    let bass = begins(bass, [(Highpass, 30.0), (Lowpass, 300.0)], starts, bar);
+    (kick.into_iter().zip(snare).zip(bass))
+        .map(|((kick, snare), bass)| Steps { kick, snare, bass })
+        .collect()
+}
+
+/// The steps of each bar where what passes both filters (Hz) begins.
+fn begins(
+    sound: &StereoAudio,
+    filters: [(BiquadMode, f64); 2],
+    starts: &[f64],
+    bar: f64,
+) -> Vec<Vec<usize>> {
+    /// It is this near (dB) to the loudest one of its kind in the song.
     const NEAR_DB: f64 = 9.0;
-    /// A strike is heard at once, and what rings on belongs to it.
-    const STRIKE: f64 = 0.06;
-    let rate = f64::from(drums.sample_rate);
-    let design = |mode, hz| StereoBiquad::new(BiquadCoeffs::design(mode, rate, hz, 0.707, 0.0));
-    let mut kick = [
-        design(BiquadMode::Lowpass, KICK_HZ),
-        design(BiquadMode::Lowpass, KICK_HZ),
-    ];
-    let mut snare = [
-        design(BiquadMode::Highpass, SNARE_HZ[0]),
-        design(BiquadMode::Lowpass, SNARE_HZ[1]),
-    ];
-    let band = |filters: &mut [StereoBiquad; 2]| -> Vec<f64> {
-        let sides = drums.left.iter().zip(&drums.right);
-        sides
-            .map(|(left, right)| {
-                let mut both = (f64::from(*left), f64::from(*right));
-                for filter in filters.iter_mut() {
-                    both = filter.process_sample(both.0, both.1);
-                }
-                both.0 * both.0 + both.1 * both.1
-            })
-            .collect()
+    /// This much of it tells how loud it begins, in seconds.
+    const BEGIN: f64 = 0.06;
+    let rate = f64::from(sound.sample_rate);
+    let mut filters = filters
+        .map(|(mode, hz)| StereoBiquad::new(BiquadCoeffs::design(mode, rate, hz, 0.707, 0.0)));
+    let power: Vec<f64> = (sound.left.iter().zip(&sound.right))
+        .map(|(left, right)| {
+            let mut both = (f64::from(*left), f64::from(*right));
+            for filter in &mut filters {
+                both = filter.process_sample(both.0, both.1);
+            }
+            both.0 * both.0 + both.1 * both.1
+        })
+        .collect();
+    let at = |time: f64| {
+        let from = ((time * rate).max(0.0) as usize).min(power.len());
+        let to = (from + (BEGIN * rate) as usize).min(power.len());
+        power[from..to].iter().sum::<f64>()
     };
-    let strikes = |power: &[f64]| -> Vec<Vec<usize>> {
-        let at = |time: f64| {
-            let from = ((time * rate).max(0.0) as usize).min(power.len());
-            let to = (from + (STRIKE * rate) as usize).min(power.len());
-            power[from..to].iter().sum::<f64>()
-        };
-        let steps: Vec<Vec<f64>> = (starts.iter())
-            .map(|start| {
-                (0..16)
-                    .map(|step| at(start + f64::from(step) * bar / 16.0))
-                    .collect()
-            })
-            .collect();
-        let loudest = steps.iter().flatten().copied().fold(0.0, f64::max);
-        let least = loudest * 10_f64.powf(-NEAR_DB / 10.0);
-        // The step before is quieter: it is struck here and does not only ring on.
-        let struck = |bar: &Vec<f64>, step: usize| {
-            bar[step] > least && (step == 0 || bar[step] > bar[step - 1] * 1.5)
-        };
-        (steps.iter())
-            .map(|bar| (0..16).filter(|s| struck(bar, *s)).map(|s| s + 1).collect())
-            .collect()
+    let steps: Vec<Vec<f64>> = (starts.iter())
+        .map(|start| {
+            let step = |step: u32| at(start + f64::from(step) * bar / 16.0);
+            (0..16).map(step).collect()
+        })
+        .collect();
+    let loudest = steps.iter().flatten().copied().fold(0.0, f64::max);
+    let least = loudest * 10_f64.powf(-NEAR_DB / 10.0);
+    // The step before is quieter: it begins here and does not only ring on.
+    let begun = |bar: &Vec<f64>, step: usize| {
+        bar[step] > least && (step == 0 || bar[step] > bar[step - 1] * 1.5)
     };
-    let (kicks, snares) = (strikes(&band(&mut kick)), strikes(&band(&mut snare)));
-    (kicks.into_iter().zip(snares))
-        .map(|(kick, snare)| DrumSteps { kick, snare })
+    (steps.iter())
+        .map(|bar| (0..16).filter(|s| begun(bar, *s)).map(|s| s + 1).collect())
         .collect()
 }
 
@@ -181,11 +179,13 @@ mod tests {
             })
             .collect();
         let drums = StereoAudio::new(sound.clone(), sound, RATE, RATE, 2);
-        let steps = drum_steps(&drums, &[0.0], 2.0);
-        assert_eq!(
-            (&steps[0].kick[..], &steps[0].snare[..]),
-            (&[1, 9][..], &[5, 13][..])
-        );
+        let steps = steps(&drums, &drums, &[0.0], 2.0);
+        let expected = Steps {
+            kick: vec![1, 9],
+            snare: vec![5, 13],
+            bass: vec![1, 9],
+        };
+        assert_eq!(steps, [expected]);
     }
 
     #[test]

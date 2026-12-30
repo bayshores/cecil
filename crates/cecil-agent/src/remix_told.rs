@@ -74,6 +74,9 @@ pub fn shape(shape: &Shape) -> String {
     told
 }
 
+/// With fewer than one bar in this many cut inside, it is a row of whole stretches.
+const FEW: usize = 5;
+
 /// What a listener has heard before, and where nothing leads from one stretch into the next.
 pub fn again(remix: &SongRemix) -> String {
     let worked = worked(remix);
@@ -87,6 +90,12 @@ pub fn again(remix: &SongRemix) -> String {
         },
         worked.cut_inside
     );
+    if worked.cut_inside * FEW < worked.bars {
+        told.push_str(
+            ". That is a shorter version of the song more than a remix: give the bass and the drums cuts of \
+             their own on top (hits; library guide mixing tells how)",
+        );
+    }
     for again in heard_again(remix) {
         let parts: Vec<&str> = again.parts.iter().map(|part| part.name()).collect();
         let _ = write!(

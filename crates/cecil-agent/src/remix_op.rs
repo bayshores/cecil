@@ -214,6 +214,7 @@ pub(crate) fn told(
             json!({ "project": project, "rev": rev, "notes": notes }),
             format!("{}\n(still rev {rev})", notes.join("\n")),
         )
+        .with_next(r#"library {"topic":"guide","name":"mixing"}"#)
     })
 }
 
@@ -468,17 +469,22 @@ fn song_levels(song: &Path, bar_of: impl Fn(f64) -> f64) -> Option<String> {
     ))
 }
 
-/// Which steps the drums strike in the first bar of each section: a chop needs to know what it takes.
-async fn drums_told(drums: &Path, remix: &SongRemix, sections: &[(String, i64)]) -> String {
-    let (drums, bar) = (drums.to_path_buf(), remix.bar());
-    let bars: Vec<i64> = sections.iter().map(|(_, bar)| *bar).collect();
+/// Which steps the drums and the bass begin at in the first bar of each section: a chop needs to know
+/// what it takes.
+async fn steps_told(files: [PathBuf; 2], remix: &SongRemix, sections: &[(String, i64)]) -> String {
+    let bar = remix.bar();
+    // Two bars, as a line of notes is often longer than one.
+    let bars = sections.iter().flat_map(|(_, bar)| [*bar, bar + 1]);
+    let bars: Vec<i64> = bars.collect();
     let starts = bars
         .iter()
         .map(|at| remix.first_bar + (at - 1) as f64 * bar);
     let starts: Vec<f64> = starts.collect();
     let work = move || {
-        let sound = cecil_audio::decode_file(&drums, None).ok()?;
-        Some(cecil_audio::remix_shape::drum_steps(&sound, &starts, bar))
+        let [drums, bass] = files.map(|file| cecil_audio::decode_file(&file, None).ok());
+        Some(cecil_audio::remix_shape::steps(
+            &drums?, &bass?, &starts, bar,
+        ))
     };
     let steps = tokio::task::spawn_blocking(work).await.ok().flatten();
     let list = |steps: &[usize]| {
@@ -487,7 +493,11 @@ async fn drums_told(drums: &Path, remix: &SongRemix, sections: &[(String, i64)])
     };
     let mut told = String::new();
     for (bar, steps) in bars.iter().zip(steps.unwrap_or_default()) {
-        let kinds = [("kick", &steps.kick), ("snare", &steps.snare)];
+        let kinds = [
+            ("kick", &steps.kick),
+            ("snare", &steps.snare),
+            ("bass notes", &steps.bass),
+        ];
         let said: Vec<String> = (kinds.iter())
             .filter(|(_, steps)| !steps.is_empty())
             .map(|(kind, steps)| format!("{kind} {}", list(steps)))
@@ -497,7 +507,7 @@ async fn drums_told(drums: &Path, remix: &SongRemix, sections: &[(String, i64)])
         }
     }
     match told.strip_prefix("; ") {
-        Some(told) => format!("\ndrum steps of 16: {told}"),
+        Some(told) => format!("\nwhat begins at which of the 16 steps: {told}"),
         None => told,
     }
 }
@@ -540,7 +550,14 @@ async fn map_of(
     map.extend(song_levels(&bed.file, bar_of));
     let (parts, rough) = crate::song_parts::get(svc, &bed.file, None).await?;
     let singing = parts.of(SongPart::Vocals);
-    map.push_str(&drums_told(&parts.of(SongPart::Drums), remix, &sections).await);
+    map.push_str(
+        &steps_told(
+            [SongPart::Drums, SongPart::Bass].map(|part| parts.of(part).to_path_buf()),
+            remix,
+            &sections,
+        )
+        .await,
+    );
     let mut sung = Vec::new();
     if let Some(peaks) = crate::audio_peaks::peaks_of_parts(parts).await {
         let loudest = (peaks.iter().flat_map(|p| &p.peaks)).fold(0.0_f32, |a, b| a.max(*b));
@@ -595,6 +612,7 @@ async fn map_of(
     if let Some(rough) = rough {
         let _ = write!(map, "\n{rough}");
     }
+    map.push_str("\nhow the remixes people liked were built: library guide mixing. Read it before the first piece");
     if !remix.pieces.is_empty() {
         let _ = write!(map, "\nthe remix now:");
         for piece in &remix.pieces {
