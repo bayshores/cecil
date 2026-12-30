@@ -230,6 +230,8 @@ pub enum UiCommand {
         scope: crate::state::RewindScope,
     },
     StopAgent,
+    /// Stops one helper by its agent id. The agent that started it goes on.
+    StopHelper(String),
     /// Approves the active project's draft plan so the agent may tick steps done and build.
     ApprovePlan,
     /// Start the agent app again on the open video's last note (after it was not found).
@@ -2786,6 +2788,7 @@ async fn handle_ui_command(
             chat::rewind(&mut ctx, &message_id, scope).await
         }
         UiCommand::StopAgent => chat::stop_agent(&mut ctx).await,
+        UiCommand::StopHelper(agent) => chat::stop_helper(&mut ctx, &agent).await,
         UiCommand::SideChat(command) => side_chat::run(&mut ctx, command).await,
         UiCommand::WriteBack { question, text } => {
             Box::pin(chat::write_back(&mut ctx, &question, &text)).await;
@@ -3333,7 +3336,10 @@ async fn build_workspace_snapshot_inner(
     // Active crew presence across the workspace.
     let active_pid_ref = active_project.as_ref().map(|p| p.id.as_str());
     let crew_leaving = at_work::leaving_on(&crew_snap, active_pid_ref, &work_places, now_ms);
-    let crew = at_work::crew_on(&crew_snap, active_pid_ref, own_done, &work_places, now_ms);
+    let mut crew = at_work::crew_on(&crew_snap, active_pid_ref, own_done, &work_places, now_ms);
+    for agent in &mut crew {
+        agent.helper = service.helper_at_work(&agent.id).is_some();
+    }
 
     // The parts of the open video each agent holds, and the first scene's lanes.
     let held_parts: Vec<HeldPart> = crew_snap

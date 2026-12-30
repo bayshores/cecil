@@ -149,6 +149,10 @@ fn member_of(
             .filter(|call| call.agent_id == presence.agent_id)
             .find_map(|call| call.rev),
         last_call_ms: iso_ms(&presence.at).unwrap_or_default(),
+        came_ms: (snap.members.iter())
+            .find(|member| member.id == presence.agent_id)
+            .and_then(|member| iso_ms(&member.started_at))
+            .unwrap_or_default(),
         looks_at: (presence.time_seconds)
             .filter(|_| presence.active_tool.as_deref() == Some("look"))
             .map(|time_secs| crate::stage_follow::LookedAt {

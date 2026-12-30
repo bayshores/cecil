@@ -176,6 +176,7 @@ impl CecilWorkspaceView {
                 None
             }
             TimelineEvent::SeekTo(_)
+            | TimelineEvent::StopHelper(_)
             | TimelineEvent::DragPlayhead { .. }
             | TimelineEvent::ZoomBy(_)
             | TimelineEvent::PanBy(_)

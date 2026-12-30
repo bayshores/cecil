@@ -226,9 +226,14 @@ pub(crate) struct Bubble {
 
 /// The words on two lines at most, as even as they get.
 fn wrap(words: &str, measure: &dyn Fn(&str) -> f32) -> Vec<String> {
+    wrap_in(words, LINE, measure)
+}
+
+/// The same for lines `limit` wide.
+pub(crate) fn wrap_in(words: &str, limit: f32, measure: &dyn Fn(&str) -> f32) -> Vec<String> {
     let words: Vec<&str> = words.split_whitespace().collect();
     let whole = words.join(" ");
-    if measure(&whole) <= LINE || words.len() < 2 {
+    if measure(&whole) <= limit || words.len() < 2 {
         return vec![whole];
     }
     let halves = |at: usize| [words[..at].join(" "), words[at..].join(" ")];
@@ -236,13 +241,13 @@ fn wrap(words: &str, measure: &dyn Fn(&str) -> f32) -> Vec<String> {
     let even = (1..words.len())
         .map(halves)
         .min_by(|a, b| widest(a).total_cmp(&widest(b)));
-    if let Some(lines) = even.filter(|lines| widest(lines) <= LINE) {
+    if let Some(lines) = even.filter(|lines| widest(lines) <= limit) {
         return lines.to_vec();
     }
     // Too much for two lines: as much as fits, and "...".
     let fits = |from: usize, more: &str| {
         let line = |to: usize| format!("{}{more}", words[from..to].join(" "));
-        let last = (from + 1..=words.len()).rfind(|&to| measure(&line(to)) <= LINE);
+        let last = (from + 1..=words.len()).rfind(|&to| measure(&line(to)) <= limit);
         let to = last.unwrap_or((from + 1).min(words.len()));
         (to, line(to))
     };

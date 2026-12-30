@@ -3866,6 +3866,9 @@ impl CecilWorkspaceView {
             TimelineEvent::SeekTo(secs) => {
                 self.seek_to(secs);
             }
+            TimelineEvent::StopHelper(agent) => {
+                self.send_bridge_cmd(UiCommand::StopHelper(agent));
+            }
             TimelineEvent::DragPlayhead { secs, reach, free } => {
                 let rest = (!free).then(|| self.state.cut_near(secs, reach)).flatten();
                 if rest.is_some() && rest != self.timeline_glide.rests_on {

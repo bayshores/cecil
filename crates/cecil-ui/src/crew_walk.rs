@@ -26,6 +26,15 @@ pub(crate) fn way_out(workers: &[Worker], view: View) -> Duration {
     Duration::from_millis(drawings * 1000 / 12)
 }
 
+/// What only an agent has that another agent started.
+#[derive(Clone, Debug, PartialEq)]
+pub(crate) struct Helping {
+    /// When it began, in Unix milliseconds.
+    pub since_ms: i64,
+    /// When it was done; `None` while it works, and then it can be stopped.
+    pub left_ms: Option<i64>,
+}
+
 /// An agent the timeline has a place for.
 #[derive(Clone, Debug, PartialEq)]
 pub(crate) struct Worker {
@@ -46,6 +55,7 @@ pub(crate) struct Worker {
     /// The version of the video its last edit made, and whether that was a moment ago.
     pub saved_rev: Option<u64>,
     pub news: bool,
+    pub helper: Option<Helping>,
     /// What it is called: its job, else its app.
     pub name: String,
 }
@@ -237,6 +247,7 @@ mod tests {
 
     fn worker(id: &str, at_secs: f64, busy: bool) -> Worker {
         Worker {
+            helper: None,
             id: id.into(),
             who: Who::Claude,
             at_secs,

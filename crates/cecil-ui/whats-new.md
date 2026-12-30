@@ -41,6 +41,7 @@ You can now see how much AI each video took and how much of your plan is left.
 - The video jumps to whatever your agent is changing.
 - You can see which part each agent is working on.
 - Each agent tells you what it is working on.
+- You can stop one helper while the others keep going.
 
 ## 2026-12-28
 
