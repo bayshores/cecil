@@ -757,7 +757,7 @@ fn only_saved(target: &str) -> Option<String> {
     let id = extract_ref_id(target).filter(|id| !id.starts_with("yt:"))?;
     let site = crate::ref_fetch::from_web(&id).then(|| crate::ref_fetch::site_of(&id))?;
     Some(format!(
-        "a {site} video is studied once it is saved: library {{topic:\"inspire\", name:\"save {id}\", take:\"<what this edit takes>\"}}"
+        "a video from {site} is studied once it is saved: library {{topic:\"inspire\", name:\"save {id}\", take:\"<what this edit takes>\"}}"
     ))
 }
 
