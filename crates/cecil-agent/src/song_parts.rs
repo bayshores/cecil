@@ -9,13 +9,14 @@ use std::sync::Mutex;
 use std::thread::JoinHandle;
 use std::time::Duration;
 
+use cecil_audio::remix_faults::Sung;
 use cecil_audio::song_mix::ExternalStemBuffers;
 use cecil_audio::{DecodedClipCache, StereoAudio, WavSampleFormat};
 use cecil_audio_plan::SongPart;
 use cecil_ml::stems::{SONG_RATE, SongParts, Stereo, clean_voice, split_song, split_song_roughly};
 use cecil_ml::transcribe::WhisperModelSpec;
 use cecil_platform::{HelperDiscovery, HelperKind};
-use cecil_schema::{Document, Layer, Scene, SongRemix};
+use cecil_schema::{Document, Layer, RemixFault, Scene, SongRemix};
 use cecil_store::{CachePruner, MediaLibrary, parse_media_source};
 use serde_json::json;
 
@@ -253,6 +254,23 @@ fn keep(parts: [StereoAudio; 4], files: &PartFiles) -> Result<(), cecil_audio::A
     )?)
 }
 
+impl PartFiles {
+    /// The song a person works on is not the first one the cache lets go. Its waves and its words,
+    /// kept beside the parts, stay as new as they are, or they would be made again.
+    fn used_now(&self) {
+        let now = std::time::SystemTime::now();
+        for file in std::fs::read_dir(&self.folder)
+            .into_iter()
+            .flatten()
+            .flatten()
+        {
+            if let Ok(file) = std::fs::File::options().append(true).open(file.path()) {
+                let _ = file.set_modified(now);
+            }
+        }
+    }
+}
+
 /// Beside a remix's file: the pieces it was laid from.
 const REMIX: &str = ".remix";
 
@@ -264,25 +282,27 @@ fn kept_remix(file: &Path) -> Option<SongRemix> {
 fn laid_again(data_dir: &Path, file: &Path, remix: &SongRemix) -> Result<[StereoAudio; 4], String> {
     let song = parse_media_source(&remix.song).ok_or("no song")?;
     let song = file.with_file_name(song.id);
-    remixed(&split(data_dir, &song, None)?, remix)
+    Ok(remixed(&split(data_dir, &song, None)?, remix, &[])?.0)
 }
 
-/// The four parts of a remix from the parts of its song. Blocking.
-pub(crate) fn remixed(parts: &PartFiles, remix: &SongRemix) -> Result<[StereoAudio; 4], String> {
+/// The four parts of a remix from the parts of its song, and what is wrong with them. `words`: when
+/// the song's words are sung. Blocking.
+pub(crate) fn remixed(
+    parts: &PartFiles,
+    remix: &SongRemix,
+    words: &[[f64; 2]],
+) -> Result<([StereoAudio; 4], Vec<RemixFault>, Sung), String> {
     let read = |part| {
         cecil_audio::decode_file(&parts.of(part), Some(SONG_RATE)).map_err(|e| e.to_string())
     };
     let [drums, bass, vocals, other] = SongPart::ALL.map(read);
     let song = [drums?, bass?, vocals?, other?];
-    // The song a person works on is not the first one the cache lets go.
-    for part in SongPart::ALL {
-        if let Ok(file) = std::fs::File::options().append(true).open(parts.of(part)) {
-            let _ = file.set_modified(std::time::SystemTime::now());
-        }
-    }
+    parts.used_now();
     let clean = clean_singing(remix, &song);
-    cecil_audio::remix::remixed_parts(remix, song.each_ref(), clean.as_ref())
-        .map_err(|e| e.to_string())
+    let made = cecil_audio::remix::remixed_parts(remix, song.each_ref(), clean.as_ref())
+        .map_err(|e| e.to_string())?;
+    let (faults, sung) = cecil_audio::remix_faults::faults(remix, song.each_ref(), &made, words);
+    Ok((made, faults, sung))
 }
 
 /// The singing, cleaned where a piece of `remix` asks for it. `None` when none does.

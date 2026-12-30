@@ -19,6 +19,9 @@ pub struct SongRemix {
     pub beat: f64,
     /// In the order they were laid: a later piece takes the place of an earlier one.
     pub pieces: Vec<RemixPiece>,
+    /// What is wrong with its sound, measured when it was made.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub faults: Vec<RemixFault>,
     /// The layers that played the recording before, to go back to.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub before: Vec<Layer>,
@@ -79,6 +82,26 @@ pub struct RemixHit {
     pub seconds: f64,
     #[serde(default = "one", skip_serializing_if = "is_one")]
     pub gain: f64,
+}
+
+/// Something wrong with the sound at a second of the remix.
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct RemixFault {
+    pub kind: RemixFaultKind,
+    pub at: f64,
+    pub seconds: f64,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum RemixFaultKind {
+    /// Nearly silent where the song is not.
+    Hole,
+    /// A piece begins or ends inside a sung word.
+    CutWord,
+    /// Louder than the song ever gets.
+    TooLoud,
 }
 
 fn one() -> f64 {

@@ -33,6 +33,7 @@ impl CecilWorkspaceView {
                     return;
                 };
                 self.state.song.original_until = Some(end);
+                self.state.song.before = None;
                 self.state.song.alone = None;
                 self.sound_document = 0;
                 self.seek_to(start);
@@ -76,6 +77,8 @@ impl CecilWorkspaceView {
     /// are meant. `range` is what the note points at; seconds of the recording are not the
     /// video's, so they leave it.
     pub(super) fn about_song(&mut self, range: &mut Option<(f64, f64)>) -> Option<String> {
+        self.song_stage
+            .note_is_sent(self.state.song.about.is_some());
         let song = &mut self.state.song;
         let (part, about) = (song.pointed.take(), song.about.take());
         let (from, to) = (*range)?;
@@ -99,6 +102,7 @@ impl CecilWorkspaceView {
     pub(super) fn end_original_song(&mut self, now: f64) {
         if self.state.song.original_until.is_some_and(|end| now >= end) {
             self.state.song.original_until = None;
+            self.state.song.before = None;
             self.sound_document = 0;
         }
     }
@@ -146,8 +150,12 @@ impl CecilWorkspaceView {
                     layer.volume = 0.0;
                     layer.animations.clear();
                 }
-                None if music => match self.state.pointed_range {
-                    Some((from, _)) if layer.remix.is_some() => recorded(layer, from),
+                None if music => match (self.state.pointed_range, &song.before) {
+                    (_, Some(before)) if layer.remix.is_some() => {
+                        layer.src.clone_from(before);
+                        layer.remix = None;
+                    }
+                    (Some((from, _)), None) if layer.remix.is_some() => recorded(layer, from),
                     _ => cecil_audio_plan::mix_song::without_mixes(layer),
                 },
                 _ => {}

@@ -762,6 +762,32 @@ fn scene_mixer_evaluates_animated_volume_media_timing_and_scrub_reset() {
     // After media_start + media_duration (0.85..1.0s) should be silent
     assert_eq!(max_abs(&full.left[41_000..]), 0.0);
 
+    // A clip that is only cut in two sounds as before: nothing is eased where it goes on.
+    let sound = |cuts: &[(f64, f64, f64)]| {
+        let mut scene = scene.clone();
+        let clip = scene.layers.swap_remove(0);
+        scene.layers = (cuts.iter())
+            .map(|(start, duration, offset)| {
+                let mut clip = clip.clone();
+                clip.animations.clear();
+                (clip.media_start, clip.media_duration) = (*start, *duration);
+                clip.media_offset = *offset;
+                clip
+            })
+            .collect();
+        let mix = AudioMixer::from_scene(&scene, find, &cache, MixerConfig::default());
+        { mix.mixer }.render_all(1.0).left
+    };
+    let whole = sound(&[(0.2, 0.6, 0.1)]);
+    let apart = |other: Vec<f32>| {
+        let steps = whole.iter().zip(&other).map(|(a, b)| (a - b).abs());
+        steps.fold(0.0_f32, f32::max)
+    };
+    let cut = apart(sound(&[(0.2, 0.25, 0.1), (0.45, 0.35, 0.35)]));
+    assert!(cut < 0.001, "{cut}");
+    let skipped = apart(sound(&[(0.2, 0.25, 0.1), (0.45, 0.35, 0.4)]));
+    assert!(skipped > 0.05, "{skipped}");
+
     // Pull-based scrubbing in small 256-frame blocks matches non-zero audio and resets cleanly
     let mut blk_a = vec![0.0_f32; 256 * 2];
     let mut blk_b = vec![0.0_f32; 256 * 2];

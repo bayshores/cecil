@@ -2,7 +2,7 @@
 //! they went. How it is drawn is in `stage_song.rs`, when it comes and goes in `shell_song_stage.rs`.
 
 use cecil_audio_plan::remix_song::cuts_of;
-use cecil_schema::{Layer, RemixPiece, SongPart, SongRemix};
+use cecil_schema::{Layer, RemixFault, RemixFaultKind, RemixPiece, SongPart, SongRemix};
 use serde::{Deserialize, Serialize};
 
 use super::AppState;
@@ -19,6 +19,10 @@ pub struct SongStage {
     /// Where the parts of the recording begin, and what they are.
     pub sections: Vec<(f64, String)>,
     pub ribbons: Vec<Ribbon>,
+    /// What cecil measured to be wrong with the sound of the remix.
+    pub faults: Vec<RemixFault>,
+    /// The person's last note changed these ribbons. The remix as it was before can be heard.
+    pub changed: Vec<usize>,
     /// How far the recording is split into its parts, while it is.
     pub splits: Option<SplitSoFar>,
     /// The tool that splits songs is on its way: its size in MB.
@@ -138,6 +142,15 @@ pub fn section_name(kind: &str) -> String {
         "break" => "Calm".to_string(),
         "build" => "Build-up".to_string(),
         other => super::tries::capital(other),
+    }
+}
+
+/// A fault as it stands at its place.
+pub fn fault_words(fault: &RemixFault) -> &'static str {
+    match fault.kind {
+        RemixFaultKind::Hole => "The music drops out here",
+        RemixFaultKind::CutWord => "A word is cut off here",
+        RemixFaultKind::TooLoud => "Too loud here",
     }
 }
 

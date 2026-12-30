@@ -1,7 +1,7 @@
-//! Complete 170-rule quality catalog and execution runner.
+//! Complete 171-rule quality catalog and execution runner.
 //!
 //! Objective-gate catalog:
-//! - 170 rules total: 31 `Error`, 93 `Warn`, 46 `Info`
+//! - 171 rules total: 31 `Error`, 94 `Warn`, 46 `Info`
 //! - 17 pixel rules and 3 of the deep check (`needs_pixels: true`)
 //! - 1 `final_only` gate (`effect_fit`)
 //! - 1 `ask_only` rule (`source_jump`)
@@ -51,7 +51,7 @@ pub enum RuleEvaluator {
     Deep,
 }
 
-/// Static catalog entry for one of the 170 quality rules.
+/// Static catalog entry for one of the 171 quality rules.
 #[derive(Clone, Copy)]
 pub struct RuleSpec {
     pub code: &'static str,
@@ -188,6 +188,7 @@ pub const TECHNICAL_WARN_GATES: &[&str] = &[
     "music_hard_stop",
     "song_join_defect",
     "mid_vocal_chop",
+    "remix_fault",
     "uncredited_synth_sfx",
     "voice_under_bed",
     "speech_unplayed",
@@ -205,7 +206,7 @@ pub const SILENCED_BY: &[(&str, &[&str])] = &[
     ("text_slides", &["hold"]),
 ];
 
-/// Canonical 170-rule quality catalog in evaluation order.
+/// Canonical 171-rule quality catalog in evaluation order.
 pub static RULES: &[RuleSpec] = &[
     // 1..28: Error gates
     data_rule(
@@ -1542,6 +1543,14 @@ pub static RULES: &[RuleSpec] = &[
         Severity::Warn,
         sound_craft::check_mid_vocal_chop,
         "no volume drop of 75% within 0.6s inside a sung line",
+        false,
+        false,
+    ),
+    data_rule(
+        "remix_fault",
+        Severity::Warn,
+        sound_craft::check_remix_fault,
+        "a remixed song has no hole, no cut-off word and nothing louder than the song itself",
         false,
         false,
     ),

@@ -1,6 +1,6 @@
 //! The song opened into its parts.
 
-use cecil_schema::SongPart;
+use cecil_schema::{RemixFault, SongPart};
 
 use super::{cutting, song_wave};
 use crate::state::AppState;
@@ -112,7 +112,7 @@ pub(super) fn split() -> AppState {
 }
 
 /// The song was cut and laid in a new order; `picked`: the person points at one piece.
-pub(super) fn pieces(picked: bool) -> AppState {
+pub(super) fn pieces(picked: bool, faults: &[RemixFault]) -> AppState {
     let mut s = parts(None);
     let mut remix = cecil_schema::SongRemix {
         song_seconds: SECONDS,
@@ -150,11 +150,23 @@ pub(super) fn pieces(picked: bool) -> AppState {
             seconds: remix.seconds(),
         }),
         ribbons,
-        doing: (!picked).then(|| "Remixing".into()),
+        faults: faults.to_vec(),
+        changed: if picked { vec![2] } else { Vec::new() },
+        doing: (!picked && faults.is_empty()).then(|| "Remixing".into()),
         bar: remix.bar(),
         ..stage()
     });
     s
+}
+
+/// cecil found three places where the remix sounds wrong.
+pub(super) fn wrong() -> AppState {
+    use cecil_schema::RemixFaultKind::{CutWord, Hole, TooLoud};
+    let faults = [(Hole, 9.4, 0.5), (CutWord, 24.0, 0.4), (TooLoud, 44.0, 3.0)];
+    pieces(
+        false,
+        &faults.map(|(kind, at, seconds)| RemixFault { kind, at, seconds }),
+    )
 }
 
 /// Two mixes of the song wait for the person's pick.

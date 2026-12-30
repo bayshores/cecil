@@ -12,6 +12,7 @@ pub mod fx;
 pub mod live;
 pub mod music;
 pub mod remix;
+pub mod remix_faults;
 pub mod song_mix;
 
 #[cfg(test)]

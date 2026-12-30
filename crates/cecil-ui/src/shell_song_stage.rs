@@ -24,8 +24,16 @@ const BRIGHT: f32 = 1.5;
 const ALL_LAND: f32 = 3.0;
 /// After the last change the song keeps the big picture at least this long.
 const STAYS: Duration = Duration::from_secs(8);
+/// A fault is heard from this many seconds before it on.
+const BEFORE_FAULT: f64 = 1.5;
 /// That many new ribbons stay bright while the agent works; more would light up everything.
 const FEW: usize = 3;
+
+/// The remix when the person sent their last note.
+struct Before {
+    src: String,
+    ribbons: Vec<Ribbon>,
+}
 
 struct Shown {
     ribbon: Ribbon,
@@ -47,6 +55,9 @@ pub(super) struct SongStageView {
     changed: Option<Instant>,
     work: Option<SongWork>,
     pieces: Option<Vec<RemixPiece>>,
+    /// The file the remix plays from.
+    src: Option<String>,
+    before: Option<Before>,
     ribbons: Vec<Shown>,
     /// The recording whose sections are here or asked for.
     sections_of: Option<String>,
@@ -72,6 +83,8 @@ impl SongStageView {
             changed: None,
             work: None,
             pieces: None,
+            src: None,
+            before: None,
             ribbons: Vec::new(),
             sections_of: None,
             sections: Vec::new(),
@@ -81,6 +94,33 @@ impl SongStageView {
             last: None,
             tick: None,
         }
+    }
+
+    /// The person sent a note: what changes from now on is the answer to it. After a note about the
+    /// song they want to see that, so the song stays until they go back.
+    pub fn note_is_sent(&mut self, about_song: bool) {
+        self.asked |= self.open && about_song;
+        let ribbons = self.ribbons.iter().map(|shown| shown.ribbon.clone());
+        self.before = (self.src.clone()).map(|src| Before {
+            src,
+            ribbons: ribbons.collect(),
+        });
+        self.made_from = None;
+    }
+
+    /// The ribbons that were not there before the last note. When most are new it is another
+    /// remix, and nothing stands out.
+    fn changed_since_note(&self) -> Vec<usize> {
+        let Some(before) = &self.before else {
+            return Vec::new();
+        };
+        let was = |shown: &Shown| before.ribbons.iter().any(|old| old.is(&shown.ribbon));
+        let new = (self.ribbons.iter().enumerate()).filter(|(_, shown)| !was(shown));
+        let new: Vec<usize> = new.map(|(index, _)| index).collect();
+        if new.len() * 2 > self.ribbons.len() {
+            return Vec::new();
+        }
+        new
     }
 
     /// The song has something new to show.
@@ -294,6 +334,7 @@ impl CecilWorkspaceView {
                 opened || reduce_motion,
             );
             song.pieces = remix.map(|remix| remix.pieces.clone());
+            song.src = remix.and(layer).map(|layer| layer.src.clone());
             if remix.is_none() {
                 song.open = false;
             } else if !opened {
@@ -341,6 +382,8 @@ impl CecilWorkspaceView {
                 .map(|(layer, remix)| wave_of(peaks, &layer.src, remix.seconds())),
             sections: song.sections.clone(),
             ribbons: song.ribbons.iter().map(|s| s.ribbon.clone()).collect(),
+            faults: remix.map(|remix| remix.faults.clone()).unwrap_or_default(),
+            changed: song.changed_since_note(),
             splits,
             fetches,
             doing: work
@@ -392,6 +435,7 @@ impl CecilWorkspaceView {
         if song.ribbons.len() != stage.ribbons.len() {
             song.lay(stage.ribbons.clone(), true);
         }
+        let changed = stage.changed.clone();
         let new = song.ribbons.iter().filter(|s| s.lands.is_some()).count();
         // The one laid last is what is heard over the others.
         let heard = (song.ribbons.iter()).rposition(|s| s.ribbon.plays_at(second));
@@ -411,7 +455,9 @@ impl CecilWorkspaceView {
                 Some(_) => 0.0,
                 None if playing && heard == Some(index) => 1.0,
                 None if playing && shown.ribbon.plays_at(second) => 0.35,
-                None if !playing && original.is_none() && fresh => 1.0,
+                None if !playing && original.is_none() && (fresh || changed.contains(&index)) => {
+                    1.0
+                }
                 None => 0.0,
             };
             shown.lit.set(light, now());
@@ -507,10 +553,31 @@ impl CecilWorkspaceView {
             SongStageEvent::Pointed => self.handle_timeline_event(TimelineEvent::NoteRange, cx),
             SongStageEvent::HearOriginal => {
                 self.handle_timeline_event(TimelineEvent::HearOriginal, cx);
-                if !self.state.playing {
-                    self.handle_stage_event(StageEvent::TogglePlay, cx);
-                }
+                self.play_song(cx);
             }
+            SongStageEvent::HearBefore => {
+                self.handle_timeline_event(TimelineEvent::HearOriginal, cx);
+                let before = self.song_stage.before.as_ref();
+                self.state.song.before = before.map(|before| before.src.clone());
+                self.play_song(cx);
+            }
+            SongStageEvent::HearFault(index) => {
+                let Some(stage) = self.state.song_on_stage() else {
+                    return;
+                };
+                let Some(fault) = stage.faults.get(index) else {
+                    return;
+                };
+                let at = stage.in_scene(fault.at - BEFORE_FAULT);
+                self.seek_to(at.clamp(0.0, self.state.project.duration_secs));
+                self.play_song(cx);
+            }
+        }
+    }
+
+    fn play_song(&mut self, cx: &mut Context<Self>) {
+        if !self.state.playing {
+            self.handle_stage_event(StageEvent::TogglePlay, cx);
         }
     }
 }
@@ -521,7 +588,7 @@ mod tests {
 
     use cecil_agent::song_work::Split;
     use cecil_audio_plan::remix_song::{SaidPiece, lay};
-    use cecil_schema::{Document, LayerType, SongRemix};
+    use cecil_schema::{Document, LayerType, RemixFault, RemixFaultKind, SongRemix};
 
     use super::super::tests::TestEngine;
     use super::*;
@@ -529,6 +596,7 @@ mod tests {
     use crate::theme::BundledFonts;
 
     const SONG: &str = "/api/media/tide.wav";
+    const REMIX: &str = "/api/media/tide-remix.flac";
 
     /// A video of 40 s whose song is cut into `pieces`, or plays as recorded.
     fn video(pieces: serde_json::Value) -> Document {
@@ -544,7 +612,12 @@ mod tests {
                 ..Default::default()
             };
             lay(&mut remix, &said).unwrap();
-            song.src = "/api/media/tide-remix.flac".into();
+            remix.faults = vec![RemixFault {
+                kind: RemixFaultKind::Hole,
+                at: 6.0,
+                seconds: 0.4,
+            }];
+            song.src = REMIX.into();
             song.media_start = 2.0;
             song.remix = Some(Box::new(remix));
         }
@@ -662,6 +735,37 @@ mod tests {
         let (text, range) = said(&view, cx).expect("a note");
         assert_eq!(text, "[The original song, 20.0 to 40.0 s]\nmore of this");
         assert_eq!(range, None);
+
+        // What the agent changes after a note stands out, and can be heard as it was before.
+        let more = serde_json::json!([
+            { "from": 9, "bars": 4, "why": "The loud part first" },
+            { "from": 1, "bars": 2, "why": "Quiet" },
+            { "from": 5, "bars": 2, "why": "New" }
+        ]);
+        let less = serde_json::json!([more[0], more[1]]);
+        with!(|view| show(view, less.clone()));
+        said(&view, cx);
+        assert_eq!(with!(|_| ()).unwrap().changed, Vec::<usize>::new());
+        let stage = with!(|view| show(view, more.clone())).expect("the song");
+        assert_eq!(stage.changed, [2]);
+        press!("song-ribbon-2");
+        press!("song-hear-before");
+        view.update(cx, |view, _| {
+            assert!(view.state.playing);
+            let document = view.shown.document.clone().unwrap();
+            let heard = view.heard_document(document);
+            assert_eq!(heard.scenes[0].layers[0].src, REMIX);
+            view.end_original_song(60.0);
+            assert_eq!(view.state.song.before, None);
+            (view.state.playing, view.state.playhead_secs) = (false, 0.0);
+        });
+        // A fault is played from a little before it on.
+        press!("song-fault-0");
+        view.update(cx, |view, _| {
+            assert!(view.state.playing && view.state.playhead_secs == 2.0 + 6.0 - BEFORE_FAULT);
+            view.state.playing = false;
+            view.forget_song_about();
+        });
 
         // Back to the video, and there it stays while the agent goes on.
         press!("stage-song");
