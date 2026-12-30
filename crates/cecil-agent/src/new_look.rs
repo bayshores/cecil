@@ -6,7 +6,7 @@
 //! The first edit after the approval builds the storyboard's film once and keeps what it looks like
 //! on the approval (`FrozenBoard::look`). Every later edit only compares with that (`seen.rs`).
 
-use cecil_schema::{DashboardSettings, Document};
+use cecil_schema::{BoardShot, DashboardSettings, Document};
 use cecil_store::AgentState;
 use chrono::{SecondsFormat, Utc};
 use serde::{Deserialize, Serialize};
@@ -23,7 +23,7 @@ mod seen;
 mod shapes;
 mod take_out;
 
-use seen::{FilmLook, Look, Seen};
+use seen::{FilmLook, Look, Part, Seen};
 use take_out::Undo;
 
 /// The kind of the question's round in `state.stops`.
@@ -249,6 +249,18 @@ pub(crate) fn settle(
         }
         return None;
     }
+    let shots = shots_of(&state.boards[index]);
+    // The person sees every shot's final take in the rough cut.
+    let mut stops = crate::order::open_stops(state, settings, change.after).into_iter();
+    if stops.any(|(kind, _)| kind == "rough") {
+        news.retain(|seen| !final_take(seen, &shots, change.after));
+        if news.is_empty() {
+            if let Some(round) = round {
+                close(&mut state.stops[round], StopStatus::Lapsed);
+            }
+            return None;
+        }
+    }
     // The next edit builds the film again: until then nothing new is asked.
     if outdated(&state.boards[index]) {
         return None;
@@ -261,7 +273,7 @@ pub(crate) fn settle(
         return None;
     }
     let undos = undos(&news, change, &look, round.map(|round| &state.stops[round]));
-    let items = items(&news);
+    let items = items(&news, &shots);
     if let Some(round) = round {
         let stored = &mut state.stops[round];
         stored["undo"] = json!(undos);
@@ -292,6 +304,43 @@ pub(crate) fn settle(
         asked["status"] = json!("waiting_for_you");
     }
     Some(asked)
+}
+
+fn shots_of(entry: &Value) -> Vec<BoardShot> {
+    serde_json::from_value(entry["copy"]["shots"].clone()).unwrap_or_default()
+}
+
+/// The approved shot a moment of the video is in.
+fn shot_at(shots: &[BoardShot], at: f64) -> Option<&BoardShot> {
+    let mut shots = shots.iter();
+    shots.find(|shot| (shot.cue..shot.cue + shot.dur).contains(&at))
+}
+
+/// A picture, a clip or a drawing where an approved shot was, whose own picture is gone: that shot
+/// as it was finally filmed or drawn.
+fn final_take(seen: &Seen, shots: &[BoardShot], doc: &Document) -> bool {
+    let picture = match seen.look {
+        Look::Media(_) => true,
+        Look::Program(_) => seen.part == Part::Layer,
+        _ => false,
+    };
+    let Some(shot) = shot_at(shots, (seen.from + seen.to) / 2.0).filter(|_| picture) else {
+        return false;
+    };
+    let own = |other: &Seen| {
+        matches!(&other.look, Look::Media(file) if *file == shot.media)
+            && other.from < seen.to
+            && other.to > seen.from
+    };
+    shot.media != "none" && !seen::looks(doc).iter().any(own)
+}
+
+/// A later stop is asked: it shows all there is in the video, so the question that waits is over.
+pub(crate) fn seen_in_stop(state: &mut AgentState) {
+    let open = |round: &&mut Value| round["kind"] == KIND && crate::stops::is_waiting(round);
+    if let Some(round) = state.stops.iter_mut().rev().find(open) {
+        close(round, StopStatus::Lapsed);
+    }
 }
 
 fn now_iso() -> String {
@@ -341,13 +390,16 @@ fn undos(news: &[Seen], change: &Change<'_>, look: &FilmLook, round: Option<&Val
 struct Item {
     layer_ids: Vec<String>,
     name: String,
+    /// The approved shot it is first seen in, as the storyboard calls it.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    shot: Option<String>,
     from: f64,
     to: f64,
 }
 
 /// The new looks as a person reads them: the same thing in several places is one line, and what
 /// comes with new words or with a transition is not named on its own.
-fn items(news: &[Seen]) -> Vec<Item> {
+fn items(news: &[Seen], shots: &[BoardShot]) -> Vec<Item> {
     let owns = |layer: &str, of: fn(&Look) -> bool| {
         (news.iter()).any(|seen| seen.layer == layer && of(&seen.look))
     };
@@ -388,6 +440,7 @@ fn items(news: &[Seen]) -> Vec<Item> {
                 items.push(Item {
                     layer_ids: Vec::new(),
                     name: name.clone(),
+                    shot: shot_at(shots, seen.from).and_then(|shot| shot.name.clone()),
                     from,
                     to,
                 });
@@ -406,12 +459,15 @@ fn tenths(seconds: f64) -> f64 {
     crate::numbers::round(seconds, 1)
 }
 
-/// "a light that spreads out at 0:24 and a box behind the words (13 times, the first at 0:03)".
+/// "a light that spreads out at 0:24 in "The door" and a box behind the words (13 times, the first at 0:03)".
 fn listed(items: &[Value]) -> String {
     let mut lines: Vec<String> = (items.iter().take(NAMED))
         .map(|item| {
             let name = item["name"].as_str().unwrap_or("");
-            let at = clock(item["from"].as_f64().unwrap_or(0.0));
+            let mut at = clock(item["from"].as_f64().unwrap_or(0.0));
+            if let Some(shot) = item["shot"].as_str() {
+                at = format!("{at} in \"{shot}\"");
+            }
             let texts = name.ends_with('"') && name.contains(" new texts, ");
             match item["layerIds"].as_array().map_or(0, Vec::len) {
                 0 | 1 => format!("{name} at {at}"),
@@ -604,14 +660,20 @@ async fn still_in(
         return Ok(None);
     };
     let state = svc.agent_state().read(project_id).await?;
-    let mut news = approved(&state).map_or_else(Vec::new, |(_, look)| look.news(&entry.document));
+    let (mut news, shots) = match approved(&state) {
+        Some((index, look)) => (look.news(&entry.document), shots_of(&state.boards[index])),
+        None => return Ok(None),
+    };
     news.retain(|seen| {
         (undos.iter()).any(|undo| undo.scene == seen.scene && undo.layer == seen.layer)
     });
     if news.is_empty() {
         return Ok(None);
     }
-    let left: Vec<Value> = items(&news).iter().map(|item| json!(item)).collect();
+    let left: Vec<Value> = items(&news, &shots)
+        .iter()
+        .map(|item| json!(item))
+        .collect();
     let words = listed(&left);
     (svc.agent_state())
         .update(project_id, |state| {
