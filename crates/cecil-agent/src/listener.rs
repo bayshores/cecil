@@ -115,7 +115,7 @@ async fn ask_for_models(
     mut cache: ModelCache,
 ) -> ModelCache {
     let folder = crate::import_jobs::download_folder("models");
-    let list = ask_models(APP, program, &folder, env).await;
+    let list = ask_models(APP, program, &folder, &alone(env, &folder)).await;
     let _ = std::fs::remove_dir_all(&folder);
     if let (Ok(list), Some(key)) = (list, BinaryKey::of(program)) {
         let entry = ModelListEntry {
@@ -175,6 +175,15 @@ fn question(ask: &str, seconds: f64) -> String {
     )
 }
 
+/// Antigravity starts the MCP servers the person gave it, cecil too: that one gets this empty
+/// folder and never sees a video.
+fn alone(env: &BTreeMap<String, String>, folder: &Path) -> BTreeMap<String, String> {
+    let empty = folder.join("cecil").to_string_lossy().into_owned();
+    let mut env = env.clone();
+    env.insert("CECIL_DATA_DIR".to_string(), empty);
+    env
+}
+
 /// One turn of `ear` with the sound and the question.
 async fn listen(
     ear: &Ear,
@@ -200,7 +209,7 @@ async fn listen(
         side_chat: false,
         helpers: 0,
         hears: Some(Arc::new(sound)),
-        env_overrides: env.clone(),
+        env_overrides: alone(env, &folder),
     };
     let (stop, stopped) = watch::channel(false);
     let mut reached_out = false;
@@ -318,11 +327,8 @@ impl SoundCall<'_> {
         let Some(program) = crate::ready::find_provider(APP, &env) else {
             return Ok(Ready::Nobody(NO_MODEL));
         };
-        // Its own cecil, if it has one, sees this data folder and never another.
-        let folder = svc.config().data_dir.to_string_lossy().into_owned();
         let env: BTreeMap<String, String> = (["PATH", "HOME"].into_iter())
             .filter_map(|key| Some((key.to_string(), env.get(key)?.clone())))
-            .chain([("CECIL_DATA_DIR".to_string(), folder)])
             .collect();
         let kept = ModelCache::path_in(&svc.config().data_dir);
         let mut cache = ModelCache::load(&kept);
@@ -378,6 +384,13 @@ impl SoundCall<'_> {
                     "\n{name} listened to {from:.1}-{to:.1} s (its seconds count from {from:.1}) and says:\n{heard}\nIts times can be off by a second: take them from the sharp starts above. It names sounds; whether one is right is for the person's ear."
                 ));
                 answer.data["heard"] = json!({ "by": name, "text": heard });
+                // Of a call the person allowed, the agent is told the first line.
+                if self.caller.approved.is_some() {
+                    let heard = heard.split_whitespace().collect::<Vec<_>>().join(" ");
+                    let first =
+                        format!("{name} heard (the same call again has all of it): {heard}\n");
+                    answer.text.insert_str(0, &first);
+                }
             }
             Err(why) => {
                 let note = format!("\nNobody listened: {why}. Above is what cecil measured.");

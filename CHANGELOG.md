@@ -33,6 +33,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 - Settings > Performance, whose settings were saved and never read: the Quiet, Balanced and Full presets, frames at once, memory kept free, and graphics card or processor. Preview width is now in Settings > Video, and "Agents at once" in Settings > Agents (#494).
 
 ### Fixed
+- A step the person allowed is no longer called "stopped" while it still runs, when another cecil starts at that moment (#529). The model that listens for an agent no longer starts a cecil that sees the videos.
 - A clip or song that is only cut in two sounds as before: the short fade at every cut is left out where the sound goes on (#478).
 - After each `remix_song` call the words and waves of the song were made again. Its map takes a moment now, not a new listen (#478).
 - Settings > Storage counts what Clear really frees: old drafts were looked for in a folder that does not exist, and most pictures were left out. Its limits and the switch for previews now work (#490).

@@ -75,7 +75,7 @@ fn stub(ws: &TempWorkspace, updates: &str) -> Ear {
 while read -r line; do
   case "$line" in
     *'"initialize"'*) echo '{{"jsonrpc":"2.0","id":1,"result":{{"protocolVersion":1}}}}';;
-    *'"session/new"'*) echo "$line" > "$0.opened"; echo '{{"jsonrpc":"2.0","id":2,"result":{{"sessionId":"s1"}}}}';;
+    *'"session/new"'*) echo "$line" > "$0.opened"; echo "$CECIL_DATA_DIR" > "$0.folder"; echo '{{"jsonrpc":"2.0","id":2,"result":{{"sessionId":"s1"}}}}';;
     *'"session/prompt"'*) echo "$line" > "$0.asked"
 {updates}
       echo '{{"jsonrpc":"2.0","id":3,"result":{{"stopReason":"end_turn"}}}}';;
@@ -120,6 +120,11 @@ async fn the_ear_gets_the_sound_and_the_question_and_no_tool() {
         serde_json::from_str(&text).unwrap()
     };
     assert_eq!(line("agy.opened")["params"]["mcpServers"], json!([]));
+    let folder = std::fs::read_to_string(ws.dir.join("agy.folder")).unwrap();
+    assert!(
+        folder.contains("cecil-listen-"),
+        "never a folder with videos: {folder}"
+    );
     let parts = line("agy.asked")["params"]["prompt"].clone();
     assert_eq!(parts[0]["mimeType"], "audio/wav");
     assert_eq!(parts[1]["text"], "What rings?", "no rules of the chat");

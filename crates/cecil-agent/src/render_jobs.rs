@@ -8,6 +8,7 @@
 //!
 //! Files: `<data folder>/cache/render-jobs/<job id>.json`, at most `MOST_FILES`, oldest deleted.
 
+pub(crate) use cecil_store::is_alive;
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
@@ -35,11 +36,6 @@ fn file_of(data_dir: &Path, id: &str) -> Option<PathBuf> {
 /// Whether the job is still to be drawn or being drawn.
 pub(crate) fn is_active(job: &Value) -> bool {
     matches!(job["status"].as_str(), Some("queued" | "running"))
-}
-
-pub(crate) fn is_alive(pid: u64) -> bool {
-    // Signal 0 sends nothing: it only asks whether the process is there.
-    i32::try_from(pid).is_ok_and(|pid| pid > 0 && unsafe { libc::kill(pid, 0) } == 0)
 }
 
 /// The job file as saved, without the call it holds. A job whose process is gone has failed.

@@ -93,6 +93,9 @@ pub struct ApprovalRecord {
     pub via: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub words: Option<String>,
+    /// The process that runs the allowed call. Only when it is gone was the call cut off.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub run_by: Option<u32>,
     pub result: Option<ApprovalResult>,
     #[serde(flatten)]
     pub extra: BTreeMap<String, Value>,
@@ -360,6 +363,12 @@ fn read_dashboard_file(file: &Path) -> Option<(DashboardFile, Vec<String>)> {
     Some((saved, dropped))
 }
 
+/// Whether a process still runs.
+pub fn is_alive(pid: u64) -> bool {
+    // Signal 0 sends nothing: it only asks whether the process is there.
+    i32::try_from(pid).is_ok_and(|pid| pid > 0 && unsafe { libc::kill(pid, 0) } == 0)
+}
+
 impl DashboardStateStore {
     /// Open `agent/dashboard.json` with forgiving settings load (`cecil_schema::load_settings`)
     /// and automatic crash recovery of mid-flight `allowed` approvals.
@@ -372,7 +381,8 @@ impl DashboardStateStore {
         // Crash recovery: mid-flight allowed entries without a result are marked failed.
         let mut recovered_approvals = 0usize;
         for entry in &mut saved.approvals {
-            if entry.status == "allowed" && !entry.resend && entry.result.is_none() {
+            let runs = entry.run_by.is_some_and(|pid| is_alive(u64::from(pid)));
+            if entry.status == "allowed" && !entry.resend && entry.result.is_none() && !runs {
                 entry.result = Some(ApprovalResult {
                     text: "The app stopped before the approved action finished.".to_string(),
                     is_error: true,
@@ -786,6 +796,7 @@ impl DashboardStateStore {
                         _ => None,
                     },
                     words: nobody.clone(),
+                    run_by: None,
                     result: by_auto.then(|| ApprovalResult {
                         text: "Auto mode let it go on.".to_string(),
                         is_error: false,
@@ -899,6 +910,7 @@ impl DashboardStateStore {
                 "denied".to_string()
             };
             approval.answered_at = Some(now_iso());
+            approval.run_by = (ans.decision == "allow").then(std::process::id);
             approval.note = clean_note;
             approval.always = Some(always);
             let via = match (nobody, chat) {

@@ -130,6 +130,7 @@ impl DashboardStateStore {
                         always: None,
                         via: None,
                         words: None,
+                        run_by: None,
                         result: None,
                         extra: BTreeMap::new(),
                     }
