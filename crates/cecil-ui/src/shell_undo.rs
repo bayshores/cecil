@@ -124,4 +124,45 @@ mod tests {
             assert!(saved.contains(&choice), "{choice:?} in {saved:?}");
         }
     }
+    /// The button for changes nobody looked at yet stands in the row with Play, whole and on
+    /// nothing else.
+    #[gpui::test]
+    fn the_button_for_new_changes_covers_nothing(cx: &mut gpui::TestAppContext) {
+        let (view, cx) = cx.add_window_view(|_, cx| {
+            let mut state = AppState::demo_populated();
+            state.settings.reduce_motion = true;
+            for agent in &mut state.crew {
+                agent.working = false;
+            }
+            CecilWorkspaceView::with_exact_state(state, BundledFonts::default(), None, cx)
+        });
+        for (w, h) in [(1280.0, 800.0), (900.0, 700.0), (640.0, 520.0)] {
+            cx.simulate_resize(gpui::size(px(w), px(h)));
+            view.update(cx, |view, cx| {
+                view.state.unread_changes_count = 2;
+                cx.notify();
+            });
+            cx.run_until_parked();
+            let new = cx.debug_bounds("stage-mark-seen").expect("the button");
+            let play = cx.debug_bounds("stage-play").expect("Play");
+            let (row, middle) = (play.center().y, new.center().y);
+            assert!(
+                (row - middle).abs() < px(3.0),
+                "{w}: {new:?} beside {play:?}"
+            );
+            assert!(new.left() > play.right(), "{w}: {new:?} {play:?}");
+            if let Some(lock) = cx.debug_bounds("stage-lock-beat") {
+                assert!(new.right() <= lock.left(), "{w}: {new:?} {lock:?}");
+            }
+            if let Some(full) = cx.debug_bounds("stage-full-screen") {
+                assert!(full.right() <= px(w), "{w}: {full:?}");
+            }
+        }
+        cx.simulate_resize(gpui::size(px(1280.0), px(800.0)));
+        cx.run_until_parked();
+        let new = cx.debug_bounds("stage-mark-seen").expect("the button");
+        cx.simulate_click(new.center(), gpui::Modifiers::default());
+        cx.run_until_parked();
+        view.read_with(cx, |view, _| assert_eq!(view.state.unread_changes_count, 0));
+    }
 }

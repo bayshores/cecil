@@ -296,6 +296,7 @@ async fn look_fields_body() {
     let saved = saved.expect("save");
     assert!(saved.text.contains(" as two-shots in "), "{}", saved.text);
     assert!(saved.data["strips"].as_u64() >= Some(1), "{}", saved.text);
+    a_stretch_is_seen_large_and_on_time(&look).await;
     let strips = look(json!({ "mode": "reference", "ref": "two-shots" })).await;
     let strips = strips.expect("reference strips");
     assert!(
@@ -961,5 +962,33 @@ async fn look_fields_body() {
     assert!(
         outside.to_string().contains("in % of the clip"),
         "{outside}"
+    );
+}
+
+/// `look reference {from, to}`: every frame of a short stretch, each under its own time. The red
+/// shot turns blue at 1 s sharp.
+async fn a_stretch_is_seen_large_and_on_time(
+    look: &impl AsyncFn(serde_json::Value) -> Result<ToolResponse, AgentError>,
+) {
+    let close = json!({ "mode": "reference", "ref": "two-shots", "from": 0.875, "to": 1.125 });
+    let close = look(close).await.expect("close look");
+    assert_eq!(close.data["frames"], 6, "{}", close.text);
+    let path = close.data["path"].as_str().expect("path");
+    let picture = image::open(path).expect("picture").to_rgb8();
+    assert_eq!(picture.dimensions(), (480 * 3, (270 + 22) * 2));
+    let blue = |index: u32| {
+        let at = picture.get_pixel((index % 3) * 480 + 240, (index / 3) * 292 + 150);
+        at[2] > at[0]
+    };
+    let turns: Vec<bool> = (0..6).map(blue).collect();
+    assert_eq!(turns, [false, false, false, true, true, true]);
+    // One moment, a part of it.
+    let part = json!({ "mode": "reference", "ref": "two-shots", "from": 1.5, "to": 1.5,
+        "crop": [0, 0, 50, 50] });
+    let part = look(part).await.expect("one moment");
+    let path = part.data["path"].as_str().expect("path");
+    assert_eq!(
+        image::image_dimensions(path).expect("size"),
+        (320, 180 + 22)
     );
 }

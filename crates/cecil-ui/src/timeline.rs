@@ -269,7 +269,6 @@ pub enum TimelineEvent {
     DuplicateSelected,
     ToggleMuteSelected,
     AskAgentAboutSelected,
-    MarkSeen,
     /// A drag along the ruler points at a stretch of time (start, end seconds).
     PointRange(f64, f64),
     /// Write a note about the pointed range.
@@ -876,7 +875,7 @@ where
                     (track.start as f32 * track.px_per_sec() / 44.0).clamp(0.0, 1.0),
                 )),
         )
-        .child(over_rows(frame, track, playhead_x, line_h, crew_works))
+        .child(over_rows(frame, track, playhead_x, line_h))
         .children(over_line)
         .child(versions)
         .child(
@@ -896,7 +895,6 @@ where
         .children(marquee)
         .children(pointed)
         .children(selection_bar)
-        .child(new_changes_chip(state, crew_works, theme, on_event))
 }
 
 fn over(place: Place) -> Div {
@@ -1566,7 +1564,6 @@ fn over_rows(
     track: Track,
     playhead_x: f32,
     rows_h: f32,
-    crew_works: bool,
 ) -> impl IntoElement + use<> {
     let TimelineFrame {
         state, theme, edit, ..
@@ -1591,9 +1588,7 @@ fn over_rows(
             0.0,
             ink.opacity(0.6 * fade(x)),
         ));
-        // No time runs under the button for new changes (`new_changes_chip`).
-        let covered = state.unread_changes_count > 0 && !crew_works && x > width - 130.0;
-        if named && !covered {
+        if named {
             let words = format_ruler_tick(tick, step);
             let room = 40.0;
             // Centered on its tick, and inside the window at the film's start. A time gives way
@@ -1670,34 +1665,6 @@ fn over_rows(
     )
     .absolute()
     .inset_0()
-}
-
-/// "3 new": the agent changed clips since the person looked; a click marks them seen.
-fn new_changes_chip<F>(
-    state: &AppState,
-    crew_works: bool,
-    theme: &CecilTheme,
-    on_event: F,
-) -> impl IntoElement
-where
-    F: Fn(TimelineEvent, &mut Window, &mut App) + Clone + 'static,
-{
-    let unread = state.unread_changes_count;
-    let theme = *theme;
-    crate::motion::presence_keep(
-        "timeline-new-chip",
-        // On a storyboard the clips are not the video's yet, and agents at work are not done.
-        (unread > 0 && !crew_works && !state.shows_storyboard_film()).then_some(unread),
-        move |unread, t| {
-            div().absolute().right(px(SIDE)).top_0().opacity(t).child(
-                cinema::button("timeline-mark-seen", format!("{unread} new"), &theme)
-                    .spoken(format!("Mark {unread} changes as seen"))
-                    .on_click(move |_, window, cx| {
-                        on_event(TimelineEvent::MarkSeen, window, cx);
-                    }),
-            )
-        },
-    )
 }
 
 /// Invisible left/right 8px trim edge strips plus a body to pick, move and open the menu on.
