@@ -131,7 +131,7 @@ async fn a_note_for_one_agent_reaches_only_that_agent() {
     let add = json!({ "action": "add", "text": "Make the lamp blue", "to": "team-light" });
     // Only the person says who a note is for.
     assert!(call(add.clone(), agent("team-sound")).await.is_err());
-    call(add.clone(), you.clone()).await.expect("add");
+    call(add, you).await.expect("add");
     let other = call(list.clone(), agent("team-sound")).await.unwrap();
     assert!(!other.text.contains("lamp"), "{}", other.text);
     let state = svc.agent_state().read(&pid).await.unwrap();
@@ -148,11 +148,6 @@ async fn a_note_for_one_agent_reaches_only_that_agent() {
     );
     let state = svc.agent_state().read(&pid).await.unwrap();
     assert_eq!(state.notes[0]["status"], "seen");
-    let again = call(list.clone(), agent("team-light")).await.unwrap();
+    let again = call(list, agent("team-light")).await.unwrap();
     assert!(!again.text.contains("[inbox]"), "{}", again.text);
-    // An agent that ended before it read a note leaves it to whoever calls next.
-    call(add, you).await.expect("add again");
-    svc.free_notes_for(&pid, "team-light").await.unwrap();
-    let next = call(list, agent("team-sound")).await.unwrap();
-    assert!(next.text.contains("[inbox] N2: "), "{}", next.text);
 }

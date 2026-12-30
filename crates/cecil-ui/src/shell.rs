@@ -18,6 +18,7 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use cecil_agent::AgentService;
+use cecil_agent::helpers::SWARM;
 use cecil_agent::shoot_screen::ShootButton;
 use cecil_platform::{AmbientLoopPlayer, VideoSurfaceProvider};
 use cecil_schema::{ApprovalMode, Document};
@@ -33,10 +34,7 @@ use tokio::sync::mpsc;
 use crate::drawer::DrawerEvent;
 use crate::export_menu::ExportChoice;
 use crate::input::{ActiveTextField, TextKeyOutcome, apply_key_down};
-use crate::live_bridge::{
-    FilesFor, LiveDesktopBridge, LiveEvent, UiCommand, note_with_files, with_frame_tag,
-};
-use crate::model_switch::active_provider_key;
+use crate::live_bridge::{FilesFor, LiveDesktopBridge, LiveEvent, UiCommand, note_with_files};
 use crate::motion::{AnimatedFloat, MotionSpec, SoftValue, SurfaceReveal, sample_overlay_motion};
 use crate::new_video::{PromptFocusHandler, locate_stage_theme_loop_path};
 use crate::overlays::{OverlayEvent, filter_palette_commands, render_overlay_moving};
@@ -60,7 +58,6 @@ use crate::state::{
     UndoTurn, format_moment,
 };
 use crate::statusbar::{render_crash_notice, render_status_toast_in, toast_hold_secs};
-use crate::swarm_sheet::team_for;
 use crate::theme::{Breakpoint, BundledFonts, CecilTheme, Geometry, ThemeMode, ThemePreference};
 use crate::timeline::{
     ClipDragKind, TimelineClipDrag, TimelineContextMenu, TimelineEvent, TimelineMarqueeDrag,
@@ -2750,10 +2747,10 @@ impl CecilWorkspaceView {
         if self.run_slash_draft(cx) {
             return;
         }
-        let goal = typed_swarm(&self.state.new_video_prompt);
-        let team = (goal.is_some())
-            .then(|| team_for(&self.state, &self.state.settings.selected_agent_app));
-        let mut prompt = goal.unwrap_or_else(|| self.state.new_video_prompt.trim().to_string());
+        let mut prompt = match typed_swarm(&self.state.new_video_prompt) {
+            Some(goal) => format!("{SWARM}{goal}"),
+            None => self.state.new_video_prompt.trim().to_string(),
+        };
         if prompt.is_empty() && self.state.new_video_attachments.is_empty() {
             self.active_field = ActiveTextField::NewVideoPrompt;
             self.pending_focus_window = true;
@@ -2796,9 +2793,7 @@ impl CecilWorkspaceView {
         }];
         self.timeline_shown_anim.snap(0.0);
         let agent_label = self.state.settings.selected_agent_app.trim();
-        let start_phase = if let Some(team) = &team {
-            format!("Starting {} agents", team.len())
-        } else if agent_label.is_empty() {
+        let start_phase = if agent_label.is_empty() {
             "Starting agent".to_string()
         } else {
             format!("Starting {agent_label}")
@@ -2815,7 +2810,6 @@ impl CecilWorkspaceView {
             fps,
             starter: None,
             attachments,
-            team,
         });
     }
 
@@ -2832,17 +2826,20 @@ impl CecilWorkspaceView {
             return;
         }
         let goal = typed_swarm(&self.chat_draft);
-        let as_team = goal.is_some();
+        let with_helpers = goal.is_some();
         let words = goal.unwrap_or_else(|| self.chat_draft.trim().to_string());
         let text = message_with_tools(&self.state.chat_tools, &words);
         if text.is_empty() && self.state.note_files.is_empty() {
             return;
         }
         // The note stays in the field: it would reach nobody without the engine.
-        if self.engine_off() || (as_team && !self.swarm_can_start()) {
+        if self.engine_off() {
             return;
         }
-        let text = note_with_files(&text, &std::mem::take(&mut self.state.note_files));
+        let mut text = note_with_files(&text, &std::mem::take(&mut self.state.note_files));
+        if with_helpers {
+            text.insert_str(0, SWARM);
+        }
         self.chat_draft.clear();
         self.state.own_look = false;
         self.state.chat_tools.clear();
@@ -2872,6 +2869,8 @@ impl CecilWorkspaceView {
         let pointed = std::mem::take(&mut self.state.pointed_items);
         let part = crate::note_goes::part_of(&self.state, spot.is_some(), range, &pointed)
             .filter(|_| drawing.is_none() && about_song.is_none());
+        // The agent that leads shares out the work, not a helper.
+        let part = part.filter(|_| !with_helpers);
         let helper = part.and_then(|part| crate::note_goes::helper_on(&self.state, &part));
         let agent_text = if let Some(about) = &drawing {
             format!("{about}{text}")
@@ -2893,23 +2892,6 @@ impl CecilWorkspaceView {
         let spot_px =
             spot.map(|(x, y)| ((x * w as f32).round() as i64, (y * h as f32).round() as i64));
 
-        // "/swarm" starts a team on these words. The next ones go to the agent again.
-        if as_team {
-            let team = team_for(&self.state, active_provider_key(&self.state));
-            self.show_as_said(text, frame_time);
-            self.state.model_switch_open = false;
-            self.state.swarm_strip_dismissed_id = None;
-            self.state.swarm_steer_target = None;
-            self.state
-                .voice
-                .start(format!("Starting {} agents", team.len()));
-            self.send_bridge_cmd(UiCommand::LaunchSwarm {
-                goal: agent_text,
-                team,
-            });
-            return;
-        }
-
         let note = Note {
             text,
             for_agent: agent_text,
@@ -2919,15 +2901,14 @@ impl CecilWorkspaceView {
             helper,
             go_on: None,
         };
-        if self.write_to_question(&note) {
+        if !with_helpers && self.write_to_question(&note) {
             self.ask_again_later(cx);
         } else {
             self.send_note(note, intent);
         }
     }
 
-    /// Sends `note` to the agent: the one way a note goes, from any button or field. A team at
-    /// work gets it at once (or the one member picked). While an agent works the note waits for
+    /// Sends `note` to the agent: the one way a note goes, from any button or field. While an agent works the note waits for
     /// its turn, unless it steers. One about a part that a helper works on is for that helper. Without an engine to take it, cecil says so instead.
     fn send_note(&mut self, note: Note, intent: ChatSendIntent) {
         if self.engine_off() {
@@ -2951,21 +2932,6 @@ impl CecilWorkspaceView {
                 range,
                 spot,
             }));
-            return;
-        }
-        if crate::swarm_sheet::active_swarm_count(&self.state) > 0 {
-            let worker_id = self.state.swarm_steer_target.clone();
-            let target_note = crate::swarm_sheet::active_steer_target_label(&self.state);
-            self.show_as_said(shown, frame_time);
-            self.state.status_flash = Some(match target_note {
-                Some(role) => format!("Steered {role}."),
-                None => "Steered all active swarm agents.".to_string(),
-            });
-            self.send_bridge_cmd(UiCommand::SteerSwarm {
-                worker_id,
-                note: with_frame_tag(&text, frame_time, range),
-                go_on,
-            });
             return;
         }
         // What the person says while cecil films ("wrong version") counts now, not after the turn.
@@ -3705,32 +3671,11 @@ impl CecilWorkspaceView {
                 let same = self.state.swarm_expanded_worker.as_deref() == Some(worker_id.as_str());
                 self.state.swarm_expanded_worker = if same { None } else { Some(worker_id) };
             }
-            SwarmEvent::SetSteerTarget(target) => {
-                self.state.swarm_steer_target = target;
-            }
-            SwarmEvent::PauseWorker(worker_id) => {
-                self.send_bridge_cmd(UiCommand::SteerSwarm {
-                    worker_id: Some(worker_id),
-                    note: "Pause after current step.".to_string(),
-                    go_on: None,
-                });
-            }
-            SwarmEvent::StopWorker(worker_id) => {
-                if self.state.swarm_steer_target.as_deref() == Some(worker_id.as_str()) {
-                    self.state.swarm_steer_target = None;
-                }
-                self.send_bridge_cmd(UiCommand::StopSwarmWorker { worker_id });
-            }
-            SwarmEvent::StopAll => {
-                self.state.swarm_steer_target = None;
-                self.send_bridge_cmd(UiCommand::StopAllSwarm);
-            }
             SwarmEvent::DismissFinished => {
                 if let Some(session) = &self.state.swarm_session {
                     self.state.swarm_strip_dismissed_id = Some(session.id.clone());
                 }
                 self.state.swarm_expanded_worker = None;
-                self.state.swarm_steer_target = None;
             }
         }
     }
@@ -5432,11 +5377,6 @@ impl CecilWorkspaceView {
             member.working = false;
         }
         self.state.status_flash = Some("Stopped agent.".to_string());
-        // A team works beside the agent of the conversation.
-        if crate::swarm_sheet::active_swarm_count(&self.state) > 0 {
-            self.state.swarm_steer_target = None;
-            self.send_bridge_cmd(UiCommand::StopAllSwarm);
-        }
     }
 
     fn open_rewind_picker(&mut self, direct_message_id: Option<String>) {
@@ -7916,7 +7856,7 @@ mod tests {
     }
 
     #[gpui::test]
-    fn swarm_starts_a_team_for_one_message_on_home_and_in_the_chat(cx: &mut gpui::TestAppContext) {
+    fn swarm_asks_one_agent_to_lead_on_home_and_in_the_chat(cx: &mut gpui::TestAppContext) {
         cx.update(register_workspace_keybindings);
         let (_engine, bridge, mut cmd_rx) = TestEngine::start("cecil-shell-swarm");
         let mut state = AppState::demo_populated();
@@ -7942,16 +7882,6 @@ mod tests {
                 .filter(|cmd| !matches!(cmd, UiCommand::KeepPlace(_)))
                 .collect::<Vec<_>>()
         };
-        let check = |team: &[cecil_agent::swarm::SwarmWorkerSpec]| {
-            let roles: Vec<_> = team.iter().map(|w| w.role.as_str()).collect();
-            assert_eq!(roles, ["director", "motion", "sound"]);
-            for worker in team {
-                assert_eq!(worker.provider, cecil_agent::providers::ProviderKind::Codex);
-                assert_eq!(worker.model.as_deref(), Some("codex-one"));
-                assert_eq!(worker.effort.as_deref(), Some("high"));
-            }
-        };
-
         // On its own it starts nothing: it stays in the box and asks for the words.
         cx.simulate_keystrokes("/ s w enter");
         view.read_with(cx, |v, _| {
@@ -7968,50 +7898,28 @@ mod tests {
         assert!(sent().is_empty());
         cx.simulate_keystrokes("enter");
         match &sent()[..] {
-            [UiCommand::CreateProject { prompt, team, .. }] => {
-                assert_eq!(prompt, "a film");
-                check(team.as_deref().expect("a team"));
-            }
+            [UiCommand::CreateProject { prompt, .. }] => assert_eq!(prompt, "/swarm a film"),
             other => panic!("{other:?}"),
         }
 
-        // In the chat of the video, then once more for one agent.
-        let say = |cx: &mut gpui::VisualTestContext, words: &str| {
+        // In the chat it is one message like any other. While the agent works it waits its turn.
+        let mut say = |cx: &mut gpui::VisualTestContext, working: bool| {
             view.update_in(cx, |v, window, cx| {
-                v.state.voice.working = false;
-                v.chat_draft = words.to_string();
+                v.state.voice.working = working;
+                v.chat_draft = "/Swarm faster cuts".to_string();
                 v.handle_drawer_event(DrawerEvent::SendChat, window, cx);
+                assert!(v.chat_draft.is_empty());
             });
+            sent()
         };
-        say(cx, "/swarm faster cuts");
-        match &sent()[..] {
-            [UiCommand::LaunchSwarm { goal, team }] => {
-                assert_eq!(goal, "faster cuts");
-                check(team);
-            }
+        match &say(cx, false)[..] {
+            [UiCommand::SendChat { text, .. }] => assert_eq!(text, "/swarm faster cuts"),
             other => panic!("{other:?}"),
         }
-        say(cx, "now louder");
-        let commands = sent();
-        assert!(
-            matches!(&commands[..], [UiCommand::SendChat { .. }]),
-            "{commands:?}"
-        );
-
-        // A second team waits for the first, and the words stay.
-        view.update(cx, |v, _| {
-            v.state.swarm_session = crate::fixtures::fixture("team")
-                .expect("fixture")
-                .video
-                .swarm_session;
-            assert!(crate::swarm_sheet::active_swarm_count(&v.state) > 0);
-        });
-        say(cx, "/swarm another");
-        assert!(sent().is_empty());
-        view.read_with(cx, |v, _| {
-            assert_eq!(v.chat_draft, "/swarm another");
-            assert!(v.state.status_flash.is_some());
-        });
+        match &say(cx, true)[..] {
+            [UiCommand::QueueChat { text, .. }] => assert_eq!(text, "/swarm faster cuts"),
+            other => panic!("{other:?}"),
+        }
     }
 
     #[gpui::test]
@@ -9548,41 +9456,11 @@ mod tests {
     }
 
     #[gpui::test]
-    fn a_note_from_any_button_goes_to_the_working_team(cx: &mut gpui::TestAppContext) {
-        let (_engine, bridge, mut commands) = TestEngine::start("cecil-shell-team-notes");
-        let state = crate::fixtures::fixture("team").expect("fixture");
-        assert!(crate::swarm_sheet::active_swarm_count(&state) > 0);
-        let (view, cx) = cx.add_window_view(|_, cx| {
-            CecilWorkspaceView::with_exact_state(state, BundledFonts::default(), None, cx)
-        });
-        view.update(cx, |v, cx| {
-            v.live_bridge = Some(bridge);
-            v.state.playhead_secs = 2.0;
-            v.handle_stage_event(StageEvent::RedoWithReason("too fast".into()), cx);
-            v.chat_draft = "warmer".to_string();
-            v.submit_active_field(ActiveTextField::ChatComposer, false, cx);
-        });
-        let steered: Vec<String> = std::iter::from_fn(|| commands.try_recv().ok())
-            .filter_map(|cmd| match cmd {
-                UiCommand::SteerSwarm { note, .. } => Some(note),
-                UiCommand::QueueChat { .. } | UiCommand::SendChat { .. } => {
-                    panic!("the team does not get it: {cmd:?}")
-                }
-                _ => None,
-            })
-            .collect();
-        // The team is told which moment a note is about.
-        let redo = "[0:02] Redo around 0:02: too fast.";
-        assert_eq!(steered, [redo, "warmer"]);
-    }
-
-    #[gpui::test]
     fn stray_letters_answer_and_stop_nothing(cx: &mut gpui::TestAppContext) {
         cx.update(register_workspace_keybindings);
         let (_engine, bridge, mut commands) = TestEngine::start("cecil-shell-stop");
         let mut state = crate::fixtures::fixture("team").expect("fixture");
         state.voice.active_render = None;
-        assert!(crate::swarm_sheet::active_swarm_count(&state) > 0);
         let (view, cx) = cx.add_window_view(|_, cx| {
             let mut view =
                 CecilWorkspaceView::with_exact_state(state, BundledFonts::default(), None, cx);
@@ -9599,10 +9477,7 @@ mod tests {
         cx.simulate_keystrokes("a d y shift-a shift-d");
         let sent: Vec<_> = std::iter::from_fn(|| commands.try_recv().ok()).collect();
         let answers = |cmd: &UiCommand| {
-            matches!(
-                cmd,
-                UiCommand::StopAgent | UiCommand::StopAllSwarm | UiCommand::AnswerDecision { .. }
-            )
+            matches!(cmd, UiCommand::StopAgent | UiCommand::AnswerDecision { .. })
         };
         assert!(!sent.iter().any(answers), "{sent:?}");
 
@@ -9614,7 +9489,7 @@ mod tests {
         });
         let stops = |commands: &mut tokio::sync::mpsc::UnboundedReceiver<UiCommand>| {
             std::iter::from_fn(|| commands.try_recv().ok())
-                .any(|cmd| matches!(cmd, UiCommand::StopAllSwarm))
+                .any(|cmd| matches!(cmd, UiCommand::StopAgent))
         };
         cx.simulate_keystrokes("escape");
         assert!(!view.read_with(cx, |v, _| v.state.model_switch_open) && !stops(&mut commands));

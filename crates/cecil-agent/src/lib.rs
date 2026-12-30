@@ -385,7 +385,7 @@ pub struct AgentService {
     helpers: Arc<helpers::HelperRegistry>,
     chat: Arc<chat::ChatManager>,
     side_chats: Arc<chat::ChatManager>,
-    swarm: Arc<swarm::SwarmManager>,
+    old_teams: Arc<swarm::OldTeams>,
     ready_probe: Arc<ready::ReadyProbe>,
     event_tx: broadcast::Sender<Value>,
     app_streams: Arc<AtomicUsize>,
@@ -454,7 +454,7 @@ impl AgentService {
         let crew_reg = Arc::new(crew::CrewRegistry::open(&agent_dir));
         let chat_mgr = Arc::new(chat::ChatManager::new(data_dir));
         let side_chats = Arc::new(chat::ChatManager::for_side_chats(data_dir));
-        let swarm_mgr = Arc::new(swarm::SwarmManager::new(data_dir.clone()));
+        let old_teams = Arc::new(swarm::OldTeams::new(data_dir.clone()));
         let ready_probe = Arc::new(ready::ReadyProbe::new(
             data_dir.clone(),
             config.repo_root.clone(),
@@ -477,7 +477,7 @@ impl AgentService {
             helpers: Arc::default(),
             chat: chat_mgr,
             side_chats,
-            swarm: swarm_mgr,
+            old_teams,
             ready_probe,
             event_tx,
             app_streams: Arc::new(AtomicUsize::new(0)),
@@ -878,9 +878,9 @@ impl AgentService {
         &self.chat
     }
 
-    /// Access the per-project multi-agent swarm manager.
-    pub fn swarm(&self) -> &swarm::SwarmManager {
-        &self.swarm
+    /// The teams that an older cecil started.
+    pub fn old_teams(&self) -> &swarm::OldTeams {
+        &self.old_teams
     }
 
     /// Access the cached environment readiness prober.

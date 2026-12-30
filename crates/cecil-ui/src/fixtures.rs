@@ -18,9 +18,7 @@ pub use pictures::{
 
 use std::path::PathBuf;
 
-use cecil_agent::providers::ProviderKind;
 use cecil_agent::recorder::RecordingSnapshot;
-use cecil_agent::swarm::{SwarmSession, SwarmWorkerSpec, SwarmWorkerState, SwarmWorkerStatus};
 
 use crate::lanes::LaneBlock;
 use crate::state::{
@@ -834,37 +832,6 @@ fn team() -> AppState {
             ..Default::default()
         })
         .collect();
-    s.swarm_session = Some(SwarmSession {
-        id: "team-1".into(),
-        project_id: s.project.id.clone(),
-        goal: "make the graph land on the beat and hold it longer".into(),
-        created_at: "2026-12-21T22:15:00Z".into(),
-        workers: team
-            .iter()
-            .enumerate()
-            .map(|(i, (role, doing, done))| SwarmWorkerState {
-                spec: SwarmWorkerSpec {
-                    id: format!("worker-{}", i + 1),
-                    role: (*role).into(),
-                    provider: ProviderKind::ClaudeCode,
-                    model: None,
-                    effort: None,
-                    focus: String::new(),
-                },
-                agent_name: format!("Agent {}", i + 1),
-                status: if *done {
-                    SwarmWorkerStatus::Done
-                } else {
-                    SwarmWorkerStatus::Running
-                },
-                summary: Some((*doing).into()),
-                output: None,
-                error: None,
-                started_at: Some("2026-12-21T22:15:00Z".into()),
-                finished_at: done.then(|| "2026-12-21T22:16:00Z".into()),
-            })
-            .collect(),
-    });
     s
 }
 

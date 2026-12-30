@@ -68,17 +68,8 @@ pub(crate) fn menu_rows(state: &AppState, moment: &str) -> Vec<MenuRow> {
         ));
     }
     let key = active_provider_key(state);
-    let team = crate::swarm_sheet::active_swarm_count(state) > 0;
-    let agent = if team {
-        crate::swarm_sheet::swarm_pill_summary(state)
-    } else {
-        provider_label(key).to_string()
-    };
-    let full = if team {
-        agent.clone()
-    } else {
-        format!("Agent: {}", crate::agent_picker::agent_label(state, key))
-    };
+    let agent = provider_label(key).to_string();
+    let full = format!("Agent: {}", crate::agent_picker::agent_label(state, key));
     rows.push(MenuRow {
         value: Some(agent.into()),
         spoken: full.into(),

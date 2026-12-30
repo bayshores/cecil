@@ -48,19 +48,10 @@ pub(super) fn works(agent: &LivePresence, own_done: Option<i64>) -> bool {
     agent.running > 0 || own_done.is_none_or(|done| iso_ms(&agent.at) > Some(done))
 }
 
-/// When the app's own agents on a video were done last. `None` while one works, or without any.
-pub(super) fn own_done(
-    thread: Option<&cecil_agent::chat::ChatThread>,
-    swarm: Option<&cecil_agent::swarm::SwarmSession>,
-) -> Option<i64> {
-    let workers = swarm.map_or(&[][..], |swarm| &swarm.workers);
-    let at_it = thread.is_some_and(|thread| thread.state.is_alive())
-        || workers.iter().any(|worker| worker.status.is_active());
-    let ends = (workers
-        .iter()
-        .filter_map(|worker| worker.finished_at.as_deref()))
-    .chain(thread.map(|thread| thread.updated_at.as_str()));
-    ends.filter_map(iso_ms).max().filter(|_| !at_it)
+/// When the app's own agent on a video was done last. `None` while it works, or without one.
+pub(super) fn own_done(thread: Option<&cecil_agent::chat::ChatThread>) -> Option<i64> {
+    let rests = thread.filter(|thread| !thread.state.is_alive())?;
+    iso_ms(&rests.updated_at)
 }
 
 /// The video of the agent that called last.

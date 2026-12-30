@@ -138,15 +138,12 @@ pub struct OpenVideo {
     /// Total message count in the active chat thread.
     #[serde(default)]
     pub active_chat_message_count: usize,
-    /// Active or most recent persisted swarm session for the open project.
+    /// The team that an older cecil started on the open project.
     #[serde(default)]
     pub swarm_session: Option<cecil_agent::swarm::SwarmSession>,
-    /// Worker id currently expanded inside the compact live Swarm strip above chat.
+    /// The member of that team whose row is open.
     #[serde(default)]
     pub swarm_expanded_worker: Option<String>,
-    /// Optional worker id targeted by the bottom chat composer (`None` steers all active agents).
-    #[serde(default)]
-    pub swarm_steer_target: Option<String>,
     /// cecil films a page or an app for this video right now.
     #[serde(default)]
     pub filming: Option<cecil_agent::shoot_screen::ShootScreen>,
@@ -234,7 +231,6 @@ impl OpenVideo {
             active_chat_message_count: 0,
             swarm_session: None,
             swarm_expanded_worker: None,
-            swarm_steer_target: None,
             filming: None,
             film_desk: Default::default(),
         }

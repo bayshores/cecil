@@ -175,8 +175,30 @@ async fn a_helper_the_person_stopped_makes_no_more_calls_and_its_leader_goes_on(
 
 #[test]
 fn so_many_helpers_work_beside_the_agent_that_leads() {
-    let helpers = [1, 2, 5, 6].map(beside_leader);
+    let helpers = [1, 2, 5, 6].map(|most| beside_leader(ProviderKind::ClaudeCode, most));
     assert_eq!(helpers, [0, 1, 4, 4]);
+    assert_eq!(beside_leader(ProviderKind::Codex, 5), 0);
+}
+
+#[test]
+fn swarm_asks_the_agent_for_helpers_and_the_words_stay() {
+    for said in [
+        "/swarm faster cuts",
+        "[0:02] /swarm faster cuts",
+        "[Selected on timeline: \"Logo\" (layer:l1)]\n/swarm faster cuts",
+    ] {
+        let told = told_agent(said, 4);
+        // Its app takes a message that starts with a slash for a command of its own.
+        assert!(told.starts_with("The person wrote /swarm") && told.ends_with(said));
+        assert!(told.contains("at most 4 at once"), "{told}");
+        assert!(told_agent(said, 0).contains("Do the work alone"));
+        assert!(without_swarm(said).ends_with("faster cuts"));
+        assert!(!without_swarm(said).contains("swarm"));
+    }
+    for said in ["faster cuts", "/swarms of bees", "what does /swarm do?"] {
+        assert_eq!(told_agent(said, 4), said);
+        assert_eq!(without_swarm(said), said);
+    }
 }
 
 #[tokio::test]

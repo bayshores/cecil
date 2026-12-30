@@ -176,7 +176,7 @@ impl CecilWorkspaceView {
         }
     }
 
-    // --- A team ---
+    // --- Helpers ---
 
     /// Writes "/swarm" in the box of this page, before the words that are there, and asks for
     /// the words when there are none.
@@ -184,7 +184,7 @@ impl CecilWorkspaceView {
         self.show_box(cx);
         let words = goal.unwrap_or_else(|| self.slash_words().trim().to_string());
         if words.is_empty() {
-            self.say("Tell the three AI agents what you want them to make.");
+            self.say("Tell the AI agents what you want them to make.");
         }
         self.set_slash_words(format!("/swarm {words}"));
         self.note_words_changed();
@@ -219,22 +219,6 @@ impl CecilWorkspaceView {
             }
             SlashBox::Note => self.open_chat_panel(cx),
         }
-    }
-
-    /// Whether "/swarm" can start a team on the open video now. Says why when it cannot.
-    pub(super) fn swarm_can_start(&mut self) -> bool {
-        let why = if self.state.filming.is_some() {
-            "You can start three AI agents once the screen recording is done."
-        } else {
-            match crate::swarm_sheet::active_swarm_count(&self.state) {
-                0 => return true,
-                1 => "An AI agent is already working on this video. Stop it first.",
-                2 => "Two AI agents are already working on this video. Stop them first.",
-                _ => "Three AI agents are already working on this video. Stop them first.",
-            }
-        };
-        self.say(why);
-        false
     }
 
     // --- Commands ---

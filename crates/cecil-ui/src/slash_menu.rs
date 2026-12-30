@@ -66,7 +66,7 @@ fn commands(state: &AppState, typed_in: SlashBox) -> Vec<PaletteCommand> {
     all
 }
 
-/// The words for the team in "/swarm make a trailer": a message that starts a team.
+/// The words in "/swarm make a trailer": a message for one agent that leads helpers.
 pub fn typed_swarm(draft: &str) -> Option<String> {
     swarm_goal(draft.strip_prefix('/')?)
 }
@@ -226,7 +226,7 @@ pub fn slash_enter(
     draft: &str,
     lit: Option<usize>,
 ) -> SlashEnter {
-    // Words for a team are sent like any others.
+    // Words after "/swarm" are sent like any others.
     if typed_swarm(draft).is_some() {
         return SlashEnter::Note;
     }
