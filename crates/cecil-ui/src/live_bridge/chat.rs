@@ -701,6 +701,7 @@ pub(super) fn start_agent_run<'a>(
                     {
                         ended_cleanly = true;
                     }
+                    helper_note::after(&ev, &rt_bg, &svc_bg, usage_project.as_deref(), &thread_id);
                 },
                 cancel_rx,
                 &mut notes,
@@ -746,6 +747,18 @@ pub(super) fn start_agent_run<'a>(
             let mut missed = Vec::new();
             while let Ok(word) = notes.try_recv() {
                 missed.extend(word.note());
+            }
+            if ended_cleanly && !chats.is_running(&thread_id) {
+                match helper_note::left(&svc_bg, usage_project.as_deref()).await {
+                    Ok(unread) => missed.extend(unread),
+                    Err(why) => {
+                        push_event(
+                            &queue_bg,
+                            &notify_bg,
+                            LiveEvent::ErrorFlash(why.to_string()),
+                        );
+                    }
+                }
             }
             if ended_cleanly
                 && !missed.is_empty()

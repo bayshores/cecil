@@ -178,3 +178,64 @@ fn so_many_helpers_work_beside_the_agent_that_leads() {
     let helpers = [1, 2, 5, 6].map(beside_leader);
     assert_eq!(helpers, [0, 1, 4, 4]);
 }
+
+#[tokio::test]
+async fn a_note_for_a_helper_reaches_it_or_the_agent_that_leads() {
+    let ws = TempWorkspace::new("helper-notes");
+    let svc = ws.service();
+    let pid = create_sample_project(&svc, "Helper Notes").await;
+    let news = news();
+    for one in &news[..4] {
+        svc.hear_helper("chat", one);
+    }
+    let list = |call: &str| {
+        let caller = CallerContext {
+            session_id: Some("lead".into()),
+            call_id: Some(call.into()),
+            ..CallerContext::for_channel("mcp")
+        };
+        let input = json!({ "action": "list", "project": pid });
+        async { svc.call(ToolVerb::Notes, input, caller).await.unwrap().text }
+    };
+    // Its first call makes it known; what it said about itself is not in the way.
+    list("call-2").await;
+    let known = svc.crew().snapshot().live;
+    let helper = known.iter().find(|agent| agent.role.is_some()).unwrap();
+    let helper = helper.agent_id.clone();
+    let tell = |words: &str| svc.tell_helper(&pid, &helper, json!({ "text": words, "time": 1.0 }));
+    let waiting = || async {
+        let state = svc.agent_state().read(&pid).await.unwrap();
+        svc.notes_on_the_way(&state).remove(&helper)
+    };
+
+    assert!(tell("Make the lamp blue").await.unwrap().unwrap().ok);
+    assert_eq!(waiting().await.as_deref(), Some("Make the lamp blue"));
+    let lead = list("call-1").await;
+    assert!(lead.contains("told your helper \"Making the letters brighter\": Make the lamp blue"));
+    assert!(!lead.contains("[inbox] N1"), "{lead}");
+    assert!(waiting().await.is_some(), "the helper has not called yet");
+    let own = list("call-2").await;
+    let words = "[inbox] N1: Make the lamp blue (at 1 s). The person wrote this to you";
+    assert!(own.contains(words), "{own}");
+    assert_eq!(waiting().await, None);
+
+    // It ends before it reads the next two: one goes to the leader's next call, one to its next turn.
+    tell("Slower").await.unwrap();
+    svc.hear_helper("chat", &news[5]);
+    let lead = list("call-1").await;
+    assert!(
+        lead.contains("ended before it read this: N2: Slower"),
+        "{lead}"
+    );
+    assert!(tell("Too late").await.unwrap().is_none(), "nobody reads it");
+    svc.hear_helper("chat", &news[1]);
+    list("call-2").await;
+    tell("Warmer").await.unwrap();
+    svc.helpers_ended("chat");
+    let seen = svc.unread_of_helpers(&pid).await.unwrap();
+    let left = svc.take_unread_of_helpers(&pid).await.unwrap();
+    assert_eq!(seen, left);
+    assert_eq!(left.len(), 1, "{left:?}");
+    assert!(left[0].ends_with("N3: Warmer (at 1 s)"), "{left:?}");
+    assert!(svc.take_unread_of_helpers(&pid).await.unwrap().is_empty());
+}
