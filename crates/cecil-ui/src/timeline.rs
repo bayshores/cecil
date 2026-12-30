@@ -21,6 +21,8 @@ mod says;
 pub mod song_rows;
 #[path = "timeline_sound.rs"]
 mod sound;
+#[path = "timeline_strip.rs"]
+mod strip;
 
 use std::rc::Rc;
 use std::sync::Arc;

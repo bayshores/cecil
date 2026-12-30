@@ -95,6 +95,7 @@ pub mod frame_op;
 mod frame_shot_op;
 mod glyph_fallback;
 mod heard_speech;
+mod helper_notes;
 pub mod helpers;
 mod heroes;
 pub mod history;

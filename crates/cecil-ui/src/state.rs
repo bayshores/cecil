@@ -2373,6 +2373,7 @@ impl AppState {
         state.crew = vec![
             CrewMember {
                 helper: false,
+                note: None,
                 leads: false,
                 tool: None,
                 came_ms: 0,
@@ -2403,6 +2404,7 @@ impl AppState {
             },
             CrewMember {
                 helper: false,
+                note: None,
                 leads: false,
                 tool: None,
                 came_ms: 0,

@@ -1144,14 +1144,26 @@ impl CrewRegistry {
         presence
     }
 
+    /// The agent that calls with `session`.
+    pub(crate) fn agent_of(&self, session: &str) -> Option<String> {
+        let guard = self.inner.read().expect("crew lock poisoned");
+        guard.session_map.get(session).cloned()
+    }
+
+    /// The session helper `member` calls with.
+    pub(crate) fn helper_session(&self, member: &str) -> Option<String> {
+        let guard = self.inner.read().expect("crew lock poisoned");
+        let mut sessions = guard.session_map.iter();
+        let own = sessions.find(|(session, id)| *id == member && session.contains('/'));
+        own.map(|(session, _)| session.clone())
+    }
+
     /// The helper that is agent `member`, and the agent that started it once that one called;
     /// `None` when `member` is no helper.
     pub fn helper_of(&self, member: &str) -> Option<(String, Option<String>)> {
-        let guard = self.inner.read().expect("crew lock poisoned");
-        let mut sessions = guard.session_map.iter();
-        let (session, _) = sessions.find(|(session, id)| *id == member && session.contains('/'))?;
+        let session = self.helper_session(member)?;
         let (leader, helper) = session.rsplit_once('/')?;
-        Some((helper.to_string(), guard.session_map.get(leader).cloned()))
+        Some((helper.to_string(), self.agent_of(leader)))
     }
 
     /// A helper is done: it is on no video anymore, unlike an agent that thinks between two calls.

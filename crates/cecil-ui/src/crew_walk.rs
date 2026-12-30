@@ -56,6 +56,8 @@ pub(crate) struct Worker {
     pub saved_rev: Option<u64>,
     pub news: bool,
     pub helper: Option<Helping>,
+    /// What the person wrote to it, until it has read that.
+    pub note: Option<String>,
     /// What it is called: its job, else its app.
     pub name: String,
 }
@@ -247,7 +249,7 @@ fn places(workers: &[Worker], view: View) -> Vec<(Worker, f32)> {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
 
     const VIEW: View = View {
@@ -256,9 +258,10 @@ mod tests {
         width: 1000.0,
     };
 
-    fn worker(id: &str, at_secs: f64, busy: bool) -> Worker {
+    pub(crate) fn worker(id: &str, at_secs: f64, busy: bool) -> Worker {
         Worker {
             helper: None,
+            note: None,
             id: id.into(),
             who: Who::Claude,
             at_secs,

@@ -553,6 +553,9 @@ pub async fn dispatch(
                 if !drains_inbox {
                     return Vec::new();
                 }
+                if caller.leader.is_none() {
+                    svc.free_notes_of_ended_helpers(draft);
+                }
                 crate::notes::read_inbox(draft, &caller)
             })
             .await
