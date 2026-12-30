@@ -53,7 +53,9 @@ measures the shot and gives the added layers its light, blur and grain:
 
 - The receipt says what was measured. `light`, `blur` or `grain` takes `false`, or 0 to 2 for weaker or stronger.
 - A cut-out is compared by the clip it was cut from: leave that layer in the scene, hidden.
-- `at` is the second that is measured: pick the one where the added thing is seen best. Again replaces it.
+- The shot is measured as the video shows it, its grade included: match after grading, and again when the grade changes.
+- `at` is the second that is measured; left out, the middle of the time both are on screen. Again replaces a match,
+  `remove:true` takes it off. A shot too dark to measure is refused.
 - It does not know where the light comes from. The shadow on the ground is `stand` ([places](places.md)); what
   walks in front needs a cut-out above.
 
