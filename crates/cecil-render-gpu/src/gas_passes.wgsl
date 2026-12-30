@@ -128,10 +128,14 @@ fn cs_mend_gas(@builtin(global_invocation_id) id: vec3u) {
     // what thins out cools with it
     g.y *= 1.0 - dt * 1.6 * (1.0 - smoothstep(0.1, 0.7, g.x));
     g.x *= exp(-dt * (0.30 + 1.5 * smoothstep(0.5, 2.4, u.step.y)));
-    // nothing reaches the sides of the box
+    // Nothing reaches the sides of the box. It thins out over an uneven dome, not along the flat
+    // sides, or a big blast shows them as straight edges.
     let at = p / n;
-    let side = max(max(abs(at.x - 0.5), abs(at.z - 0.5)) * 2.0, at.y);
-    g *= 1.0 - smoothstep(0.86, 0.99, side) * min(dt * 14.0, 1.0);
+    let wall = max(max(abs(at.x - 0.5), abs(at.z - 0.5)) * 2.0, at.y);
+    let bumps = noise3(at * 5.0 + u.step.z) * 0.6 + noise3(at * 13.0 + u.step.z) * 0.4 - 0.5;
+    let dome = length(vec3f((at.x - 0.5) * 2.0, at.y * 0.85, (at.z - 0.5) * 2.0)) + bumps * 0.55;
+    let out = max(smoothstep(0.86, 0.99, wall), smoothstep(0.62, 1.05, dome));
+    g *= 1.0 - out * min(dt * 14.0, 1.0);
     textureStore(out4, id, max(g, vec4f(0.0)));
 }
 
