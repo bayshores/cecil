@@ -29,7 +29,7 @@ const AIR: f32 = 4.0;
 const WORDS: f32 = 16.0;
 const LINE_H: f32 = 18.0;
 const PICTURE: (f32, f32) = (64.0, 36.0);
-pub(super) const PAPER: u32 = 0xf3f6fa;
+const PAPER: u32 = 0xf3f6fa;
 pub(super) const INK: u32 = 0x0c1016;
 const NIGHT: u32 = 0x0b0f14;
 
@@ -215,6 +215,25 @@ pub(super) fn body(
         fill(e + 4.0, e + 4.0, w - 8.0, h - 8.0, color);
         fill(e, e + 8.0, w, h - 16.0, color);
     }
+}
+
+/// The tail at the side of a body whose edge is at `edge`, its tip at height `at`. `to_left`: the
+/// body stands right of who talks.
+pub(super) fn side_tail(marks: &mut Vec<Mark>, (edge, at): (f32, f32), to_left: bool, color: Hsla) {
+    let paper: Hsla = rgb(PAPER).into();
+    let mut cell = |out: f32, wide: f32, high: f32, color| {
+        let x = if to_left {
+            edge - out - wide
+        } else {
+            edge + out
+        };
+        marks.push(cell_box(x, at - high / 2.0, wide, high, color));
+    };
+    for (step, high) in [20.0, 12.0, 4.0].into_iter().enumerate() {
+        cell(step as f32 * CELL, CELL, high, color);
+    }
+    cell(-CELL, 2.0 * CELL, 12.0, paper);
+    cell(CELL, CELL, CELL, paper);
 }
 
 /// The empty bubble: a body `w` by `h` whose tail ends at `foot`, `tail` from its left end.

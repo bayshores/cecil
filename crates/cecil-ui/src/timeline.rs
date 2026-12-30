@@ -13,6 +13,8 @@ mod card;
 pub(crate) mod crew;
 #[path = "timeline_layout.rs"]
 pub(crate) mod layout;
+#[path = "timeline_box.rs"]
+pub(crate) mod note_box;
 #[path = "timeline_says.rs"]
 mod says;
 #[path = "song_rows.rs"]

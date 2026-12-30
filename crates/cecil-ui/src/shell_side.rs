@@ -143,9 +143,14 @@ impl CecilWorkspaceView {
             let on_event = on_event.clone();
             render_panel_team(&self.state, theme, team_h, on_event).into_any_element()
         };
-        let note_head =
-            crate::work_box::render_work_head(&self.state, theme, room.controls, on_event.clone())
-                .into_any_element();
+        let note_head = crate::work_box::render_work_head(
+            &self.state,
+            theme,
+            room.controls,
+            width - 2.0 * Geometry::PANEL_PAD,
+            on_event.clone(),
+        )
+        .into_any_element();
         let top = div()
             .id("panel-top")
             .w_full()

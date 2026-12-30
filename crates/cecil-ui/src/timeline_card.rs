@@ -10,7 +10,7 @@ use gpui::{
 
 use super::TimelineEvent;
 use super::crew::OnEvent;
-use super::says::{BubblePictures, INK, body, cell_box, ink_words, picture, words_width};
+use super::says::{BubblePictures, INK, body, ink_words, picture, side_tail, words_width};
 use crate::crew_says::wrap_in;
 use crate::crew_walk::Worker;
 use crate::reach::Reach;
@@ -73,7 +73,8 @@ fn marks(
     let mut marks = Vec::new();
     let start = if right { TAIL_W } else { 0.0 };
     body(&mut marks, (start, 0.0), (WIDE, high), color);
-    side_tail(&mut marks, (start, tail), right, color);
+    let edge = if right { start } else { start + WIDE };
+    side_tail(&mut marks, (edge, tail), right, color);
     let left = start + PAD;
     for (index, line) in lines.into_iter().enumerate() {
         let place = Place::new(left, 11.0 + index as f32 * LINE_H, WIDE - PAD, LINE_H);
@@ -111,25 +112,6 @@ fn marks(
         marks.push(ink_words(place, time, 15.0));
     }
     (marks, high)
-}
-
-/// The tail at the side of a body that begins at `start`, its tip `up` from the top.
-fn side_tail(marks: &mut Vec<Mark>, (start, at): (f32, f32), right: bool, color: Hsla) {
-    let paper: Hsla = rgb(super::says::PAPER).into();
-    // `out` is away from the body: to the left of a card that stands right of its agent.
-    let mut cell = |out: f32, wide: f32, high: f32, color| {
-        let x = if right {
-            start - out - wide
-        } else {
-            start + WIDE + out
-        };
-        marks.push(cell_box(x, at - high / 2.0, wide, high, color));
-    };
-    for (step, high) in [20.0, 12.0, 4.0].into_iter().enumerate() {
-        cell(step as f32 * 4.0, 4.0, high, color);
-    }
-    cell(-4.0, 8.0, 12.0, paper);
-    cell(4.0, 4.0, 4.0, paper);
 }
 
 /// What the row tells the card.

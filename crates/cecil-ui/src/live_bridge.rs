@@ -3099,6 +3099,13 @@ async fn build_workspace_snapshot_inner(
     let mut plan_progress = None;
     // cecil's own record of every call, whichever agent app made it (in memory, at most 48).
     let crew_snap = service.crew().snapshot();
+    let helpers: HashMap<String, Option<String>> = (crew_snap.live.iter())
+        .filter_map(|agent| {
+            let (_, leader) = service.helper_at_work(&agent.agent_id)?;
+            Some((agent.agent_id.clone(), leader))
+        })
+        .collect();
+    let leaders: HashSet<String> = helpers.values().flatten().cloned().collect();
 
     if let Some(pid) = current_id
         && let Ok(Some(stored)) = service.store().get_project(&pid).await
@@ -3125,6 +3132,7 @@ async fn build_workspace_snapshot_inner(
         }
         work_places = bridge_state.places.follow(
             crew_snap.live.iter().chain(&crew_snap.left),
+            &leaders,
             &pid,
             &doc,
             &agent_state.codes,
@@ -3338,7 +3346,8 @@ async fn build_workspace_snapshot_inner(
     let crew_leaving = at_work::leaving_on(&crew_snap, active_pid_ref, &work_places, now_ms);
     let mut crew = at_work::crew_on(&crew_snap, active_pid_ref, own_done, &work_places, now_ms);
     for agent in &mut crew {
-        agent.helper = service.helper_at_work(&agent.id).is_some();
+        agent.helper = helpers.contains_key(&agent.id);
+        agent.leads = leaders.contains(&agent.id);
     }
 
     // The parts of the open video each agent holds, and the first scene's lanes.
