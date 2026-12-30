@@ -59,10 +59,10 @@ fn rect_layer(id: &str, name: &str, x: f64, y: f64, w: f64, h: f64) -> Layer {
 
 #[test]
 fn all_engine_operation_types_are_registered_and_unique() {
-    assert_eq!(ENGINE_OPERATION_TYPES.len(), 57);
+    assert_eq!(ENGINE_OPERATION_TYPES.len(), 58);
     let unique: HashSet<&str> = ENGINE_OPERATION_TYPES.iter().copied().collect();
-    assert_eq!(unique.len(), 57);
-    assert_eq!(AUDIO_CAPTION_OPERATIONS.len(), 12);
+    assert_eq!(unique.len(), 58);
+    assert_eq!(AUDIO_CAPTION_OPERATIONS.len(), 13);
     assert_eq!(ANIMATION_GROUP_OP_TYPES.len(), 4);
 }
 

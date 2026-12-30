@@ -44,7 +44,7 @@ JavaScript reference lives at git tag `archive/js-reference`).
   copy/paste) through strict validation rules.
 - **`cecil-blocks`**: Expands high-level creative building blocks (recipes, looks, moves, card
   decks, and footage assembly) into standard edits.
-- **`cecil-quality`**: Runs all 170 quality rules (31 errors, 93 warnings, 46 info), parallel
+- **`cecil-quality`**: Runs all 171 quality rules (31 errors, 94 warnings, 46 info), parallel
   scene checks, waivers, and automatic fixes.
 
 ### Layer 2: Storage and parity (2 crates)
@@ -110,6 +110,7 @@ Inside `cecil.app/Contents/MacOS/cecil` (built by `cecil-app`), a single dispatc
    how hover, press and transition motion is checked.
    Add `--data-dir <folder>` to play the script on that folder's real videos through the engine
    link (no local server is started, so an open cecil is not disturbed); without it a fixture is used.
+   `--drive -` takes the steps one at a time while an agent works ([testing.md](testing.md)).
 
 ## The app window
 

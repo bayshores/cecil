@@ -88,3 +88,30 @@ fn runtime_origin(data_dir: &Path) -> String {
         .map(|info| info.origin)
         .unwrap_or_else(|| "http://127.0.0.1".to_string())
 }
+
+pub(super) async fn project_share_links(
+    service: &AgentService,
+    project_id: &str,
+    session_urls: &HashMap<String, String>,
+) -> Vec<ShareLinkItem> {
+    let Ok(grants) = service.shares().list(project_id).await else {
+        return Vec::new();
+    };
+    grants
+        .into_iter()
+        .filter(|g| g.revoked_at.is_none())
+        .map(|g| ShareLinkItem {
+            id: g.id.clone(),
+            label: if g.label.is_empty() {
+                "Share link".to_string()
+            } else {
+                g.label
+            },
+            role_label: role_display_label(g.role).to_string(),
+            url: session_urls
+                .get(&g.id)
+                .cloned()
+                .unwrap_or_else(|| format!("Share link {}", &g.id[..g.id.len().min(8)])),
+        })
+        .collect()
+}

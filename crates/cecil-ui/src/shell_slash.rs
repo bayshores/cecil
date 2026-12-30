@@ -5,6 +5,7 @@ use cecil_schema::ApprovalMode;
 use gpui::Context;
 
 use super::{CecilWorkspaceView, film};
+use crate::chat_edits;
 use crate::drawer;
 use crate::input::ActiveTextField;
 use crate::live_bridge::UiCommand;
@@ -14,7 +15,7 @@ use crate::slash_menu::{
     slash_rows,
 };
 use crate::stage::StageEvent;
-use crate::state::{AppScreen, DrawerTab, NewVideoPopover, OverlayState, StageMode};
+use crate::state::{ActivityTurn, AppScreen, DrawerTab, NewVideoPopover, OverlayState, StageMode};
 
 impl CecilWorkspaceView {
     /// The box a slash is typed in on this page.
@@ -50,6 +51,7 @@ impl CecilWorkspaceView {
             SlashBox::Note => {
                 self.video_on_screen()
                     && !self.state.model_switch_open
+                    && !self.state.note_menu_open
                     && !film::film_grown(&self.state)
             }
         };
@@ -89,6 +91,7 @@ impl CecilWorkspaceView {
             return;
         }
         self.state.model_switch_open = false;
+        self.state.note_menu_open = false;
         if self.state.new_video_popover != NewVideoPopover::None {
             self.set_new_video_popover(NewVideoPopover::None);
         }
@@ -275,9 +278,7 @@ impl CecilWorkspaceView {
         self.state.drawer_open = true;
         self.state.drawer_tab = DrawerTab::Chat;
         self.state.chat_notes_only = false;
-        if drawer::edits_history_open(&self.state) {
-            drawer::toggle_edits_history(&mut self.state);
-        }
+        chat_edits::close_edits(&mut self.state);
         self.sync_ambient_player(cx);
     }
 
@@ -286,7 +287,7 @@ impl CecilWorkspaceView {
             && self.state.stage_mode == StageMode::Live
             && self.state.drawer_open
             && !self.state.chat_notes_only
-            && !drawer::edits_history_open(&self.state)
+            && !chat_edits::looks_at_edits(&self.state)
             && self.active_field == ActiveTextField::ChatComposer;
         if already {
             self.say("This is the chat.");
@@ -297,19 +298,17 @@ impl CecilWorkspaceView {
         self.pending_focus_window = true;
     }
 
-    /// The agent's edits in the chat's place. Says so when there are none.
+    /// Opens the agent's newest edit in the chat. Says so when there is none.
     pub(super) fn show_edits(&mut self, cx: &mut Context<Self>) {
         self.open_chat_panel(cx);
-        if drawer::edit_count(&self.state) == 0 {
+        if !chat_edits::open_turn(&mut self.state, ActivityTurn::edited) {
             self.say("The agent has made no edits yet.");
-        } else {
-            drawer::toggle_edits_history(&mut self.state);
         }
     }
 
-    /// Every tool call of the agent, in the edit history.
+    /// The tool calls behind the agent's newest edit.
     pub(super) fn show_transcript(&mut self, cx: &mut Context<Self>) {
-        if drawer::edit_count(&self.state) > 0 {
+        if chat_edits::edit_count(&self.state) > 0 {
             self.state.activity_raw_calls = true;
         }
         self.show_edits(cx);
@@ -319,9 +318,7 @@ impl CecilWorkspaceView {
     /// looked at none.
     pub(super) fn show_looked_frames(&mut self, cx: &mut Context<Self>) {
         self.open_chat_panel(cx);
-        if drawer::open_looked_frames(&mut self.state) {
-            drawer::show_feed_top();
-        } else {
+        if !chat_edits::open_turn(&mut self.state, |turn| !turn.looked.is_empty()) {
             self.say("The agent has not looked at any frames yet.");
         }
     }

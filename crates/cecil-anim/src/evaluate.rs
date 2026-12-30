@@ -1620,7 +1620,7 @@ pub fn is_animation_compatible(layer: &Layer, animation: &Animation) -> bool {
                             return false;
                         }
                     }
-                    "volume" | "lowpass" | "highpass" => {
+                    "volume" | "lowpass" | "highpass" | "drums" | "bass" | "vocals" | "other" => {
                         if !matches!(layer.layer_type, LayerType::Video | LayerType::Audio) {
                             return false;
                         }
@@ -2264,7 +2264,9 @@ fn interpolate_channel(
             }
             Value::Object(merged)
         }
-        "volume" if !has_step && is_power_fade(anim, from_v, to_v) => {
+        "volume" | "drums" | "bass" | "vocals" | "other"
+            if !has_step && is_power_fade(anim, from_v, to_v) =>
+        {
             let fv = from_v.as_f64().unwrap_or(0.0);
             let tv = to_v.as_f64().unwrap_or(0.0);
             let ep = equal_power_progress(fv, progress);
@@ -3950,7 +3952,7 @@ pub fn with_scene_finish(scene: &Scene) -> Scene {
 
 // ---- Sound & speed channel samplers ----
 
-fn animates_sound_key(layer: &Layer, key: &str) -> bool {
+pub(crate) fn animates_sound_key(layer: &Layer, key: &str) -> bool {
     if !matches!(layer.layer_type, LayerType::Video | LayerType::Audio) {
         return false;
     }
@@ -3965,18 +3967,9 @@ fn animates_sound_key(layer: &Layer, key: &str) -> bool {
     })
 }
 
-pub fn animates_volume(layer: &Layer) -> bool {
-    animates_sound_key(layer, "volume")
-}
-
-/// Layer volume in `0.0..=MAX_VOLUME` at scene `time` (with equal-power fades to/from 0).
-pub fn volume_at(layer: &Layer, time: f64) -> f64 {
-    let base = if layer.volume.is_finite() {
-        layer.volume
-    } else {
-        1.0
-    };
-    if !animates_volume(layer) {
+/// A loudness, `key`, at scene `time`, moving from its rest `base`.
+pub(crate) fn loudness_at(layer: &Layer, key: &str, base: f64, time: f64) -> f64 {
+    if !animates_sound_key(layer, key) {
         return base.clamp(0.0, MAX_VOLUME);
     }
     let Ok(enabled) = enabled_animations(&layer.animations) else {
@@ -3984,7 +3977,7 @@ pub fn volume_at(layer: &Layer, time: f64) -> f64 {
     };
     let ordered = ordered_animations(enabled);
     let mut state = Map::new();
-    state.insert("volume".to_string(), json!(base));
+    state.insert(key.to_string(), json!(base));
     let layer_map = state.clone();
     let mut inits = HashMap::new();
     apply_operations(
@@ -3994,14 +3987,14 @@ pub fn volume_at(layer: &Layer, time: f64) -> f64 {
         &ordered,
         resolve_sound(layer, time),
         &EvalContext::layer_default(),
-        Some(&["volume"]),
+        Some(&[key]),
         true,
         &mut inits,
         None,
         None,
     );
     state
-        .get("volume")
+        .get(key)
         .and_then(|v| v.as_f64())
         .unwrap_or(base)
         .clamp(0.0, MAX_VOLUME)

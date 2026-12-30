@@ -506,14 +506,17 @@ impl CecilWorkspaceView {
     ) -> Div {
         let shown = self.shoot_shown();
         let mut both = div().relative().w(px(w)).h(px(h)).flex_shrink_0();
-        if shown < 0.996 {
+        let song = self.song_over_stage(theme, (w, h), &self.stage_event_handler());
+        let covered = shown.max(self.song_shown());
+        if covered < 0.996 {
             both = both.child(
                 div()
                     .size_full()
-                    .when(shown > 0.0, |el| el.opacity(1.0 - shown))
+                    .when(covered > 0.0, |el| el.opacity(1.0 - covered))
                     .child(stage),
             );
         }
+        both = both.children(song);
         let Some(scene) = self.shoot.last.as_ref().filter(|_| shown > 0.004) else {
             return both;
         };

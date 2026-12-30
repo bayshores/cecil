@@ -3,10 +3,11 @@
 
 use std::cell::Cell;
 use std::rc::Rc;
+use std::sync::Arc;
 
 use gpui::{
-    App, Bounds, Corners, Div, FontWeight, Hsla, MouseButton, Pixels, canvas, div, point,
-    prelude::*, px, size,
+    App, Bounds, Corners, Div, FontWeight, Hsla, MouseButton, ObjectFit, Pixels, RenderImage,
+    canvas, div, img, point, prelude::*, px, size,
 };
 
 use crate::cinema::{self, ButtonSize};
@@ -567,6 +568,38 @@ pub fn saved_screen(
         })
         .child(words)
         .child(buttons)
+}
+
+/// How a picture leaves the stage.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Leaves {
+    Dissolves,
+    /// The new one comes over it from the left.
+    Wipes,
+}
+
+/// The picture that goes, over the one that came.
+pub(crate) fn leaving_picture(
+    (old, left, how): &(Arc<RenderImage>, f32, Leaves),
+    (w, h): (f32, f32),
+    corner: Pixels,
+    fit: ObjectFit,
+) -> Div {
+    // A wipe keeps the right part of the old picture, at its place.
+    let (wide, opacity) = match how {
+        Leaves::Dissolves => (w, *left),
+        Leaves::Wipes => (w * left, 1.0),
+    };
+    let picture = img(old.clone())
+        .absolute()
+        .top_0()
+        .right_0()
+        .w(px(w))
+        .h(px(h))
+        .rounded(corner)
+        .object_fit(fit);
+    let place = div().absolute().top_0().right_0().h_full().w(px(wide));
+    place.overflow_hidden().opacity(opacity).child(picture)
 }
 
 #[cfg(test)]

@@ -17,6 +17,7 @@ pub mod pieces;
 pub mod pruner;
 pub mod shares;
 pub mod store;
+pub mod usage;
 
 pub use tokio;
 
@@ -42,10 +43,10 @@ pub use comments::{
 };
 pub use dashboard_state::{
     APPROVALS_KEPT, ApprovalAnswer, ApprovalDecision, ApprovalKindSpec, ApprovalRecord,
-    ApprovalRequest, ApprovalResult, ApprovedRunReply, DashboardEvent, DashboardStateStore,
-    EVENTS_KEPT, FILM_APP, FILM_RISKY, FILM_SITE, FINAL_RENDER, GO_ON, HoldState, LARGE_IMPORT,
-    NOT_SEEN, RUNTIME_FILE_MAX_BYTES, RUNTIME_VERSION, RuntimeInfo, VIA_AUTO, read_runtime_file,
-    write_runtime_file,
+    ApprovalRequest, ApprovalResult, ApprovedRunReply, DRAW_PICTURE, DashboardEvent,
+    DashboardStateStore, EVENTS_KEPT, FILM_APP, FILM_RISKY, FILM_SITE, FINAL_RENDER, GO_ON,
+    HoldState, LARGE_IMPORT, NOT_SEEN, RUNTIME_FILE_MAX_BYTES, RUNTIME_VERSION, RuntimeInfo,
+    VIA_AUTO, read_runtime_file, write_runtime_file,
 };
 pub use dna_cache::{load_ref_dna, ref_dna_path, save_ref_dna};
 pub use error::{StoreError, StoreResult};
@@ -66,11 +67,12 @@ pub use pieces::{
     SavePieceInput, StoredPiece, piece_line,
 };
 pub use pruner::{
-    CHECK_PROXY_LIMIT_BYTES, CachePruner, DEPTH_CACHE_LIMIT_BYTES, DraftRenderPruneOptions,
-    FLOW_CACHE_LIMIT_BYTES, INSPIRE_DNA_LIMIT_BYTES, INSPIRE_DNA_MAX_FILES, LOOK_CACHE_LIMIT_BYTES,
-    LruTrimOptions, POSTER_CACHE_LIMIT_BYTES, PruneReport, RENDER_DRAFT_LIMIT_BYTES,
-    RENDER_PRUNE_MIN_INTERVAL_MS, RenderPruneThrottle, SHOT_PICTURE_CACHE_LIMIT_BYTES,
-    STEMS_CACHE_LIMIT_BYTES, prune_draft_renders, render_stem, trim_lru_cache_dir,
+    CHECK_PROXY_LIMIT_BYTES, CachePruner, CacheSizes, DEPTH_CACHE_LIMIT_BYTES,
+    DraftRenderPruneOptions, FLOW_CACHE_LIMIT_BYTES, INSPIRE_DNA_LIMIT_BYTES,
+    INSPIRE_DNA_MAX_FILES, LOOK_CACHE_LIMIT_BYTES, LruTrimOptions, MEGABYTE,
+    POSTER_CACHE_LIMIT_BYTES, PruneReport, RENDER_DRAFT_LIMIT_BYTES, RENDER_PRUNE_MIN_INTERVAL_MS,
+    RenderPruneThrottle, SHOT_PICTURE_CACHE_LIMIT_BYTES, STEMS_CACHE_LIMIT_BYTES,
+    prune_draft_renders, render_stem, trim_lru_cache_dir,
 };
 pub use shares::{
     Access, AccessRole, CreatedShare, MAX_ACTIVE_SHARES_PER_PROJECT, SHARE_LINK_RESULT,

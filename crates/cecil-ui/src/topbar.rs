@@ -21,6 +21,8 @@ use crate::ui_rules::{ControlRole, claim_control};
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum TopbarEvent {
     GoYourVideo,
+    /// Opens the video an agent works on.
+    ShowAgent,
     /// Opens the video cecil films a page or an app for.
     ShowFilming,
     /// Always the Home screen, with its row of projects shut.
@@ -41,8 +43,6 @@ pub enum TopbarEvent {
     ToggleRecorderPopover,
     StopRecording,
     OpenNeeds,
-    /// Shows the edit history in the side panel, or the chat again.
-    ToggleEdits,
 }
 
 /// Where the side panel is, seen from this row.
@@ -98,10 +98,8 @@ where
         && !asks
         && crate::drawer::agent_can_pause(state)
         && !state.steers_shoot();
-    // In a low window they have the room of Edits, but an open history can always be closed.
-    let history = crate::drawer::edits_history_open(state);
     if controls {
-        if panel == PanelIs::Low && !history {
+        if panel == PanelIs::Low {
             row = row.child(state_words(state, theme));
         }
         row = row.child(render_agent_controls(
@@ -126,23 +124,6 @@ where
             theme,
             move |_, window, cx| on_rec(TopbarEvent::ToggleRecorderPopover, window, cx),
         ));
-    }
-
-    if panel != PanelIs::Shut && (!controls || history) {
-        let edits = crate::drawer::edits_toggle(state);
-        let (count, open) = edits.unwrap_or_default();
-        let on_edits = on_event.clone();
-        let toggle = button("chat-toggle-edits", format!("Edits {count}"), theme)
-            .lit(if open { 0.62 } else { 0.0 })
-            .spoken(if open {
-                "Close edit history".to_string()
-            } else {
-                format!("Open edit history ({count})")
-            })
-            .on_click(move |_, window, cx| on_edits(TopbarEvent::ToggleEdits, window, cx));
-        row = row.child(presence_w("chat-edits-in", edits.is_some(), move |t| {
-            div().opacity(t).child(toggle)
-        }));
     }
 
     claim_control(ControlRole::ExportVideo, "topbar-render");
@@ -182,6 +163,23 @@ where
             .debug_selector(|| "topbar-filming".into())
             .opacity(t)
             .child(show)
+    })
+    .into_any_element()
+}
+
+/// On Home while an agent works on a video, the way there. An agent in a terminal gives no other
+/// sign on this screen.
+fn agent_button<F>(works: bool, theme: &CecilTheme, on_event: F) -> AnyElement
+where
+    F: Fn(TopbarEvent, &mut Window, &mut App) + Clone + 'static,
+{
+    let theme = *theme;
+    presence_keep("topbar-agent-in", works.then_some(()), move |(), t| {
+        let on_event = on_event.clone();
+        let show = button("topbar-agent", "See what your agent is doing", &theme)
+            .lit(0.62)
+            .on_click(move |_, window, cx| on_event(TopbarEvent::ShowAgent, window, cx));
+        div().opacity(t).child(show)
     })
     .into_any_element()
 }
@@ -387,8 +385,15 @@ where
     }
     right = right.child(filming_button(state, theme, on_event.clone()));
     let filmed = state.films_out_of_sight();
+    let agent = state.agent_works_on.as_ref().filter(|_| on_home);
+    right = right.child(agent_button(
+        agent.is_some() && filmed.is_none(),
+        theme,
+        on_event.clone(),
+    ));
+    let to_agent = agent == Some(&state.project.id);
     let leads_back = filmed.is_some_and(|filmed| filmed.project == state.project.id);
-    if (!on_home || from_video) && !leads_back {
+    if (!on_home || from_video) && !leads_back && !to_agent {
         let on_back = on_event.clone();
         right = right.child(
             button("topbar-your-video", "Back to video", theme)

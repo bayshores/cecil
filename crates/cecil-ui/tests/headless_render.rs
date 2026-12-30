@@ -128,6 +128,8 @@ fn main() {
         fs::create_dir_all(dir).expect("create keep dir");
     }
 
+    a_script_films_the_window_and_answers_the_file_chooser();
+
     // 1. Verify bundled TTF font resolution inside full CecilWorkspaceView.
     let font_check_path = match &keep_dir {
         Some(dir) => dir.join("workspace-font-check.png"),
@@ -235,7 +237,6 @@ fn main() {
                 older.number = 2;
                 older.summary = "Edit 2: added the badge".into();
                 older.can_undo = false;
-                older.expanded = false;
                 older.changed_layer_ids = vec!["l-rig".into()];
                 older.after_rev = 12;
                 older.looked = vec![cecil_ui::state::InspectedFrame {
@@ -419,10 +420,10 @@ fn main() {
             800,
         ),
         (
-            "settings-advanced",
+            "settings-storage",
             {
                 let mut s = AppState::demo_populated();
-                s.screen = AppScreen::Settings(SettingsSection::Performance);
+                s.screen = AppScreen::Settings(SettingsSection::Storage);
                 s.settings.render_cache_used_bytes = 248_000_000;
                 s.settings.preview_cache_used_bytes = 94_000_000;
                 s.settings.frame_cache_used_bytes = 42_000_000;
@@ -1118,6 +1119,7 @@ fn main() {
                     reject_label: Some("Redo".to_string()),
                     film: None,
                     quick: Default::default(),
+                    mixes: Vec::new(),
                 });
                 s
             },
@@ -1147,6 +1149,7 @@ fn main() {
                     reject_label: Some("Deny".to_string()),
                     film: None,
                     quick: Default::default(),
+                    mixes: Vec::new(),
                 });
                 s
             },
@@ -1191,6 +1194,7 @@ fn main() {
                     reject_label: Some("Same".to_string()),
                     film: None,
                     quick: Default::default(),
+                    mixes: Vec::new(),
                 });
                 s
             },
@@ -1277,6 +1281,7 @@ fn main() {
                         is_user: true,
                         text: "> Check the final export levels\n\nExport a 1080p draft and summarize the stems.".to_string(),
                         timestamp_label: "02:04".to_string(),
+                        at_ms: None,
                         frame_time_secs: None,
                         is_frame_note: false,
                         work_steps: Vec::new(),
@@ -1307,6 +1312,7 @@ ffmpeg -i out.mp4 -af ebur128 -f null -
 ```"
                         .to_string(),
                         timestamp_label: "02:06".to_string(),
+                        at_ms: None,
                         frame_time_secs: None,
                         is_frame_note: false,
                         work_steps: Vec::new(),
@@ -1627,9 +1633,9 @@ fn every_screen_has_no_redundant_controls() {
             s.screen = AppScreen::Settings(SettingsSection::General);
             s
         }),
-        ("settings-performance", {
+        ("settings-video", {
             let mut s = AppState::demo_populated();
-            s.screen = AppScreen::Settings(SettingsSection::Performance);
+            s.screen = AppScreen::Settings(SettingsSection::Video);
             s
         }),
     ];
@@ -2004,6 +2010,47 @@ fn run_pen_parity_qa() {
         "stationary-mouse live session must visibly animate across frames (moved={moved_frames})"
     );
     let _ = fs::remove_file(&icon_path);
+}
+
+/// Steps that come one at a time: each is answered, a bad one ends nothing, the file chooser gets
+/// the script's files, and a film has a frame for every sixtieth of a second.
+fn a_script_films_the_window_and_answers_the_file_chooser() {
+    let out = temp_picture("cecil-drive-live");
+    fs::create_dir_all(&out).expect("a folder");
+    let clip = out.join("bell.mp4");
+    fs::write(&clip, b"a clip").expect("a file");
+    let (line, lines) = std::sync::mpsc::channel();
+    let files = format!("files {}", clip.display());
+    // "Add footage" on Home in a 1280 x 800 window.
+    for step in [
+        "shot before",
+        "click 10",
+        &files,
+        "film taken",
+        "glide 286 433 100",
+        "click 286 433",
+        "cut",
+        "shot after",
+    ] {
+        line.send(step.to_string()).expect("a step");
+    }
+    drop(line);
+    let mut answers = Vec::new();
+    let state = AppState::demo_new_video(DockLayout::TahoeGlass);
+    let answer = |did: &str| answers.push(did.to_string());
+    let written = cecil_ui::drive_live(state, (1280.0, 800.0), &out, &lines, answer, |_, _| {})
+        .expect("runs");
+    assert!(answers[1].starts_with("no line 1"), "{answers:?}");
+    let ok = answers.iter().filter(|did| did.starts_with("ok")).count();
+    assert_eq!(ok, 7, "{answers:?}");
+    let film = PathBuf::from(&written[1]);
+    let probe = cecil_render_gpu::ffmpeg_pipe::probe_media(&Default::default(), &film);
+    // 6 frames of the glide and 6 of the held click.
+    let seconds = probe.expect("a video").duration_secs.expect("a length");
+    assert!((0.18..0.23).contains(&seconds), "{seconds}");
+    let look = |path: &str| fs::read(path).expect("a picture");
+    assert!(look(&written[0]) != look(&written[2]), "the file is listed");
+    let _ = fs::remove_dir_all(&out);
 }
 
 fn multi_prompt_queue_and_steer_renders_cleanly_dark_and_light(keep_dir: Option<&std::path::Path>) {

@@ -21,7 +21,6 @@ pub enum ControlRole {
     PauseAgent,
     FollowAgent,
     StageBackdrop,
-    PerformancePresets,
     NewVideoAction,
     ShortcutsAccess,
     AgentActivityStatus,
@@ -44,7 +43,6 @@ impl ControlRole {
             Self::PauseAgent => "pause/resume agent button",
             Self::FollowAgent => "follow edits button",
             Self::StageBackdrop => "Home background switcher",
-            Self::PerformancePresets => "performance preset selector",
             Self::NewVideoAction => "new video action",
             Self::ShortcutsAccess => "keyboard shortcuts button",
             Self::AgentActivityStatus => "live agent status meter",
@@ -507,7 +505,7 @@ mod tests {
             });
             assert!(
                 calls.count() == 0 || ["work_box.rs", "topbar.rs"].contains(&&*source.file),
-                "C3: {} shows Pause and Stop a second time; they stand in the note box \
+                "C3: {} shows Pause and Stop a second time; they stand over the note box \
                  (work_box.rs), or in the top row of a narrow window (topbar.rs).",
                 source.file
             );

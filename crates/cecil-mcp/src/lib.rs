@@ -171,7 +171,26 @@ pub async fn run_stdio(
     config: McpServerConfig,
 ) -> Result<(), McpError> {
     let server = McpServer::new(service, config);
-    server.serve(tokio::io::stdin(), tokio::io::stdout()).await
+    let serving = server.serve(tokio::io::stdin(), tokio::io::stdout());
+    until_the_agent_ends(&server, serving).await
+}
+
+/// Serves until the agent closes the connection or ends this process, then counts what the agent
+/// used up to its last answer. Agents end their tool servers with a signal, and give them a moment.
+async fn until_the_agent_ends(
+    server: &McpServer,
+    serving: impl Future<Output = Result<(), McpError>>,
+) -> Result<(), McpError> {
+    use tokio::signal::unix::{SignalKind, signal};
+    let mut stop = signal(SignalKind::terminate())?;
+    let mut interrupt = signal(SignalKind::interrupt())?;
+    let served = tokio::select! {
+        served = serving => served,
+        _ = stop.recv() => Ok(()),
+        _ = interrupt.recv() => Ok(()),
+    };
+    server.service().usage().finish();
+    served
 }
 
 /// Run the MCP server over stdio using a custom [`ToolBackend`].
@@ -181,9 +200,8 @@ pub async fn run_stdio_with_backend(
     config: McpServerConfig,
 ) -> Result<(), McpError> {
     let server = McpServer::new(service, config);
-    server
-        .serve_with_backend(tokio::io::stdin(), tokio::io::stdout(), backend)
-        .await
+    let serving = server.serve_with_backend(tokio::io::stdin(), tokio::io::stdout(), backend);
+    until_the_agent_ends(&server, serving).await
 }
 
 #[cfg(test)]
@@ -1124,6 +1142,14 @@ mod tests {
         assert_eq!(resolved.session_id, "agent-200");
         assert_eq!(resolved.client_name.as_deref(), Some("claude-code"));
         assert_eq!(resolved.parent_pid, Some(200));
+
+        // A script the agent runs calls cecil once per process: the agent is still the same one.
+        let script = format!("{ps_table}  700 300 /usr/bin/python3 call.py edit a.json\n");
+        let by_script = resolve_session_from_table(None, &script, 700, "agent-fallback");
+        assert_eq!(by_script.session_id, "agent-200");
+        // A script a person runs has no agent app above it.
+        let alone = resolve_session_from_table(None, "  700 1 /usr/bin/python3 call.py", 700, "x");
+        assert_eq!(alone.session_id, "agent-700");
 
         let named = resolve_session_from_table(Some("crew-alpha"), ps_table, 600, "agent-fallback");
         assert_eq!(named.session_id, "crew-alpha");

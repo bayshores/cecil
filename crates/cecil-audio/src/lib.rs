@@ -11,6 +11,11 @@ pub mod export;
 pub mod fx;
 pub mod live;
 pub mod music;
+pub mod remix;
+pub mod remix_chords;
+pub mod remix_faults;
+pub mod remix_shape;
+pub mod song_mix;
 
 #[cfg(test)]
 mod tests;
@@ -61,9 +66,8 @@ pub use decode::{
 };
 pub use dsp::{
     AudioMixer, BiquadCoeffs, BiquadMode, BusCompressor, BusCompressorConfig,
-    CUT_MICRO_FADE_SECONDS, DRUM_DROPOUT_FADE_SECONDS, ExternalStemBuffers, LevelLine, MixerConfig,
-    MixerTrack, SmoothedBiquad, StereoBiquad, TruePeakLimiter, VoiceCleanupChain,
-    apply_true_peak_guard, db_to_linear, drum_dropout_envelope, equal_power_fade_in,
+    CUT_MICRO_FADE_SECONDS, LevelLine, MixerConfig, MixerTrack, SmoothedBiquad, StereoBiquad,
+    TruePeakLimiter, VoiceCleanupChain, apply_true_peak_guard, db_to_linear, equal_power_fade_in,
     equal_power_fade_out, hold_encoded_peaks, linear_to_db, pan_gains,
 };
 pub use export::{
@@ -75,3 +79,4 @@ pub use fx::{
     StereoWidthProcessor, TrackFxRack, TransientShaper, WsolaTimeStretch, time_stretch_wsola,
 };
 pub use live::{LiveAudioEngine, TransportSnapshot, TransportState};
+pub use song_mix::{DRUM_DROPOUT_FADE_SECONDS, ExternalStemBuffers, drum_dropout_envelope};

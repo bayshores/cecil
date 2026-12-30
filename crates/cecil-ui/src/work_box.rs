@@ -1,21 +1,24 @@
-//! The top of the note box: what the agent does now with Pause and Stop beside it, what the person
-//! sees next, what it did so far, and "Show me first". They stand in one box with the note, so the
-//! panel has one place to look at while an agent works (docs/clear-screens.md).
+//! The last lines of the chat, right over the note box: what the agent does now with Pause and Stop
+//! beside it, and what the person sees next. The panel has one place to look at while an agent works
+//! (docs/clear-screens.md). A click on what it does shows what it did so far.
 
 use gpui::{App, Div, FontWeight, Window, div, prelude::*, px};
 
 use crate::cinema::ButtonSize;
 use crate::drawer::{DrawerEvent, PanelEvent, agent_can_pause, turn_steps};
 use crate::motion::presence_keep_h;
+use crate::reach::Reach;
 use crate::situation::{Situation, Work, just_saved, situation_of};
-use crate::state::{AppState, LIVE_STEPS_ID, WorkStep};
+use crate::state::{AppState, LIVE_STEPS_ID, LayerKind, WorkStep};
 use crate::theme::CecilTheme;
 
-/// Between the edge of the box and its words, and its buttons.
-const WORDS_PAD: f32 = 16.0;
-const BUTTONS_PAD: f32 = 10.0;
+/// The bar before what goes on, with the room up to its words.
+const BAR_ROOM: f32 = 13.0;
+/// Between these lines and the note box.
+const OVER_BOX: f32 = 12.0;
 
-/// The head of the note box. Every part eases its room in and out, so an idle box is only the note.
+/// What stands over the note box. Every part eases its room in and out: at rest there is only the
+/// box.
 /// `show_controls` is false while Pause and Stop stand elsewhere.
 pub(crate) fn render_work_head<F>(
     state: &AppState,
@@ -40,6 +43,11 @@ where
     let controls = works.then(|| crate::topbar::AgentControls::of(state));
     let line = status_line(state).filter(|_| show_controls);
     let row = (line.is_some() || controls.is_some()).then_some((line, controls));
+    let done = turn_steps(state).iter().filter(|step| step.done).count();
+    let did =
+        (works && done > 0).then(|| (did_words(done), state.open_steps.contains(LIVE_STEPS_ID)));
+    let any = row.is_some();
+    let held = state.held;
     let (on_line, on_controls) = (on_event.clone(), on_event.clone());
     let row = presence_keep_h("panel-state-room", row, move |(line, controls), t| {
         let beside = controls.is_some();
@@ -59,22 +67,38 @@ where
             crate::motion::MotionSpec::HOVER,
             crate::motion::MotionSpec::LEAVE,
         );
-        let words = line.map(|line| render_status_line(line, beside, plan_open, &theme, on_line));
+        let words =
+            line.map(|line| render_status_line(line, beside, plan_open, did, &theme, on_line));
+        // What goes on now has the bar of the things that are done, and its light breathes.
+        let bar = beside.then(|| {
+            div()
+                .w(px(BAR_ROOM))
+                .flex_shrink_0()
+                .child(now_bar(!held, &theme))
+        });
         div()
             .w_full()
             .opacity(t)
-            .pt(px(BUTTONS_PAD))
-            .pl(px(WORDS_PAD))
-            .pr(px(BUTTONS_PAD))
-            .min_h(px(36.0 + BUTTONS_PAD))
+            .min_h(px(36.0))
             .flex()
             .flex_row()
             .items_center()
+            .children(bar)
             .child(div().flex_1().min_w(px(0.0)).children(words))
             .child(controls)
     });
-    let next = state.next_to_see().filter(|_| works).map(str::to_string);
-    let next = render_words("panel-next-room", next, &theme);
+    // The agent's own words for what it does now, and between two calls what the person sees next.
+    let why = works.then(|| running_step(state)).flatten();
+    let why = why.and_then(|step| crate::drawer::step_row_copy(step).1);
+    let song = state.song.stage.as_ref().filter(|_| works);
+    let splits = song.and_then(|song| song.splits.as_ref());
+    let why = splits
+        .map(|_| "into drums, bass and singing".into())
+        .or(why);
+    let next = why.or_else(|| state.next_to_see().filter(|_| works).map(Into::into));
+    let next = div()
+        .pl(px(BAR_ROOM))
+        .child(render_words("panel-next-room", next, &theme));
     let asks_mac = state
         .live_steps
         .iter()
@@ -90,7 +114,36 @@ where
         .child(row)
         .child(asks_mac)
         .child(next)
-        .child(render_buttons(state, works, &theme, on_event))
+        .child(render_fix(state, &theme, on_event))
+        .child(crate::motion::presence_h("panel-over-box", any, |_| {
+            div().h(px(OVER_BOX))
+        }))
+}
+
+/// The bar before what the agent does now: it grows and shrinks slowly while the work goes on.
+fn now_bar(works: bool, theme: &CecilTheme) -> Div {
+    let light = crate::cinema::ink(theme);
+    div()
+        .w(px(3.0))
+        .h(px(22.0))
+        .child(crate::motion::loop_canvas(
+            "panel-now",
+            works,
+            move |bounds, age, still, window| {
+                let wave = match age.filter(|_| !still) {
+                    Some(age) => 0.5 - 0.5 * (age * std::f32::consts::TAU / 5.0).cos(),
+                    None => 1.0,
+                };
+                let height = bounds.size.height * (0.35 + 0.65 * wave);
+                let top = bounds.center().y - height / 2.0;
+                let bar = gpui::Bounds::new(
+                    gpui::point(bounds.origin.x, top),
+                    gpui::size(bounds.size.width, height),
+                );
+                let light = light.opacity(0.45 + 0.55 * wave);
+                window.paint_quad(gpui::fill(bar, light).corner_radii(px(1.5)));
+            },
+        ))
 }
 
 /// A line of words under the title.
@@ -99,8 +152,7 @@ fn render_words(id: &'static str, words: Option<String>, theme: &CecilTheme) -> 
     presence_keep_h(id, words, move |words, t| {
         div()
             .w_full()
-            .px(px(WORDS_PAD))
-            .pt(px(4.0))
+            .pt(px(2.0))
             .opacity(t)
             .text_color(ink)
             .text_size(px(15.0))
@@ -109,75 +161,26 @@ fn render_words(id: &'static str, words: Option<String>, theme: &CecilTheme) -> 
     })
 }
 
-/// What it did so far, "Show me first", and at rest what is left to fix.
-fn render_buttons<F>(
-    state: &AppState,
-    works: bool,
-    theme: &CecilTheme,
-    on_event: F,
-) -> impl IntoElement
+/// At rest: what is left to fix.
+fn render_fix<F>(state: &AppState, theme: &CecilTheme, on_event: F) -> impl IntoElement
 where
     F: Fn(PanelEvent, &mut Window, &mut App) + Clone + 'static,
 {
-    let done = turn_steps(state).iter().filter(|step| step.done).count();
-    let did = (works && done > 0).then(|| did_words(done));
-    let open = state.open_steps.contains(LIVE_STEPS_ID);
-    let first = (!state.asks_in_panel() && state.offers_show_first()).then_some(state.three_stops);
-    let fixes = things_to_fix(state);
-    // While it is open its own panel has the way out of it.
-    let side = !state.side_view.open
-        && !state.chat_messages.is_empty()
-        && !state.asks_quick()
-        && !state.films_on_stage();
-    let any = did.is_some() || first.is_some() || fixes.is_some() || side;
     let theme = *theme;
-    let row = any.then_some((did, first, fixes, side));
-    presence_keep_h(
-        "panel-work-buttons",
-        row,
-        move |(did, first, fixes, side), t| {
-            let send = |event: DrawerEvent| {
-                let on_event = on_event.clone();
-                move |_: &gpui::ClickEvent, window: &mut Window, cx: &mut App| {
-                    on_event(PanelEvent::Drawer(event.clone()), window, cx);
-                }
-            };
-            div()
-                .w_full()
-                .px(px(BUTTONS_PAD))
-                .pt(px(10.0))
-                .flex()
-                .flex_row()
-                .flex_wrap()
-                .gap(px(6.0))
-                .opacity(t)
-                .children(did.map(|words| {
-                    crate::cinema::button("chat-did", words, &theme)
-                        .size(ButtonSize::Small)
-                        .lit(if open { 0.9 } else { 0.0 })
-                        .on_click(send(DrawerEvent::ToggleWorkSteps(LIVE_STEPS_ID.into())))
-                }))
-                .children(first.map(|stops| {
-                    let (switch, event) = crate::show_first::show_first_button(stops, &theme);
-                    switch.on_click(send(event))
-                }))
-                .children(fixes.map(|left| {
-                    let word = match left {
-                        1 => "Fix 1 thing".to_string(),
-                        n => format!("Fix {n} things"),
-                    };
-                    crate::cinema::button("panel-fix", word, &theme)
-                        .size(ButtonSize::Small)
-                        .spoken("Ask the agent to fix what the check found")
-                        .on_click(send(DrawerEvent::FixChecks))
-                }))
-                .children(side.then(|| {
-                    crate::cinema::button("open-side-chat", "Side chat", &theme)
-                        .size(ButtonSize::Small)
-                        .on_click(send(DrawerEvent::OpenSideChat))
-                }))
-        },
-    )
+    presence_keep_h("panel-fix-room", things_to_fix(state), move |left, t| {
+        let word = match left {
+            1 => "Fix 1 thing".to_string(),
+            n => format!("Fix {n} things"),
+        };
+        div().w_full().pb(px(OVER_BOX)).flex().opacity(t).child(
+            crate::cinema::button("panel-fix", word, &theme)
+                .size(ButtonSize::Small)
+                .spoken("Ask the agent to fix what the check found")
+                .on_click(move |_, window, cx| {
+                    on_event(PanelEvent::Drawer(DrawerEvent::FixChecks), window, cx);
+                }),
+        )
+    })
 }
 
 /// "5 things I did".
@@ -191,15 +194,35 @@ pub(crate) fn did_words(done: usize) -> String {
 /// What the agent does now: the step that runs in its own words, else the phase it is in.
 pub(crate) fn work_title(state: &AppState) -> String {
     let phase = state.voice.work_phase.trim();
-    let runs = |step: &&WorkStep| !step.done;
-    let step = state.live_steps.iter().rev().find(runs);
-    match step.map(|step| crate::drawer::step_row_copy(step).0) {
+    if let Some(doing) = state
+        .song
+        .stage
+        .as_ref()
+        .and_then(|song| song.doing.clone())
+    {
+        return doing;
+    }
+    match running_step(state).map(|step| crate::drawer::step_row_copy(step).0) {
         // The plan's step names the work better than one call of it.
         _ if plan_place(state).is_some() && !phase.is_empty() => phase.to_string(),
         Some(title) => title,
         None if !phase.is_empty() => phase.to_string(),
         None => "Working".to_string(),
     }
+}
+
+/// The call that runs now.
+fn running_step(state: &AppState) -> Option<&WorkStep> {
+    state.live_steps.iter().rev().find(|step| !step.done)
+}
+
+/// Since when the agent does what the line says: its call runs, or it thinks since the last one.
+fn step_since(state: &AppState) -> Option<i64> {
+    if let Some(step) = running_step(state) {
+        return step.at_ms.or(state.voice.work_started_at_ms);
+    }
+    let last = state.live_steps.iter().filter_map(|step| step.at_ms).max();
+    last.max(state.voice.work_started_at_ms)
 }
 
 /// The step the plan is at and how many there are, while it is being carried out.
@@ -221,16 +244,22 @@ struct StatusLine {
     opens_plan: bool,
     /// A second, lighter line of facts.
     facts: Option<String>,
+    /// Since when it does this, in Unix milliseconds: the time counts beside the words.
+    since: Option<i64>,
     /// The words may take a second line.
     wraps: bool,
 }
 
 /// How many things the check found, at rest. A question or a problem says it already, and what is
-/// wrong with the video is not on the screen while its storyboard is.
+/// wrong with the video is not on the screen while its storyboard is, or before it has a picture.
 fn things_to_fix(state: &AppState) -> Option<usize> {
     let quiet = situation_of(state) == Situation::Ready
         && status_line(state).is_none()
-        && !state.shows_storyboard_film();
+        && !state.shows_storyboard_film()
+        && state
+            .layers
+            .iter()
+            .any(|layer| layer.kind != LayerKind::Audio);
     state.open_check_count().filter(|left| *left > 0 && quiet)
 }
 
@@ -257,9 +286,7 @@ fn status_line(state: &AppState) -> Option<StatusLine> {
     let works = || {
         let mut line = plain(&work_title(state));
         line.wraps = true;
-        if line.far.is_none() {
-            line.far = format_live_elapsed(state.voice.work_started_at_ms);
-        }
+        line.since = step_since(state);
         line
     };
     let next = state.agent_next_words();
@@ -302,17 +329,19 @@ fn status_line(state: &AppState) -> Option<StatusLine> {
 }
 
 /// The state in words and how far it is: at the right, or `beside` buttons under the words. The
-/// facts stand under the words.
+/// facts stand under the words. With something in `did` a click on the words shows those steps.
 fn render_status_line<F>(
     line: StatusLine,
     beside: bool,
     plan_open: bool,
+    did: Option<(String, bool)>,
     theme: &CecilTheme,
     on_event: F,
 ) -> Div
 where
     F: Fn(PanelEvent, &mut Window, &mut App) + Clone + 'static,
 {
+    let on_did = on_event.clone();
     let far = line.far.map(|far| {
         let spoken = format!("Step {far}, show the plan");
         let far = div()
@@ -347,12 +376,26 @@ where
             .line_clamp(2)
             .child(crate::motion::text_swap("chat-status-words", line.words).spoken())
     };
+    let words = words.min_w(px(0.0)).id("chat-did").relative();
+    let words = match did {
+        None => words,
+        Some((did, open)) => words
+            .debug_selector(|| "chat-did".into())
+            .control(gpui::Role::Button, format!("Show {did}"), theme)
+            .aria_expanded(open)
+            .cursor_pointer()
+            .child(crate::components::control_wash(6.0, false, theme))
+            .on_click(move |_, window, cx| {
+                let steps = DrawerEvent::ToggleWorkSteps(LIVE_STEPS_ID.into());
+                on_did(PanelEvent::Drawer(steps), window, cx);
+            }),
+    };
     div()
         .w_full()
         .flex()
         .flex_col()
         .text_color(crate::cinema::ink(theme))
-        .text_size(px(16.0))
+        .text_size(px(18.0))
         .line_height(px(21.0))
         .font_weight(FontWeight::MEDIUM)
         .child(
@@ -364,10 +407,28 @@ where
                 .justify_between()
                 .gap(px(8.0))
                 .font_weight(FontWeight::SEMIBOLD)
-                .child(words.min_w(px(0.0)))
+                .child(
+                    div()
+                        .min_w(px(0.0))
+                        .flex()
+                        .flex_row()
+                        .items_baseline()
+                        .gap(px(8.0))
+                        .child(words)
+                        .children(
+                            line.since
+                                .map(|since| counts("chat-status-time", since, 18.0)),
+                        ),
+                )
                 .children(at_right),
         )
-        .children(under.map(|far| div().flex().child(far)))
+        .children(under.map(|far| {
+            div()
+                .flex()
+                .text_size(px(15.0))
+                .font_weight(FontWeight::NORMAL)
+                .child(far)
+        }))
         .children(facts.map(|facts| {
             div()
                 .w_full()
@@ -375,8 +436,34 @@ where
         }))
 }
 
+/// "for 37s": how long something goes on, counting, in letters of `size`. Only the digit that changed moves.
+pub(crate) fn counts(id: &str, since: i64, size: f32) -> Div {
+    let time = format_live_elapsed(Some(since)).unwrap_or_default();
+    let length = time.chars().count();
+    let word = (length > 0).then(|| div().pr(px(size * 0.25)).child("for"));
+    let signs = time.chars().enumerate().map(|(index, sign)| {
+        let place = gpui::SharedString::from(format!("{id}-{}", length - index));
+        let sign_box = div()
+            .flex()
+            .justify_center()
+            .child(crate::motion::text_swap(place, sign.to_string()));
+        match sign {
+            '0'..='9' => sign_box.w(px(size * 0.54)),
+            ' ' => sign_box.w(px(size * 0.25)),
+            _ => sign_box,
+        }
+    });
+    div()
+        .flex_shrink_0()
+        .flex()
+        .flex_row()
+        .font_weight(FontWeight::NORMAL)
+        .children(word)
+        .children(signs)
+}
+
 /// Formats elapsed milliseconds since `started_at_ms` ("12s", "1m 08s"); `None` under 2 seconds.
-fn format_live_elapsed(started_at_ms: Option<i64>) -> Option<String> {
+pub(crate) fn format_live_elapsed(started_at_ms: Option<i64>) -> Option<String> {
     let start = started_at_ms?;
     let now_ms = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
@@ -531,5 +618,10 @@ mod tests {
             ..WorkStep::default()
         });
         assert_eq!(work_title(&state), "Looking for your song");
+        state.song.stage = Some(crate::state::song_stage::SongStage {
+            doing: Some("Remixing".into()),
+            ..Default::default()
+        });
+        assert_eq!(work_title(&state), "Remixing");
     }
 }

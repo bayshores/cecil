@@ -112,6 +112,11 @@ pub fn plain(rule: &str) -> Plain {
             "Two parts of the song do not join cleanly.",
             "Join them on the beat.",
         ),
+        "remix_fault" => (
+            "The remix sounds wrong in one place",
+            "The music drops out, a word is cut off, or it gets too loud.",
+            "Change the pieces there.",
+        ),
         "screen_unreadable" => (
             "A screen recording is too small to read",
             "The words in it cannot be read at this size.",
@@ -172,6 +177,14 @@ pub fn plain(rule: &str) -> Plain {
             "The frame cuts through the person's face or hair.",
             "Move the crop up, or show more of the picture.",
         ),
+        _ => return style(rule),
+    };
+    Plain { title, why, other }
+}
+
+/// The words for what is a matter of taste.
+fn style(rule: &str) -> Plain {
+    let (title, why, other) = match rule {
         "linear_motion" => (
             "Motion looks mechanical",
             "It moves at one speed from start to end.",

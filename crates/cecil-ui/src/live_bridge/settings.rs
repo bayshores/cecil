@@ -78,7 +78,7 @@ pub(super) async fn refresh_agent_models(ctx: &mut CommandCtx<'_>) {
     let stale: Vec<(ProviderKind, PathBuf, BinaryKey)> = ProviderKind::ALL
         .iter()
         .filter_map(|&kind| {
-            let program = find_provider_binary(kind, &agent_env)?;
+            let program = cecil_agent::ready::find_provider(kind, &agent_env)?;
             let key = BinaryKey::of(&program)?;
             cache
                 .needs_refresh(kind, &key, now)
@@ -195,6 +195,7 @@ pub(super) fn build_synced_settings(
     s.agent_efforts = dash.agents.efforts.clone();
     s.channels_enabled = dash.channels;
     s.web_media_search = dash.sounds.search;
+    s.usage_from_terminal = dash.agents.usage_from_terminal;
     s.freesound_key = dash.sounds.freesound_key.clone().unwrap_or_default();
 
     let stop_enabled = |key: &str| {
@@ -236,6 +237,7 @@ pub(super) fn build_synced_settings(
     s.approval_film_site = pol_str("film-site");
     s.approval_film_app = pol_str("film-app");
     s.approval_film_risky = pol_str("film-risky");
+    s.approval_draw_picture = pol_str("draw-picture");
     s.limit_final_render_frames = dash.limits.final_render_frames as u32;
     s.limit_import_mb = dash.limits.import_megabytes as u32;
 
@@ -256,12 +258,6 @@ pub(super) fn build_synced_settings(
         VideoEncoder::Software => "software".to_string(),
         other => format!("{other:?}").to_ascii_lowercase(),
     };
-    s.render_gpu = dash.compute.graphics.clone();
-    s.render_frames_at_once = match dash.compute.frames_at_once {
-        FramesAtOnce::Auto(_) => 0,
-        FramesAtOnce::Count(n) => n as u8,
-    };
-    s.render_free_mem_pct = dash.compute.keep_free_percent as u8;
     s.max_helper_agents = dash.compute.max_helper_agents.clamp(1, 6);
     s.render_draft_size = dash.compute.draft_width as u16;
     s.preview_cache_enabled = dash.compute.preview_cache;
@@ -279,9 +275,10 @@ pub(super) fn build_synced_settings(
 
     s.storage_path = data_dir.display().to_string();
     s.storage_used_label = format_bytes(storage.storage_bytes);
-    s.preview_cache_used_bytes = storage.preview_cache_used_bytes;
-    s.frame_cache_used_bytes = storage.frame_cache_used_bytes;
-    s.render_cache_used_bytes = storage.render_cache_used_bytes;
+    s.preview_cache_used_bytes = storage.caches.previews;
+    s.frame_cache_used_bytes = storage.caches.frames;
+    s.render_cache_used_bytes = storage.caches.drafts;
+    s.kept_videos_bytes = storage.caches.kept_videos;
     s.share_links = share_links.to_vec();
     s
 }
@@ -376,6 +373,7 @@ pub(super) fn apply_ui_settings_to_schema(
         ("film-site", &ui.approval_film_site),
         ("film-app", &ui.approval_film_app),
         ("film-risky", &ui.approval_film_risky),
+        ("draw-picture", &ui.approval_draw_picture),
     ] {
         dst.approvals.insert(kind.to_string(), parse_pol(policy));
     }
@@ -404,13 +402,6 @@ pub(super) fn apply_ui_settings_to_schema(
         _ => VideoEncoder::Auto,
     };
 
-    dst.compute.graphics = ui.render_gpu.clone();
-    dst.compute.frames_at_once = if ui.render_frames_at_once == 0 {
-        FramesAtOnce::Auto(FramesAtOnceAuto::Auto)
-    } else {
-        FramesAtOnce::Count(u32::from(ui.render_frames_at_once.clamp(1, 8)))
-    };
-    dst.compute.keep_free_percent = u64::from(ui.render_free_mem_pct.clamp(5, 60));
     dst.compute.max_helper_agents = ui.max_helper_agents.clamp(1, 6);
     dst.compute.draft_width = u32::from(ui.render_draft_size);
     dst.compute.preview_cache = ui.preview_cache_enabled;
@@ -422,6 +413,7 @@ pub(super) fn apply_ui_settings_to_schema(
     dst.notify.needs_you = ui.notify_needs_you;
     dst.notify.taps = ui.trackpad_taps;
     dst.sounds.search = ui.web_media_search;
+    dst.agents.usage_from_terminal = ui.usage_from_terminal;
     if !ui.freesound_key.trim().is_empty() {
         dst.sounds.freesound_key = Some(ui.freesound_key.trim().to_string());
     }
@@ -467,6 +459,23 @@ pub fn save_panel_sizes(data_dir: &Path, sizes: &crate::state::PanelSizes) -> Re
     let path = data_dir.join("agent").join("ui-prefs.json");
     let mut prefs = read_ui_prefs_file(data_dir).unwrap_or_default();
     prefs.panel_sizes = Some(*sizes);
+    let bytes = serde_json::to_vec(&prefs).map_err(|e| format!("encode ui-prefs failed: {e}"))?;
+    write_atomic_fast(&path, &bytes, FILE_MODE)
+        .map(|_| ())
+        .map_err(|e| format!("save ui-prefs failed: {e}"))
+}
+
+/// The video that was on screen when cecil stopped without the person quitting it: an update, or
+/// a restart of the Mac.
+pub fn read_place(data_dir: &Path) -> Option<String> {
+    read_ui_prefs_file(data_dir)?.video_on_screen
+}
+
+/// Keeps the video on screen in `<data_dir>/agent/ui-prefs.json`; the other preferences stay.
+pub fn save_place(data_dir: &Path, video: Option<String>) -> Result<(), String> {
+    let path = data_dir.join("agent").join("ui-prefs.json");
+    let mut prefs = read_ui_prefs_file(data_dir).unwrap_or_default();
+    prefs.video_on_screen = video;
     let bytes = serde_json::to_vec(&prefs).map_err(|e| format!("encode ui-prefs failed: {e}"))?;
     write_atomic_fast(&path, &bytes, FILE_MODE)
         .map(|_| ())
@@ -556,6 +565,7 @@ pub(super) fn write_persisted_ui_prefs(
         auto_check_updates: auto_check_updates.or(existing.auto_check_updates),
         whats_new_seen: existing.whats_new_seen,
         panel_sizes: existing.panel_sizes,
+        video_on_screen: existing.video_on_screen,
         permissions: existing.permissions,
         dismissed_needs: existing.dismissed_needs,
     };
@@ -614,7 +624,9 @@ mod tests {
             timeline_height: Some(380.0),
             stacked_drawer_height: Some(310.0),
         };
+        save_place(&dir, Some("p1".into())).expect("save the place");
         save_panel_sizes(&dir, &saved).expect("save panel sizes");
+        assert_eq!(read_place(&dir).as_deref(), Some("p1"));
         assert_eq!(read_panel_sizes(&dir), saved);
 
         // Saving theme/settings prefs must never erase panel_sizes.
@@ -704,28 +716,24 @@ mod tests {
     }
 
     #[test]
-    fn performance_and_the_agent_picked_last_survive_saving() {
-        use crate::settings::PerfPreset;
+    fn the_preview_width_and_the_agent_picked_last_survive_saving() {
         let storage = CachedStorageSnapshot {
             measured_at: Instant::now(),
             storage_bytes: 0,
-            preview_cache_used_bytes: 0,
-            frame_cache_used_bytes: 0,
-            render_cache_used_bytes: 0,
+            caches: Default::default(),
             installed_stage_packs: Vec::new(),
             ffmpeg_ok: true,
             ffprobe_ok: true,
             gifski_ok: true,
         };
-        let data_dir = Path::new("/tmp/cecil-perf-roundtrip");
+        let data_dir = Path::new("/tmp/cecil-width-roundtrip");
         let agents = ["Claude Code", "Codex", "Antigravity"];
-        for (preset, agent) in PerfPreset::ALL.into_iter().zip(agents) {
-            let mut ui = SettingsState::default();
-            let (frames, free_mem, helpers) = preset.values();
-            ui.render_frames_at_once = frames;
-            ui.render_free_mem_pct = free_mem;
-            ui.max_helper_agents = helpers;
-            ui.selected_agent_app = agent.to_string();
+        for (width, agent) in [480, 640, 960].into_iter().zip(agents) {
+            let ui = SettingsState {
+                render_draft_size: width,
+                selected_agent_app: agent.to_string(),
+                ..SettingsState::default()
+            };
 
             let mut dash = cecil_schema::DashboardSettings::default();
             apply_ui_settings_to_schema(&ui, &mut dash);
@@ -739,7 +747,7 @@ mod tests {
                 Some(ThemePreference::Dark),
                 &[],
             );
-            assert_eq!(PerfPreset::of(&synced), Some(preset));
+            assert_eq!(synced.render_draft_size, width);
             assert_eq!(synced.selected_agent_app, agent);
         }
     }

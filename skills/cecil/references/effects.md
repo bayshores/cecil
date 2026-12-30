@@ -29,7 +29,8 @@ Most people know nothing about effects: put one on, show it, and say in plain wo
   around the moment (`look {mode:"frames", from, to, every:1}`), then set `from`, `place` and the moment by
   what you saw. After it is on, step through the same frames again.
 - Pop before the cut: two shots that belong together. A person cut off by the bottom edge looks right with
-  `rise` 0.6; one shown whole seems to float.
+  `rise` 0.6; one shown whole seems to float. A next shot with a look of its own (a grade, blur) needs the
+  same look on the still, or its color jumps at the cut.
 - A cut-out may still be being made: nothing of the effect is saved then. Send the same edit again.
 - A second effect goes on top of the first. Two people in neon are two effects, the second with `dark:0`.
 - One undo takes the whole effect away.
@@ -59,7 +60,7 @@ blank where the clip or a choice goes:
   {"op":"reorder_layer","layer":"sheet","above":"$clip"}]}}
 ```
 
-- The clip gives `$clip`, `$clip.x`, `.y`, `.width`, `.height`, `.rotation`, `.start`, `.length`, `.kind`, `.src`,
+- The clip gives `$clip`, `$clip.x`, `.y`, `.width`, `.height`, `.rotation`, `.scale_x`, `.scale_y`, `.start`, `.length`, `.kind`, `.src`,
   `.offset` and `.short` (the shorter side).
 - A setting's `kind` is `person`, `color`, `number` (with `min` and `max`), `words`, `moment` or
   `spot` (`[x%, y%]`). Three to

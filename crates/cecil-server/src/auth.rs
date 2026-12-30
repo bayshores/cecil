@@ -17,6 +17,10 @@ pub const HEADER_OWNER: &str = "x-cecil-owner";
 pub const HEADER_SHARE: &str = "x-cecil-share";
 pub const HEADER_COMMENT_KEY: &str = "x-cecil-comment-key";
 pub const HEADER_SESSION: &str = "x-cecil-session";
+/// The agent's app, who started it and its own name for the conversation (`AgentLog::to_line`).
+pub const HEADER_AGENT_LOG: &str = "x-cecil-agent-log";
+/// The agent app's own id for a tool call: says which of its helpers calls.
+pub const HEADER_CALL: &str = "x-cecil-call";
 pub const HEADER_CLIENT: &str = "x-cecil-client";
 pub const HEADER_AGENT: &str = "x-cecil-agent";
 /// Marks a call from a side chat, which looks at the video and never changes it.

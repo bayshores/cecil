@@ -94,6 +94,18 @@ cargo run --release -p cecil-app -- --snapshot /tmp/cecil-snap.png
 Pass `--drive <script>` to exercise clicks, drags, shortcuts, and motion strips offscreen, or set
 `CECIL_KEEP_SNAPSHOT_DIR=/tmp/cecil-snaps` during `headless_render` to inspect every rendered screen.
 
+Use `--drive -` with `--data-dir <folder>` to use the app step by step while an agent works in the
+same folder: write a step, read `ok` or `no <why>`, look at the `shot`, write the next. It is silent
+and shows no window. `files <path>` answers the next file chooser; `film <name>` to `cut` saves a
+60 frames a second video of the window with the pointer in it (`glide x y ms` moves it like a hand).
+The steps are listed at the top of `crates/cecil-ui/src/drive.rs`.
+
+```sh
+mkfifo /tmp/steps
+tail -n +1 -f /tmp/steps | cecil --snapshot /tmp/shots --drive - --data-dir /tmp/cecil-data &
+echo "shot home" > /tmp/steps
+```
+
 `ui_rules` (a `cecil-ui` unit test) reads the UI source for layout that shifts on hover or pick.
 A line that must break a rule says why: `// steady-layout: allow <reason>`.
 

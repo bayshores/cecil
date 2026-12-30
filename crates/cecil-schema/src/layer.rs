@@ -1291,6 +1291,30 @@ impl StandSpec {
     }
 }
 
+/// One of the four parts cecil splits a song into. Its name is also the value an animation moves:
+/// 1 is the part as recorded, 0 is off.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum SongPart {
+    Drums,
+    Bass,
+    Vocals,
+    Other,
+}
+
+impl SongPart {
+    pub const ALL: [Self; 4] = [Self::Drums, Self::Bass, Self::Vocals, Self::Other];
+
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::Drums => "drums",
+            Self::Bass => "bass",
+            Self::Vocals => "vocals",
+            Self::Other => "other",
+        }
+    }
+}
+
 /// Maximum number of drum dropout windows allowed in `StemMixSpec`.
 pub const MAX_STEM_DROPOUT_WINDOWS: usize = 256;
 
@@ -1506,6 +1530,9 @@ pub struct Layer {
     /// Stem-aware music mixing and drum dropout settings (audio/video layers).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub stem_mix: Option<StemMixSpec>,
+    /// The song of this layer, cut up and put in a new order.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub remix: Option<Box<crate::remix::SongRemix>>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub voice_cleanup: Option<bool>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -1710,6 +1737,7 @@ pub fn create_layer_with_id(layer_type: LayerType, id: impl Into<String>) -> Lay
         audio_trail_s: 0.0,
         audio_fx: None,
         stem_mix: None,
+        remix: None,
         voice_cleanup: None,
         voice_level: None,
         voice_lift: None,

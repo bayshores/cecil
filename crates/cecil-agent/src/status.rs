@@ -820,6 +820,14 @@ fn next_stop_step(
     if video.doc.is_some() && video.layers() == 0 {
         return crate::brief_save::next_move(state, video, Some(kind));
     }
+    if kind == "rough"
+        && let Some(doc) = video.doc
+        && let Some((words, call)) = crate::two_mixes::step(state, doc, |scene| {
+            video.picture.has_speech(doc, state.brief.as_ref(), scene)
+        })
+    {
+        return (words, Some(call));
+    }
     let step = match kind {
         "rough" => "ask rough, then grade color",
         "color" => "ask color, then finish sound",
@@ -1045,6 +1053,7 @@ pub async fn handle_status(
         .notes
         .iter()
         .filter(|n| crate::note::is_unread(n))
+        .filter(|n| crate::note::is_for(n, caller))
         .count();
 
     let hold = svc.dashboard_state().hold();
@@ -1252,6 +1261,14 @@ pub async fn handle_status(
         picture: &picture,
     };
     let (direction, mut step, call) = status_move(&state, &video, stop);
+    let pick = (crate::two_mixes::pick_due(&state, doc)).filter(|_| !hold.on && waiting.is_none());
+    let call = match pick {
+        Some((words, pick)) => {
+            step = words;
+            Some(pick)
+        }
+        None => call,
+    };
     // The cut is there and nothing else is wrong: the main moment gets a move of its own before the
     // stops that show the cut. The usual step stays in the line, so declining it is one read away.
     let shows_the_cut = call.as_ref().is_none_or(|call| {

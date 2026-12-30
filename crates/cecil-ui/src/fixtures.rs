@@ -6,6 +6,9 @@ mod asks;
 mod board;
 mod chat;
 mod pictures;
+mod settings;
+pub(crate) mod song;
+mod usage;
 mod working;
 
 pub use pictures::{
@@ -15,20 +18,16 @@ pub use pictures::{
 
 use std::path::PathBuf;
 
-use cecil_agent::connections::{AgentLink, CommandLink, Connections};
-use cecil_agent::mods::ModState;
 use cecil_agent::providers::ProviderKind;
 use cecil_agent::recorder::RecordingSnapshot;
-use cecil_agent::setup::SingleClient;
 use cecil_agent::swarm::{SwarmSession, SwarmWorkerSpec, SwarmWorkerState, SwarmWorkerStatus};
-use cecil_agent::types::ServiceConfig;
 
 use crate::lanes::LaneBlock;
 use crate::state::{
-    ActiveRender, AppScreen, AppState, ChatMessage, CrewMember, DecisionKind, DecisionOption,
-    DecisionPayload, DockLayout, DrawerTab, FoundRef, LayerKind, OverlayState, PlanProgress,
-    ProjectMeta, RecorderTargetMode, RecorderTargetOption, RenderDoneCard, RenderFailedCard,
-    SceneSummary, SettingsSection, StageMode, StoryboardShot, TimelineLayer, VoiceState,
+    AppState, ChatMessage, CrewMember, DecisionKind, DecisionOption, DecisionPayload, DockLayout,
+    DrawerTab, FoundRef, LayerKind, OverlayState, PlanProgress, ProjectMeta, RecorderTargetMode,
+    RecorderTargetOption, RenderDoneCard, RenderFailedCard, SceneSummary, StageMode,
+    StoryboardShot, TimelineLayer, VoiceState,
 };
 
 pub mod filming;
@@ -38,6 +37,14 @@ pub const DESIGN_FIXTURES: &[&str] = &[
     "home",
     "home-files",
     "note-files",
+    "note-menu",
+    "song-parts",
+    "song-split",
+    "song-pieces",
+    "song-picked",
+    "song-wrong",
+    "song-point",
+    "song-pick",
     "home-projects",
     "home-news",
     "tools",
@@ -59,6 +66,12 @@ pub const DESIGN_FIXTURES: &[&str] = &[
     "settings-video",
     "settings-mods",
     "settings-news",
+    "settings-storage",
+    "settings-stops",
+    "settings-alerts",
+    "usage",
+    "usage-video",
+    "usage-empty",
     "recorder",
     "recorder-running",
     "filming-asks",
@@ -85,6 +98,10 @@ pub const DESIGN_FIXTURES: &[&str] = &[
     "quick-who",
     "quick-material",
     "quick-look",
+    "quick-one",
+    "drawings",
+    "drawings-compare",
+    "drawings-spot",
     "quick-several",
 ];
 
@@ -94,6 +111,7 @@ pub(crate) const BASE_FIXTURES: &[&str] = &[
     "empty",
     "agent-working",
     "agent-working-file",
+    "agent-draws",
     "new",
     "decision",
     "reference",
@@ -140,6 +158,17 @@ pub fn fixture(name: &str) -> Result<AppState, String> {
                 .to_vec();
             s
         }
+        "song-parts" => song::parts(None),
+        "song-split" => song::split(),
+        "song-pieces" => song::pieces(false, &[]),
+        "song-picked" => song::pieces(true, &[]),
+        "song-wrong" => song::wrong(),
+        "song-point" => song::parts(Some((24.0, 28.0))),
+        "song-pick" => song::pick(),
+        "note-menu" => AppState {
+            note_menu_open: true,
+            ..cutting()
+        },
         "home-projects" => {
             let mut s = home();
             s.home_vault_open = true;
@@ -205,9 +234,9 @@ pub fn fixture(name: &str) -> Result<AppState, String> {
             );
             s
         }
-        "saving" => saving(),
+        "saving" => working::saving(),
         "saved" => {
-            let mut s = saving();
+            let mut s = working::saving();
             s.voice = idle();
             s.render_done = Some(RenderDoneCard {
                 picture_label: "1080p".into(),
@@ -246,10 +275,10 @@ pub fn fixture(name: &str) -> Result<AppState, String> {
             s.stage_maximized = true;
             s
         }
-        "settings" => settings(SettingsSection::General),
-        "settings-video" => settings(SettingsSection::Video),
-        "settings-mods" => settings(SettingsSection::Mods),
-        "settings-news" => settings(SettingsSection::Updates),
+        name if name.starts_with("settings") => settings::page(name),
+        "usage" => usage::all_videos(),
+        "usage-video" => usage::one_video(),
+        "usage-empty" => usage::nothing(),
         "recorder" => recorder(),
         "recorder-running" => {
             let mut s = recorder();
@@ -275,8 +304,10 @@ fn base(name: &str) -> AppState {
     let mut s = AppState::demo_populated();
     match name {
         "empty" => return AppState::demo_empty_1s(),
-        "agent-working" => return AppState::demo_agent_working(true),
-        "agent-working-file" => return AppState::demo_agent_working(false),
+        "agent-draws" => return AppState::demo_agent_draws(),
+        "agent-working" | "agent-working-file" => {
+            return AppState::demo_agent_working(name == "agent-working");
+        }
         "new" => return AppState::demo_new_video(DockLayout::TahoeGlass),
         "decision" => return AppState::demo_decision_try(),
         "reference" => return AppState::demo_reference_sound(),
@@ -372,39 +403,6 @@ fn home() -> AppState {
     s.projects = projects();
     s.project = s.projects[0].clone();
     s.settings.selected_agent_app = "Claude Code".into();
-    s
-}
-
-fn settings(section: SettingsSection) -> AppState {
-    let mut s = home();
-    s.app_version = "0.2".into();
-    s.screen = AppScreen::Settings(section);
-    s.connections = Some(Connections {
-        agents: vec![
-            (SingleClient::Claude, AgentLink::UpToDate),
-            (SingleClient::Codex, AgentLink::UpToDate),
-            (SingleClient::Agy, AgentLink::NotInstalled),
-        ],
-        command: CommandLink::UpToDate("/usr/local/bin/cecil".into()),
-    });
-    let here = [
-        ModState::Out,
-        ModState::Installed,
-        ModState::Installed,
-        ModState::Installing(43),
-        ModState::Failed("GitHub did not answer. Check the internet connection.".into()),
-    ];
-    let nothing = std::env::temp_dir().join("cecil-without-mods");
-    s.mods = cecil_agent::mods::list(&ServiceConfig::new(nothing));
-    for (one, state) in s.mods.iter_mut().zip(here) {
-        one.state = state;
-    }
-    s.settings.render_cache_used_bytes = 18_000_000_000;
-    s.settings.preview_cache_used_bytes = 6_000_000_000;
-    s.settings.render_cache_mb = 30_000;
-    s.settings.preview_cache_mb = 10_000;
-    s.settings.storage_used_label = "24.0 GB".into();
-    s.settings.update_status = cecil_platform::UpdateStatus::UpToDate;
     s
 }
 
@@ -525,6 +523,7 @@ fn say(s: &mut AppState, is_user: bool, text: &str) {
         is_user,
         text: text.into(),
         timestamp_label: format!("10:{:02} PM", 15 + n),
+        at_ms: None,
         frame_time_secs: None,
         is_frame_note: false,
         work_steps: Vec::new(),
@@ -805,31 +804,6 @@ fn mixing() -> AppState {
     s
 }
 
-fn saving() -> AppState {
-    let mut s = godspeed();
-    first_cut_talk(&mut s);
-    say(&mut s, true, "looks good, save it");
-    say(
-        &mut s,
-        false,
-        "Saving now. I checked the sound and the cuts first, and found nothing to fix.",
-    );
-    s.voice.working = true;
-    s.voice.headline = "Saving the film".into();
-    s.voice.active_render = Some(ActiveRender {
-        format_label: "MP4".into(),
-        progress_pct: 62,
-        eta_label: "about 20 seconds left".into(),
-        frames_done: 856,
-        frames_total: 1380,
-        project_id: s.project.id.clone(),
-        path: "/Users/you/Movies/godspeed Trailer.mp4".into(),
-        takes_stage: true,
-        ..ActiveRender::default()
-    });
-    s
-}
-
 fn team() -> AppState {
     let mut s = godspeed();
     say(
@@ -923,6 +897,7 @@ fn ask(s: &mut AppState, kind: DecisionKind, question: &str, options: &[(&str, &
         reject_label: Some(crate::decision::NONE_OF_THESE.into()),
         film: None,
         quick: Default::default(),
+        mixes: Vec::new(),
         target: Default::default(),
     });
 }

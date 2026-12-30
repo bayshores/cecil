@@ -9,11 +9,21 @@
 //! state, moving there as it would live) · `motion on|off`, `contrast on|off`,
 //! `transparency on|off` (whatever the Mac's settings are) · `launch` (the light comes up as in a
 //! window that just opened)
+//! · `glide x y ms` (the pointer goes there as a hand moves it) · `files path | path` (what the next
+//! file chooser gives) · `film name` and `cut` (a video of the window, pointer included; while it
+//! runs, a click is held and typing takes its time)
+//!
+//! `--drive -` reads the steps one at a time instead (`drive_live`), and the app lives on between
+//! them.
 
-use std::path::Path;
+mod film;
+
+use std::cell::RefCell;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
+use std::sync::mpsc::{Receiver, TryRecvError};
 use std::thread::sleep;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use gpui::{
     AnyWindowHandle, App, AppContext, HeadlessAppContext, KeyUpEvent, Keystroke, Modifiers,
@@ -25,6 +35,20 @@ use crate::fixtures::{FixturePictures, check_fixture_name, fixture};
 use crate::shell::{CecilWorkspaceView, register_workspace_keybindings};
 use crate::state::AppState;
 use crate::theme::register_bundled_fonts;
+use film::{FRAME, Film};
+
+thread_local! {
+    /// What a script gives the next file chooser.
+    static FILES: RefCell<Option<Vec<PathBuf>>> = const { RefCell::new(None) };
+}
+
+/// The files a script gives instead of a file chooser; `None` where a person picks them.
+pub(crate) fn given_files() -> Option<Vec<PathBuf>> {
+    FILES.take()
+}
+
+/// How often a live window goes on while no step comes and nothing is filmed.
+const IDLE: Duration = Duration::from_millis(50);
 
 /// One step of a headless interaction script.
 #[derive(Clone, Debug, PartialEq)]
@@ -56,6 +80,11 @@ pub enum DriveStep {
     Transparency(bool),
     /// Brings the light up from the dark, as when the app's own window opens.
     Launch,
+    /// Moves the pointer there in this many milliseconds, slow at both ends.
+    Glide(f32, f32, u64),
+    Files(Vec<PathBuf>),
+    Film(String),
+    Cut,
 }
 
 /// Parses a script; returns the first bad line as the error.
@@ -82,6 +111,12 @@ pub fn parse_drive_script(source: &str) -> Result<Vec<DriveStep>, String> {
             ("dblclick", [x, y]) => DriveStep::DoubleClick(*x, *y),
             ("drag", [x1, y1, x2, y2]) => DriveStep::Drag(*x1, *y1, *x2, *y2),
             ("scroll", [x, y, dx, dy]) => DriveStep::Scroll(*x, *y, *dx, *dy),
+            ("glide", [x, y, ms]) => DriveStep::Glide(*x, *y, *ms as u64),
+            ("files", _) if !rest.is_empty() => {
+                DriveStep::Files(rest.split(" | ").map(PathBuf::from).collect())
+            }
+            ("film", _) if !rest.is_empty() => DriveStep::Film(rest.to_string()),
+            ("cut", []) if rest.is_empty() => DriveStep::Cut,
             ("wait", [ms]) => DriveStep::Wait(*ms as u64),
             ("keys", _) if !rest.is_empty() => DriveStep::Keys(rest.to_string()),
             ("type", _) if !rest.is_empty() => DriveStep::Type(rest.to_string()),
@@ -193,202 +228,368 @@ pub fn drive_workspace_with(
     pictures: FixturePictures,
     prepare: impl FnOnce(&mut CecilWorkspaceView, &mut gpui::Context<CecilWorkspaceView>) + 'static,
 ) -> Result<Vec<String>, String> {
-    std::fs::create_dir_all(out_dir).map_err(|err| format!("create output folder: {err}"))?;
-    let text_system = gpui_platform::current_platform(true).text_system();
-    let mut cx = HeadlessAppContext::with_platform(text_system, Arc::new(()), || {
-        gpui_platform::current_headless_renderer()
-    });
-    let first_pictures = pictures.clone();
-    let window: AnyWindowHandle = cx
-        .open_window(size(px(width), px(height)), move |window, cx: &mut App| {
-            // A script plays a person at the app, so its window is the active one.
-            window.activate_window();
-            let fonts = register_bundled_fonts(cx);
-            cx.new(|cx| {
-                register_workspace_keybindings(cx);
-                let mut view = CecilWorkspaceView::new(state, fonts, None, cx);
-                first_pictures.apply(&mut view, cx);
-                prepare(&mut view, cx);
-                view
-            })
-        })
-        .map_err(|err| format!("open headless window: {err}"))?
-        .into();
-
-    // Every animation follows this clock, so a strip's pictures are exact steps apart.
-    let clock = crate::motion::hold_clock();
-    let mut written = Vec::new();
-    draw(&mut cx, window)?;
+    let mut player = Player::open(state, (width, height), out_dir, pictures, prepare)?;
     for step in steps {
+        player.play(step)?;
+    }
+    player.end()
+}
+
+/// Plays the steps in `lines` as they come and tells `answer` what each one did. Between them the
+/// window lives on, so an agent can work in its project. Ends when no more lines can come.
+pub fn drive_live(
+    state: AppState,
+    (width, height): (f32, f32),
+    out_dir: &Path,
+    lines: &Receiver<String>,
+    mut answer: impl FnMut(&str),
+    prepare: impl FnOnce(&mut CecilWorkspaceView, &mut gpui::Context<CecilWorkspaceView>) + 'static,
+) -> Result<Vec<String>, String> {
+    let pictures = FixturePictures::default();
+    let mut player = Player::open(state, (width, height), out_dir, pictures, prepare)?;
+    loop {
+        let line = match lines.try_recv() {
+            Ok(line) => line,
+            Err(TryRecvError::Empty) => {
+                player.pass(IDLE)?;
+                continue;
+            }
+            Err(TryRecvError::Disconnected) => return player.end(),
+        };
+        let before = player.written.len();
+        let played = parse_drive_script(&line)
+            .and_then(|steps| steps.iter().try_for_each(|step| player.play(step)));
+        match played {
+            Ok(()) => answer(&format!("ok {}", player.written[before..].join(" "))),
+            Err(why) => answer(&format!("no {why}")),
+        }
+    }
+}
+
+/// A script's window, and what the script has done in it so far.
+struct Player {
+    cx: HeadlessAppContext,
+    window: AnyWindowHandle,
+    clock: crate::motion::HeldClock,
+    out_dir: PathBuf,
+    pictures: FixturePictures,
+    written: Vec<String>,
+    pointer: (f32, f32),
+    film: Option<Film>,
+}
+
+impl Player {
+    fn open(
+        state: AppState,
+        (width, height): (f32, f32),
+        out_dir: &Path,
+        pictures: FixturePictures,
+        prepare: impl FnOnce(&mut CecilWorkspaceView, &mut gpui::Context<CecilWorkspaceView>) + 'static,
+    ) -> Result<Self, String> {
+        std::fs::create_dir_all(out_dir).map_err(|err| format!("create output folder: {err}"))?;
+        let text_system = gpui_platform::current_platform(true).text_system();
+        let mut cx = HeadlessAppContext::with_platform(text_system, Arc::new(()), || {
+            gpui_platform::current_headless_renderer()
+        });
+        let first_pictures = pictures.clone();
+        let window: AnyWindowHandle = cx
+            .open_window(size(px(width), px(height)), move |window, cx: &mut App| {
+                // A script plays a person at the app, so its window is the active one.
+                window.activate_window();
+                let fonts = register_bundled_fonts(cx);
+                cx.new(|cx| {
+                    register_workspace_keybindings(cx);
+                    let mut view = CecilWorkspaceView::new(state, fonts, None, cx);
+                    first_pictures.apply(&mut view, cx);
+                    prepare(&mut view, cx);
+                    view
+                })
+            })
+            .map_err(|err| format!("open headless window: {err}"))?
+            .into();
+
+        let mut player = Self {
+            cx,
+            window,
+            // Every animation follows this clock, so a strip's pictures are exact steps apart.
+            clock: crate::motion::hold_clock(),
+            out_dir: out_dir.to_path_buf(),
+            pictures,
+            written: Vec::new(),
+            pointer: (width / 2.0, height / 2.0),
+            film: None,
+        };
+        player.draw()?;
+        Ok(player)
+    }
+
+    /// The files written, with a film that nobody cut.
+    fn end(mut self) -> Result<Vec<String>, String> {
+        self.cut()?;
+        Ok(self.written)
+    }
+
+    fn cut(&mut self) -> Result<(), String> {
+        if let Some(film) = self.film.take() {
+            self.written.push(film.cut()?);
+        }
+        Ok(())
+    }
+
+    fn play(&mut self, step: &DriveStep) -> Result<(), String> {
         match step {
-            DriveStep::Move(x, y) => send(&mut cx, window, mouse_move(*x, *y, None))?,
+            DriveStep::Move(x, y) => self.move_to(*x, *y, None),
             DriveStep::Down(x, y) => {
-                send(&mut cx, window, mouse_move(*x, *y, None))?;
-                send(&mut cx, window, mouse_down(*x, *y))?;
+                self.move_to(*x, *y, None)?;
+                self.send(mouse_down(*x, *y))
             }
             DriveStep::Up(x, y) => {
-                send(&mut cx, window, mouse_move(*x, *y, Some(MouseButton::Left)))?;
-                send(&mut cx, window, mouse_up(*x, *y))?;
+                self.move_to(*x, *y, Some(MouseButton::Left))?;
+                self.send(mouse_up(*x, *y))
             }
-            DriveStep::Click(x, y) => {
-                send(&mut cx, window, mouse_move(*x, *y, None))?;
-                send(&mut cx, window, mouse_down(*x, *y))?;
-                send(&mut cx, window, mouse_up(*x, *y))?;
-            }
-            DriveStep::RightClick(x, y) => {
-                send(&mut cx, window, mouse_move(*x, *y, None))?;
-                send(
-                    &mut cx,
-                    window,
-                    mouse_down_button(*x, *y, MouseButton::Right, 1),
-                )?;
-                send(
-                    &mut cx,
-                    window,
-                    mouse_up_button(*x, *y, MouseButton::Right, 1),
-                )?;
-            }
-            DriveStep::DoubleClick(x, y) => {
-                send(&mut cx, window, mouse_move(*x, *y, None))?;
-                send(&mut cx, window, mouse_down_count(*x, *y, 2))?;
-                send(&mut cx, window, mouse_up_count(*x, *y, 2))?;
-            }
-            DriveStep::Drag(x1, y1, x2, y2) => {
-                send(&mut cx, window, mouse_move(*x1, *y1, None))?;
-                send(&mut cx, window, mouse_down(*x1, *y1))?;
-                let dx = x2 - x1;
-                let dy = y2 - y1;
-                let dist = (dx * dx + dy * dy).sqrt();
-                if dist > 4.0 {
-                    // First move crosses GPUI's 2px DRAG_THRESHOLD to start the drag.
-                    let step = 4.0 / dist;
-                    send(
-                        &mut cx,
-                        window,
-                        mouse_move(x1 + dx * step, y1 + dy * step, Some(MouseButton::Left)),
-                    )?;
-                }
-                send(
-                    &mut cx,
-                    window,
-                    mouse_move(*x2, *y2, Some(MouseButton::Left)),
-                )?;
-                send(&mut cx, window, mouse_up(*x2, *y2))?;
-            }
-            DriveStep::Scroll(x, y, dx, dy) => send(
-                &mut cx,
-                window,
-                PlatformInput::Scroll(ScrollEvent {
-                    position: point(px(*x), px(*y)),
-                    delta: ScrollDelta::Pixels(point(px(*dx), px(*dy))),
-                    ..Default::default()
-                }),
-            )?,
+            DriveStep::Click(x, y) => self.click(*x, *y, MouseButton::Left, 1),
+            DriveStep::RightClick(x, y) => self.click(*x, *y, MouseButton::Right, 1),
+            DriveStep::DoubleClick(x, y) => self.click(*x, *y, MouseButton::Left, 2),
+            DriveStep::Drag(x1, y1, x2, y2) => self.drag((*x1, *y1), (*x2, *y2)),
+            DriveStep::Glide(x, y, ms) => self.glide((*x, *y), *ms),
+            DriveStep::Scroll(x, y, dx, dy) => self.send(PlatformInput::Scroll(ScrollEvent {
+                position: point(px(*x), px(*y)),
+                delta: ScrollDelta::Pixels(point(px(*dx), px(*dy))),
+                ..Default::default()
+            })),
             DriveStep::Keys(keys) => {
                 for key in keys.split_whitespace() {
                     // The parser wants text that lives for the whole run; a script is a few keys.
                     let owned: &'static str = Box::leak(key.to_string().into_boxed_str());
                     let keystroke =
                         Keystroke::parse(owned).map_err(|err| format!("key \"{key}\": {err}"))?;
-                    press(&mut cx, window, keystroke)?;
+                    self.press(keystroke)?;
                 }
+                Ok(())
             }
-            DriveStep::Type(text) => {
-                for ch in text.chars() {
-                    let key = if ch == ' ' {
-                        "space".to_string()
-                    } else {
-                        ch.to_string()
-                    };
-                    let keystroke = Keystroke {
-                        modifiers: Modifiers::default(),
-                        key,
-                        key_char: Some(ch.to_string()),
-                    };
-                    press(&mut cx, window, keystroke)?;
+            DriveStep::Type(text) => self.type_text(text),
+            DriveStep::Files(paths) => {
+                if let Some(missing) = paths.iter().find(|path| !path.exists()) {
+                    return Err(format!("no file {}", missing.display()));
                 }
+                FILES.set(Some(paths.clone()));
+                Ok(())
             }
             DriveStep::State(name) => {
                 let state = fixture(name)?;
-                let pictures = pictures.clone();
-                with_view(&mut cx, window, move |view, cx| {
+                let pictures = self.pictures.clone();
+                self.change(move |view, cx| {
                     view.swap_state(state, cx);
                     pictures.apply(view, cx);
-                })?;
-                draw(&mut cx, window)?;
+                })
             }
-            DriveStep::Launch => {
-                with_view(&mut cx, window, |view, cx| {
-                    view.rise_from_dark();
-                    cx.notify();
-                })?;
-                draw(&mut cx, window)?;
-            }
+            DriveStep::Launch => self.change(|view, _| view.rise_from_dark()),
             DriveStep::Motion(on) => {
                 let reduce = !*on;
-                cx.update(|cx| cx.set_reduce_motion(reduce));
-                with_view(&mut cx, window, move |view, cx| {
-                    view.state.settings.reduce_motion = reduce;
-                    cx.notify();
-                })?;
-                draw(&mut cx, window)?;
+                self.cx.update(|cx| cx.set_reduce_motion(reduce));
+                self.change(move |view, _| view.state.settings.reduce_motion = reduce)
             }
             DriveStep::Contrast(on) => {
                 let on = *on;
-                with_view(&mut cx, window, move |view, cx| {
-                    view.state.settings.increase_contrast = on;
-                    cx.notify();
-                })?;
-                draw(&mut cx, window)?;
+                self.change(move |view, _| view.state.settings.increase_contrast = on)
             }
             DriveStep::Transparency(on) => {
                 let reduce = !*on;
-                with_view(&mut cx, window, move |view, cx| {
-                    view.state.settings.reduce_transparency = reduce;
-                    cx.notify();
-                })?;
-                draw(&mut cx, window)?;
+                self.change(move |view, _| view.state.settings.reduce_transparency = reduce)
             }
-            DriveStep::Wait(ms) => {
-                pass(&mut cx, window, &clock, *ms)?;
-            }
+            DriveStep::Wait(ms) => self.pass(Duration::from_millis(*ms)),
             DriveStep::Shot(name) => {
-                written.push(save(&mut cx, window, out_dir, name)?);
+                self.draw()?;
+                let path = self.out_dir.join(format!("{name}.png"));
+                let image = self.picture()?;
+                self.save(&image, &path)
             }
             DriveStep::Strip {
                 name,
                 frames,
                 every_ms,
-            } => {
-                // Writing a PNG takes longer than a frame, so the frames are held in memory and
-                // written after the last one. Each file name ends with the time since the strip
-                // began, so a transition's speed can be read from the names.
-                let began = crate::motion::now();
-                let mut held = Vec::new();
-                for frame in 0..*frames {
-                    // `pass` ends with a drawn frame, so only a strip's first frame needs one.
-                    if frame == 0 || *every_ms == 0 {
-                        draw(&mut cx, window)?;
-                    } else {
-                        pass(&mut cx, window, &clock, *every_ms)?;
-                    }
-                    let at_ms = crate::motion::since(began).as_millis();
-                    let image = cx
-                        .capture_screenshot(window)
-                        .map_err(|err| format!("capture: {err}"))?;
-                    held.push((frame, at_ms, image));
-                }
-                for (frame, at_ms, image) in held {
-                    let path = out_dir.join(format!("{name}-{frame:02}-{at_ms}ms.png"));
-                    image
-                        .save(&path)
-                        .map_err(|err| format!("write {}: {err}", path.display()))?;
-                    written.push(path.display().to_string());
-                }
+            } => self.strip(name, *frames, Duration::from_millis(*every_ms)),
+            DriveStep::Film(name) => {
+                self.cut()?;
+                self.draw()?;
+                let first = self.picture()?;
+                self.film = Some(Film::begin(&self.out_dir, name, &first)?);
+                Ok(())
             }
+            DriveStep::Cut => self.cut(),
         }
     }
-    Ok(written)
+
+    /// Changes the view and draws it again.
+    fn change(
+        &mut self,
+        change: impl FnOnce(&mut CecilWorkspaceView, &mut gpui::Context<CecilWorkspaceView>),
+    ) -> Result<(), String> {
+        with_view(&mut self.cx, self.window, |view, cx| {
+            change(view, cx);
+            cx.notify();
+        })?;
+        self.draw()
+    }
+
+    fn move_to(&mut self, x: f32, y: f32, pressed: Option<MouseButton>) -> Result<(), String> {
+        self.pointer = (x, y);
+        self.send(mouse_move(x, y, pressed))
+    }
+
+    fn click(&mut self, x: f32, y: f32, button: MouseButton, count: usize) -> Result<(), String> {
+        self.move_to(x, y, None)?;
+        self.send(mouse_down_button(x, y, button, count))?;
+        if self.film.is_some() {
+            self.pass(Duration::from_millis(90))?;
+        }
+        self.send(mouse_up_button(x, y, button, count))
+    }
+
+    fn drag(&mut self, (x1, y1): (f32, f32), (x2, y2): (f32, f32)) -> Result<(), String> {
+        let held = Some(MouseButton::Left);
+        self.move_to(x1, y1, None)?;
+        self.send(mouse_down(x1, y1))?;
+        let (dx, dy) = (x2 - x1, y2 - y1);
+        let far = (dx * dx + dy * dy).sqrt();
+        if far > 4.0 {
+            // First move crosses GPUI's 2px DRAG_THRESHOLD to start the drag.
+            let step = 4.0 / far;
+            self.move_to(x1 + dx * step, y1 + dy * step, held)?;
+        }
+        self.move_to(x2, y2, held)?;
+        self.send(mouse_up(x2, y2))
+    }
+
+    fn glide(&mut self, to: (f32, f32), ms: u64) -> Result<(), String> {
+        let from = self.pointer;
+        let frames = (Duration::from_millis(ms).as_secs_f32() / FRAME.as_secs_f32()).ceil() as u32;
+        for frame in 1..=frames.max(1) {
+            let along = crate::motion::EASE_TRAVEL.sample(frame as f32 / frames.max(1) as f32);
+            let x = from.0 + (to.0 - from.0) * along;
+            let y = from.1 + (to.1 - from.1) * along;
+            self.move_to(x, y, None)?;
+            self.pass(FRAME)?;
+        }
+        Ok(())
+    }
+
+    fn type_text(&mut self, text: &str) -> Result<(), String> {
+        for (index, ch) in text.chars().enumerate() {
+            let key = match ch {
+                ' ' => "space".to_string(),
+                _ => ch.to_string(),
+            };
+            self.press(Keystroke {
+                modifiers: Modifiers::default(),
+                key,
+                key_char: Some(ch.to_string()),
+            })?;
+            if self.film.is_some() {
+                // A hand is never even: 50 to 120 ms, the same in every take.
+                self.pass(Duration::from_millis(50 + index as u64 * 37 % 71))?;
+            }
+        }
+        Ok(())
+    }
+
+    fn strip(&mut self, name: &str, frames: u32, every: Duration) -> Result<(), String> {
+        // Writing a PNG takes longer than a frame, so the frames are held in memory and
+        // written after the last one. Each file name ends with the time since the strip
+        // began, so a transition's speed can be read from the names.
+        let began = crate::motion::now();
+        let mut held = Vec::new();
+        for frame in 0..frames {
+            // `pass` ends with a drawn frame, so only a strip's first frame needs one.
+            if frame == 0 || every.is_zero() {
+                self.draw()?;
+            } else {
+                self.pass(every)?;
+            }
+            let at_ms = crate::motion::since(began).as_millis();
+            held.push((frame, at_ms, self.picture()?));
+        }
+        for (frame, at_ms, image) in held {
+            let path = self
+                .out_dir
+                .join(format!("{name}-{frame:02}-{at_ms}ms.png"));
+            self.save(&image, &path)?;
+        }
+        Ok(())
+    }
+
+    fn picture(&mut self) -> Result<image::RgbaImage, String> {
+        self.cx
+            .capture_screenshot(self.window)
+            .map_err(|err| format!("capture: {err}"))
+    }
+
+    fn save(&mut self, image: &image::RgbaImage, path: &Path) -> Result<(), String> {
+        image
+            .save(path)
+            .map_err(|err| format!("write {}: {err}", path.display()))?;
+        self.written.push(path.display().to_string());
+        Ok(())
+    }
+
+    /// Sends one input event, then lays the window out again so the next event hits what is shown.
+    fn send(&mut self, event: PlatformInput) -> Result<(), String> {
+        self.cx
+            .update_window(self.window, |_, window, cx| {
+                window.dispatch_event(event, cx);
+            })
+            .map_err(|err| format!("send event: {err}"))?;
+        self.draw()
+    }
+
+    fn press(&mut self, keystroke: Keystroke) -> Result<(), String> {
+        self.cx
+            .update_window(self.window, |_, window, cx| {
+                press_and_release(window, keystroke, cx)
+            })
+            .map_err(|err| format!("send key: {err}"))?;
+        self.draw()
+    }
+
+    /// Lets `whole` go by as it does in a real window: timers fire and the window is drawn about
+    /// 60 times a second, so a playing video moves on. The animations move by exactly `whole`; the
+    /// real sleep only gives the picture and sound workers their time. A film gets each frame.
+    fn pass(&mut self, whole: Duration) -> Result<(), String> {
+        let each = match (&self.film, whole == IDLE) {
+            (Some(_), _) => FRAME,
+            (None, true) => IDLE,
+            (None, false) => Duration::from_millis(16),
+        };
+        let mut told = Duration::ZERO;
+        while told < whole {
+            let began = Instant::now();
+            // Only whole frames: a film's frames are all the same time apart.
+            let step = match self.film {
+                Some(_) => each,
+                None => each.min(whole - told),
+            };
+            self.clock.advance(step);
+            self.cx.advance_clock(step);
+            told += step;
+            self.draw()?;
+            if self.film.is_some() {
+                let frame = self.picture()?;
+                let scale = self
+                    .cx
+                    .update_window(self.window, |_, window, _| window.scale_factor())
+                    .map_err(|err| format!("film: {err}"))?;
+                if let Some(film) = &mut self.film {
+                    film.add(frame, self.pointer, scale)?;
+                }
+            }
+            sleep(step.saturating_sub(began.elapsed()));
+        }
+        Ok(())
+    }
+
+    fn draw(&mut self) -> Result<(), String> {
+        draw(&mut self.cx, self.window)
+    }
 }
 
 /// Changes the workspace view the window shows.
@@ -416,11 +617,7 @@ fn mouse_move(x: f32, y: f32, pressed_button: Option<MouseButton>) -> PlatformIn
 }
 
 fn mouse_down(x: f32, y: f32) -> PlatformInput {
-    mouse_down_count(x, y, 1)
-}
-
-fn mouse_down_count(x: f32, y: f32, click_count: usize) -> PlatformInput {
-    mouse_down_button(x, y, MouseButton::Left, click_count)
+    mouse_down_button(x, y, MouseButton::Left, 1)
 }
 
 fn mouse_down_button(x: f32, y: f32, button: MouseButton, click_count: usize) -> PlatformInput {
@@ -434,11 +631,7 @@ fn mouse_down_button(x: f32, y: f32, button: MouseButton, click_count: usize) ->
 }
 
 fn mouse_up(x: f32, y: f32) -> PlatformInput {
-    mouse_up_count(x, y, 1)
-}
-
-fn mouse_up_count(x: f32, y: f32, click_count: usize) -> PlatformInput {
-    mouse_up_button(x, y, MouseButton::Left, click_count)
+    mouse_up_button(x, y, MouseButton::Left, 1)
 }
 
 fn mouse_up_button(x: f32, y: f32, button: MouseButton, click_count: usize) -> PlatformInput {
@@ -450,58 +643,11 @@ fn mouse_up_button(x: f32, y: f32, button: MouseButton, click_count: usize) -> P
     })
 }
 
-/// Sends one input event, then lays the window out again so the next event hits what is shown.
-fn send(
-    cx: &mut HeadlessAppContext,
-    window: AnyWindowHandle,
-    event: PlatformInput,
-) -> Result<(), String> {
-    cx.update_window(window, |_, window, cx| {
-        window.dispatch_event(event, cx);
-    })
-    .map_err(|err| format!("send event: {err}"))?;
-    draw(cx, window)
-}
-
-fn press(
-    cx: &mut HeadlessAppContext,
-    window: AnyWindowHandle,
-    keystroke: Keystroke,
-) -> Result<(), String> {
-    cx.update_window(window, |_, window, cx| {
-        press_and_release(window, keystroke, cx)
-    })
-    .map_err(|err| format!("send key: {err}"))?;
-    draw(cx, window)
-}
-
 /// One key pressed and let go, as a person types it: gpui presses a focused button on the key's
 /// release (enter or space), so a key down alone never clicks it.
 fn press_and_release(window: &mut gpui::Window, keystroke: Keystroke, cx: &mut App) {
     window.dispatch_keystroke(keystroke.clone(), cx);
     window.dispatch_event(PlatformInput::KeyUp(KeyUpEvent { keystroke }), cx);
-}
-
-/// Lets `ms` go by as it does in a real window: timers fire and the window is drawn 60 times a
-/// second, so a playing video moves on. The animations move by exactly `ms`; the real sleep only
-/// gives the picture and sound workers their time.
-fn pass(
-    cx: &mut HeadlessAppContext,
-    window: AnyWindowHandle,
-    clock: &crate::motion::HeldClock,
-    ms: u64,
-) -> Result<(), String> {
-    let whole = Duration::from_millis(ms);
-    let mut told = Duration::ZERO;
-    while told < whole {
-        let step = Duration::from_millis(16).min(whole - told);
-        sleep(step);
-        clock.advance(step);
-        cx.advance_clock(step);
-        told += step;
-        draw(cx, window)?;
-    }
-    Ok(())
 }
 
 fn draw(cx: &mut HeadlessAppContext, window: AnyWindowHandle) -> Result<(), String> {
@@ -510,23 +656,6 @@ fn draw(cx: &mut HeadlessAppContext, window: AnyWindowHandle) -> Result<(), Stri
         window.draw(cx).clear(cx);
     })
     .map_err(|err| format!("draw: {err}"))
-}
-
-fn save(
-    cx: &mut HeadlessAppContext,
-    window: AnyWindowHandle,
-    out_dir: &Path,
-    name: &str,
-) -> Result<String, String> {
-    draw(cx, window)?;
-    let image = cx
-        .capture_screenshot(window)
-        .map_err(|err| format!("capture: {err}"))?;
-    let path = out_dir.join(format!("{name}.png"));
-    image
-        .save(&path)
-        .map_err(|err| format!("write {}: {err}", path.display()))?;
-    Ok(path.display().to_string())
 }
 
 #[cfg(test)]
@@ -565,6 +694,15 @@ mod tests {
                 DriveStep::State("waiting".to_string()),
                 DriveStep::Launch,
             ]
+        );
+        assert_eq!(
+            parse_drive_script("glide 5 6 300\nfiles /a b.mp4 | /c.png\nfilm one\ncut"),
+            Ok(vec![
+                DriveStep::Glide(5.0, 6.0, 300),
+                DriveStep::Files(vec!["/a b.mp4".into(), "/c.png".into()]),
+                DriveStep::Film("one".to_string()),
+                DriveStep::Cut,
+            ])
         );
         let typo = parse_drive_script("motion off\nstate waitin").unwrap_err();
         assert!(typo.contains("line 2") && typo.contains("\"waitin\""));

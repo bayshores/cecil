@@ -103,6 +103,19 @@ fn sound_kind(name: &str) -> &'static str {
     }
 }
 
+/// The layers of a song that is not called "music": the longest sound that is no voice. One nobody
+/// measured yet may be an effect, so it does not count.
+fn song_by_length(scene: &Scene, voice_ids: &[String]) -> Vec<String> {
+    use cecil_audio_plan::mix_song::{is_measured, song_of};
+    let Some(song) = song_of(scene, voice_ids).filter(|song| is_measured(song)) else {
+        return Vec::new();
+    };
+    (scene.layers.iter())
+        .filter(|l| l.layer_type == LayerType::Audio && l.src == song.src)
+        .map(|piece| piece.id.clone())
+        .collect()
+}
+
 /// True for a sound layer named as music.
 pub(crate) fn is_music(name: &str) -> bool {
     sound_kind(name) == "music"
@@ -238,6 +251,9 @@ pub fn build_lanes(
             "music" => lanes.music_ids.push(layer.id.clone()),
             _ => {}
         }
+    }
+    if lanes.music_ids.is_empty() {
+        lanes.music_ids = song_by_length(scene, &lanes.voice_ids);
     }
     lanes.voice = said.into_iter().chain(clips).collect();
     lanes.voice.sort_by(|a, b| a.start.total_cmp(&b.start));
@@ -440,6 +456,14 @@ mod tests {
         assert_eq!(lanes.voice[0].text, "Hello there.");
         assert_eq!(lanes.voice_ids, ["vo"]);
         assert_eq!(lanes.music_ids, ["bed"]);
+        // Also when it is called by its own name.
+        let mut named = scene.clone();
+        let bed = named.layers.iter_mut().find(|l| l.id == "bed");
+        let bed = bed.expect("the song");
+        (bed.name, bed.media_duration) = ("Nightwalk".into(), 12.0);
+        named.duration = 12.0;
+        let by_length = build_lanes(&named, None, &spoken, &[]);
+        assert_eq!(by_length.music_ids, ["bed"]);
         // A caption shown the whole scene is a title, not a page: it stays a layer.
         assert!(lanes.captions.is_empty() && lanes.caption_ids.is_empty());
         assert_eq!(lanes.agents.len(), 1);

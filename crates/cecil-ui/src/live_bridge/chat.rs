@@ -26,6 +26,16 @@ pub(super) async fn stop_agent(ctx: &mut CommandCtx<'_>) {
     ctx.say(msg);
 }
 
+/// Stops one helper of an agent; what it changed before stays.
+pub(super) async fn stop_helper(ctx: &mut CommandCtx<'_>, agent: &str) {
+    let stopped = ctx.service.stop_helper(agent);
+    ctx.sync().await;
+    ctx.say(match stopped {
+        true => "Stopped that helper.".to_string(),
+        false => "That helper was already done.".to_string(),
+    });
+}
+
 /// Switches the agent app, model or effort of the open video's chat.
 pub(super) async fn switch_model(
     ctx: &mut CommandCtx<'_>,
@@ -210,10 +220,11 @@ pub(super) async fn retry_agent(ctx: &mut CommandCtx<'_>) {
 /// waits in a call and gets the answer there.
 pub(super) async fn tell_answer(
     ctx: &mut CommandCtx<'_>,
-    project_id: &str,
+    question: &DecisionTarget,
     said: &str,
     heard: bool,
 ) -> Result<(), String> {
+    let project_id = question.project_id.as_str();
     let chat = ctx.service.chat();
     let found = chat.thread_for_project(ctx.service, project_id).await;
     let Some(thread) = found.map_err(|e| format!("Could not load chat thread: {e}"))? else {
@@ -222,7 +233,7 @@ pub(super) async fn tell_answer(
     };
     chat.append_user_message_at_rev(ctx.service, &thread.id, said, None)
         .map_err(|e| format!("Could not save chat message: {e}"))?;
-    if heard {
+    if heard || super::decisions::asked_from_outside(ctx.service, &thread, question).await {
         return Ok(());
     }
     let words = cecil_agent::turn_words::answered_note(said);
@@ -264,7 +275,10 @@ async fn give_words(
     }
     let state = service.agent_state().read(project).await;
     let words = cecil_agent::stop_wait::wrote_note(&state.map_err(|e| failed(e.into()))?, id, said);
-    let waits_in_call = super::decisions::agent_hears(service, project);
+    let mut waits_in_call = super::decisions::agent_hears(service, project);
+    if let Some(thread) = &thread {
+        waits_in_call |= super::decisions::asked_from_outside(service, thread, question).await;
+    }
     if let Some(thread) = thread.filter(|_| !waits_in_call) {
         let alive = thread.state.is_alive() || chat.is_running(&thread.id);
         if !alive {
@@ -599,7 +613,7 @@ pub(super) fn start_agent_run<'a>(
         };
         let target_provider = chosen.app;
         let agent_env = service.ready_probe().effective_env().await;
-        let Some(program) = find_provider_binary(target_provider, &agent_env) else {
+        let Some(program) = cecil_agent::ready::find_provider(target_provider, &agent_env) else {
             return Ok(AgentStart::Missing(target_provider.label().to_string()));
         };
         // An agent without a session remembers nothing.
@@ -659,6 +673,10 @@ pub(super) fn start_agent_run<'a>(
             stream: true,
             watches_video,
             side_chat,
+            helpers: match side_chat {
+                true => 0,
+                false => cecil_agent::helpers::beside_leader(settings.compute.max_helper_agents),
+            },
             env_overrides: agent_process_env(&service.config().data_dir, &agent_env),
         };
 
@@ -666,6 +684,7 @@ pub(super) fn start_agent_run<'a>(
         let rt_bg = rt.clone();
         let (queue_bg, notify_bg) = (Arc::clone(queue), notify.clone());
         let thread_id = thread.id.clone();
+        let usage_project = thread.project_id.clone();
         let chats = Arc::clone(chats);
         rt.spawn(async move {
             let mut ended_cleanly = false;
@@ -673,6 +692,7 @@ pub(super) fn start_agent_run<'a>(
                 &config,
                 &prompt_owned,
                 |ev| {
+                    (svc_bg.usage()).from_run(config.kind, usage_project.as_deref(), &ev);
                     let is_ok_end = matches!(ev, ChatStreamEvent::End { ok: true, .. });
                     if let Ok(applied) =
                         chats.apply_provider_event_for_run(&svc_bg, &thread_id, run_id, &ev)
@@ -686,6 +706,7 @@ pub(super) fn start_agent_run<'a>(
                 &mut notes,
             )
             .await;
+            svc_bg.helpers_ended(&thread_id);
             match outcome {
                 Ok(result) => {
                     // Guard against providers that exit cleanly without emitting an End event.
@@ -723,8 +744,8 @@ pub(super) fn start_agent_run<'a>(
             // A note that arrived just as the turn ended was not read: it gets the next turn.
             notes.close();
             let mut missed = Vec::new();
-            while let Ok(text) = notes.try_recv() {
-                missed.push(text);
+            while let Ok(word) = notes.try_recv() {
+                missed.extend(word.note());
             }
             if ended_cleanly
                 && !missed.is_empty()
@@ -1177,7 +1198,14 @@ mod tests {
             &notify,
         )
         .await;
-        assert_eq!(notes.try_recv().as_deref(), Ok("warmer light"));
+        assert_eq!(
+            notes
+                .try_recv()
+                .ok()
+                .and_then(|word| word.note())
+                .as_deref(),
+            Some("warmer light")
+        );
         assert!(!*cancel_live.borrow_and_update());
         assert!(service.chat().is_active_run(&thread.id, run_live));
         // A note for another app is not handed to this one.

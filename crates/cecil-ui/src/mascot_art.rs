@@ -10,6 +10,8 @@ use std::cell::RefCell;
 use std::collections::{BTreeMap, HashMap};
 use std::rc::Rc;
 
+use crate::mascot_work::{Does, Who, at_work};
+
 /// Claude's body. `Turn`, `StepA`, `StepB` and `Duck` look to the right.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub(crate) enum Claude {
@@ -123,6 +125,8 @@ pub(crate) enum Pose {
     Claude(Claude, Option<Slate>),
     Codex(Codex, Screen, Way),
     Agy(Shape, Melt, Bit),
+    /// At work; `true` on its way to the left.
+    Work(Who, Does, bool),
 }
 
 /// Cells of one color side by side.
@@ -135,7 +139,7 @@ pub(crate) struct Run {
 }
 
 /// Cells by `(up, x)`.
-type Cells = BTreeMap<(i32, i32), u32>;
+pub(crate) type Cells = BTreeMap<(i32, i32), u32>;
 
 /// More drawings than all acts use; past it the memory starts over.
 const KEPT_MAX: usize = 96;
@@ -156,6 +160,7 @@ pub(crate) fn runs(pose: Pose) -> Rc<Vec<Run>> {
                     Pose::Claude(body, slate) => claude(body, slate),
                     Pose::Codex(stance, screen, way) => codex(stance, screen, way),
                     Pose::Agy(shape, melt, bit) => agy(shape, melt, bit),
+                    Pose::Work(who, does, left) => at_work(who, does, left),
                 }))
             })
             .clone()
@@ -191,12 +196,17 @@ fn color(letter: char) -> Option<u32> {
         'l' => 0x7c9df3,
         's' => 0x21295e,
         'c' => 0x8ce8fa,
+        // The tools: wood, bristles and grips, glass.
+        'n' => 0x8a5a33,
+        'N' => 0xc98d52,
+        'r' => 0xd8402f,
+        'g' => 0x8fb8d8,
         _ => return None,
     })
 }
 
 /// Draws `grid` with its left cell at `x` and its lowest row `up` cells above the ground.
-fn lay(cells: &mut Cells, grid: &str, x: i32, up: i32) {
+pub(crate) fn lay(cells: &mut Cells, grid: &str, x: i32, up: i32) {
     let rows = grid.lines().count() as i32;
     for (j, row) in (0..).zip(grid.lines()) {
         for (i, letter) in (0..).zip(row.chars()) {
@@ -211,7 +221,7 @@ fn lay(cells: &mut Cells, grid: &str, x: i32, up: i32) {
 // Claude
 // ---------------------------------------------------------------------------
 
-fn claude(body: Claude, slate: Option<Slate>) -> Cells {
+pub(crate) fn claude(body: Claude, slate: Option<Slate>) -> Cells {
     let grid = match body {
         Claude::Stand => STAND,
         Claude::Shut => SHUT,
@@ -277,7 +287,7 @@ fn screen_cells(screen: Screen) -> Vec<(i32, i32)> {
     cells
 }
 
-fn codex(stance: Codex, screen: Screen, way: Way) -> Cells {
+pub(crate) fn codex(stance: Codex, screen: Screen, way: Way) -> Cells {
     let mut cells = Cells::new();
     // Crouching: everything above the feet is two cells lower.
     let low = if stance == Codex::Crouch { 2 } else { 0 };
@@ -487,7 +497,7 @@ fn melting_row(cells: &mut Cells, shape: Shape, m: f32, up: i32) {
     }
 }
 
-fn agy(shape: Shape, melt: Melt, bit: Bit) -> Cells {
+pub(crate) fn agy(shape: Shape, melt: Melt, bit: Bit) -> Cells {
     const EYE: u32 = 0x0e142c;
     const GLINT: u32 = 0xf0f8ff;
     let m = melt.share();

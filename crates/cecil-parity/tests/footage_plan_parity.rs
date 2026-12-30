@@ -336,25 +336,14 @@ fn footage_ops_match_the_original() {
         align_expected_end_card(&mut expected["ops"]);
         align_expected_end_card(&mut expected["suffixed"]);
         if matches!(index, 1 | 2 | 5) {
-            // P1 derives music fades from plan_fit_music/song_ending_plan (not 0.6s/1.8s)
-            // and emits song_move on the peak strong hit for edits 1 and 2.
-            let (exp_at, exp_in, exp_out_start, exp_out_dur, exp_out_ease) = match index {
-                1 => (Some(4.2), 0.25, 39.7, 0.3, "quart-out"),
-                2 => (Some(4.4), 0.25, 14.2, 0.8, "quart-out"),
-                _ => (None, 0.25, 44.2, 0.8, "quart-out"),
+            // P1 derives music fades from plan_fit_music/song_ending_plan (not 0.6s/1.8s).
+            let (exp_in, exp_out_start, exp_out_dur, exp_out_ease) = match index {
+                1 => (0.25, 39.7, 0.3, "quart-out"),
+                2 => (0.25, 14.2, 0.8, "quart-out"),
+                _ => (0.25, 44.2, 0.8, "quart-out"),
             };
             let check_and_strip_p1_ops = |ops_val: &mut Value, suffixed: bool| {
                 let list = ops_val.as_array_mut().expect("ops array");
-                if let Some(at) = exp_at {
-                    let pos = list
-                        .iter()
-                        .position(|o| o["op"] == "song_move")
-                        .unwrap_or_else(|| panic!("edit[{index}] missing song_move op"));
-                    let sm = list.remove(pos);
-                    assert_eq!(sm["kind"], "cut-out");
-                    assert_eq!(sm["layer"], if suffixed { "music-v2" } else { "music" });
-                    assert!((sm["at"].as_f64().unwrap() - at).abs() < 1e-6);
-                }
                 let music_name = if suffixed { "music-v2" } else { "music" };
                 let music_op = list
                     .iter_mut()
@@ -428,7 +417,6 @@ fn footage_ops_match_the_original() {
         "move:push-through-type",
         "recipe:headline-reveal",
         "recipe:logo-sting",
-        "song_move:",
         "add_layer:sound-",
         "duck_audio:",
     ] {

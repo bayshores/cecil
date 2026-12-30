@@ -294,6 +294,15 @@ pub fn render_panel_question(
 
 /// The no to all the answers.
 pub(crate) const NONE_OF_THESE: &str = "None of these";
+
+/// The words that turn every version down.
+pub(crate) fn none_of(mixes: &[Vec<crate::state::MixMark>]) -> &'static str {
+    if mixes.is_empty() {
+        NONE_OF_THESE
+    } else {
+        "Neither"
+    }
+}
 /// The answer that leaves the choice to the agent, and how it is saved.
 pub(crate) const YOU_DECIDE: &str = "You decide";
 pub(crate) const YOUR_CALL: &str = "Your call";
@@ -335,6 +344,9 @@ pub(crate) fn ways_out(
 /// What the person reads when their answer is on its way to the agent.
 pub(crate) const THANKS: &str = "Thanks, I'll use what you picked.";
 
+/// What stands in a question's place once the person wrote to it, until the agent answers.
+const GOT_NOTE: &str = "Got your note. I'm on it.";
+
 /// The question about the storyboard, or about a look it did not have: what it is about, the
 /// question, the yes, and the other answers on one line. The note box under it is one more. In a
 /// low place (`low`) all the answers stand on one line.
@@ -344,6 +356,15 @@ pub(crate) fn board_question(
     low: bool,
     on_event: &StageEventHandler,
 ) -> Div {
+    if decision.quick.wrote.is_some() {
+        return div()
+            .debug_selector(|| "board-note-sent".into())
+            .w_full()
+            .text_color(crate::cinema::ink(theme))
+            .text_size(px(if low { 18.0 } else { 24.0 }))
+            .font_weight(FontWeight::SEMIBOLD)
+            .child(crate::reach::says(GOT_NOTE));
+    }
     let press = |index: usize| {
         let on_event = on_event.clone();
         move |_: &gpui::ClickEvent, _: &mut gpui::Window, _: &mut gpui::App| {
@@ -468,6 +489,9 @@ fn agent_pick(decision: &DecisionPayload) -> Option<String> {
         return None;
     }
     let pick = decision.options.iter().find(|option| option.recommended)?;
+    if !decision.mixes.is_empty() {
+        return Some(format!("I'd pick the {}.", pick.title.to_lowercase()));
+    }
     Some(format!("I'd pick {}.", pick.letter))
 }
 
@@ -964,6 +988,7 @@ mod tests {
                 reject_label: None,
                 film: None,
                 quick: Default::default(),
+                mixes: Vec::new(),
             });
             let sent = Arc::new(Mutex::new(Vec::new()));
             let keep = Arc::clone(&sent);

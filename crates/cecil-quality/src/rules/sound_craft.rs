@@ -1,4 +1,4 @@
-//! How songs are cut and where sound effects come from (3 rules). They read the song shapes and
+//! How songs are cut and where sound effects come from (4 rules). They read the song shapes and
 //! media records the caller already has (`CheckContext::music_maps`, `sound_files`).
 
 use std::collections::BTreeMap;
@@ -6,7 +6,7 @@ use std::collections::BTreeMap;
 use cecil_audio_plan::common::is_music_layer;
 use cecil_audio_plan::music::join_defects;
 use cecil_audio_plan::song_joins;
-use cecil_schema::{Animation, LayerType};
+use cecil_schema::{Animation, LayerType, RemixFaultKind};
 use serde_json::{Value, json};
 
 use crate::check_view::CheckView;
@@ -78,6 +78,59 @@ pub fn check_song_join_defect(view: &CheckView, ctx: &CheckContext<'_>) -> Vec<F
             finding = finding.with_item(layer.id.clone());
         }
         out.push(finding);
+    }
+    out
+}
+
+/// How a song that fades out in the middle of a phrase gets a real ending.
+pub(super) fn ending_fix(layer: &cecil_schema::Layer) -> FixSpec {
+    FixSpec::hint(match layer.remix.is_some() {
+        true => {
+            "End the remix with the video: lay the song's own ending as its last piece (remix_song), as long as the room that is left."
+        }
+        false => "Use fit_music to land the ending on a natural song phrase or ending.",
+    })
+}
+
+/// `remix_fault`: a remix is silent where its song is not, cuts a sung word off, or is louder than
+/// the song ever gets (measured when it was made).
+pub fn check_remix_fault(view: &CheckView, _: &CheckContext<'_>) -> Vec<Finding> {
+    let mut out = Vec::new();
+    for layer in view.scene.layers.iter().filter(|layer| layer.visible) {
+        let Some(remix) = &layer.remix else { continue };
+        let heard = layer.media_offset..layer.media_offset + layer.media_duration;
+        for fault in remix
+            .faults
+            .iter()
+            .filter(|fault| heard.contains(&fault.at))
+        {
+            let (what, fix) = match fault.kind {
+                RemixFaultKind::Hole => (
+                    "is nearly silent, and the song is not",
+                    "lay a part of the song there, or move the next piece up to it",
+                ),
+                RemixFaultKind::CutWord => (
+                    "cuts a sung word off",
+                    "move the edge of the piece with the singing to where the voice rests",
+                ),
+                RemixFaultKind::TooLoud => (
+                    "is louder than the song ever gets",
+                    "lower the gain of the pieces there",
+                ),
+            };
+            let at = layer.media_start + fault.at - layer.media_offset;
+            let bar = fault.at / remix.bar().max(0.1) + 1.0;
+            let message = format!(
+                "The remix \"{}\" {what} at {at:.2}s (bar {bar:.2} of it, for {:.2}s).",
+                layer.name, fault.seconds
+            );
+            out.push(
+                Finding::new("remix_fault", Severity::Warn, message)
+                    .with_span(at, at + fault.seconds)
+                    .with_item(layer.id.clone())
+                    .with_fix(FixSpec::hint(format!("With remix_song: {fix}."))),
+            );
+        }
     }
     out
 }

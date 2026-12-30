@@ -2018,6 +2018,10 @@ pub async fn handle_edit(
         return Ok(ToolResponse::ok(data, text));
     }
 
+    let rev = entry.revision;
+    if let Some(map) = crate::remix_op::told(&engine_ops_applied, &block_notes, &project_id, rev) {
+        return Ok(map);
+    }
     // A credit belongs to its file, not to the video: only credits make no new revision.
     let credits: Vec<Value> = (engine_ops_applied.iter())
         .filter(|op| op["type"] == "credit")
@@ -2095,13 +2099,18 @@ pub async fn handle_edit(
                 draft.extra.insert("directionDna".into(), val);
             }
             let turn = current_turn(draft, now_ms);
-            turn.edits.push(json!({
+            let mut edit = json!({
                 "before": entry.revision,
                 "after": new_rev,
                 "ops": engine_ops_applied.len(),
                 "at": Utc::now().to_rfc3339(),
                 "layers": touched_layer_ids(&entry.document, final_doc),
-            }));
+            });
+            // What it was for, in the agent's own words: the chat shows them.
+            if let Some(why) = crate::crew::clean_why(input["why"].as_str()) {
+                edit["summary"] = json!(why);
+            }
+            turn.edits.push(edit);
             crate::references::save_ids(draft, &borrowed_refs);
             let board = settle_board(draft, &entry.document, final_doc, new_rev);
             crate::new_look::remember_film(draft, film);
@@ -2164,6 +2173,7 @@ pub async fn handle_edit(
         &new_codes,
         &engine_ops_applied,
     ));
+    block_notes.extend(all_reports.iter().filter_map(crate::music_maps::song_notes));
     if !block_notes.is_empty() {
         summary_parts.push(block_notes.join("; "));
     }
@@ -2220,11 +2230,10 @@ pub async fn handle_edit(
             fin_next.to_string()
         } else if new_blocking > 0 || after_errors > 0 {
             "check {\"fix\":\"auto\"}".to_string()
-        } else if (normalized_raw_ops.iter())
-            .all(|op| matches!(op["op"].as_str(), Some("make_sound" | "place_sounds")))
+        } else if let Some(call) =
+            crate::remix_op::next_call(&normalized_raw_ops, final_doc, &state)
         {
-            // Only sound changed: the picture of the sound shows where it fell.
-            "look {\"mode\":\"audio\"}".to_string()
+            call
         } else if let Some(moment) = (final_doc.scenes.iter())
             .find_map(|scene| crate::moment::plain_moment(final_doc, scene, &state, &new_codes))
         {

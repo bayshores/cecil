@@ -9,11 +9,12 @@ outline on layers you changed until a `look` covers them. From the command line 
 range, `status` says `pointing …`.
 
 Every tool also takes `why` (the reason for this call) and `next` (what you do after it), a few
-words each. The agent pane shows them under the call. With two or more agents at work it shows
-one card per agent (its `why` or your plan's step now when you set the plan, and the call
-running). While you `look`, the frames you get show under the video; a render shows its
-progress on the stage. A note the person addresses to one agent starts `for <name>:`. They
-change nothing in the project:
+words each. The agent pane shows `why` while the call runs. While you think it says `next` as "Next,
+I'll ...", so write it like "fix the title's contrast". With two or more agents at work it shows one
+card per agent (its `why` or your plan's step now when you set the plan, and the call running).
+While you `look`, the frames you get show under the video; a render shows its progress on the stage.
+A note the person writes to one agent comes only with that agent's next call (`[inbox] N3: ...`).
+`why` and `next` change nothing in the project:
 
 ```json
 {"tool":"check","why":"see what blocks a final render","next":"fix the title's contrast"}
@@ -31,6 +32,8 @@ one button. You reach the same list with
 
 ## History and notes
 
+- The `why` of an `edit` is its line in the person's chat ("Edited **the title comes in on the first
+  beat**"), with Undo beside it: say what changes for them, in a few plain words.
 - Your edits are grouped into turns. `history` lists them; `history {action:"revert", turn}`
   undoes one turn and keeps everything after it; `{action:"restore", rev}` brings back a
   saved revision (the last 50). `{action:"restore", scene:"Outro"}` brings back one deleted scene
@@ -39,6 +42,9 @@ one button. You reach the same list with
   counts toward the step `status` named when it arrived, with the thinking time before it; a gap
   of over 10 minutes before a call is the person's time ("waited"). A final render's answer ends
   with the same table as one line.
+- `history {action:"usage", days:7}` says how many tokens the agents used: by day, agent, model, video
+  and step, what it costs at API prices (an estimate) and what is left of the plan. `project` names one
+  video. From an agent in a terminal only the messages that used cecil count. cecil reads numbers from the agents' logs, never the words.
 - `notes {action:"set_plan", steps:[…]}` sets your plan (a list, or one line split at commas);
   `set_plan {done:[2]}` marks step 2 done.
 - The brief (`notes {action:"brief"}`) shows read only on the dashboard, its quotes
@@ -117,7 +123,8 @@ cecil can start Claude Code or Codex agents itself, within the person's start ru
 screen, F2). Each one gets its own name, a task, what it may do (`all`, or
 `look`: look and search only) and a budget of calls and minutes.
 
-- You cannot start a helper: the person starts agents.
+- Claude Code started by cecil may start helpers (its Agent tool), as many as Settings allows. The
+  person sees each with the `description` you give it. Other agents cannot: the person starts them.
 - When you edit a layer or group, you hold that top-level part (sound layers are `music`, a
   render is `render`) until you make no call for 90 s. Another agent's edit of it answers
   `{crew:"waiting", waiting:"<part>", holder}` and saves nothing: work on another part or try

@@ -1,6 +1,9 @@
 //! Multi-agent crew registry, soft & exclusive scene/layer locks with stale TTL expiry,
 //! live presence snapshots (using cecil's 10 non-purple palette colors), and resume state recovery.
 
+mod calls;
+pub use calls::{CrewCall, call_result_line};
+
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::sync::RwLock;
@@ -11,6 +14,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
 use crate::AgentService;
+use crate::call_work::CallWork;
 use crate::types::AgentError;
 
 /// Default quiet window (ms) after which an inactive agent's locks automatically expire.
@@ -28,13 +32,14 @@ const MAX_PRESENCE_KEPT: usize = 64;
 /// Maximum number of building marks retained per project.
 const MAX_BUILDING_MARKS: usize = 200;
 
+/// Helpers kept after they are done, for the app to show their last change.
+const MAX_LEFT: usize = 8;
+
 /// Recent calls kept in memory for the app's crew view, across all agents (oldest dropped first).
 const MAX_RECENT_CALLS: usize = 48;
 
 /// Longest `why` kept for a call, in letters.
 const WHY_LIMIT: usize = 80;
-/// Longest result line kept for a finished call, in letters.
-const RESULT_LIMIT: usize = 40;
 
 /// cecil's 10 non-purple palette colors.
 pub const CREW_PALETTE: [&str; 10] = [
@@ -709,87 +714,46 @@ pub struct LivePresence {
     /// The agent's own few words on why it makes the current call (its `why` field).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub why: Option<String>,
+    /// The agent's own few words on what it does after this call (its `next` field).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub next: Option<String>,
     /// Optional model identifier reported by the agent (`CECIL_AGENT_MODEL`).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub model: Option<String>,
     /// Optional role label reported by the agent (`CECIL_AGENT_ROLE`).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub role: Option<String>,
-}
-
-/// One finished call, kept in memory so the app can show each agent's recent calls.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub struct CrewCall {
-    pub agent_id: String,
-    pub verb: String,
+    /// The job of its last call that was one, and where in the video.
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub why: Option<String>,
-    pub ok: bool,
-    pub project_id: Option<String>,
-    pub at: String,
-    /// What the call did, in a few plain words ("4 layers changed"); `None` when it says nothing new.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub result: Option<String>,
+    pub work: Option<CallWork>,
 }
 
-/// What a finished call did, in a few plain words for the app's step list, read from fields its
-/// answer already has. `None` for calls that only read or whose answer says nothing short.
-pub fn call_result_line(verb: &str, data: &Value) -> Option<String> {
-    let count = |v: &Value| v.as_u64().or_else(|| v.as_array().map(|a| a.len() as u64));
-    let plural = |n: u64, one: &str, many: &str| format!("{n} {}", if n == 1 { one } else { many });
-    let line = match verb {
-        "edit" => {
-            let ops = data.get("opsApplied").and_then(count).unwrap_or(0);
-            let made = data.get("created").and_then(count).unwrap_or(0);
-            match (ops, made) {
-                (0, 0) => return None,
-                (_, 0) => plural(ops, "change", "changes"),
-                _ => format!("{}, {} new", plural(ops, "change", "changes"), made),
-            }
-        }
-        "check" => {
-            let counts = data.get("counts")?;
-            let errors = counts.get("error").and_then(Value::as_u64).unwrap_or(0);
-            let warns = counts.get("warn").and_then(Value::as_u64).unwrap_or(0);
-            match (errors, warns) {
-                (0, 0) => "all clear".to_string(),
-                (0, w) => plural(w, "warning", "warnings"),
-                (e, 0) => plural(e, "error", "errors"),
-                (e, w) => format!(
-                    "{}, {}",
-                    plural(e, "error", "errors"),
-                    plural(w, "warning", "warnings")
-                ),
-            }
-        }
-        "project" => data
-            .get("media")
-            .and_then(|m| m.get("name").or_else(|| m.get("fileName")))
-            .and_then(Value::as_str)?
-            .to_string(),
-        "render" => {
-            let job = data.get("job").unwrap_or(data);
-            let format = job.get("format").and_then(Value::as_str)?;
-            format!("{format} queued")
-        }
-        _ => return None,
-    };
-    clean_result(&line)
+/// What a call says about itself: where in the video it works, why, and what comes after it.
+#[derive(Debug, Clone, Copy, Default)]
+pub struct CallHints<'a> {
+    pub scene: Option<&'a str>,
+    pub layer: Option<&'a str>,
+    pub time: Option<f64>,
+    pub why: Option<&'a str>,
+    pub next: Option<&'a str>,
+    /// What a helper is for, in its leader's words.
+    pub job: Option<&'a str>,
+    pub work: Option<&'a CallWork>,
 }
 
-/// A result line on one line, at most `RESULT_LIMIT` letters; `None` when empty.
-fn clean_result(raw: &str) -> Option<String> {
-    let flat = raw.split_whitespace().collect::<Vec<_>>().join(" ");
-    if flat.is_empty() {
-        return None;
+impl<'a> CallHints<'a> {
+    pub fn of(input: &'a Value) -> Self {
+        let text = |key: &str| input.get(key).and_then(Value::as_str);
+        Self {
+            scene: text("scene").or_else(|| text("sceneId")),
+            layer: text("layer").or_else(|| text("layerId")),
+            time: (["at", "t", "from"].iter()).find_map(|key| input.get(*key)?.as_f64()),
+            why: text("why"),
+            next: text("next"),
+            job: None,
+            work: None,
+        }
     }
-    Some(if flat.chars().count() > RESULT_LIMIT {
-        let head: String = flat.chars().take(RESULT_LIMIT - 3).collect();
-        format!("{}...", head.trim_end())
-    } else {
-        flat
-    })
 }
 
 /// Read an optional trimmed env var for agent presence metadata, capped to 80 chars.
@@ -892,6 +856,9 @@ pub struct CrewSnapshot {
     /// Recent finished calls of every agent, oldest first (in memory only).
     #[serde(default)]
     pub calls: Vec<CrewCall>,
+    /// Helpers that are done, oldest first; `at` is when they left.
+    #[serde(default)]
+    pub left: Vec<LivePresence>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -919,6 +886,8 @@ struct CrewInner {
     building: HashMap<String, Vec<BuildingMark>>,
     resume_runs: HashMap<String, ResumeRun>,
     recent: std::collections::VecDeque<CrewCall>,
+    /// Helpers that are done, oldest first, with the time they left as `at`.
+    left: std::collections::VecDeque<LivePresence>,
 }
 
 /// Thread-safe multi-agent crew registry, lock manager, live presence tracker, and resume store.
@@ -962,6 +931,7 @@ impl CrewRegistry {
                 building: HashMap::new(),
                 resume_runs: HashMap::new(),
                 recent: std::collections::VecDeque::new(),
+                left: std::collections::VecDeque::new(),
             }),
         }
     }
@@ -1051,17 +1021,13 @@ impl CrewRegistry {
     }
 
     /// Record the start of a live tool call and emit a presence event via `svc`.
-    #[allow(clippy::too_many_arguments)]
     pub fn presence_start(
         &self,
         svc: &AgentService,
         member: &CrewMember,
         project_id: Option<&str>,
         active_tool: &str,
-        focused_scene: Option<&str>,
-        focused_layer: Option<&str>,
-        time_seconds: Option<f64>,
-        why: Option<&str>,
+        hints: CallHints,
     ) -> LivePresence {
         let presence = {
             let mut guard = self.inner.write().expect("crew lock poisoned");
@@ -1071,6 +1037,11 @@ impl CrewRegistry {
                 *count
             };
             guard.locks.touch(&member.id);
+            // A call that is no job (reading the outline) leaves the agent at its last one.
+            let last = guard.live.get(&member.id);
+            let last = last.filter(|live| live.project_id.as_deref() == project_id);
+            let work = hints.work.or(last.and_then(|live| live.work.as_ref()));
+            let work = work.cloned();
             let p = LivePresence {
                 agent_id: member.id.clone(),
                 name: member.name.clone(),
@@ -1080,14 +1051,16 @@ impl CrewRegistry {
                 project_id: project_id.map(ToOwned::to_owned),
                 phase: "start".to_string(),
                 active_tool: Some(active_tool.to_string()),
-                focused_scene: focused_scene.map(ToOwned::to_owned),
-                focused_layer: focused_layer.map(ToOwned::to_owned),
-                time_seconds,
+                focused_scene: hints.scene.map(ToOwned::to_owned),
+                focused_layer: hints.layer.map(ToOwned::to_owned),
+                time_seconds: hints.time,
                 running,
                 at: Utc::now().to_rfc3339(),
-                why: clean_why(why),
+                why: clean_why(hints.why),
+                next: clean_why(hints.next),
                 model: env_presence_field("CECIL_AGENT_MODEL"),
-                role: env_presence_field("CECIL_AGENT_ROLE"),
+                role: clean_why(hints.job).or_else(|| env_presence_field("CECIL_AGENT_ROLE")),
+                work,
             };
             guard.live.insert(member.id.clone(), p.clone());
             if guard.live.len() > MAX_PRESENCE_KEPT
@@ -1106,16 +1079,13 @@ impl CrewRegistry {
     }
 
     /// Record completion of a live tool call and emit a presence event via `svc`.
-    #[allow(clippy::too_many_arguments)]
     pub fn presence_done(
         &self,
         svc: &AgentService,
         member: &CrewMember,
         project_id: Option<&str>,
         active_tool: &str,
-        focused_scene: Option<&str>,
-        focused_layer: Option<&str>,
-        time_seconds: Option<f64>,
+        hints: CallHints,
     ) -> LivePresence {
         let presence = {
             let mut guard = self.inner.write().expect("crew lock poisoned");
@@ -1124,15 +1094,20 @@ impl CrewRegistry {
                 *count = count.saturating_sub(1);
                 *count
             };
-            let (why, model, role) = guard
+            let (why, next, model, role, work) = guard
                 .live
                 .get(&member.id)
-                .map(|p| (p.why.clone(), p.model.clone(), p.role.clone()))
+                .map(|p| {
+                    let said = p.clone();
+                    (said.why, said.next, said.model, said.role, said.work)
+                })
                 .unwrap_or_else(|| {
                     (
                         None,
+                        None,
                         env_presence_field("CECIL_AGENT_MODEL"),
                         env_presence_field("CECIL_AGENT_ROLE"),
+                        hints.work.cloned(),
                     )
                 });
             let p = LivePresence {
@@ -1144,16 +1119,21 @@ impl CrewRegistry {
                 project_id: project_id.map(ToOwned::to_owned),
                 phase: "done".to_string(),
                 active_tool: Some(active_tool.to_string()),
-                focused_scene: focused_scene.map(ToOwned::to_owned),
-                focused_layer: focused_layer.map(ToOwned::to_owned),
-                time_seconds,
+                focused_scene: hints.scene.map(ToOwned::to_owned),
+                focused_layer: hints.layer.map(ToOwned::to_owned),
+                time_seconds: hints.time,
                 running,
                 at: Utc::now().to_rfc3339(),
                 why,
+                next,
                 model,
                 role,
+                work,
             };
-            guard.live.insert(member.id.clone(), p.clone());
+            // One that left while this call ran does not come back.
+            if let Some(live) = guard.live.get_mut(&member.id) {
+                *live = p.clone();
+            }
             p
         };
         svc.emit_event(json!({
@@ -1162,6 +1142,40 @@ impl CrewRegistry {
             "presence": presence,
         }));
         presence
+    }
+
+    /// The helper that is agent `member`; `None` when that agent is no helper.
+    pub fn helper_of(&self, member: &str) -> Option<String> {
+        let guard = self.inner.read().expect("crew lock poisoned");
+        let mut sessions = guard.session_map.iter();
+        let (session, _) = sessions.find(|(session, id)| *id == member && session.contains('/'))?;
+        Some(session.rsplit_once('/')?.1.to_string())
+    }
+
+    /// A helper is done: it is on no video anymore, unlike an agent that thinks between two calls.
+    /// `shows_last`: the app still shows its last change for a moment.
+    pub fn helper_left(&self, svc: &AgentService, helper: &str, shows_last: bool) {
+        let gone = {
+            let mut guard = self.inner.write().expect("crew lock poisoned");
+            let mut sessions = guard.session_map.iter();
+            let own = |(session, _): &(&String, &String)| {
+                (session.rsplit_once('/')).is_some_and(|(_, id)| id == helper)
+            };
+            let member = sessions.find(own).map(|(_, member)| member.clone());
+            let gone = member.and_then(|member| guard.live.remove(&member));
+            if let Some(gone) = gone.as_ref().filter(|_| shows_last) {
+                let at = Utc::now().to_rfc3339();
+                guard.left.push_back(LivePresence { at, ..gone.clone() });
+                if guard.left.len() > MAX_LEFT {
+                    guard.left.pop_front();
+                }
+            }
+            gone
+        };
+        if let Some(gone) = gone {
+            let on = gone.project_id.as_deref();
+            svc.emit_event(json!({ "type": "presence", "projectId": on, "left": gone.agent_id }));
+        }
     }
 
     /// Keep one finished call for the app's crew view: at most `MAX_RECENT_CALLS` across all
@@ -1173,8 +1187,9 @@ impl CrewRegistry {
         verb: &str,
         why: Option<&str>,
         ok: bool,
-        result: Option<String>,
+        answer: Option<&Value>,
     ) {
+        let edited = answer.filter(|_| ok && verb == "edit");
         let mut guard = self.inner.write().expect("crew lock poisoned");
         guard.recent.push_back(CrewCall {
             agent_id: member.id.clone(),
@@ -1183,7 +1198,8 @@ impl CrewRegistry {
             ok,
             project_id: project_id.map(ToOwned::to_owned),
             at: Utc::now().to_rfc3339(),
-            result: result.as_deref().and_then(clean_result),
+            result: answer.and_then(|data| call_result_line(verb, data)),
+            rev: edited.and_then(|data| data.get("rev")?.as_u64()),
         });
         while guard.recent.len() > MAX_RECENT_CALLS {
             guard.recent.pop_front();
@@ -1305,6 +1321,7 @@ impl CrewRegistry {
             live,
             activity: guard.activity.clone(),
             calls: guard.recent.iter().cloned().collect(),
+            left: guard.left.iter().cloned().collect(),
         }
     }
 
@@ -1555,13 +1572,17 @@ mod tests {
             &m1,
             Some("p1"),
             "edit",
-            Some("s1"),
-            Some("L1"),
-            Some(1.5),
-            Some("  fade the   title in "),
+            CallHints::of(&json!({
+                "scene": "s1", "layer": "L1", "at": 1.5,
+                "why": "  fade the   title in ", "next": "look at  the whole start",
+            })),
         );
         assert_eq!(p.running, 1);
         assert_eq!(p.why.as_deref(), Some("fade the title in"));
+        assert_eq!(
+            (p.focused_layer.as_deref(), p.time_seconds),
+            (Some("L1"), Some(1.5))
+        );
         let ev = rx.try_recv().expect("presence event emitted");
         assert_eq!(ev["type"], "presence");
         assert_eq!(ev["presence"]["activeTool"], "edit");
@@ -1577,15 +1598,8 @@ mod tests {
                 None,
             );
         }
-        let edit_data = json!({ "opsApplied": 4, "created": ["L1", "L2"] });
-        crew.record_call(
-            &m2,
-            Some("p1"),
-            "edit",
-            None,
-            false,
-            call_result_line("edit", &edit_data),
-        );
+        let edit_data = json!({ "rev": 7, "opsApplied": 4, "created": ["L1", "L2"] });
+        crew.record_call(&m2, Some("p1"), "edit", None, true, Some(&edit_data));
         let snap = crew.snapshot();
         assert_eq!(snap.calls.len(), MAX_RECENT_CALLS);
         let last = snap.calls.last().expect("a call");
@@ -1593,7 +1607,8 @@ mod tests {
             (last.agent_id.as_str(), last.verb.as_str()),
             (m2.id.as_str(), "edit")
         );
-        assert!(!last.ok && last.why.is_none());
+        assert!(last.ok && last.why.is_none());
+        assert_eq!(last.rev, Some(7));
         assert_eq!(last.result.as_deref(), Some("4 changes, 2 new"));
         let check_data = json!({ "counts": { "error": 1, "warn": 2 } });
         assert_eq!(
@@ -1615,6 +1630,13 @@ mod tests {
         let re_encoded = serde_json::to_value(&legacy).expect("re-encode legacy presence");
         assert!(re_encoded.get("model").is_none());
         assert!(re_encoded.get("role").is_none());
+
+        // What comes next stays known while the agent thinks, until its next call.
+        let next = Some("look at the whole start");
+        let done = crew.presence_done(&svc, &m1, Some("p1"), "edit", CallHints::default());
+        assert_eq!((done.running, done.next.as_deref()), (0, next));
+        let p = crew.presence_start(&svc, &m1, Some("p1"), "look", CallHints::default());
+        assert_eq!(p.next, None);
 
         let work_dir = dir.join("work");
         std::fs::create_dir_all(&work_dir).unwrap();

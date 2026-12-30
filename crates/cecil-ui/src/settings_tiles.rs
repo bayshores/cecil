@@ -12,7 +12,7 @@ use crate::cinema::ink;
 use crate::mascots::{CAST, Roster};
 use crate::motion::tween;
 use crate::new_video::load_stage_theme_assets_by_id;
-use crate::settings::{PerfPreset, Rect, TILE_PAD, TILE_RADIUS, Tile};
+use crate::settings::{Rect, TILE_PAD, TILE_RADIUS, Tile};
 use crate::settings_faces::{self as faces, Age};
 use crate::state::{
     AppScreen, AppState, NotifyState, SettingsSection, StageBackgroundMode, StageMotionMode,
@@ -105,7 +105,6 @@ pub(crate) fn tile_face(
         Tile::Video => video_face(rect, state, theme),
         Tile::Stops => stops_face(rect, state, theme),
         Tile::Alerts => alerts_face(rect, state, theme),
-        Tile::Performance => performance_face(rect, state, theme),
         Tile::Storage => storage_face(rect, state, theme),
         Tile::Icon => icon_face(rect, state, theme),
         Tile::Updates => updates_face(state, theme, fonts),
@@ -396,32 +395,8 @@ fn alerts_face(rect: Rect, state: &AppState, theme: &CecilTheme) -> TileFace {
     })
 }
 
-/// How hard cecil works the Mac: more solid bars for more.
-fn performance_face(rect: Rect, state: &AppState, theme: &CecilTheme) -> TileFace {
-    let s = &state.settings;
-    let c = inks(theme);
-    let on = match PerfPreset::of(s) {
-        Some(PerfPreset::Quiet) => 2,
-        Some(PerfPreset::Balanced) => 4,
-        Some(PerfPreset::Max) => 7,
-        None => match s.render_frames_at_once {
-            0 => 4,
-            n => usize::from(n).min(7),
-        },
-    };
-    let (w, h) = room(rect);
-    let (w, h) = (((w - 36.0) / 7.0).min(40.0), h.min(84.0));
-    let fact = match s.max_helper_agents {
-        0 | 1 => "One agent at a time".to_string(),
-        n => format!("Up to {n} agents at once"),
-    };
-    plain(faces::BARS_SECS, fact, move |age| {
-        faces::bars(on, w, h, c, age)
-    })
-}
-
 /// "18 GB", "850 MB", "1.4 GB".
-fn round_size(bytes: u64) -> String {
+pub(crate) fn round_size(bytes: u64) -> String {
     let (value, unit) = if bytes >= 1_000_000_000 {
         (bytes as f64 / 1e9, "GB")
     } else {
@@ -447,7 +422,7 @@ fn storage_face(rect: Rect, state: &AppState, theme: &CecilTheme) -> TileFace {
     let left = limit.saturating_sub(renders + previews);
     let h = room(rect).1.min(88.0);
     let fact = format!(
-        "{} of renders, {} of previews",
+        "{} of old drafts, {} of previews",
         round_size(renders),
         round_size(previews)
     );

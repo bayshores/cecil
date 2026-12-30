@@ -1,4 +1,4 @@
-//! A long import (a film from the web, a big file) runs once. The same call again, from this cecil
+//! A long import (a film from the web, a big file) or a drawing (draw_picture.rs) runs once. The same call again, from this cecil
 //! or from another command on the same data folder, joins the one under way instead of starting a
 //! second download, and an answer that comes before the end says how far it is.
 //!
@@ -210,9 +210,34 @@ fn delete_oldest(folder: &Path) {
     }
 }
 
-/// Runs `work`, the import that `what` names, or joins the one under way. After `wait` it answers
-/// with how far the import is and `again`, the same call, which joins it.
+/// What a long job is, for the words of an answer that comes before its end.
+#[derive(Clone, Copy)]
+pub(crate) enum LongJob {
+    Import,
+    Drawing,
+}
+
+impl LongJob {
+    /// `importing`, also the field of the answer that says it still runs.
+    fn doing(self) -> &'static str {
+        match self {
+            Self::Import => "importing",
+            Self::Drawing => "drawing",
+        }
+    }
+
+    fn only_once(self) -> &'static str {
+        match self {
+            Self::Import => "nothing is downloaded twice",
+            Self::Drawing => "nothing is drawn twice",
+        }
+    }
+}
+
+/// Runs `work`, the job that `what` names, or joins the one under way. After `wait` it answers
+/// with how far the job is and `again`, the same call, which joins it.
 pub(crate) async fn once(
+    kind: LongJob,
     data_dir: &Path,
     what: &Value,
     again: &str,
@@ -236,7 +261,8 @@ pub(crate) async fn once(
                     }
                 };
                 let result = result.unwrap_or_else(|e| {
-                    Err(AgentError::Internal(format!("the import stopped: {e}")))
+                    let doing = kind.doing();
+                    Err(AgentError::Internal(format!("{doing} stopped: {e}")))
                 });
                 job.finish(&result);
             });
@@ -252,22 +278,25 @@ pub(crate) async fn once(
             return answer;
         }
         if !is_running(&saved) {
-            return Err(AgentError::Internal(
-                "The import stopped before it was finished. Make the same call again.".to_string(),
-            ));
+            return Err(AgentError::Internal(format!(
+                "It stopped {} before it was finished. Make the same call again.",
+                kind.doing()
+            )));
         }
         if crate::background::ends_with_call() && said.elapsed() >= SAY_EVERY {
             said = Instant::now();
-            eprintln!("importing: {}", how_far(&saved));
+            eprintln!("{}: {}", kind.doing(), how_far(&saved));
         }
         if begun.elapsed() >= wait {
             let far = how_far(&saved);
-            let data = json!({ "importing": true, "doing": saved["doing"], "done": saved["done"],
+            let data = json!({ kind.doing(): true, "doing": saved["doing"], "done": saved["done"],
                 "total": saved["total"] });
             return Ok(ToolResponse::ok(
                 data,
                 format!(
-                    "Still importing: {far}. It goes on by itself. The same call again joins it and gives the finished answer; nothing is downloaded twice."
+                    "Still {}: {far}. It goes on by itself. The same call again joins it and gives the finished answer; {}.",
+                    kind.doing(),
+                    kind.only_once()
                 ),
             )
             .with_next(again));
@@ -310,7 +339,7 @@ mod tests {
         let ask = |wait: Duration| {
             let (root, what) = (root.clone(), what.clone());
             async move {
-                once(&root, &what, "project {}", wait, async {
+                once(LongJob::Import, &root, &what, "project {}", wait, async {
                     RUNS.fetch_add(1, Ordering::SeqCst);
                     let work = carried(|| tell("downloading", 5 << 20, 20 << 20));
                     tokio::task::spawn_blocking(work).await.unwrap();

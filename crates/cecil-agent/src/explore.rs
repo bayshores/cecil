@@ -373,28 +373,29 @@ pub(crate) struct Drawn {
 
 /// The largest mean change in any cell of the frame, over the moments both have.
 pub(crate) fn most_changed(a: &Drawn, b: &Drawn) -> f32 {
+    let pairs = a.frames.iter().zip(&b.frames);
+    pairs.map(|(a, b)| frame_change(a, b)).fold(0.0, f32::max)
+}
+
+/// The largest mean change in any cell between two frames.
+pub(crate) fn frame_change(a: &RgbaFrameBuffer, b: &RgbaFrameBuffer) -> f32 {
     let (columns, rows) = GRID;
-    let mut most = 0.0_f32;
-    for (a, b) in a.frames.iter().zip(&b.frames) {
-        let (w, h) = (a.width as usize, a.height as usize);
-        let mut sums = vec![(0_u32, 0_u32); columns * rows];
-        for (i, (p, q)) in a
-            .data
-            .as_chunks::<4>()
-            .0
-            .iter()
-            .zip(b.data.as_chunks::<4>().0)
-            .enumerate()
-        {
-            let cell = &mut sums[(i / w) * rows / h * columns + (i % w) * columns / w];
-            cell.0 += (0..3).map(|c| u32::from(p[c].abs_diff(q[c]))).sum::<u32>();
-            cell.1 += 3;
-        }
-        for (sum, count) in sums {
-            most = most.max(sum as f32 / (255.0 * count.max(1) as f32));
-        }
+    let (w, h) = (a.width as usize, a.height as usize);
+    let mut sums = vec![(0_u32, 0_u32); columns * rows];
+    for (i, (p, q)) in a
+        .data
+        .as_chunks::<4>()
+        .0
+        .iter()
+        .zip(b.data.as_chunks::<4>().0)
+        .enumerate()
+    {
+        let cell = &mut sums[(i / w) * rows / h * columns + (i % w) * columns / w];
+        cell.0 += (0..3).map(|c| u32::from(p[c].abs_diff(q[c]))).sum::<u32>();
+        cell.1 += 3;
     }
-    most
+    let change = |(sum, count): (u32, u32)| sum as f32 / (255.0 * count.max(1) as f32);
+    sums.into_iter().map(change).fold(0.0, f32::max)
 }
 
 /// Every pixel nearly one color, in every frame.
@@ -704,6 +705,7 @@ impl Job {
                 rev: self.rev,
                 scene: self.scene.id.clone(),
                 layer: self.layer.id.clone(),
+                plays: None,
                 variants: variants
                     .iter()
                     .enumerate()
@@ -1063,6 +1065,9 @@ pub(crate) struct Sheet {
     pub scene: String,
     pub layer: String,
     pub variants: Vec<KeptTry>,
+    /// How long its ideas play when they are stories (`idea_story`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub plays: Option<f64>,
 }
 
 fn sheets_dir(data_dir: &Path) -> PathBuf {

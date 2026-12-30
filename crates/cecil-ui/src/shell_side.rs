@@ -138,7 +138,7 @@ impl CecilWorkspaceView {
             let team_h = if asked && room.height < 760.0 {
                 0.0
             } else {
-                (room.height * 0.34).clamp(110.0, 330.0)
+                (room.height * 0.24).clamp(84.0, 190.0)
             };
             let on_event = on_event.clone();
             render_panel_team(&self.state, theme, team_h, on_event).into_any_element()
@@ -287,25 +287,18 @@ impl CecilWorkspaceView {
             }
             PanelEvent::SaveAgain => self.save_again(None),
             PanelEvent::SaveElsewhere => {
-                let rx = cx.prompt_for_paths(PathPromptOptions {
+                let wanted = PathPromptOptions {
                     files: false,
                     directories: true,
                     multiple: false,
                     prompt: Some("Save here".into()),
+                };
+                self.choose_paths(wanted, cx, |view, paths| {
+                    // The title names the file; a slash in it would name a folder.
+                    let name = view.state.project.title.replace(['/', ':'], "-");
+                    let folder = paths.into_iter().next();
+                    view.save_again(folder.map(|folder| folder.join(name.trim())));
                 });
-                cx.spawn(async move |weak, cx| {
-                    if let Ok(Ok(Some(paths))) = rx.await
-                        && let Some(folder) = paths.into_iter().next()
-                    {
-                        let _ = weak.update(cx, |view, cx| {
-                            // The title names the file; a slash in it would name a folder.
-                            let name = view.state.project.title.replace(['/', ':'], "-");
-                            view.save_again(Some(folder.join(name.trim())));
-                            cx.notify();
-                        });
-                    }
-                })
-                .detach();
             }
         }
     }
@@ -385,8 +378,13 @@ impl CecilWorkspaceView {
     ) -> AnyElement {
         let entity = cx.entity().clone();
         let project = &self.state.project;
-        let aspect = project.width.max(1) as f32 / project.height.max(1) as f32;
+        let mut aspect = project.width.max(1) as f32 / project.height.max(1) as f32;
         let picture = self.shown.picture.clone();
+        // A drawing may have another shape than the video.
+        if let Some(drawing) = picture.as_ref().filter(|_| self.drawings_on_stage()) {
+            let size = drawing.size(0);
+            aspect = size.width.0.max(1) as f32 / size.height.0.max(1) as f32;
+        }
         let spot =
             (picture.zip(self.state.pointed_spot)).map(|(picture, at)| crate::spot_note::Spot {
                 picture,
@@ -501,12 +499,67 @@ mod tests {
             });
             cx.run_until_parked();
             let note = cx.debug_bounds("note-box").expect("the note box");
-            for id in ["chat-queue", "chat-send"] {
+            for id in ["chat-queue", "chat-steer"] {
                 let button = cx.debug_bounds(id).expect(id);
                 let inside = button.left() >= note.left() && button.right() <= note.right();
                 assert!(inside, "{id} at {panel_w}: {button:?} in {note:?}");
             }
         }
+    }
+
+    /// The "+" opens its list and closes it, a pick closes it too, and a picked moment is on the
+    /// note until it is taken off.
+    #[gpui::test]
+    fn the_plus_holds_the_rare_things(cx: &mut gpui::TestAppContext) {
+        cx.update(super::super::register_workspace_keybindings);
+        let (view, cx) = shown("cutting", cx);
+        cx.focus(&view);
+        let click = |id: &'static str, cx: &mut gpui::VisualTestContext| {
+            let at = cx.debug_bounds(id).expect(id).center();
+            cx.simulate_click(at, gpui::Modifiers::default());
+            cx.run_until_parked();
+            cx.update(|window, cx| window.draw(cx).clear(cx));
+        };
+        let open =
+            |cx: &mut gpui::VisualTestContext| view.read_with(cx, |v, _| v.state.note_menu_open);
+        let note = cx.debug_bounds("note-box").expect("the note box");
+        assert!(note.size.height <= px(54.0), "one line: {note:?}");
+        click("note-plus", cx);
+        assert!(open(cx));
+        click("note-plus", cx);
+        assert!(!open(cx));
+        click("note-plus", cx);
+        click("chat-comment-frame", cx);
+        assert!(!open(cx) && view.read_with(cx, |v, _| v.comment_on_frame));
+        click("chat-moment-chip", cx);
+        assert!(!view.read_with(cx, |v, _| v.comment_on_frame));
+        // The keys: down to the first row and back up over the top to the last one.
+        click("note-plus", cx);
+        cx.simulate_keystrokes("down up enter");
+        view.read_with(cx, |v, _| {
+            assert!(!v.state.note_menu_open && v.state.model_switch_open)
+        });
+        cx.simulate_keystrokes("escape");
+        click("note-plus", cx);
+        cx.simulate_keystrokes("escape");
+        assert!(!open(cx) && view.read_with(cx, |v, _| v.state.voice.working));
+        // What the agent does now opens what it did so far.
+        view.update(cx, |v, cx| {
+            v.state.live_steps = vec![crate::state::WorkStep {
+                summary: "Found the beat".into(),
+                done: true,
+                ..Default::default()
+            }];
+            cx.notify();
+        });
+        cx.run_until_parked();
+        click("chat-did", cx);
+        view.read_with(cx, |v, _| {
+            assert!(v.state.open_steps.contains(crate::state::LIVE_STEPS_ID))
+        });
+        click("note-plus", cx);
+        click("open-side-chat", cx);
+        assert!(!open(cx) && view.read_with(cx, |v, _| v.state.side_view.open));
     }
 
     /// A click on the paused picture picks the spot and opens a note about it; the same click

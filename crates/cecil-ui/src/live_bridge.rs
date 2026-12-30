@@ -19,6 +19,7 @@ use cecil_agent::chat::{ChatRole, ChatRunState, QueuedClaim, QueuedMessage};
 use cecil_agent::check::handle_check;
 use cecil_agent::connections::{ConnectOutcome, ConnectionManager, Connections};
 use cecil_agent::look::ShotPicturePainter;
+use cecil_agent::making::WatchedFolder;
 use cecil_agent::media_import::import_for_project;
 use cecil_agent::provider_models::{BinaryKey, ModelCache, ask_models, now_secs};
 use cecil_agent::providers::{
@@ -36,8 +37,8 @@ use cecil_platform::{
 };
 use cecil_schema::{
     AgentTools, ApprovalMode, ApprovalPolicy, DashboardSettings, DockLayoutId, Document, FrameRate,
-    FramesAtOnce, FramesAtOnceAuto, LayerType, StageMode as SchemaStageMode,
-    StageMotion as SchemaStageMotion, ThreeStops, VideoEncoder, VideoQuality,
+    LayerType, StageMode as SchemaStageMode, StageMotion as SchemaStageMotion, ThreeStops,
+    VideoEncoder, VideoQuality,
 };
 use cecil_store::{
     AccessRole, AgentState, CachePruner, DraftRenderPruneOptions, EXPORT_ANYWAY, FILE_MODE,
@@ -55,16 +56,17 @@ use crate::notices::{NoticeChange, NoticeSource, NoticeStep, NoticeView, Notices
 use crate::state::{
     ActiveRender, ActivityTurn, AppState, BoardView, CREW_RECENT_SHOWN, ChatMessage, CheckSeverity,
     CrewCallChip, CrewMember, DecisionKind, DecisionOption, DecisionPayload, DecisionTarget,
-    DockLayout, FilmedVideo, FoundRef, InspectedFrame, InstalledStagePack, LayerKind, MediaItem,
-    NeedsItem, NoteFile, NoteRow, NoteStatus, NotesView, OpenVideo, PinnedStageNote, PlanProgress,
-    PlanStepItem, ProjectMeta, QualityCheck, QueuedChatItem, REACTION_MARK_LAG_SECS, ReactionKind,
-    ReactionMark, RenderRecord, SavedRefView, SceneSummary, SettingsState, ShareLinkItem, SideChat,
-    StageBackgroundMode, StageMode, StageMotionMode, StopCheckpoint, StoppedEdit, StoryboardShot,
-    StudyingView, TimelineLayer, ToolCallItem, ViewerComment, VoiceState, WorkStep,
-    approval_mode_name, format_moment, format_short_time,
+    DockLayout, EditState, FilmedVideo, FoundRef, InspectedFrame, InstalledStagePack, LayerKind,
+    MediaItem, NeedsItem, NoteFile, NoteRow, NoteStatus, NotesView, OpenVideo, PinnedStageNote,
+    PlanProgress, PlanStepItem, ProjectMeta, QualityCheck, QueuedChatItem, REACTION_MARK_LAG_SECS,
+    ReactionKind, ReactionMark, RenderRecord, SavedRefView, SceneSummary, SettingsState,
+    ShareLinkItem, SideChat, StageBackgroundMode, StageMode, StageMotionMode, StopCheckpoint,
+    StoppedEdit, StoryboardShot, StudyingView, TimelineLayer, ToolCallItem, ViewerComment,
+    VoiceState, WorkStep, approval_mode_name, format_moment, format_short_time,
 };
 use crate::theme::{ThemeMode, ThemePreference};
 
+mod at_work;
 pub(crate) mod board_screen;
 mod chat;
 mod chat_feed;
@@ -84,6 +86,7 @@ mod settings;
 mod shares;
 mod shoot;
 mod side_chat;
+mod song;
 mod stage_packs;
 mod stop_words;
 mod storage;
@@ -91,6 +94,9 @@ mod swarm;
 mod timeline;
 mod undo_words;
 mod updates;
+mod usage;
+mod work_place;
+pub use usage::UsageRead;
 mod waiting;
 
 pub use board_screen::{BoardWork, VersionPart};
@@ -110,8 +116,9 @@ pub use renders::RenderOutcome;
 use renders::{cancel_render, forward_render_event, start_render};
 use settings::build_synced_settings;
 pub use settings::{
-    read_dismissed_needs, read_panel_sizes, read_permissions_prefs, read_whats_new_seen,
-    save_dismissed_need, save_panel_sizes, save_permissions_prefs, save_whats_new_seen,
+    read_dismissed_needs, read_panel_sizes, read_permissions_prefs, read_place,
+    read_whats_new_seen, save_dismissed_need, save_panel_sizes, save_permissions_prefs, save_place,
+    save_whats_new_seen,
 };
 pub use side_chat::SideChatCommand;
 pub(crate) use stop_words::{stop_headline, stop_person_lines};
@@ -137,6 +144,8 @@ pub enum UiCommand {
     MarkWhatsNewSeen(String),
     /// Saves the user's dragged panel sizes in the app's UI preferences.
     SavePanelSizes(crate::state::PanelSizes),
+    /// The video on screen, `None` on Home: where cecil opens after a restart.
+    KeepPlace(Option<String>),
     /// Saves the macOS permissions onboarding dismissal and checked folder list.
     SavePermissionsPrefs(PermissionsPrefs),
     /// Hides a waiting review card from the side panel, dock badge, and notifications.
@@ -221,6 +230,8 @@ pub enum UiCommand {
         scope: crate::state::RewindScope,
     },
     StopAgent,
+    /// Stops one helper by its agent id. The agent that started it goes on.
+    StopHelper(String),
     /// Approves the active project's draft plan so the agent may tick steps done and build.
     ApprovePlan,
     /// Start the agent app again on the open video's last note (after it was not found).
@@ -431,6 +442,8 @@ pub enum UiCommand {
     InstallCommand,
     /// Look at the mods, and keep looking while one is on its way.
     ReadMods,
+    /// Read what the agents used, and again when there is more; `None` stops that.
+    WatchUsage(Option<cecil_agent::usage_report::Ask>),
     /// The person asked for this mod.
     InstallMod(&'static str),
     /// The person asked to take this mod off the computer.
@@ -502,6 +515,8 @@ pub struct WorkspaceSyncPayload {
     pub agent_next: Option<crate::state::AgentNext>,
     /// The next stop of a new video, for the line under the agent's work.
     pub shows_next: Option<ShowsNext>,
+    /// What the agent draws for the open video, the newest first.
+    pub making: Vec<cecil_agent::making::Work>,
     /// "Show me first" still changes something for this video.
     pub stops_left: bool,
     pub brief_summary: String,
@@ -516,10 +531,13 @@ pub struct WorkspaceSyncPayload {
     pub queued_messages: Vec<QueuedChatItem>,
     pub activity_turns: Vec<ActivityTurn>,
     pub crew: Vec<CrewMember>,
+    /// Helpers that were done a moment ago.
+    pub crew_leaving: Vec<CrewMember>,
     /// `None` until this revision has been checked.
     pub checks: Option<Vec<QualityCheck>>,
     pub stops: Vec<StopCheckpoint>,
     pub needs_items: Vec<NeedsItem>,
+    pub agent_works_on: Option<String>,
     pub notes_view: NotesView,
     /// Open notes pinned on a spot of the frame.
     pub stage_notes: Vec<PinnedStageNote>,
@@ -657,6 +675,8 @@ impl WorkspaceSyncPayload {
         }
 
         state.crew = self.crew.clone();
+        state.crew_leaving = self.crew_leaving.clone();
+        state.agent_works_on.clone_from(&self.agent_works_on);
         // Stops waiting in other projects still need the person, unless dismissed.
         state.needs_items = self
             .needs_items
@@ -700,6 +720,7 @@ impl WorkspaceSyncPayload {
             state.scenes = self.scenes.clone();
             state.agent_next = self.agent_next;
             state.shows_next = self.shows_next;
+            state.making.clone_from(&self.making);
             state.stops_left = self.stops_left;
             state.brief_summary = self.brief_summary.clone();
             state.plan_steps = self.plan_steps.clone();
@@ -729,6 +750,7 @@ impl WorkspaceSyncPayload {
             let known_decision = matches!((&state.decision, &self.decision), (Some(old), Some(new))
                     if old.kind == new.kind && old.question == new.question);
             state.follow_decision(self.decision.clone());
+            state.follow_reading();
             state.follow_board(self.board.clone());
 
             let max_t = proj.duration_secs.max(0.0);
@@ -810,6 +832,8 @@ pub enum LiveEvent {
     ConnectionsChanged(Connections),
     /// The mods and how far the ones on their way are.
     ModsChanged(Vec<cecil_agent::mods::Mod>),
+    /// What the agents used: the last seven days of all videos, and what was asked about.
+    UsageChanged(UsageRead),
     /// Each installed agent app's own models and effort levels, by app (`claude-code`, `codex`,
     /// `agy`).
     AgentModels(BTreeMap<String, crate::state::AgentModelList>),
@@ -823,6 +847,16 @@ pub enum LiveEvent {
         peaks: Option<Arc<cecil_audio::AudioPeaksSidecar>>,
         /// The song's measured beats, in seconds into the file.
         beats: Vec<f64>,
+    },
+    /// What cecil does with the song an agent asked for in this video.
+    SongWork {
+        project_id: String,
+        now: cecil_agent::song_work::SongNow,
+    },
+    /// Where the sections of the song `src` begin (in its seconds), and their kinds.
+    SongSections {
+        src: String,
+        sections: Vec<(f64, String)>,
     },
     /// The picture for a video in the videos list is ready (`path` is `None` when it has no
     /// picture: every sampled frame was blank, or it could not be made).
@@ -885,6 +919,9 @@ struct UiPrefsFile {
     /// User-adjusted editor panel sizes (in logical pixels).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     panel_sizes: Option<crate::state::PanelSizes>,
+    /// The video that was on screen last; absent on Home and after the person quit.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    video_on_screen: Option<String>,
     /// macOS permissions onboarding dismissal and previously probed folders.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     permissions: Option<PermissionsPrefs>,
@@ -942,9 +979,7 @@ impl LiveDesktopBridge {
 struct CachedStorageSnapshot {
     measured_at: Instant,
     storage_bytes: u64,
-    preview_cache_used_bytes: u64,
-    frame_cache_used_bytes: u64,
-    render_cache_used_bytes: u64,
+    caches: cecil_store::CacheSizes,
     installed_stage_packs: Vec<InstalledStagePack>,
     ffmpeg_ok: bool,
     ffprobe_ok: bool,
@@ -972,6 +1007,9 @@ struct BridgeRuntimeState {
     spoken_cache: VecDeque<((String, u64), Vec<SpokenLine>)>,
     /// The open video as it was when its approved storyboard was asked about.
     before_build: Option<board_screen::BeforeBuild>,
+    /// When an agent that rests leaves the list.
+    agent_leaves: Option<Instant>,
+    places: work_place::Places,
     /// The storyboard's film as it was last asked about.
     asked_film: Option<board_screen::AskedFilm>,
     project_meta_cache: HashMap<String, CachedProjectDimensions>,
@@ -988,6 +1026,7 @@ struct BridgeRuntimeState {
     links: Option<ConnectionWork>,
     /// Tells the window how far the mods are; a newer look takes its place.
     mods_watch: Option<tokio::task::AbortHandle>,
+    usage_watch: Option<tokio::task::AbortHandle>,
     /// Lets work beside the bridge send a command back to it; `None` for a one-off snapshot. Weak:
     /// it must not keep the bridge running after the window let go of it.
     cmd_tx: Option<mpsc::WeakUnboundedSender<UiCommand>>,
@@ -1017,6 +1056,8 @@ struct BridgeRuntimeState {
     desk_sound_peaks: DeskSoundPeaksCache,
     /// Non-blocking background peak extractor for desk audio files without a `.peaks` sidecar yet.
     desk_peaks_worker: Option<DeskPeaksWorker>,
+    /// The folder an agent draws into with its own tools.
+    drawing_folder: Option<WatchedFolder>,
     /// Bounded cache of saved reference strips and sound marks under `inspire/` keyed by file mtime.
     studying_cache: StudyingCache,
 }
@@ -1557,6 +1598,8 @@ impl BridgeRuntimeState {
             cmd_tx: None,
             spoken_cache: VecDeque::new(),
             before_build: None,
+            agent_leaves: None,
+            places: Default::default(),
             asked_film: None,
             project_meta_cache: HashMap::new(),
             storage_cache: None,
@@ -1567,10 +1610,12 @@ impl BridgeRuntimeState {
             updater: None,
             links: None,
             mods_watch: None,
+            usage_watch: None,
             desk_files: Default::default(),
             desk_seen: Default::default(),
             desk_sound_peaks: Default::default(),
             desk_peaks_worker: None,
+            drawing_folder: None,
             studying_cache: Default::default(),
         }
     }
@@ -1590,11 +1635,7 @@ impl BridgeRuntimeState {
         let snap = CachedStorageSnapshot {
             measured_at: Instant::now(),
             storage_bytes: directory_size_bytes(data_dir),
-            preview_cache_used_bytes: directory_size_bytes(
-                &data_dir.join("cache").join("segments"),
-            ),
-            frame_cache_used_bytes: directory_size_bytes(&data_dir.join("cache").join("flow")),
-            render_cache_used_bytes: directory_size_bytes(&data_dir.join("renders")),
+            caches: CachePruner::new(data_dir).sizes(),
             installed_stage_packs: scan_installed_stage_packs(data_dir),
             ffmpeg_ok: media_tool_ready("ffmpeg"),
             ffprobe_ok: media_tool_ready("ffprobe"),
@@ -1748,6 +1789,7 @@ impl LiveDesktopBridge {
 
             loop {
                 let quiet_at = bridge_state.notices.quiet_at();
+                let leaves = bridge_state.agent_leaves;
                 tokio::select! {
                     // Only while an agent has just stopped: an idle app sets no timer.
                     () = tokio::time::sleep_until(quiet_at.unwrap_or_else(Instant::now).into()),
@@ -1756,9 +1798,26 @@ impl LiveDesktopBridge {
                         let due = bridge_state.notices.due_quiet(Instant::now());
                         bridge_state.notice_outbox.post.extend(due);
                     }
+                    // Once, when an agent that called lately has been silent for long.
+                    () = tokio::time::sleep_until(leaves.unwrap_or_else(Instant::now).into()),
+                        if leaves.is_some() =>
+                    {
+                        bridge_state.agent_leaves = None;
+                        emit_full_sync(&svc_bg, &mut bridge_state, &queue_bg, &notify_bg).await;
+                    }
                     // Only while macOS asks whether cecil may tell what already waits here.
                     () = tokio::time::sleep(NOTICE_PERMISSION_POLL),
                         if !bridge_state.notice_outbox.post.is_empty() => {}
+                    // Only for a while after an agent named a folder for its drawings.
+                    () = tokio::time::sleep(DRAWING_FOLDER_POLL),
+                        if bridge_state.drawing_folder.is_some() =>
+                    {
+                        let watched = &mut bridge_state.drawing_folder;
+                        watched.take_if(|folder| folder.rests());
+                        if watched.as_ref().is_some_and(WatchedFolder::changed) {
+                            emit_full_sync(&svc_bg, &mut bridge_state, &queue_bg, &notify_bg).await;
+                        }
+                    }
                     maybe_cmd = cmd_rx.recv() => {
                         let Some(cmd) = maybe_cmd else {
                             break;
@@ -1776,6 +1835,7 @@ impl LiveDesktopBridge {
                         // Drain self-emitted service events already accounted for by
                         // handle_ui_command's sync while forwarding any render updates.
                         while let Ok(ev) = agent_events.try_recv() {
+                            song::tell_work(&ev, &queue_bg, &notify_bg);
                             forward_render_event(&ev, svc_bg.render_jobs(), &queue_bg, &notify_bg).await;
                             tell_export(&svc_bg, &mut bridge_state, &ev).await;
                         }
@@ -1786,11 +1846,14 @@ impl LiveDesktopBridge {
                     }
                     event_res = agent_events.recv() => {
                         match event_res {
+                            // It comes several times a second and changes nothing that is saved.
+                            Ok(event) if song::tell_work(&event, &queue_bg, &notify_bg) => {}
                             Ok(event) => {
                                 forward_render_event(&event, svc_bg.render_jobs(), &queue_bg, &notify_bg).await;
                                 tell_export(&svc_bg, &mut bridge_state, &event).await;
                                 // Coalesce bursts of simultaneous service events into one sync.
                                 while let Ok(extra) = agent_events.try_recv() {
+                                    song::tell_work(&extra, &queue_bg, &notify_bg);
                                     forward_render_event(&extra, svc_bg.render_jobs(), &queue_bg, &notify_bg).await;
                                     tell_export(&svc_bg, &mut bridge_state, &extra).await;
                                 }
@@ -1912,21 +1975,6 @@ impl LiveDesktopBridge {
         });
     }
 
-    /// The waveform peaks of the library file a timeline sound clip plays: the kept ones, else
-    /// made once on a blocking thread (one decode at a time, low priority). The answer is
-    /// `LiveEvent::SoundPeaks`.
-    pub fn request_sound_peaks(&self, src: String) {
-        let service = Arc::clone(&self.service);
-        let queue = Arc::clone(&self.event_rx);
-        let notify = self.notify_tx.clone();
-        self.rt.spawn(async move {
-            let (peaks, beats) =
-                cecil_agent::audio_peaks::sound_peaks_and_beats(&service, &src).await;
-            let peaks = peaks.map(Arc::new);
-            push_event(&queue, &notify, LiveEvent::SoundPeaks { src, peaks, beats });
-        });
-    }
-
     /// Makes the small pictures `desk` asks for on one low-priority thread
     /// (`shot_pictures::ShotPictures::plan` starts one job at a time). Each
     /// `LiveEvent::ShotPictures` redraws the window, at most five times a second.
@@ -1977,6 +2025,8 @@ impl LiveDesktopBridge {
             let (Some(before), Some(after)) =
                 (version(ask.before_rev).await, version(ask.after_rev).await)
             else {
+                let pair = None;
+                push_event(&queue, &notify, LiveEvent::ChangePictures { ask, pair });
                 return;
             };
             painter.paint_change(before, after, move |made| {
@@ -2404,6 +2454,9 @@ async fn emit_full_sync(
     );
 }
 
+/// How often the folder an agent draws into is looked at.
+const DRAWING_FOLDER_POLL: Duration = Duration::from_secs(1);
+
 /// Everything that waits for the person as cecil opens, in every project.
 async fn waiting_at_launch(
     service: &AgentService,
@@ -2523,7 +2576,7 @@ async fn tell_export(service: &AgentService, bridge_state: &mut BridgeRuntimeSta
         .ok()
         .flatten();
     let name = project.as_ref().map_or("", |p| p.document.name.as_str());
-    let renders_dir = service.config().data_dir.join("renders");
+    let renders_dir = CachePruner::new(&service.config().data_dir).renders_dir();
     let notice = export_notice(event, job.as_ref(), name, &renders_dir, asked_here);
     bridge_state.notice_outbox.post.extend(notice);
 }
@@ -2735,6 +2788,7 @@ async fn handle_ui_command(
             chat::rewind(&mut ctx, &message_id, scope).await
         }
         UiCommand::StopAgent => chat::stop_agent(&mut ctx).await,
+        UiCommand::StopHelper(agent) => chat::stop_helper(&mut ctx, &agent).await,
         UiCommand::SideChat(command) => side_chat::run(&mut ctx, command).await,
         UiCommand::WriteBack { question, text } => {
             Box::pin(chat::write_back(&mut ctx, &question, &text)).await;
@@ -2858,6 +2912,11 @@ async fn handle_ui_command(
         UiCommand::SaveSettings { settings, rev } => settings::save(&mut ctx, settings, rev).await,
         UiCommand::MarkWhatsNewSeen(id) => settings::mark_whats_new_seen(&mut ctx, id),
         UiCommand::SavePanelSizes(sizes) => settings::keep_panel_sizes(&mut ctx, sizes),
+        UiCommand::KeepPlace(video) => {
+            if let Err(err) = save_place(&ctx.service.config().data_dir, video) {
+                ctx.fail(err);
+            }
+        }
         UiCommand::SavePermissionsPrefs(perms) => settings::keep_permissions_prefs(&mut ctx, perms),
         UiCommand::DismissNeedsItem(target) => settings::dismiss_need(&mut ctx, target).await,
         UiCommand::RefreshAgentModels => settings::refresh_agent_models(&mut ctx).await,
@@ -2882,6 +2941,7 @@ async fn handle_ui_command(
         UiCommand::ConnectAgent(client) => connections::run(&ctx, ConnectionJob::Connect(client)),
         UiCommand::InstallCommand => connections::run(&ctx, ConnectionJob::InstallCommand),
         UiCommand::ReadMods => mods::watch(&mut ctx),
+        UiCommand::WatchUsage(ask) => usage::watch(&mut ctx, ask),
         UiCommand::InstallMod(key) => mods::install(&mut ctx, key),
         UiCommand::RemoveMod(key) => mods::remove(&mut ctx, key).await,
         UiCommand::RefreshAll => {
@@ -2994,16 +3054,19 @@ async fn build_workspace_snapshot_inner(
         .and_then(|pid| bridge_state.agent_missing.get(pid).cloned());
 
     let mut active_doc: Option<Document> = None;
+    let mut work_places = HashMap::new();
     let mut active_chat_provider_sync: Option<String> = None;
     let mut active_chat_has_session_sync = false;
     let mut active_chat_message_count_sync = 0usize;
     let mut swarm_session_sync: Option<cecil_agent::swarm::SwarmSession> = None;
+    let mut own_done = None;
     let mut active_project: Option<ProjectMeta> = None;
     let mut layers = Vec::new();
     let mut spoken: Vec<SpokenLine> = Vec::new();
     let mut scenes = Vec::new();
     let mut agent_next = None;
     let mut shows_next = None;
+    let mut making = Vec::new();
     let mut stops_left = false;
     let mut brief_summary = String::new();
     let mut plan_steps = Vec::new();
@@ -3056,9 +3119,16 @@ async fn build_workspace_snapshot_inner(
         cuts = cecil_agent::look::film_cuts(&doc);
 
         let agent_state = service.agent_state().read(&pid).await.unwrap_or_default();
+        cecil_agent::left_tries::finish(service, &pid, &agent_state).await;
         if board_screen::turned_down(&agent_state) {
             doc.board = None;
         }
+        work_places = bridge_state.places.follow(
+            crew_snap.live.iter().chain(&crew_snap.left),
+            &pid,
+            &doc,
+            &agent_state.codes,
+        );
         storyboard = storyboard_from_document(&doc);
         // The voice lane's sentences: kept transcripts, read once per revision.
         spoken = match bridge_state.get_cached_spoken(&pid, rev) {
@@ -3097,6 +3167,7 @@ async fn build_workspace_snapshot_inner(
             active_chat_message_count_sync = t.messages.len();
         }
         swarm_session_sync = service.swarm().list_recent_summaries(&pid);
+        own_done = at_work::own_done(thread.as_ref(), swarm_session_sync.as_ref());
         if let Some(ref t) = thread
             && t.state.is_alive()
         {
@@ -3205,6 +3276,8 @@ async fn build_workspace_snapshot_inner(
                 service,
             );
         }
+        bridge_state.drawing_folder = WatchedFolder::of(&agent_state);
+        making = cecil_agent::making::works(service.media(), &media_records, &agent_state, &pid);
         media = project_media_items(media_records, &pid);
         // A check that points at a file says the file's name, not its internal address.
         if let Some(checks) = &mut checks
@@ -3226,7 +3299,8 @@ async fn build_workspace_snapshot_inner(
         active_render = running_render;
 
         // Share grants for this project.
-        share_links = project_share_links(service, &pid, &bridge_state.session_share_urls).await;
+        share_links =
+            shares::project_share_links(service, &pid, &bridge_state.session_share_urls).await;
 
         active_project = Some(meta);
         active_doc = Some(doc);
@@ -3256,42 +3330,15 @@ async fn build_workspace_snapshot_inner(
         needs_items.retain(|need| !dismissed.contains(&need.target()));
     }
 
+    let now_ms = i64::try_from(now_epoch_ms()).unwrap_or(i64::MAX);
+    let agent_works_on = at_work::agent_works_on(&crew_snap.live, &projects, now_ms);
+    bridge_state.agent_leaves = at_work::next_leaves(&crew_snap, now_ms);
     // Active crew presence across the workspace.
     let active_pid_ref = active_project.as_ref().map(|p| p.id.as_str());
-    let mut crew: Vec<CrewMember> = Vec::new();
-    let live_list: Vec<_> = crew_snap
-        .live
-        .iter()
-        .filter(|p| {
-            // One command in a terminal is over when it answered: no agent rests there.
-            let one_command = p.kind == "cli" && p.running == 0;
-            p.name != "Desktop"
-                && !one_command
-                && active_pid_ref.is_none_or(|pid| p.project_id.as_deref() == Some(pid))
-        })
-        .collect();
-    for (idx, presence) in live_list.iter().enumerate() {
-        let busy = presence.running > 0 || presence.phase == "working";
-        crew.push(CrewMember {
-            id: presence.agent_id.clone(),
-            index: idx,
-            status: presence
-                .active_tool
-                .as_deref()
-                .map(tool_words)
-                .unwrap_or_else(|| "Idle".to_string()),
-            working: busy,
-            watched: idx == 0,
-            task_summary: presence
-                .why
-                .clone()
-                .or_else(|| presence.focused_layer.clone())
-                .unwrap_or_default(),
-            app: agent_app_label(&presence.kind).to_string(),
-            model: presence.model.clone().unwrap_or_default(),
-            role: presence.role.clone().unwrap_or_default(),
-            recent: recent_call_chips(&crew_snap.calls, &presence.agent_id),
-        });
+    let crew_leaving = at_work::leaving_on(&crew_snap, active_pid_ref, &work_places, now_ms);
+    let mut crew = at_work::crew_on(&crew_snap, active_pid_ref, own_done, &work_places, now_ms);
+    for agent in &mut crew {
+        agent.helper = service.helper_at_work(&agent.id).is_some();
     }
 
     // The parts of the open video each agent holds, and the first scene's lanes.
@@ -3399,6 +3446,7 @@ async fn build_workspace_snapshot_inner(
         scenes,
         agent_next,
         shows_next,
+        making,
         stops_left,
         brief_summary,
         plan_steps,
@@ -3410,9 +3458,11 @@ async fn build_workspace_snapshot_inner(
         queued_messages,
         activity_turns,
         crew,
+        crew_leaving,
         checks,
         stops,
         needs_items,
+        agent_works_on,
         notes_view,
         stage_notes,
         reactions,
@@ -3540,6 +3590,7 @@ fn project_open_decision(
             reject_label: Some("Deny".to_string()),
             film: film_ask(&approval),
             quick: Default::default(),
+            mixes: Vec::new(),
         });
     }
 
@@ -3564,6 +3615,7 @@ fn project_open_decision(
             reject_label: Some("Redo".to_string()),
             film: None,
             quick: Default::default(),
+            mixes: Vec::new(),
         });
     }
     if let Some(open_stop) = open_notes_stop(agent_state) {
@@ -3587,6 +3639,7 @@ fn project_open_decision(
             reject_label: Some("Redo".to_string()),
             film: None,
             quick: Default::default(),
+            mixes: Vec::new(),
         });
     }
 
@@ -3596,10 +3649,15 @@ fn project_open_decision(
 
     // 3. Waiting try / sketch / question round
     if let Some(round) = cecil_agent::quick_questions::open_round(agent_state) {
+        let one_picture = cecil_agent::same_picture::one_picture(round);
         let kind = match round.get("kind").and_then(Value::as_str).unwrap_or("try") {
             "question" => DecisionKind::TryQuestion,
             "variants" => DecisionKind::Variants,
             "pick" => DecisionKind::Pick,
+            // Only a round whose clips are made has the stretch of time they show. One without
+            // is a question in words, and there is nothing to look at on the stage.
+            // One picture for all the answers is a question about that picture.
+            _ if round["to"].is_null() || one_picture => DecisionKind::TryQuestion,
             _ => DecisionKind::TrySketch,
         };
         let question = round
@@ -3608,6 +3666,7 @@ fn project_open_decision(
             .unwrap_or("Choose a direction")
             .to_string();
         let recommend = round.get("recommend").and_then(Value::as_str);
+        let mixes = crate::mix_choices::marks_of(round);
         let options: Vec<DecisionOption> = round
             .get("options")
             .and_then(Value::as_array)
@@ -3628,13 +3687,18 @@ fn project_open_decision(
                             .unwrap_or("")
                             .to_string();
                         let is_rec = recommend.is_some_and(|r| r.eq_ignore_ascii_case(letter_str));
+                        let pick_label = if mixes.is_empty() {
+                            format!("Pick {letter}")
+                        } else {
+                            format!("Pick {}", title.to_lowercase())
+                        };
                         DecisionOption {
                             id: format!("opt-{idx}-{letter}"),
                             letter,
                             title,
                             detail,
                             recommended: is_rec,
-                            pick_label: format!("Pick {letter}"),
+                            pick_label,
                         }
                     })
                     .collect()
@@ -3657,15 +3721,17 @@ fn project_open_decision(
             note_text: String::new(),
             primary_label,
             secondary_label: None,
-            reject_label: Some(crate::decision::NONE_OF_THESE.to_string()),
+            reject_label: Some(crate::decision::none_of(&mixes).to_string()),
             film: None,
             quick: crate::state::QuickAsk {
                 several: round["several"] == true,
+                one_picture,
                 clips: round["status"] == "waiting"
                     && (round["options"].as_array().into_iter().flatten())
                         .any(|option| option["ready"] == true),
                 ..Default::default()
             },
+            mixes,
         });
     }
 
@@ -3699,6 +3765,7 @@ fn known_tool_words(name: &str) -> Option<&'static str> {
         "render" => "Rendering",
         "project" => "Setting up the project",
         "record" => "Filming",
+        "draw" => "Drawing",
         "library" => "Searching library",
         "inspect" => "Inspecting layers",
         "history" => "Checking history",
@@ -3724,7 +3791,7 @@ fn known_tool_words(name: &str) -> Option<&'static str> {
             "Searching the web"
         }
         "ToolSearch" => "Loading tools",
-        "invoke_subagent" => "Running helper",
+        "Agent" | "invoke_subagent" => "A helper is on it",
         _ => return None,
     })
 }
@@ -4260,6 +4327,7 @@ fn live_work_steps(
             running.push(WorkStep {
                 summary: tool_words(tool),
                 done: false,
+                at_ms: iso_ms(&presence.at),
                 detail: presence.why.clone().unwrap_or_default(),
                 ..Default::default()
             });
@@ -4456,17 +4524,18 @@ fn project_notes_view(agent_state: &AgentState, messages: &[ChatMessage]) -> Not
 }
 
 /// One plain line for a turn: how much it changed, or that it only looked.
-fn turn_summary(changes: u64, saves: usize, reverted: bool) -> String {
-    let line = match (changes, saves) {
-        (0, 0) => "No changes".to_string(),
-        (0, 1) | (1, _) => "1 change".to_string(),
-        (0, n) => format!("{n} changes"),
-        (n, _) => format!("{n} changes"),
-    };
-    if reverted {
-        format!("{line}, undone")
-    } else {
-        line
+/// What a turn's saves were for, in the agent's own words: those of the newest one, and how many
+/// more there are. How much it changed when it gave none.
+fn edit_words(edits: &[Value], changes: u64) -> String {
+    let said = |edit: &Value| edit["summary"].as_str().map(str::to_string);
+    let more = edits.len().saturating_sub(1);
+    match (edits.iter().rev().find_map(said), more) {
+        (Some(words), 0) => words,
+        (Some(words), 1) => format!("{words}, and 1 more"),
+        (Some(words), more) => format!("{words}, and {more} more"),
+        (None, _) if edits.is_empty() => "at the video".to_string(),
+        (None, _) if changes <= 1 => "1 thing".to_string(),
+        (None, _) => format!("{changes} things"),
     }
 }
 
@@ -4543,7 +4612,6 @@ fn turn_layer_ids(turn: &cecil_store::AgentTurn) -> Vec<String> {
 }
 
 fn project_activity_turns(agent_state: &AgentState, doc: &Document) -> Vec<ActivityTurn> {
-    let now = now_epoch_ms() / 1000;
     // Undo takes back the newest turn that changed the video, so only that row offers it.
     let undo_idx = agent_state
         .turns
@@ -4604,11 +4672,16 @@ fn project_activity_turns(agent_state: &AgentState, doc: &Document) -> Vec<Activ
             ActivityTurn {
                 id: turn.id.clone(),
                 number: (idx + 1) as u32,
-                summary: turn_summary(changes, turn.edits.len(), turn.reverted == Some(true)),
-                timestamp_label: friendly_updated_label(&turn.last_call_at, now),
-                // Open only a turn whose saves say what they did; a bare count adds nothing.
-                expanded: idx + 1 == agent_state.turns.len()
-                    && turn.edits.iter().any(|e| e.get("summary").is_some()),
+                summary: edit_words(&turn.edits, changes),
+                state: match (turn.edits.is_empty(), turn.reverted) {
+                    (true, _) => EditState::Looked,
+                    (false, Some(true)) => EditState::Undone,
+                    (false, _) => EditState::Made,
+                },
+                by_person: turn.edits.iter().any(|e| e["source"] == "user_timeline"),
+                at_ms: (turn.edits.last().and_then(|e| e["at"].as_str()))
+                    .or(Some(turn.last_call_at.as_str()))
+                    .and_then(iso_ms),
                 can_undo: undo_idx == Some(idx),
                 calls,
                 can_revert: !turn.edits.is_empty() && turn.reverted != Some(true),
@@ -4781,33 +4854,6 @@ async fn project_renders(
         records.into_iter().map(|(_, record)| record).collect(),
         active,
     )
-}
-
-async fn project_share_links(
-    service: &AgentService,
-    project_id: &str,
-    session_urls: &HashMap<String, String>,
-) -> Vec<ShareLinkItem> {
-    let Ok(grants) = service.shares().list(project_id).await else {
-        return Vec::new();
-    };
-    grants
-        .into_iter()
-        .filter(|g| g.revoked_at.is_none())
-        .map(|g| ShareLinkItem {
-            id: g.id.clone(),
-            label: if g.label.is_empty() {
-                "Share link".to_string()
-            } else {
-                g.label
-            },
-            role_label: role_display_label(g.role).to_string(),
-            url: session_urls
-                .get(&g.id)
-                .cloned()
-                .unwrap_or_else(|| format!("Share link {}", &g.id[..g.id.len().min(8)])),
-        })
-        .collect()
 }
 
 pub(crate) fn storyboard_from_document(doc: &Document) -> Vec<StoryboardShot> {
@@ -5285,21 +5331,6 @@ fn agent_process_env(
     std::iter::once(folder).chain(path).collect()
 }
 
-/// The agent app's program: its override variable first (`none` turns it off), then every folder
-/// in `env`'s PATH, which `ReadyProbe::effective_env` widens to the login shell's PATH and common
-/// tool homes. A Finder-opened app's own PATH is only `/usr/bin:/bin:...`.
-fn find_provider_binary(
-    kind: ProviderKind,
-    env: &std::collections::HashMap<String, String>,
-) -> Option<PathBuf> {
-    let folders = cecil_agent::ready::search_folders(env);
-    cecil_agent::ready::find_executable(
-        kind.program(),
-        env.get(kind.env_var()).map(String::as_str),
-        &folders,
-    )
-}
-
 /// The kept model lists with their effort levels by agent app, for the agent menu.
 fn model_lists(cache: &ModelCache) -> BTreeMap<String, crate::state::AgentModelList> {
     ProviderKind::ALL
@@ -5436,7 +5467,7 @@ fn truncate_line(raw: &str, max_chars: usize) -> String {
     }
 }
 
-fn now_epoch_ms() -> u64 {
+pub(crate) fn now_epoch_ms() -> u64 {
     SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .map(|d| d.as_millis() as u64)
@@ -5502,6 +5533,7 @@ impl WorkspaceSyncPayload {
             scenes: state.scenes.clone(),
             agent_next: state.agent_next,
             shows_next: state.shows_next,
+            making: state.making.clone(),
             stops_left: state.stops_left,
             brief_summary: state.brief_summary.clone(),
             plan_steps: state.plan_steps.clone(),
@@ -5513,9 +5545,11 @@ impl WorkspaceSyncPayload {
             queued_messages: state.queued_messages.clone(),
             activity_turns: state.activity_turns.clone(),
             crew: state.crew.clone(),
+            crew_leaving: state.crew_leaving.clone(),
             checks: state.checks.clone(),
             stops: state.stops.clone(),
             needs_items: state.needs_items.clone(),
+            agent_works_on: state.agent_works_on.clone(),
             notes_view: state.notes_view.clone(),
             stage_notes: state.stage_notes.clone(),
             reactions: state.reactions.clone(),
@@ -5627,12 +5661,15 @@ mod tests {
             ),
         ]);
         assert_eq!(
-            find_provider_binary(ProviderKind::ClaudeCode, &env),
+            cecil_agent::ready::find_provider(ProviderKind::ClaudeCode, &env),
             Some(claude)
         );
         // Its override turns the app off, and the Notes panel then says No agent.
         env.insert("CECIL_CLAUDE".to_string(), "none".to_string());
-        assert_eq!(find_provider_binary(ProviderKind::ClaudeCode, &env), None);
+        assert_eq!(
+            cecil_agent::ready::find_provider(ProviderKind::ClaudeCode, &env),
+            None
+        );
         let mut bridge = BridgeRuntimeState::new();
         bridge.note_agent_start("p1", &AgentStart::Missing("Claude Code".into()));
         assert_eq!(
@@ -6019,21 +6056,19 @@ mod tests {
     where
         F: Fn(&WorkspaceSyncPayload, Option<&Document>) -> bool,
     {
-        for _ in 0..40 {
-            let mut latest = None;
+        // Time and not a count: every wake would use one up on a busy machine.
+        let until = tokio::time::Instant::now() + Duration::from_secs(20);
+        while tokio::time::Instant::now() < until {
             for ev in bridge.drain_events() {
                 if let LiveEvent::WorkspaceSynced {
                     state_patch,
                     active_document,
                 } = ev
+                    && predicate(&state_patch, active_document.as_ref())
                 {
-                    if predicate(&state_patch, active_document.as_ref()) {
-                        return (state_patch, active_document);
-                    }
-                    latest = Some((state_patch, active_document));
+                    return (state_patch, active_document);
                 }
             }
-            let _ = latest;
             let _ = tokio::time::timeout(Duration::from_millis(150), wake.recv()).await;
         }
         panic!("timed out waiting for matching WorkspaceSynced event");
@@ -6041,9 +6076,19 @@ mod tests {
 
     #[test]
     fn activity_and_check_wording_is_plain() {
-        assert_eq!(turn_summary(0, 0, false), "No changes");
-        assert_eq!(turn_summary(1, 1, false), "1 change");
-        assert_eq!(turn_summary(26, 8, true), "26 changes, undone");
+        let said = |why: &str| json!({ "summary": why });
+        assert_eq!(edit_words(&[json!({})], 1), "1 thing");
+        assert_eq!(edit_words(&[json!({}), json!({})], 26), "26 things");
+        assert_eq!(
+            edit_words(&[said("the title comes in")], 4),
+            "the title comes in"
+        );
+        let edits = [
+            said("cut to the beat"),
+            said("the title comes in"),
+            json!({}),
+        ];
+        assert_eq!(edit_words(&edits, 9), "the title comes in, and 2 more");
         assert_eq!(plain_rule_title("music_hard_stop"), "Music hard stop");
         assert_eq!(plain_rule_title("sfx-restraint"), "SFX restraint");
         let names = vec![("5d2c".to_string(), "toggle-1.ogg".to_string())];
@@ -6380,13 +6425,14 @@ mod tests {
                 assert!(!patch_redone.layers.is_empty());
                 bridge.send(UiCommand::UndoLastEdit);
                 // It says so in plain words, without turn or version numbers.
+                // The words about the redo can still be on their way.
                 let mut told = None;
                 for _ in 0..400 {
                     told = bridge
                         .drain_events()
                         .into_iter()
                         .find_map(|event| match event {
-                            LiveEvent::StatusFlash(words) => Some(words),
+                            LiveEvent::StatusFlash(words) if !words.contains("put") => Some(words),
                             _ => None,
                         });
                     if told.is_some() {
@@ -6743,8 +6789,10 @@ mod tests {
             project_id: Some(project.into()),
             at: at.into(),
             result: (verb == "edit").then(|| "2 changes".into()),
+            rev: None,
         };
         let snap = CrewSnapshot {
+            left: Vec::new(),
             rules: Default::default(),
             members: Vec::new(),
             locks: Vec::new(),
@@ -6763,8 +6811,10 @@ mod tests {
                 running: 1,
                 at: String::new(),
                 why: Some("see the cut".into()),
+                next: None,
                 model: None,
                 role: None,
+                work: None,
             }],
             activity: Vec::new(),
             calls: vec![
@@ -6844,6 +6894,7 @@ mod tests {
             run_started_at_ms: None,
         };
         let snap = cecil_agent::crew::CrewSnapshot {
+            left: Vec::new(),
             rules: Default::default(),
             members: Vec::new(),
             live: Vec::new(),
@@ -6883,6 +6934,7 @@ mod tests {
             project_id: Some("p1".into()),
             at: at.into(),
             result: None,
+            rev: None,
         };
         let calls = [
             cecil_call("status", "2026-12-18T10:01:04Z"),
@@ -6943,6 +6995,7 @@ mod tests {
                 duration: 2.0,
                 seconds_per_peak: 0.01,
                 peaks: vec![0.1, 0.25, 0.5, 1.0, 0.4, 0.2],
+                largest: None,
             },
             retry_at: 0,
         };
@@ -7053,6 +7106,7 @@ mod tests {
             AgentService::open(cecil_agent::ServiceConfig::new(&temp.path)).expect("open service");
         let mut runtime = BridgeRuntimeState::new();
         let snap = cecil_agent::crew::CrewSnapshot {
+            left: Vec::new(),
             rules: Default::default(),
             members: Vec::new(),
             live: Vec::new(),

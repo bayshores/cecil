@@ -7,10 +7,14 @@ mod agent_picker;
 mod app_icons;
 mod approval_words;
 mod change_view;
+mod chat_edits;
 mod chat_fold;
 mod choice_clips;
 mod cinema;
 mod components;
+mod crew_pictures;
+mod crew_says;
+mod crew_walk;
 mod decision;
 pub mod desk;
 mod desk_cards;
@@ -33,11 +37,14 @@ mod line_in_view;
 pub mod live_bridge;
 pub mod markdown;
 mod mascot_art;
+mod mascot_work;
 mod mascots;
+mod mix_choices;
 mod mod_pictures;
 pub mod model_switch;
 mod motion;
 pub mod new_video;
+mod note_menu;
 pub mod notices;
 pub mod open_video;
 pub mod overlays;
@@ -57,11 +64,15 @@ mod screen_reader;
 pub mod select_text;
 pub mod settings;
 mod settings_agents;
+mod settings_alerts;
 mod settings_faces;
 mod settings_mods;
 mod settings_mods_panel;
 mod settings_panels;
+mod settings_rules;
+mod settings_storage;
 mod settings_tiles;
+pub mod settings_usage;
 pub mod shell;
 mod shoot_address;
 mod shoot_buttons;
@@ -77,9 +88,12 @@ mod spot_note;
 mod stage;
 mod stage_board;
 mod stage_choices;
+mod stage_drawings;
 mod stage_film;
+mod stage_follow;
 pub mod stage_frames;
 mod stage_shoot;
+mod stage_song;
 pub mod stage_sound;
 mod stage_word;
 pub mod state;
@@ -107,7 +121,7 @@ use std::sync::Arc;
 use gpui::{App, AppContext, HeadlessAppContext, Render, px, size};
 use thiserror::Error;
 
-pub use drive::{DriveStep, drive_workspace, drive_workspace_with, parse_drive_script};
+pub use drive::{DriveStep, drive_live, drive_workspace, drive_workspace_with, parse_drive_script};
 pub use fixtures::FixturePictures;
 pub use input::{
     ActiveTextField, TextKeyOutcome, apply_key_down, caret_at_end, caret_pos, cut_selected,
@@ -117,7 +131,8 @@ pub use input::{
 pub use live_bridge::{
     LiveDesktopBridge, LiveEvent, PermissionsPrefs, UiCommand, WorkspaceSyncPayload,
     build_clean_empty_state, build_workspace_snapshot, read_panel_sizes, read_permissions_prefs,
-    read_whats_new_seen, save_panel_sizes, save_permissions_prefs, save_whats_new_seen,
+    read_place, read_whats_new_seen, save_panel_sizes, save_permissions_prefs, save_place,
+    save_whats_new_seen,
 };
 pub use new_video::{
     PromptFocusHandler, clear_stage_theme_asset_cache, load_stage_theme_assets_by_id,

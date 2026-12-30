@@ -151,6 +151,59 @@ pub async fn sound_peaks_and_beats(
         .unwrap_or_default()
 }
 
+/// Where the sections of the song `src` begin (in its seconds) and their kinds, for the app. Never
+/// measures anything: empty for a song that was not measured yet.
+pub async fn song_sections(svc: &AgentService, src: &str) -> Vec<(f64, String)> {
+    let Some((_, song)) = library_file(svc.media(), src) else {
+        return Vec::new();
+    };
+    tokio::task::spawn_blocking(move || {
+        let map = crate::music_maps::saved_map(&song)?;
+        let sections = map.sections.iter();
+        Some(sections.map(|s| (s.from, s.kind.clone())).collect())
+    })
+    .await
+    .ok()
+    .flatten()
+    .unwrap_or_default()
+}
+
+/// The peaks of each part of the song `src` plays, in the order of `SongPart::ALL`, for the app's
+/// timeline. The song is split first when it is not yet, which takes a while. `None` when it
+/// cannot be split now.
+pub async fn song_part_peaks(svc: &AgentService, src: &str) -> Option<[AudioPeaksSidecar; 4]> {
+    let (_, song) = library_file(svc.media(), src)?;
+    let (parts, _) = crate::song_parts::get(svc, &song, None).await.ok()?;
+    peaks_of_parts(parts).await
+}
+
+/// The peaks of the parts of a song in `parts`, in the order of `SongPart::ALL`, on one scale: a
+/// part that is hardly there is as low as it sounds.
+pub(crate) async fn peaks_of_parts(
+    parts: crate::song_parts::PartFiles,
+) -> Option<[AudioPeaksSidecar; 4]> {
+    tokio::task::spawn_blocking(move || {
+        let ffmpeg = cecil_schema::tools::media_tool("ffmpeg");
+        let mut all = cecil_schema::SongPart::ALL.map(|part| {
+            let file = parts.of(part);
+            let kept = keep_peaks(&ffmpeg, &file, true);
+            if !kept.available || kept.largest.is_some() {
+                return kept;
+            }
+            save(&file, extract(&ffmpeg, &file))
+        });
+        let largest = |peaks: &AudioPeaksSidecar| peaks.largest.unwrap_or(0.0);
+        let loudest = all.iter().map(largest).fold(0.0, f32::max);
+        for peaks in all.iter_mut().filter(|_| loudest > 0.0) {
+            let share = largest(peaks) / loudest;
+            peaks.peaks.iter_mut().for_each(|peak| *peak *= share);
+        }
+        all
+    })
+    .await
+    .ok()
+}
+
 /// The waveform peaks of the library file `src` plays, made on a blocking thread when none are
 /// kept yet (one decode at a time, at low priority). The app's timeline asks for the sound layers
 /// it shows. `None` for a source outside the library or a sound that could not be read.
@@ -388,6 +441,7 @@ impl PeakAccumulator {
             duration: self.total_frames as f64 / rate,
             seconds_per_peak: self.frames_per_peak as f64 / rate,
             peaks: self.peaks,
+            largest: Some(largest),
         }
     }
 }

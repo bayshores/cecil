@@ -57,6 +57,20 @@ fn quick(name: &str) -> Option<AppState> {
             ("A bit weird", ""),
         ];
         ask(&mut s, kind, how, &feels);
+    } else if name == "quick-one" {
+        let answers = [
+            (
+                "Yes, like this",
+                "Every shot of the ride gets drawn this well.",
+            ),
+            ("No, change it", "Type what still looks wrong."),
+        ];
+        ask(
+            &mut s,
+            kind,
+            "Should the whole ride be drawn like this?",
+            &answers,
+        );
     } else {
         answered(&mut s, how, "Loud and fast");
         let shown = [
@@ -72,23 +86,69 @@ fn quick(name: &str) -> Option<AppState> {
         several,
         picked: if several { vec![0, 1] } else { Vec::new() },
         clips: !several,
+        one_picture: name == "quick-one",
+        wrote: None,
     };
     for (index, option) in decision.options.iter_mut().enumerate() {
-        option.recommended = !several && index == 1;
+        option.recommended = !several && index == usize::from(name != "quick-one");
     }
     decision.watched_index = 1;
     Some(s)
 }
 
+/// Three tries of one drawing, the third on the big picture, and a fourth on its way. The pictures
+/// come with `--picture`.
+fn drawings(s: &mut AppState, name: &str) {
+    use crate::state::tries::{TriesShown, TryKey};
+    use cecil_agent::making::{Coming, Try, Work};
+    let changes = [None, Some("calm, mouth closed"), Some("sharper eyes")];
+    let made = |(index, change): (usize, Option<&str>)| Try {
+        number: index as u64 + 1,
+        picture: Default::default(),
+        src: None,
+        name: format!("the rider try {}", index + 1),
+        change: change.map(str::to_string),
+        at: index as u64 + 1,
+    };
+    let now = std::time::UNIX_EPOCH.elapsed().unwrap_or_default();
+    s.making = vec![Work {
+        name: "the rider".into(),
+        tries: changes.into_iter().enumerate().map(made).collect(),
+        plays: None,
+        under_way: vec![Coming {
+            step: None,
+            change: Some("a visor over his face".into()),
+            since: now.as_millis() as u64 - 12_000,
+        }],
+        at: 4,
+    }];
+    let key = |number| TryKey {
+        work: "the rider".into(),
+        moves: false,
+        number,
+    };
+    s.tries = Some(TriesShown {
+        shown: key(3),
+        picked: true,
+        beside: (name == "drawings-compare").then(|| key(1)),
+        split: 0.26,
+        plays: false,
+    });
+    if name == "drawings-spot" {
+        s.pointed_spot = Some((0.24, 0.16));
+    }
+}
+
 pub(super) fn moment(name: &str) -> Option<AppState> {
     if matches!(
         name,
-        "quick-who" | "quick-look" | "quick-several" | "quick-material"
+        "quick-who" | "quick-look" | "quick-one" | "quick-several" | "quick-material"
     ) {
         return quick(name);
     }
     let mut s = fixture("finished").ok()?;
     match name {
+        "drawings" | "drawings-compare" | "drawings-spot" => drawings(&mut s, name),
         "export" => s.overlay = OverlayState::RenderMenu { others: false },
         "export-others" => s.overlay = OverlayState::RenderMenu { others: true },
         "undo-question" => {

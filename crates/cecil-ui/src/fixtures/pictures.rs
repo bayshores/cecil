@@ -79,6 +79,11 @@ impl FixturePictures {
         if self.files.is_empty() {
             return;
         }
+        for work in &mut view.state.making {
+            for (made, (path, _)) in work.tries.iter_mut().zip(&self.files) {
+                made.picture.clone_from(path);
+            }
+        }
         let state = &view.state;
         let clips = state.decision.as_ref().filter(|asked| asked.quick.clips);
         if let Some(asked) = clips {

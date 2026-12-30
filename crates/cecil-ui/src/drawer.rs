@@ -1,16 +1,16 @@
 //! The Director notes panel beside the stage.
 //!
 //! One unified tabless stream carries chat notes, live agent work, the expandable plan,
-//! references being studied, multi-agent Crew controls (when 2+ agents run), and inline
-//! edit history when needed.
+//! references being studied, multi-agent Crew controls (when 2+ agents run), and the agent's edits
+//! (`chat_edits`).
 
 use gpui::{
     AnyElement, App, BorderStyle, Bounds, Corners, Div, Edges, FontWeight, Hsla, PaintQuad,
     SharedString, Stateful, Window, canvas, div, prelude::*, px, size, transparent_black,
 };
 
+use crate::chat_edits::ChatPart;
 use crate::cinema::{ButtonSize, button};
-use crate::components::{OpticalMaterial, badge_chip, optical_surface_backdrop};
 use crate::input::render_editable_multiline;
 use crate::lettering::{Ink, Word};
 use crate::live_bridge::{NoteActionKind, without_addresses};
@@ -19,14 +19,12 @@ use crate::reach::Reach;
 use crate::situation::{Mood, just_saved, shown_mood};
 use crate::slash_menu::{NOTE_BOX_PLACE, SlashEvent, SlashView, render_slash_menu};
 use crate::state::{
-    ActivityTurn, AppState, ChatMessage, DecisionKind, DrawerTab, FoundRef, InspectedFrame,
-    NeedsItem, NoteRow, NoteStatus, OverlayState, StoppedEdit, StudyingView, ToolCallItem,
-    WorkStep, format_moment, format_short_time,
+    AppState, ChatMessage, DecisionKind, DrawerTab, FoundRef, NeedsItem, NoteRow, NoteStatus,
+    OverlayState, StoppedEdit, StudyingView, WorkStep, format_moment,
 };
 use crate::theme::{BundledFonts, CecilTheme, Geometry, ThemeMode, hex, hexa};
 use crate::tool_browser::{BrowserView, render_tool_browser, render_tool_chips};
 use crate::topbar::TopbarEvent;
-use crate::turn_review::history_turns;
 
 /// Live interactive composer state passed into `render_drawer_with`.
 #[derive(Clone, Copy, Debug, Default)]
@@ -54,6 +52,8 @@ thread_local! {
     static CHAT_FEED_KEY: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
     /// How high the feed was when last drawn: the team or a question over it takes room away.
     static CHAT_FEED_H: std::cell::Cell<f32> = const { std::cell::Cell::new(0.0) };
+    /// How far down the feed could go when last drawn.
+    static CHAT_FEED_END: std::cell::Cell<f32> = const { std::cell::Cell::new(0.0) };
     /// Whether the feed is pinned to the bottom (stays true unless the person scrolls up > 120px).
     static CHAT_PINNED_BOTTOM: std::cell::Cell<bool> = const { std::cell::Cell::new(true) };
     /// Remaining frames to re-apply `scroll_to_bottom()` after a feed change so post-layout
@@ -90,11 +90,16 @@ fn step_chat_scroll_follow(
     }
 }
 
+/// Stops following the newest message, for a place further up.
+pub(crate) fn stop_following() {
+    CHAT_FOLLOW_FRAMES.with(|frames| frames.set(0));
+    CHAT_PINNED_BOTTOM.with(|pinned| pinned.set(false));
+}
+
 /// Shows the feed from its top, where the references stand, and stops following the newest message
 /// until the person scrolls down to it.
 pub(crate) fn show_feed_top() {
-    CHAT_FOLLOW_FRAMES.with(|frames| frames.set(0));
-    CHAT_PINNED_BOTTOM.with(|pinned| pinned.set(false));
+    stop_following();
     CHAT_SCROLL.with(|scroll| scroll.set_offset(gpui::point(px(0.0), px(0.0))));
 }
 
@@ -113,7 +118,8 @@ fn follow_chat_feed(state: &AppState) -> gpui::ScrollHandle {
         .map(|p| format!("{}|{}|{}", p.done, p.total, p.awaiting_approval))
         .unwrap_or_default();
     let key = text_key(&format!(
-        "{}|{}|{}|{}|{}|{}|{}",
+        "{}|{}|{}|{}|{}|{}|{}|{}",
+        crate::chat_edits::edit_count(state),
         state.chat_messages.len(),
         state
             .chat_messages
@@ -132,8 +138,10 @@ fn follow_chat_feed(state: &AppState) -> gpui::ScrollHandle {
     ));
     let height = f32::from(scroll.bounds().size.height);
     let resized = (CHAT_FEED_H.with(|last| last.replace(height)) - height).abs() > 0.1;
-    let changed = CHAT_FEED_KEY.with(|last| last.replace(key)) != key || resized;
     let max_offset = f32::from(scroll.max_offset().y);
+    // A row that opens grows for a while after it came.
+    let grows = max_offset - CHAT_FEED_END.with(|last| last.replace(max_offset)) > 0.1;
+    let changed = CHAT_FEED_KEY.with(|last| last.replace(key)) != key || resized || grows;
     let from_end = max_offset + f32::from(scroll.offset().y);
     let pinned = CHAT_PINNED_BOTTOM.with(|p| p.get());
     let follow_frames = CHAT_FOLLOW_FRAMES.with(|f| f.get());
@@ -180,7 +188,12 @@ pub enum DrawerEvent {
     RemoveNoteFile(usize),
     /// Asks the agent to fix what the check found.
     FixChecks,
-    /// The + button: opens or closes the tool browser.
+    /// The "+" of the note box: opens or closes the list behind it.
+    ToggleNoteMenu,
+    CloseNoteMenu,
+    /// Asks for files that go with the note.
+    AddFile,
+    /// Opens or closes the tool browser.
     ToggleTools,
     CloseTools,
     /// The list behind "/".
@@ -267,30 +280,12 @@ pub enum PanelEvent {
     SaveElsewhere,
 }
 
-/// Whether a turn matches the Activity log's filter: every word, in its summary or a call.
-pub fn turn_matches_filter(turn: &ActivityTurn, filter: &str) -> bool {
-    let words: Vec<String> = filter.split_whitespace().map(str::to_lowercase).collect();
-    if words.is_empty() {
-        return true;
-    }
-    let mut text = turn.summary.to_lowercase();
-    for call in &turn.calls {
-        text.push(' ');
-        text.push_str(&call.summary.to_lowercase());
-        text.push(' ');
-        text.push_str(&call.tool_name.to_lowercase());
-        text.push(' ');
-        text.push_str(&call.detail.to_lowercase());
-    }
-    words.iter().all(|word| text.contains(word.as_str()))
-}
-
 /// What the panel puts around the conversation.
 #[derive(Default)]
 pub struct PanelParts {
     /// Between the conversation and the note box: the team, or an open question.
     pub over_note: Option<AnyElement>,
-    /// The top of the note box: what the agent does now (`work_box::render_work_head`).
+    /// Right over the note box: what the agent does now (`work_box::render_work_head`).
     pub note_head: Option<AnyElement>,
     /// The panel is low: only what belongs to this video stands in it.
     pub low: bool,
@@ -589,42 +584,6 @@ pub(crate) fn turn_steps(state: &AppState) -> Vec<WorkStep> {
     steps
 }
 
-/// The id that expands past edit turns inline in `AppState::open_steps`.
-const EDITS_HISTORY_ID: &str = "edits";
-
-/// The edit history stands in the chat's place.
-pub(crate) fn edits_history_open(state: &AppState) -> bool {
-    state.open_steps.contains(EDITS_HISTORY_ID)
-        || state.reviewed_turn.is_some()
-        || !state.activity_filter.is_empty()
-}
-
-/// How many edits there are and whether their history is open, for the button that switches
-/// between it and the chat. `None` when one of the two is empty.
-pub(crate) fn edits_toggle(state: &AppState) -> Option<(usize, bool)> {
-    let count = edit_count(state);
-    let both = count > 0 && !state.chat_messages.is_empty();
-    both.then(|| (count, edits_history_open(state)))
-}
-
-pub(crate) fn edit_count(state: &AppState) -> usize {
-    state.activity_turns.iter().filter(|t| t.edited()).count()
-}
-
-/// Opens the edit history on the newest turn in which the agent looked at frames. `false` when it
-/// has not looked at any.
-pub(crate) fn open_looked_frames(state: &mut AppState) -> bool {
-    let newest = (state.activity_turns.iter()).find(|turn| !turn.looked.is_empty());
-    let Some(id) = newest.map(|turn| turn.id.clone()) else {
-        return false;
-    };
-    state.activity_filter.clear();
-    state.chat_notes_only = false;
-    state.reviewed_turn = Some(id);
-    crate::turn_review::refresh_marks(state);
-    true
-}
-
 fn render_chat_view<F>(
     state: &AppState,
     theme: &CecilTheme,
@@ -645,7 +604,6 @@ where
     let notes_only = state.chat_notes_only;
     // The filter is offered only when there is a frame note to filter to.
     let show_filter = notes_only || state.chat_messages.iter().any(|m| m.is_frame_note);
-    let edits_open = edits_history_open(state);
     let chip_r = 10.0;
     let filter_chip = note_chip(if notes_only { 1 } else { 0 }, theme, fonts)
         .id("chat-filter-notes")
@@ -716,15 +674,12 @@ where
             .on_click(move |_, window, cx| filter_cb(DrawerEvent::FocusActivityFilter, window, cx))
     });
 
-    let visible: Vec<&ChatMessage> = state
-        .chat_messages
-        .iter()
-        .filter(|m| !state.chat_notes_only || m.is_frame_note)
-        .collect();
+    let visible = crate::chat_edits::chat_parts(state);
 
     let list = div()
         .id("drawer-chat-scroll")
         .track_scroll(&follow_chat_feed(state));
+    let mut open_at = None;
     let mut list = crate::select_text::track_drag(list)
         .flex_1()
         .min_h(px(0.0))
@@ -737,107 +692,15 @@ where
         .flex_col()
         .gap(px(4.0));
 
-    let edit_count = edit_count(state);
-    let dedicated_edits = edits_open && history_turns(state).next().is_some();
-    let external_turns_only =
-        !dedicated_edits && !state.chat_notes_only && visible.is_empty() && edit_count > 0;
-
-    if dedicated_edits {
-        let on_back = on_event.clone();
+    let searches = !state.activity_filter.is_empty();
+    if searches && visible.is_empty() {
         list = list.child(
             div()
-                .w_full()
-                .pb(px(2.0))
-                .flex()
-                .flex_row()
-                .items_center()
-                .justify_between()
-                .gap(px(8.0))
-                .child(
-                    div()
-                        .flex()
-                        .flex_row()
-                        .items_baseline()
-                        .gap(px(8.0))
-                        .child(
-                            div()
-                                .font_family(fonts.ui_sans.clone())
-                                .text_size(px(13.5))
-                                .font_weight(FontWeight::MEDIUM)
-                                .text_color(theme.fg0)
-                                .child(if edit_count > 0 {
-                                    "Edit history"
-                                } else {
-                                    "Frames the agent looked at"
-                                }),
-                        )
-                        .children((edit_count > 0).then(|| {
-                            div()
-                                .font_family(fonts.display.clone())
-                                .text_size(px(12.0))
-                                .text_color(quiet_ink(theme))
-                                .child(edit_count.to_string())
-                        })),
-                )
-                // Without a chat to switch to, Edits is not in the row above and this is the way out.
-                .children(edits_toggle(state).is_none().then(|| {
-                    note_chip(0, theme, fonts)
-                        .id("edits-back-to-chat")
-                        .role(gpui::Role::Button)
-                        .aria_label("Back to chat")
-                        .cursor_pointer()
-                        .child(crate::components::control_wash(chip_r, false, theme))
-                        .on_click(move |_, window, cx| {
-                            on_back(
-                                DrawerEvent::ToggleWorkSteps(EDITS_HISTORY_ID.to_string()),
-                                window,
-                                cx,
-                            );
-                        })
-                        .child("Back to chat")
-                })),
+                .py(px(8.0))
+                .text_size(px(15.0))
+                .text_color(crate::cinema::ink(theme))
+                .child("No matching edits"),
         );
-    }
-
-    if dedicated_edits || external_turns_only {
-        // A question over the note box takes the room: the newest change stands there as one row.
-        let asked = external_turns_only && state.asks_over_note_box();
-        let turns: Vec<&ActivityTurn> = history_turns(state)
-            .filter(|turn| turn_matches_filter(turn, &state.activity_filter))
-            .take(if asked { 1 } else { usize::MAX })
-            .collect();
-        if turns.is_empty() && !state.activity_filter.is_empty() {
-            list = list.child(
-                div()
-                    .py(px(8.0))
-                    .text_size(px(13.0))
-                    .text_color(theme.fg1)
-                    .child("No matching edits"),
-            );
-        } else {
-            for turn in turns {
-                list = list.child(
-                    // Rows keep their height and the list scrolls.
-                    div().w_full().flex_none().child(
-                        crate::motion::entrance(
-                            SharedString::from(format!("activity-turn-{}", turn.id)),
-                            render_activity_turn(
-                                turn,
-                                turn.expanded && !asked,
-                                state.reviewed_turn.as_deref() == Some(turn.id.as_str()),
-                                state.activity_raw_calls,
-                                state.show_crew_bar(),
-                                theme,
-                                fonts,
-                                on_event.clone(),
-                            ),
-                        )
-                        .duration(crate::motion::MotionSpec::ITEM_ENTER)
-                        .rise(crate::motion::MotionSpec::ITEM_RISE_PX),
-                    ),
-                );
-            }
-        }
     } else {
         // A short conversation stands at the bottom, by the composer.
         list = list.child(div().flex_1().min_h(px(0.0)));
@@ -878,12 +741,28 @@ where
             // (which the rewind takes away) fades.
             let rewind_from = rewind_mark(state);
             let mut fading = false;
-            let mut first_said = visible
-                .iter()
+            let mut first_said = (state.chat_messages.iter())
                 .find(|msg| msg.is_user)
                 .map(|msg| msg.id.clone());
             // A new message fades and rises in once; all of them arrive together, never one by one.
-            for msg in visible {
+            let before = 2 + state.notes_view.stopped.len();
+            let mut pieces = before;
+            for part in visible {
+                let msg = match part {
+                    ChatPart::Said(msg) => msg,
+                    ChatPart::Edits(turns) => {
+                        if (turns.iter()).any(|turn| state.reviewed_turn.as_ref() == Some(&turn.id))
+                        {
+                            open_at = Some(pieces);
+                        }
+                        pieces += 1;
+                        let edits =
+                            crate::chat_edits::render_edits(state, &turns, theme, fonts, &on_event);
+                        list = list.child(edits.when(fading, |d| d.opacity(0.4)));
+                        continue;
+                    }
+                };
+                pieces += 2;
                 let marked = rewind_from.is_some_and(|id| id == msg.id);
                 fading |= marked;
                 list = list.child(
@@ -949,13 +828,17 @@ where
                 ));
             }
 
-            // "5 things I did" in the note box opens them; a step that failed stays in sight.
-            let shown_live_steps =
-                if any_working && state.open_steps.contains(crate::state::LIVE_STEPS_ID) {
-                    turn_steps(state)
-                } else {
-                    visible_live_steps(&state.live_steps, &state.chat_messages, false)
-                };
+            // A click on what the agent does now opens all of them. Else the last ones stand there
+            // while it goes on, and a step that failed stays in sight.
+            let all = any_working && state.open_steps.contains(crate::state::LIVE_STEPS_ID);
+            if any_working && !all && !searches {
+                list = list.child(crate::chat_edits::render_last_done(state, theme));
+            }
+            let shown_live_steps = if all {
+                turn_steps(state)
+            } else {
+                visible_live_steps(&state.live_steps, &state.chat_messages, false)
+            };
             if !shown_live_steps.is_empty() {
                 let animate_running = any_working && !state.held && !state.settings.reduce_motion;
                 let work_block = div()
@@ -979,6 +862,7 @@ where
         }
     }
 
+    CHAT_SCROLL.with(|scroll| crate::chat_edits::scroll_to_open(state, scroll, open_at));
     let mut root = div()
         .flex_1()
         .min_h(px(0.0))
@@ -1025,7 +909,11 @@ where
         {
             div()
                 .w_full()
-                .children(parts.note_head)
+                .children(
+                    parts
+                        .note_head
+                        .map(|head| div().px(px(COMPOSER_INSET)).child(head)),
+                )
                 .child(crate::rewind_inline::render(
                     state,
                     target_message_id.as_deref(),
@@ -1417,6 +1305,7 @@ fn step_group_label(summary: &str, count: usize) -> String {
         "Writing the plan" => format!("Updated plan ({count})"),
         "Inspecting layers" => format!("Inspected layers ({count})"),
         "Searching library" => format!("Searched library ({count})"),
+        "A helper is on it" => format!("{count} helpers got to work on it"),
         other => format!("{other} ({count})"),
     }
 }
@@ -1435,6 +1324,7 @@ fn step_group_running_label(summary: &str, count: usize) -> String {
         "Writing the plan" => format!("Updating plan ({count})"),
         "Inspecting layers" => format!("Inspecting layers ({count})"),
         "Searching library" => format!("Searching library ({count})"),
+        "A helper is on it" => format!("{count} helpers are on it"),
         other => format!("{other} ({count})"),
     }
 }
@@ -2774,7 +2664,9 @@ fn composer_hint(state: &AppState, on_frame: bool, steered: Option<&str>) -> Str
     if state.pointed_spot.is_some() {
         return "What should I change right here?".to_string();
     }
-    if on_frame {
+    // A stretch stands over the field with its own seconds.
+    let elsewhere = state.drawings_on_stage().is_some() || state.pointed_range.is_some();
+    if on_frame && !elsewhere {
         return format!(
             "What should change at {}?",
             format_moment(state.playhead_secs)
@@ -2783,19 +2675,27 @@ fn composer_hint(state: &AppState, on_frame: bool, steered: Option<&str>) -> Str
     "What should change?".to_string()
 }
 
-/// How long the note box takes to make room for a second way to send.
+/// How long Send takes to leave the line of the words, and to come back.
 const COMPOSER_SWAP: std::time::Duration = std::time::Duration::from_millis(480);
 
-/// The least room for the agent's mark, the tools, the moment and both ways to send in one row,
-/// and for all of them but "Send after this". In less, only the moment stays beside the sending.
-const TWO_WAYS_W: f32 = 400.0;
-const ALL_TOOLS_W: f32 = 280.0;
+/// A cross, for what a click takes off the note.
+const REMOVE_MARK: &str =
+    "M6.4 5L5 6.4L10.6 12L5 17.6L6.4 19L12 13.4L17.6 19L19 17.6L13.4 12L19 6.4L17.6 5L12 10.6Z";
 
 /// Between the edge of the note box and its row of buttons.
 const COMPOSER_ROW_PAD: f32 = 8.0;
 
-/// The note box: the words on top; under them the agent, the tools, the moment the note is about,
-/// and Send. What is attached to the note stands over its words.
+/// The buttons on a line of their own under the words, when Send alone does not do.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum SendWays {
+    /// An agent works: the note waits for it, or goes at once.
+    WaitOrNow,
+    /// A waiting message is being changed.
+    SaveOrCancel,
+}
+
+/// The note box: one line with "+", the words and Send, which grows with the words. What is
+/// attached to the note stands over it, and what the agent does now (`head`) over the box.
 fn render_chat_composer<F>(
     state: &AppState,
     theme: &CecilTheme,
@@ -2820,123 +2720,98 @@ where
         .cloned()
         .unwrap_or_else(|| BrowserView::at_rest(state));
     let any_working = state.voice.working || state.crew.iter().any(|c| c.working);
-    // Queue and Steer take the room of the agent's name. A command runs at once: it has one way.
+    // Under a question the note goes to it at once, and so does a command: there is one way.
+    let answers = state.words_go_to_question();
     let edits = state.editing_queued.is_some();
-    let two_ways = any_working
-        && !edits
+    let ways = if edits {
+        Some(SendWays::SaveOrCancel)
+    } else if any_working
+        && !answers
         && !input.composer_text.trim().is_empty()
         && input.slash.is_none()
-        && !state.asks_quick();
+    {
+        Some(SendWays::WaitOrNow)
+    } else {
+        None
+    };
 
     // The moment the note is about: a stretch, a spot on the picture, or the frame shown.
-    let frame_label = match state.pointed_range {
-        Some((start, end)) if input.comment_on_frame => crate::timeline::range_label(start, end),
-        _ => format_moment(state.playhead_secs),
+    let moment = match state.pointed_range {
+        Some((start, end)) => match state.song.about_name() {
+            Some(name) => format!("{name}, {}", crate::timeline::range_label(start, end)),
+            None => crate::timeline::range_label(start, end),
+        },
+        None => format_moment(state.playhead_secs),
     };
-    let on_model = on_event.clone();
-    let on_tools = on_event.clone();
-    let on_comment = on_event.clone();
-    // A narrow panel shows only the agent's mark, and "Send after this" on a line of its own.
-    let room = width - 2.0 * (COMPOSER_INSET + COMPOSER_ROW_PAD);
-    let stacks = room < TWO_WAYS_W;
-    let tight = two_ways && room < ALL_TOOLS_W;
-    let left = div()
-        .flex()
-        .flex_row()
-        .items_center()
-        .gap(px(6.0))
-        .children((!tight).then(|| {
-            crate::model_switch::render_agent_button(
-                state,
-                theme,
-                two_ways || room < 320.0,
-                move |ev, w, cx| on_model(DrawerEvent::ModelSwitch(ev), w, cx),
-            )
-        }))
-        .children((!tight).then(|| {
-            crate::cinema::button("chat-add-tool", "+", theme)
+    let send = {
+        let (theme, on_event) = (*theme, on_event.clone());
+        move |id: &'static str, label: &'static str, spoken: &'static str, event: DrawerEvent| {
+            let on_send = on_event.clone();
+            crate::cinema::button(id, label, &theme)
                 .size(ButtonSize::Small)
-                .width(34.0)
-                .spoken("Add a tool")
-                .lit(if state.tools_open { 0.9 } else { 0.0 })
-                .on_click(move |_, window, cx| on_tools(DrawerEvent::ToggleTools, window, cx))
-        }))
-        .when(!state.films_on_stage(), |el| {
-            el.child(
-                crate::cinema::button("chat-comment-frame", frame_label, theme)
-                    .size(ButtonSize::Small)
-                    .spoken(if input.comment_on_frame {
-                        "The note is about this moment"
-                    } else {
-                        "Make the note about this moment"
-                    })
-                    .lit(if input.comment_on_frame || input.spot.is_some() {
-                        0.9
-                    } else {
-                        0.0
-                    })
-                    .on_click(move |_, window, cx| {
-                        on_comment(DrawerEvent::ToggleCommentOnFrame, window, cx);
-                    }),
-            )
-        });
-    // While an agent works a note can wait or go at once: Queue slides in beside the button that
-    // sends, whose word changes.
-    let send = |id: &'static str, label: &'static str, spoken: &'static str, event: DrawerEvent| {
-        let on_send = on_event.clone();
-        crate::cinema::button(id, label, theme)
-            .size(ButtonSize::Small)
-            .spoken(spoken)
-            .on_click(move |_, window, cx| on_send(event.clone(), window, cx))
-    };
-    let queue = send(
-        "chat-queue",
-        "Send after this",
-        "Send when the agent is done with this",
-        DrawerEvent::QueueChat,
-    );
-    let queue_room = {
-        let beside = !stacks;
-        // The same clock as the agent's name, so the row never gets wider than its box.
-        crate::motion::tween_on("chat-queue-room", two_ways, move |t| {
-            let (axis, room) = if beside {
-                (crate::motion::SizeAxis::Width, div().pr(px(6.0)))
-            } else {
-                let line = div().w_full().px(px(COMPOSER_ROW_PAD)).pb(px(6.0));
-                (crate::motion::SizeAxis::Height, line.flex().justify_end())
-            };
-            let room = room.opacity(((t - 0.4) / 0.6).clamp(0.0, 1.0)).child(queue);
-            div().when(t > 0.0, |el| {
-                el.child(crate::motion::ease_size("queue-room", axis, t, room))
-            })
-        })
-        .duration(COMPOSER_SWAP)
-    };
-    let (stacked, queue_room) = if stacks {
-        (Some(queue_room), None)
-    } else {
-        (None, Some(queue_room))
-    };
-    let (label, spoken, event) = if edits {
-        ("Save", "Save the message", DrawerEvent::SendChat)
-    } else if two_ways {
-        ("Send right away", "Send right away", DrawerEvent::SteerChat)
-    } else {
-        ("Send", "Send", DrawerEvent::SendChat)
+                .spoken(spoken)
+                .on_click(move |_, window, cx| on_send(event.clone(), window, cx))
+        }
     };
     let empty = input.composer_text.trim().is_empty() && state.note_files.is_empty();
-    let right = div()
-        .flex()
-        .flex_row()
-        .items_center()
-        .children(queue_room)
-        .children(edits.then(|| {
-            let cancel = DrawerEvent::CancelEditQueued;
-            let spoken = "Leave the message as it was";
-            let cancel = send("chat-cancel-edit", "Cancel", spoken, cancel);
-            div().pr(px(6.0)).child(cancel)
-        }))
-        .child(send("chat-send", label, spoken, event).lit(if empty { 0.0 } else { 0.7 }));
+    let send_one =
+        send("chat-send", "Send", "Send", DrawerEvent::SendChat).lit(if empty { 0.0 } else { 0.7 });
+    let beside = crate::motion::tween_on("chat-send-room", ways.is_none(), move |t| {
+        div().when(t > 0.0, |el| {
+            el.child(crate::motion::ease_size(
+                "send-room",
+                crate::motion::SizeAxis::Width,
+                t,
+                div().opacity(t).child(send_one),
+            ))
+        })
+    })
+    .duration(COMPOSER_SWAP);
+    let under = crate::motion::presence_keep_h("chat-send-ways", ways, move |ways, t| {
+        let (first, then) = match ways {
+            SendWays::WaitOrNow => (
+                send(
+                    "chat-queue",
+                    "Send after this",
+                    "Send when the agent is done with this",
+                    DrawerEvent::QueueChat,
+                ),
+                send(
+                    "chat-steer",
+                    "Send right away",
+                    "Send right away",
+                    DrawerEvent::SteerChat,
+                ),
+            ),
+            SendWays::SaveOrCancel => (
+                send(
+                    "chat-cancel-edit",
+                    "Cancel",
+                    "Leave the message as it was",
+                    DrawerEvent::CancelEditQueued,
+                ),
+                send(
+                    "chat-save-edit",
+                    "Save",
+                    "Save the message",
+                    DrawerEvent::SendChat,
+                ),
+            ),
+        };
+        div()
+            .w_full()
+            .px(px(COMPOSER_ROW_PAD))
+            .pb(px(COMPOSER_ROW_PAD))
+            .flex()
+            .flex_row()
+            // The narrowest panel has them under each other.
+            .flex_wrap()
+            .justify_end()
+            .gap(px(6.0))
+            .opacity(t)
+            .child(first)
+            .child(then.lit(0.7))
+    });
 
     // What is attached to the note: who it is for, the picked clips, the tools.
     let steered = (crate::swarm_sheet::active_swarm_count(state) > 0)
@@ -2944,8 +2819,13 @@ where
         .flatten();
     let removable = |id: SharedString, label: String, spoken: String, event: DrawerEvent| {
         let on_remove = on_event.clone();
+        let place = id.to_string();
         note_chip(0, theme, fonts)
+            .h(px(34.0))
+            .px(px(14.0))
+            .rounded(px(17.0))
             .id(id)
+            .debug_selector(move || place)
             .role(gpui::Role::Button)
             .aria_label(spoken)
             .tab_index(0)
@@ -2953,10 +2833,10 @@ where
             .max_w_full()
             .cursor_pointer()
             .focus_visible(|s| s.underline())
-            .child(crate::components::control_wash(10.0, false, theme))
+            .child(crate::components::control_wash(17.0, false, theme))
             .on_click(move |_, window, cx| on_remove(event.clone(), window, cx))
             .child(div().min_w(px(0.0)).truncate().child(label))
-            .child("x")
+            .child(crate::path_marks::path_mark(REMOVE_MARK, 16.0, ink))
     };
     let target_chip = steered.as_ref().map(|role| {
         removable(
@@ -2964,6 +2844,19 @@ where
             format!("To {role}"),
             format!("Clear steer target {role}"),
             DrawerEvent::Swarm(crate::swarm_sheet::SwarmEvent::SetSteerTarget(None)),
+        )
+    });
+    // Over a drawing the note is about that drawing, not about a moment of the video.
+    let moment = match state.drawings_on_stage() {
+        Some(shows) => format!("Drawing {}", shows.shown.number),
+        None => moment,
+    };
+    let moment_chip = (input.comment_on_frame || input.spot.is_some()).then(|| {
+        removable(
+            "chat-moment-chip".into(),
+            moment.clone(),
+            format!("The note is about {moment}. Take that off"),
+            DrawerEvent::ToggleCommentOnFrame,
         )
     });
     let pointed_chip = (!state.pointed_items.is_empty()).then(|| {
@@ -2995,6 +2888,7 @@ where
         })
         .collect();
     let attached = (target_chip.is_some()
+        || moment_chip.is_some()
         || pointed_chip.is_some()
         || tool_chips.is_some()
         || !file_chips.is_empty())
@@ -3009,6 +2903,7 @@ where
             .items_center()
             .gap(px(6.0))
             .children(target_chip)
+            .children(moment_chip)
             .children(pointed_chip)
             .children(file_chips)
             .children(tool_chips)
@@ -3023,15 +2918,13 @@ where
     };
     let hint_ink = ink;
     let on_focus = on_event.clone();
-    // Under a question the note is one more answer: one line, and only Send beside it.
-    let answers = state.asks_quick();
     let words = div()
         .id("chat-composer-input")
         .w_full()
-        .min_h(px(if answers { 50.0 } else { 54.0 }))
+        .min_h(px(50.0))
         .max_h(px(150.0))
         .overflow_y_scroll()
-        .px(px(16.0))
+        .px(px(12.0))
         .pt(px(14.0))
         .pb(px(6.0))
         .text_size(px(15.0))
@@ -3046,6 +2939,8 @@ where
             theme,
         ));
 
+    let menu = crate::note_menu::render_note_menu(state, &moment, theme, on_event.clone());
+    let plus = crate::note_menu::render_plus(state.note_menu_open, theme, on_event.clone());
     div()
         .relative()
         .w_full()
@@ -3055,14 +2950,6 @@ where
         .pb(px(COMPOSER_INSET))
         .flex()
         .flex_col()
-        .children(model_popover)
-        .child(render_tool_browser(
-            browser,
-            COMPOSER_INSET,
-            theme,
-            fonts,
-            on_event.clone(),
-        ))
         .children(crate::waiting_notes::render_waiting(
             state,
             any_working,
@@ -3070,62 +2957,73 @@ where
             fonts,
             on_event.clone(),
         ))
-        // The commands behind "/" hang over the note box, from where it starts.
         .child(
             div()
                 .relative()
                 .w_full()
-                .h(px(0.0))
-                .child(render_slash_menu(
-                    input.slash.cloned(),
-                    NOTE_BOX_PLACE,
-                    width - 2.0 * COMPOSER_INSET,
-                    theme,
-                    move |event, window, cx| on_event(DrawerEvent::Slash(event), window, cx),
-                )),
-        )
-        .child(
-            crate::cinema::slab(crate::cinema::SlabTone::Shade, theme)
-                .relative()
-                .debug_selector(|| "note-box".into())
-                .child(crate::motion::remember_place(NOTE_BOX_PLACE))
-                .w_full()
-                .min_h(px(if answers { 52.0 } else { 104.0 }))
                 .flex()
-                .when(answers, |el| el.items_end())
-                .when(!answers, |el| {
-                    el.flex_col().justify_between().children(head)
-                })
-                .children(attached)
-                .child(match input.spot {
-                    None => div().flex_1().min_w(px(0.0)).child(words),
-                    Some(spot) => div()
-                        .w_full()
-                        .pl(px(12.0))
-                        .pt(px(12.0))
-                        .pb(px(8.0))
-                        .flex()
-                        .flex_row()
-                        .child(crate::spot_note::render_spot(spot.clone()))
-                        .child(div().flex_1().min_w(px(0.0)).mt(px(-10.0)).child(words)),
-                })
-                .children(stacked)
+                .flex_col()
+                .child(crate::motion::remember_place(NOTE_AREA_PLACE))
+                .children(head.filter(|_| !answers))
+                // What opens from the box hangs over it, from where it starts.
                 .child(
                     div()
-                        .when(!answers, |el| el.w_full())
-                        .when(answers, |el| el.pt(px(8.0)))
-                        .px(px(COMPOSER_ROW_PAD))
-                        .pb(px(8.0))
+                        .relative()
+                        .w_full()
+                        .h(px(0.0))
+                        .children(model_popover)
+                        .child(render_tool_browser(
+                            browser,
+                            0.0,
+                            theme,
+                            fonts,
+                            on_event.clone(),
+                        ))
+                        .child(menu)
+                        .child(render_slash_menu(
+                            input.slash.cloned(),
+                            NOTE_BOX_PLACE,
+                            width - 2.0 * COMPOSER_INSET,
+                            theme,
+                            move |event, window, cx| {
+                                on_event(DrawerEvent::Slash(event), window, cx)
+                            },
+                        )),
+                )
+                .child(
+                    crate::cinema::slab(crate::cinema::SlabTone::Shade, theme)
+                        .relative()
+                        .debug_selector(|| "note-box".into())
+                        .child(crate::motion::remember_place(NOTE_BOX_PLACE))
+                        .w_full()
+                        .rounded(px(26.0))
                         .flex()
-                        .flex_row()
-                        .items_center()
-                        .justify_between()
-                        .gap(px(6.0))
-                        .children((!answers).then_some(left))
-                        .child(right),
+                        .flex_col()
+                        .children(attached)
+                        .children(input.spot.map(|spot| {
+                            div()
+                                .px(px(COMPOSER_ROW_PAD))
+                                .pt(px(COMPOSER_ROW_PAD))
+                                .child(crate::spot_note::render_spot(spot.clone()))
+                        }))
+                        .child(
+                            div()
+                                .w_full()
+                                .px(px(COMPOSER_ROW_PAD))
+                                .flex()
+                                .flex_row()
+                                .items_end()
+                                .child(div().pb(px(COMPOSER_ROW_PAD)).child(plus))
+                                .child(div().flex_1().min_w(px(0.0)).child(words))
+                                .child(div().pb(px(COMPOSER_ROW_PAD)).child(beside)),
+                        )
+                        .child(under),
                 ),
         )
 }
+
+/// Where the note box and what the agent does over it were drawn, for `place_on_screen`.
+pub(crate) const NOTE_AREA_PLACE: &str = "chat-note-area";
 
 /// Space at each side of the chat box.
 pub(crate) const COMPOSER_INSET: f32 = Geometry::PANEL_PAD;
@@ -3397,449 +3295,12 @@ where
         )
 }
 
-#[allow(clippy::too_many_arguments)]
-fn render_activity_turn<F>(
-    turn: &ActivityTurn,
-    open: bool,
-    reviewed: bool,
-    raw_calls: bool,
-    multi_agent: bool,
-    theme: &CecilTheme,
-    fonts: &BundledFonts,
-    on_event: F,
-) -> Div
-where
-    F: Fn(DrawerEvent, &mut Window, &mut App) + Clone + 'static,
-{
-    // What happened and when read as one line from the left; the one action sits at the right.
-    let changed = !turn.calls.is_empty();
-    let on_review = on_event.clone();
-    let review_id = turn.id.clone();
-    // Clicking what happened opens the turn for review; the action at the right stays apart.
-    let review_area = div()
-        .id(SharedString::from(format!("turn-review-{}", turn.id)))
-        .role(gpui::Role::Button)
-        .aria_label(format!("Review {}", turn.summary))
-        .aria_expanded(reviewed)
-        .cursor_pointer()
-        .on_click(move |_, window, cx| {
-            on_review(DrawerEvent::ReviewTurn(review_id.clone()), window, cx)
-        })
-        .flex_1()
-        .min_w(px(0.0))
-        .flex()
-        .flex_row()
-        .items_center()
-        .gap(px(10.0))
-        .child(
-            div()
-                .flex_shrink_0()
-                .text_size(px(13.5))
-                .font_weight(FontWeight::MEDIUM)
-                .text_color(if changed || reviewed {
-                    theme.fg0
-                } else {
-                    theme.fg1
-                })
-                .child(turn.summary.clone()),
-        )
-        .child(
-            div()
-                .flex_1()
-                .min_w(px(0.0))
-                .overflow_hidden()
-                .text_ellipsis()
-                .whitespace_nowrap()
-                .text_size(px(Geometry::TEXT_MONO_META))
-                .text_color(theme.fg2)
-                .child(turn.timestamp_label.clone()),
-        );
-    let mut turn_header = div()
-        .w_full()
-        .min_h(px(40.0))
-        .px(px(12.0))
-        .py(px(6.0))
-        .flex()
-        .flex_row()
-        .items_center()
-        .gap(px(10.0))
-        .child(review_area);
-
-    if turn.can_undo {
-        let on_undo = on_event.clone();
-        turn_header = turn_header.child(
-            button(
-                SharedString::from(format!("turn-undo-{}", turn.id)),
-                "Undo",
-                theme,
-            )
-            .size(ButtonSize::Small)
-            .on_click(move |_, window, cx| on_undo(DrawerEvent::UndoTurn, window, cx)),
-        );
-    } else if reviewed && turn.can_revert {
-        // An older turn, opened for review, can be taken back on its own.
-        let on_revert = on_event.clone();
-        let revert_id = turn.id.clone();
-        turn_header = turn_header.child(
-            crate::motion::entrance(
-                SharedString::from(format!("turn-revert-in-{}", turn.id)),
-                div().child(
-                    button(
-                        SharedString::from(format!("turn-revert-{}", turn.id)),
-                        "Revert",
-                        theme,
-                    )
-                    .size(ButtonSize::Small)
-                    .spoken(format!("Revert {}", turn.summary))
-                    .on_click(move |_, window, cx| {
-                        on_revert(DrawerEvent::RevertTurn(revert_id.clone()), window, cx)
-                    }),
-                ),
-            )
-            .duration(crate::motion::MotionSpec::ITEM_ENTER),
-        );
-    }
-
-    let section = div()
-        .debug_selector(|| format!("turn-{}", turn.id))
-        .w_full()
-        .rounded(px(10.0))
-        .relative()
-        .bg(theme.bg1)
-        .flex()
-        .flex_col()
-        .overflow_hidden()
-        .child(turn_header);
-
-    let mut opened = div().w_full().flex().flex_col();
-    if open {
-        // Opening a turn fades its saves in.
-        for call in &turn.calls {
-            opened = opened.child(
-                crate::motion::entrance(
-                    SharedString::from(format!("turn-call-{}", call.id)),
-                    render_tool_call(
-                        call,
-                        raw_calls,
-                        multi_agent,
-                        !turn.can_undo,
-                        theme,
-                        fonts,
-                        on_event.clone(),
-                    ),
-                )
-                .duration(crate::motion::MotionSpec::ITEM_ENTER)
-                .rise(crate::motion::MotionSpec::ITEM_RISE_PX),
-            );
-        }
-        // The frames the agent rendered to look at, newest look per scene.
-        if !turn.looked.is_empty() {
-            opened = opened.child(render_inspected_frames(
-                &turn.looked,
-                theme,
-                fonts,
-                on_event.clone(),
-            ));
-        }
-        // "Details" adds each save's tool and timing. It sits with the saves it explains.
-        if !turn.calls.is_empty() {
-            let on_raw = on_event.clone();
-            opened = opened.child(
-                div()
-                    .w_full()
-                    .px(px(12.0))
-                    .pt(px(2.0))
-                    .pb(px(8.0))
-                    .flex()
-                    .justify_start()
-                    .child(
-                        button(
-                            "activity-raw-toggle",
-                            if raw_calls { "Hide details" } else { "Details" },
-                            theme,
-                        )
-                        .size(ButtonSize::Small)
-                        .on_click(move |_, window, cx| {
-                            on_raw(DrawerEvent::ToggleRawCalls, window, cx)
-                        }),
-                    ),
-            );
-        }
-    }
-
-    // The saves open and close by height, so the turns below slide instead of jumping.
-    let section = section.child(crate::motion::presence_h(
-        SharedString::from(format!("turn-open-{}", turn.id)),
-        open,
-        move |t| opened.opacity(t),
-    ));
-    // The rim over the turn fades in while it is open for review; it takes no room.
-    section.child(crate::components::steady_rim(
-        SharedString::from(format!("turn-rim-{}", turn.id)),
-        reviewed,
-        10.0,
-        theme.accent,
-    ))
-}
-
-#[allow(clippy::too_many_arguments)]
-fn render_tool_call<F>(
-    call: &ToolCallItem,
-    raw_calls: bool,
-    multi_agent: bool,
-    show_call_undo: bool,
-    theme: &CecilTheme,
-    fonts: &BundledFonts,
-    on_event: F,
-) -> Div
-where
-    F: Fn(DrawerEvent, &mut Window, &mut App) + Clone + 'static,
-{
-    let dot_color = if multi_agent {
-        theme.agent_color(call.agent_index)
-    } else {
-        theme.fg2
-    };
-
-    let mut content = div()
-        .flex_1()
-        .min_w(px(0.0))
-        .flex()
-        .flex_col()
-        .gap(px(4.0))
-        .child(
-            div()
-                .text_size(px(Geometry::TEXT_CONTROL_COMPACT))
-                .text_color(theme.fg0)
-                .child(call.summary.clone()),
-        );
-
-    if raw_calls {
-        // Turning on details fades each call's tool and timing in.
-        content = content.child(
-            crate::motion::entrance(
-                SharedString::from(format!("call-detail-{}", call.id)),
-                div()
-                    .flex()
-                    .flex_row()
-                    .items_center()
-                    .gap(px(Geometry::GAP))
-                    .child(badge_chip(call.tool_name.clone(), theme, fonts))
-                    .child(
-                        div()
-                            .flex_1()
-                            .min_w(px(0.0))
-                            .font_family(fonts.display.clone())
-                            .text_size(px(12.0))
-                            .text_color(theme.fg1)
-                            .child(call.detail.clone()),
-                    ),
-            )
-            .duration(crate::motion::MotionSpec::ITEM_ENTER)
-            .rise(crate::motion::MotionSpec::ITEM_RISE_PX),
-        );
-    }
-
-    // How long a call took is shown with "Details" only.
-    let mut trailing = div()
-        .flex()
-        .flex_row()
-        .items_center()
-        .gap(px(Geometry::GAP))
-        .flex_shrink_0()
-        .child({
-            // The timing eases its room in and out with "Details".
-            let (display, ink, label) = (
-                fonts.display.clone(),
-                theme.fg2,
-                call.duration_label.clone(),
-            );
-            crate::motion::presence_w(
-                SharedString::from(format!("call-duration-{}", call.id)),
-                raw_calls,
-                move |t| {
-                    div()
-                        .font_family(display)
-                        .text_size(px(12.0))
-                        .text_color(ink)
-                        .opacity(t)
-                        .child(label)
-                },
-            )
-        });
-
-    if call.can_see {
-        let on_see = on_event.clone();
-        let call_id = call.id.clone();
-        trailing = trailing.child(
-            button(
-                SharedString::from(format!("call-see-{}", call.id)),
-                "View",
-                theme,
-            )
-            .size(ButtonSize::Small)
-            .on_click(move |_, window, cx| {
-                on_see(DrawerEvent::SeeCall(call_id.clone()), window, cx);
-            }),
-        );
-    }
-
-    if show_call_undo && call.can_undo {
-        let on_undo = on_event.clone();
-        trailing = trailing.child(
-            button(
-                SharedString::from(format!("call-undo-{}", call.id)),
-                "Undo",
-                theme,
-            )
-            .size(ButtonSize::Small)
-            .on_click(move |_, window, cx| on_undo(DrawerEvent::UndoTurn, window, cx)),
-        );
-    }
-
-    let top_row = div()
-        .w_full()
-        .min_h(px(Geometry::ACTIVITY_ROW_MIN_H))
-        .px(px(12.0))
-        .py(px(6.0))
-        .flex()
-        .flex_row()
-        .items_center()
-        .gap(px(10.0))
-        .child(
-            div()
-                .w(px(3.0))
-                .h(px(16.0))
-                .rounded(px(999.0))
-                .flex_shrink_0()
-                .bg(dot_color),
-        )
-        .child(content)
-        .child(trailing);
-
-    let mut wrapper = div().w_full().flex().flex_col().child(top_row);
-
-    if !call.inspected_frames.is_empty() {
-        wrapper = wrapper.child(render_inspected_frames(
-            &call.inspected_frames,
-            theme,
-            fonts,
-            on_event,
-        ));
-    }
-
-    wrapper
-}
-
-fn render_inspected_frames<F>(
-    frames: &[InspectedFrame],
-    theme: &CecilTheme,
-    fonts: &BundledFonts,
-    on_event: F,
-) -> Div
-where
-    F: Fn(DrawerEvent, &mut Window, &mut App) + Clone + 'static,
-{
-    let mut strip = div()
-        .w_full()
-        .px(px(12.0))
-        .pb(px(10.0))
-        .flex()
-        .flex_row()
-        .gap(px(8.0));
-    let tile_mat = OpticalMaterial::LiquidGlass {
-        sheet: false,
-        over_stage: false,
-    };
-
-    for (idx, frame) in frames.iter().enumerate() {
-        let secs = frame.time_secs;
-        let on_seek = on_event.clone();
-        let scene_id = frame.scene_id.clone();
-        let event = move || {
-            if scene_id.is_empty() {
-                DrawerEvent::SeekToTime(secs)
-            } else {
-                DrawerEvent::SeeLooked {
-                    scene_id: scene_id.clone(),
-                    time_secs: secs,
-                }
-            }
-        };
-        strip = strip.child(
-            div()
-                .id(SharedString::from(format!(
-                    "inspected-frame-{}-{idx}",
-                    frame.scene_id
-                )))
-                .role(gpui::Role::Button)
-                .aria_label(format!(
-                    "Show {} at {}",
-                    frame.label,
-                    format_short_time(frame.time_secs)
-                ))
-                .flex_1()
-                .min_w(px(0.0))
-                .p(px(9.0))
-                .rounded(px(12.0))
-                .relative()
-                .flex()
-                .flex_col()
-                .gap(px(4.0))
-                .cursor_pointer()
-                .on_click(move |_, window, cx| on_seek(event(), window, cx))
-                .child(optical_surface_backdrop(tile_mat, 12.0, theme))
-                .child(crate::components::control_wash(12.0, false, theme))
-                .child(
-                    div()
-                        .w_full()
-                        .flex()
-                        .flex_row()
-                        .items_center()
-                        .justify_between()
-                        .gap(px(Geometry::GAP))
-                        .child(
-                            div()
-                                .text_size(px(Geometry::TEXT_CONTROL_COMPACT))
-                                .font_weight(FontWeight::SEMIBOLD)
-                                .text_color(theme.fg0)
-                                .child(frame.label.clone()),
-                        )
-                        .child(badge_chip(format_short_time(frame.time_secs), theme, fonts)),
-                )
-                .child(
-                    div()
-                        .text_size(px(Geometry::TEXT_CONTROL_COMPACT))
-                        .text_color(theme.fg1)
-                        .child(frame.note.clone()),
-                ),
-        );
-    }
-
-    strip
-}
-
-/// Toggles the dedicated Edit history view, clearing stale review/filter state on close and
-/// clearing Frame notes filter on open.
-pub(crate) fn toggle_edits_history(state: &mut AppState) {
-    let was_open = edits_history_open(state);
-    if was_open {
-        state.open_steps.remove(EDITS_HISTORY_ID);
-        state.reviewed_turn = None;
-        state.activity_filter.clear();
-    } else {
-        state.open_steps.insert(EDITS_HISTORY_ID.to_string());
-        state.chat_notes_only = false;
-    }
-}
-
-/// Updates the Frame notes filter; turning it on exits Edit history cleanly.
+/// Turns the filter to the frame notes on or off; on, it closes what the person looks at in the
+/// edits.
 pub(crate) fn set_chat_notes_only(state: &mut AppState, notes_only: bool) {
     state.chat_notes_only = notes_only;
     if notes_only {
-        state.open_steps.remove(EDITS_HISTORY_ID);
-        state.reviewed_turn = None;
-        state.activity_filter.clear();
+        crate::chat_edits::close_edits(state);
     }
 }
 
@@ -3848,33 +3309,7 @@ mod status_and_edits_tests {
     use super::*;
 
     #[test]
-    fn edits_toggle_clears_filters_and_frame_notes() {
-        let mut state = AppState::demo_populated();
-        state.chat_notes_only = true;
-        state.open_steps.remove(EDITS_HISTORY_ID);
-        state.reviewed_turn = None;
-        state.activity_filter.clear();
-
-        // A turn that only looked at the video is not counted as an edit.
-        let edits = edits_toggle(&state).map(|(count, _)| count);
-        let mut looked = state.activity_turns[0].clone();
-        (looked.after_rev, looked.calls) = (0, Vec::new());
-        looked.id = "looked".to_string();
-        looked.looked = vec![InspectedFrame {
-            label: "Intro".to_string(),
-            time_secs: 1.0,
-            note: String::new(),
-            scene_id: String::new(),
-        }];
-        state.activity_turns.insert(0, looked);
-        assert!(edits.is_some() && edits_toggle(&state).map(|(count, _)| count) == edits);
-        // "/seen" opens it all the same, also in a video without any edit.
-        let mut only_looked = state.clone();
-        only_looked.activity_turns.truncate(1);
-        assert!(open_looked_frames(&mut only_looked) && edits_history_open(&only_looked));
-        assert_eq!(history_turns(&only_looked).count(), 1);
-        only_looked.activity_turns.clear();
-        assert!(!open_looked_frames(&mut only_looked));
+    fn the_top_of_the_feed_shows_and_frame_notes_close_an_open_edit() {
         // "/references" shows the feed's top, also while the feed still follows a new message.
         CHAT_SCROLL.with(|scroll| scroll.set_offset(gpui::point(px(0.0), px(-900.0))));
         CHAT_FOLLOW_FRAMES.with(|frames| frames.set(2));
@@ -3882,33 +3317,11 @@ mod status_and_edits_tests {
         assert_eq!(CHAT_SCROLL.with(|scroll| scroll.offset().y), px(0.0));
         assert_eq!(CHAT_FOLLOW_FRAMES.with(|frames| frames.get()), 0);
 
-        // Opening Edits turns off Frame notes.
-        toggle_edits_history(&mut state);
-        assert!(state.open_steps.contains(EDITS_HISTORY_ID));
-        assert!(!state.chat_notes_only);
-
-        // Closing Edits clears open flag, reviewed_turn, and activity_filter.
-        state.reviewed_turn = Some("turn-1".to_string());
-        state.activity_filter = "zoom".to_string();
-        toggle_edits_history(&mut state);
-        assert!(!state.open_steps.contains(EDITS_HISTORY_ID));
-        assert!(state.reviewed_turn.is_none());
-        assert!(state.activity_filter.is_empty());
-
-        // Even if only reviewed_turn kept Edits open, toggling closes it.
-        state.reviewed_turn = Some("turn-2".to_string());
-        toggle_edits_history(&mut state);
-        assert!(state.reviewed_turn.is_none());
-
-        // Turning Frame notes on exits Edit history.
-        toggle_edits_history(&mut state);
+        let mut state = AppState::demo_populated();
         state.reviewed_turn = Some("turn-3".to_string());
         state.activity_filter = "cut".to_string();
         set_chat_notes_only(&mut state, true);
-        assert!(state.chat_notes_only);
-        assert!(!state.open_steps.contains(EDITS_HISTORY_ID));
-        assert!(state.reviewed_turn.is_none());
-        assert!(state.activity_filter.is_empty());
+        assert!(state.chat_notes_only && !crate::chat_edits::looks_at_edits(&state));
     }
 
     #[test]

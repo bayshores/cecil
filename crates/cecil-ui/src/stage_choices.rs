@@ -6,6 +6,7 @@ use std::sync::Arc;
 use gpui::{Div, FontWeight, RenderImage, SharedString, div, prelude::*, px};
 
 use crate::cinema::{self, ButtonSize};
+use crate::mix_choices::MixView;
 use crate::reach::Reach;
 use crate::stage::{FILM_SIDE, StageEvent, StageEventHandler};
 use crate::state::DecisionPayload;
@@ -28,6 +29,8 @@ pub struct ChoiceParts {
     pub decision: DecisionPayload,
     /// One place per choice. The outer `None` is a choice that has no clip at all.
     pub pictures: Vec<Option<Option<Arc<RenderImage>>>>,
+    /// Where two mixes of a song are, for a pick by ear.
+    pub mix: MixView,
     /// The side panel is shut or too low, so the question is asked here.
     pub ask_here: bool,
 }
@@ -201,7 +204,13 @@ pub fn choices(
                     ),
             )
         })
-        .child(row)
+        .child(if decision.mixes.is_empty() {
+            row
+        } else {
+            let ask = if parts.ask_here { ASK_H } else { 0.0 };
+            let room = (w, h - PAD.0 - PAD.1 - ask);
+            crate::mix_choices::mixes(decision, &parts.mix, theme, room, on_event)
+        })
 }
 
 #[cfg(test)]

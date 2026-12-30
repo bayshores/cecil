@@ -9,12 +9,13 @@ use std::rc::Rc;
 use std::time::{Duration, Instant};
 
 use cecil_agent::setup::SingleClient;
+use cecil_store::usage::UsageApp;
 use gpui::{
-    App, Bounds, ElementId, Hsla, IntoElement, Pixels, RenderOnce, Rgba, Role, SharedString,
+    App, Bounds, Div, ElementId, Hsla, IntoElement, Pixels, RenderOnce, Rgba, Role, SharedString,
     Window, canvas, div, fill, point, prelude::*, px, rgb, size,
 };
 
-use crate::mascot_art::{Bit, Claude, Codex, Melt, Pose, Screen, Shape, Slate, Way, runs};
+use crate::mascot_art::{Bit, Claude, Codex, Melt, Pose, Run, Screen, Shape, Slate, Way, runs};
 use crate::motion::{motion_reduced, wake_at};
 use crate::reach::Reach;
 use crate::theme::CecilTheme;
@@ -335,7 +336,7 @@ fn paint(
 
 /// Counts drawings, and stands still while nobody can see them.
 #[derive(Default)]
-struct Clock {
+pub(crate) struct Clock {
     /// Drawings shown before `since`.
     before: u64,
     since: Option<Instant>,
@@ -349,7 +350,7 @@ fn beats(time: Duration) -> u64 {
 }
 
 impl Clock {
-    fn beat(&mut self, runs: bool, now: Instant) -> u64 {
+    pub(crate) fn beat(&mut self, runs: bool, now: Instant) -> u64 {
         let beat = self.before
             + self
                 .since
@@ -363,7 +364,7 @@ impl Clock {
     }
 
     /// The time for a new timer that ends when `beat` begins; `None` when one waits already.
-    fn wait_for(&mut self, beat: u64) -> Option<Instant> {
+    pub(crate) fn wait_for(&mut self, beat: u64) -> Option<Instant> {
         let ahead = beat.saturating_sub(self.before);
         let due = self.since? + Duration::from_nanos((ahead * 1_000_000_000).div_ceil(FPS));
         (self.timer.replace(due) != Some(due)).then_some(due)
@@ -381,6 +382,49 @@ fn next_change(beat: u64, look: impl Fn(u64) -> [Actor; 3]) -> u64 {
 // ---------------------------------------------------------------------------
 // The tile
 // ---------------------------------------------------------------------------
+
+/// An agent's mascot standing still, in a box of 54 by 40 points. Nothing for an agent without one.
+pub(crate) fn still(app: UsageApp, theme: &CecilTheme) -> Div {
+    let who = match app {
+        UsageApp::ClaudeCode => Some(0),
+        UsageApp::Codex => Some(1),
+        UsageApp::Agy => Some(2),
+        UsageApp::Other => None,
+    };
+    let ground = theme.bg0;
+    let colors = Paint::on(ground, theme);
+    let picture = who.map(|who| {
+        let runs = runs(rest(who, false));
+        canvas(
+            |_, _, _| (),
+            move |bounds, (), window, _| paint_still(bounds, &runs, colors, window),
+        )
+        .size_full()
+    });
+    div().w(px(54.0)).h(px(40.0)).children(picture)
+}
+
+/// The drawing in the lower left of its box, as large as it fits in whole dots.
+fn paint_still(bounds: Bounds<Pixels>, runs: &[Run], colors: Paint, window: &mut Window) {
+    let dots = window.scale_factor();
+    let left = runs.iter().map(|run| run.x).min().unwrap_or(0);
+    let right = runs.iter().map(|run| run.x + run.w).max().unwrap_or(1);
+    let top = runs.iter().map(|run| run.up + 1).max().unwrap_or(1);
+    let fits = |room: Pixels, cells: i32| f32::from(room) * dots / cells.max(1) as f32;
+    let cell = fits(bounds.size.width, right - left).min(fits(bounds.size.height, top));
+    let cell = cell.floor().max(1.0);
+    let x0 = (f32::from(bounds.left()) * dots).round();
+    let ground = (f32::from(bounds.bottom()) * dots).round();
+    for run in runs {
+        let corner = point(
+            px((x0 + (run.x - left) as f32 * cell) / dots),
+            px((ground - (run.up + 1) as f32 * cell) / dots),
+        );
+        let area = size(px(run.w as f32 * cell / dots), px(cell / dots));
+        let color = colors.shade(rgb(run.rgb), 1.0);
+        window.paint_quad(fill(Bounds::new(corner, area), color));
+    }
+}
 
 /// The show on the Agents tile.
 #[derive(IntoElement)]

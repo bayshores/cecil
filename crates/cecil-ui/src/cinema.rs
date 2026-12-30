@@ -27,8 +27,12 @@ use crate::motion::{
 };
 use crate::theme::{CecilTheme, hex, hexa};
 
+#[path = "lit_box.rs"]
+mod lit_box;
+
 pub use crate::path_marks::path_mark;
 pub use cecil_platform::Tap;
+pub use lit_box::lit_box;
 
 /// cecil's one light on the dark theme: silver.
 pub(crate) const SILVER: u32 = 0xd6e4f2;
@@ -547,7 +551,6 @@ pub struct Button {
     theme: Rc<CecilTheme>,
     size: ButtonSize,
     mark: Option<AnyElement>,
-    icon: Option<&'static str>,
     glow: Hsla,
     lit: f32,
     wide: bool,
@@ -575,7 +578,6 @@ pub fn button(
         theme: Rc::new(*theme),
         size: ButtonSize::Medium,
         mark: None,
-        icon: None,
         glow: rest_glow(theme),
         lit: 0.0,
         wide: false,
@@ -603,13 +605,7 @@ impl Button {
         self
     }
 
-    /// A filled mark before the words: SVG path data on a 24 x 24 grid.
-    pub fn icon(mut self, path: &'static str) -> Self {
-        self.icon = Some(path);
-        self
-    }
-
-    /// Any element before the words (an app's logo). It wins over `icon`.
+    /// Any element before the words (an app's logo).
     pub fn mark(mut self, mark: impl IntoElement) -> Self {
         self.mark = Some(mark.into_any_element());
         self
@@ -800,10 +796,7 @@ impl RenderOnce for Button {
             })
         });
         let ink = ink(&theme).opacity(0.5 + 0.5 * ready);
-        let mark = self.mark.or_else(|| {
-            self.icon
-                .map(|d| path_mark(d, words + 2.0, ink).into_any_element())
-        });
+        let mark = self.mark;
 
         let el = div()
             .id(self.id.clone())
@@ -899,75 +892,6 @@ impl RenderOnce for Button {
     }
 }
 
-/// Any clickable box that lights up from inside like a button; made by [`lit_box`].
-#[derive(IntoElement)]
-pub struct LitBox {
-    key: ElementId,
-    el: Stateful<Div>,
-    radius: f32,
-    glow: Hsla,
-    rest: f32,
-    theme: Rc<CecilTheme>,
-    inner: AnyElement,
-    glass: bool,
-}
-
-impl LitBox {
-    /// Made of what a button is made of: its fill, its silver edge and its light.
-    pub fn glass(mut self) -> Self {
-        self.glass = true;
-        self
-    }
-}
-
-/// Lights `el` from inside under the pointer, with `inner` drawn over the light and out to the
-/// box's edges. `rest` is how strong the light is with no pointer near. Give `el` its size, fill,
-/// role and click; it is reached by keyboard and shows the same ring as a button.
-pub fn lit_box(
-    key: impl Into<ElementId>,
-    el: Stateful<Div>,
-    radius: f32,
-    glow: Hsla,
-    rest: f32,
-    theme: &CecilTheme,
-    inner: impl IntoElement,
-) -> LitBox {
-    LitBox {
-        key: key.into(),
-        el,
-        radius,
-        glow,
-        rest,
-        theme: Rc::new(*theme),
-        inner: inner.into_any_element(),
-        glass: false,
-    }
-}
-
-impl RenderOnce for LitBox {
-    fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
-        let ring = ink(&self.theme);
-        let el = self
-            .el
-            .relative()
-            .rounded(px(self.radius))
-            .border_2()
-            .border_color(transparent_black())
-            // reach: allow (the box handed in says what it is)
-            .cursor_pointer()
-            .tab_index(0)
-            .focus_visible(move |s| s.border_color(ring));
-        let (radius, glow, rest, theme) = (self.radius, self.glow, self.rest, self.theme);
-        let glassy = self.glass;
-        window
-            .with_element_namespace(self.key, |window| match glassy {
-                true => glass(el, radius, glow, (rest, 1.0), true, &theme, window, cx),
-                false => lit(el, radius, glow, rest, &theme, window, cx),
-            })
-            .child(div().absolute().inset(px(-RING)).child(self.inner))
-    }
-}
-
 // ---------------------------------------------------------------------------
 // Choices
 // ---------------------------------------------------------------------------
@@ -1015,6 +939,12 @@ impl ChoiceRow {
     /// 40 px high with 14 px words, for tight places.
     pub fn compact(mut self) -> Self {
         (self.height, self.words) = (40.0, 14.0);
+        self
+    }
+
+    /// 40 px high with full-size words, for a row of many.
+    pub fn slim(mut self) -> Self {
+        self.height = 40.0;
         self
     }
 

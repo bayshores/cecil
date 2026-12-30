@@ -174,6 +174,8 @@ pub(crate) struct PreparedRound {
     pub from: f64,
     pub to: f64,
     pub sound: bool,
+    /// The options differ in sound alone: the picture is drawn once.
+    pub one_picture: bool,
     pub documents: Vec<Arc<Document>>,
     /// The fonts the options name that could not be loaded, as the end of the answer's text.
     pub missing_fonts: String,
@@ -292,6 +294,8 @@ pub(crate) async fn prepare_round(
         from: sec(from),
         to: sec(to),
         sound: sketch || kind == Some("sound"),
+        one_picture: kind == Some("sound")
+            && crate::same_picture::same_picture(&documents, &scene.id),
         documents,
     }))
 }
@@ -305,6 +309,7 @@ pub(crate) fn mark_rendering(round: &mut Value, prepared: &PreparedRound) {
     round["from"] = json!(prepared.from);
     round["to"] = json!(prepared.to);
     round["status"] = json!("rendering");
+    round["maker"] = json!(std::process::id());
     if prepared.sound {
         round["sketch"] = json!(true);
     }
@@ -354,8 +359,26 @@ pub(crate) fn spawn_render(
             let stretch = (prepared.from, prepared.to);
             let sound = prepared.sound.then(|| refs.clone());
             let measure = asked.is_none();
+            let drawn = (prepared.one_picture && index > 0)
+                .then(|| folder.join(clip_name(&round_id, crate::tries::TRY_LETTERS[0])));
             async move {
                 tokio::task::spawn_blocking(move || {
+                    // The first clip's picture, with this one's sound at the first one's loudness.
+                    if let Some(first) = drawn
+                        && let Some(lufs) = crate::ref_heard::file_lufs(&first)
+                    {
+                        std::fs::copy(&first, &output).map_err(|e| e.to_string())?;
+                        let leveled = level_stretch(
+                            &job_svc,
+                            &document,
+                            &scene_id,
+                            stretch,
+                            &output,
+                            &[],
+                            lufs,
+                        )?;
+                        return Ok((leveled, Some(lufs)));
+                    }
                     let leveled = render_stretch(
                         &job_svc,
                         document,
@@ -753,7 +776,7 @@ pub(crate) async fn look_try(
         let text = format!(
             "try {round_id} ({}, {} s{scene_span}): one row per ready option at 10/35/65/90%: {}. look {{mode:\"try\", option:\"{}\"}} shows 12 frames of one (or t, from/to, times, every).",
             if round["kind"] == "sound" {
-                "sound auditions"
+                "two mixes"
             } else if round["sketch"] == true {
                 "sketches"
             } else {

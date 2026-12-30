@@ -12,7 +12,7 @@ use gpui::{
     img, prelude::*, px,
 };
 
-use crate::cinema::ButtonSize;
+use crate::cinema::{ButtonSize, button};
 use crate::components::{
     OpticalMaterial, liquid_glass_sheet, optical_surface_backdrop, voice_banner,
 };
@@ -22,8 +22,11 @@ use crate::icons::Icon;
 use crate::reach::Reach;
 use crate::reference::render_reference;
 use crate::stage_board::{BoardEvent, board_buttons};
+use crate::stage_drawings::{Beside, DrawingsEvent, compare_over, drawings_buttons, drawings_name};
+use crate::stage_song::{SongStageEvent, song_switch};
 use crate::state::{AppState, NewVideoPopover, StageMode, TogglePlay, UndoTurn, format_moment};
 use crate::theme::{BundledFonts, CecilTheme, Geometry, ThemeMode, hex, hexa};
+use crate::timeline::song_rows;
 
 /// Height kept under the video for the transport row.
 pub const TRANSPORT_BELOW_H: f32 = 64.0;
@@ -77,6 +80,8 @@ pub enum StageEvent {
     MarkGoodFrame,
     MarkBadFrame,
     ToggleLockBeat,
+    /// Open the music row into the song's parts, or close it.
+    ToggleSongParts,
     ToggleRedoPopover,
     RedoWithReason(String),
     RedoSayWhy,
@@ -101,12 +106,16 @@ pub enum StageEvent {
     DismissUnlockBanner,
     PickDecisionOption(usize),
     WatchDecisionOption(usize),
+    /// Hear the mixes from this share of their length on.
+    HearFrom(f32),
     /// Checks one of several answers, or takes the check off.
     ToggleAnswer(usize),
     /// Sends the checked answers.
     UseAnswers,
     /// A button of the filming screen.
     Film(FilmEvent),
+    Drawings(DrawingsEvent),
+    Song(SongStageEvent),
     ApproveDecision {
         with_note: bool,
     },
@@ -172,8 +181,10 @@ pub struct StageOptions {
     pub frame_place: Rc<Cell<(f32, f32)>>,
     /// The picture is still flying in from its poster (`shell_pages`): its place stays empty.
     pub picture_away: bool,
-    /// The picture shown before this one and how much of it is left, while it dissolves.
-    pub leaving: Option<(Arc<RenderImage>, f32)>,
+    /// The picture shown before this one, how much of it is left, and how it goes.
+    pub leaving: Option<(Arc<RenderImage>, f32, crate::stage_film::Leaves)>,
+    /// A drawing that is compared with the one on the stage.
+    pub beside: Option<Beside>,
     /// The word that plays over the stage while something new begins (`stage_word.rs`).
     pub word: Option<(crate::lettering::Word, crate::lettering::Ink)>,
     pub on_event: Option<StageEventHandler>,
@@ -370,7 +381,7 @@ pub fn render_live_stage(
 
     // A video with nothing built yet has nothing to play: no row until the agent's first edit,
     // when it eases in.
-    let playable = !state.video_empty();
+    let playable = !state.video_empty() || state.drawings_on_stage().is_some();
     let desk_h = if playable {
         (stage_h - TRANSPORT_BELOW_H).max(120.0)
     } else {
@@ -513,12 +524,9 @@ pub fn transport_row(
     if row_shown <= 0.004 {
         return None;
     }
-    let redo_t = if options.redo_popover_t > 0.0 {
-        options.redo_popover_t
-    } else if state.redo_popover_open {
-        1.0
-    } else {
-        0.0
+    let redo_t = match options.redo_popover_t.max(0.0) {
+        0.0 if state.redo_popover_open => 1.0,
+        t => t,
     };
     let row_w = (room_w - 2.0 * FILM_SIDE).max(200.0);
     let mut row = div()
@@ -545,7 +553,7 @@ pub fn transport_row(
     }
     Some(crate::motion::presence(
         "stage-transport",
-        !state.video_empty(),
+        !state.video_empty() || state.drawings_on_stage().is_some(),
         move |t| row.when(t * row_shown < 1.0, |el| el.opacity(t * row_shown)),
     ))
 }
@@ -641,7 +649,12 @@ fn render_video_canvas(
     // There is no frame, box or fill: the whole picture shows, its shadow lies on the light behind
     // the window (`shell_light.rs`), and the first one fades in. While the video has no visual layers built yet, the desk shows
     // what the agent opens.
-    let video_image = video_image.filter(|_| !awaiting_visuals);
+    let drawings = state.drawings_on_stage().is_some();
+    let video_image = video_image.filter(|_| !awaiting_visuals || drawings);
+    let drawn = (video_image.as_ref()).map(|image| {
+        let size = image.size(0);
+        (size.width.0.max(1) as u32, size.height.0.max(1) as u32)
+    });
     let covering = options.grow.clamp(0.0, 1.0) * (1.0 - options.saved.clamp(0.0, 1.0));
     let corner = px(FILM_CORNER * (1.0 - covering));
     // The box has the video's shape to the pixel, so the picture fills it without a gap; a
@@ -681,17 +694,35 @@ fn render_video_canvas(
             .rise(0.0),
         );
     }
-    if let Some((old, left)) = &options.leaving {
-        let fit = fit_of(old);
-        frame = frame.child(
-            img(old.clone())
-                .absolute()
-                .inset_0()
-                .size_full()
-                .rounded(corner)
-                .object_fit(fit)
-                .opacity(*left),
-        );
+    if let Some(leaving) = &options.leaving {
+        let fit = fit_of(&leaving.0);
+        frame = frame.child(crate::stage_film::leaving_picture(
+            leaving,
+            (frame_w, frame_h),
+            corner,
+            fit,
+        ));
+    }
+
+    // What stands on the video belongs to the video.
+    if state.drawings_on_stage().is_some() {
+        let size = drawn.unwrap_or((state.project.width, state.project.height));
+        return match &options.beside {
+            Some(beside) => {
+                let rect = picture_rect(frame_w, frame_h, size.0, size.1);
+                let on_event = options.on_event.as_ref();
+                let frame_size = (frame_w, frame_h);
+                frame.child(compare_over(beside, frame_size, rect, corner, on_event))
+            }
+            None => frame.when(options.pin_armed, |el| {
+                el.child(render_pin_spot_overlay(
+                    state,
+                    size,
+                    (frame_w, frame_h),
+                    options,
+                ))
+            }),
+        };
     }
 
     // Guides ease in and out when switched; each is built while hidden so it can leave.
@@ -719,7 +750,9 @@ fn render_video_canvas(
         ));
     }
     if options.pin_armed || state.pointed_spot.is_some() {
-        frame = frame.child(render_pin_spot_overlay(state, frame_w, frame_h, options));
+        let video = (state.project.width, state.project.height);
+        let frame_size = (frame_w, frame_h);
+        frame = frame.child(render_pin_spot_overlay(state, video, frame_size, options));
     }
     // While the first shots arrive, their tiles say which one is on the stage.
     let first_shots = state.scenes.iter().any(|scene| scene.empty);
@@ -988,16 +1021,16 @@ fn render_pinned_notes_overlay(
 
 /// A click on the picture that stands still picks the spot a note is about, and
 /// the chosen spot shows as a ring that eases in and out.
+/// `project_w` and `project_h` are the shape of the picture that stands in the frame.
 fn render_pin_spot_overlay(
     state: &AppState,
-    frame_w: f32,
-    frame_h: f32,
+    (project_w, project_h): (u32, u32),
+    (frame_w, frame_h): (f32, f32),
     options: &StageOptions,
 ) -> impl IntoElement {
     let last_bounds: Rc<Cell<Option<Bounds<Pixels>>>> = Rc::new(Cell::new(None));
     let paint_bounds = Rc::clone(&last_bounds);
     let click_cb = options.on_event.clone();
-    let (project_w, project_h) = (state.project.width, state.project.height);
     let (pic_x, pic_y, pic_w, pic_h) = picture_rect(frame_w, frame_h, project_w, project_h);
     let ring_at = state.pointed_spot.map(|(x, y)| {
         (
@@ -1084,6 +1117,10 @@ enum RowShows {
     Versions,
     /// The storyboard was answered: it stays until the video has its first picture.
     Answered,
+    /// The agent's drawings.
+    Drawings,
+    /// How the song was cut.
+    Song,
 }
 
 /// The row under the film: Play, the time, and what the person does about the shot at the
@@ -1107,15 +1144,17 @@ fn render_transport_row(
     // Beside the open panel of a small window the buttons are small, the lock goes without its
     // drawing, and at the narrowest only the F key fills the window.
     let bare = width < 480.0;
-    let pill = |id: &'static str, label: &'static str| {
-        crate::cinema::button(id, label, theme).size(if bare {
-            crate::cinema::ButtonSize::Small
-        } else {
-            crate::cinema::ButtonSize::Medium
-        })
+    let size = match bare {
+        true => ButtonSize::Small,
+        false => ButtonSize::Medium,
     };
+    let pill = |id: &'static str, label: &'static str| button(id, label, theme).size(size);
     let asked = state.voice.inline_confirm_prompt.clone();
+    let drawings = state.drawings_on_stage().filter(|_| asked.is_none());
+    let song = state.song_on_stage().is_some();
     let shows = match (&asked, &state.board) {
+        _ if drawings.is_some() => RowShows::Drawings,
+        (None, _) if song => RowShows::Song,
         (Some(_), _) => RowShows::UndoQuestion,
         (_, Some(board)) if board.open.is_some() => RowShows::Versions,
         (_, Some(_)) if state.asks_about_board() => RowShows::Storyboard,
@@ -1124,11 +1163,7 @@ fn render_transport_row(
     };
     let asks = asked.is_some();
     let round = |id: &'static str, mark: Icon, word: &'static str| {
-        icon_button(id, mark, word, theme).size(if bare {
-            ButtonSize::Small
-        } else {
-            ButtonSize::Medium
-        })
+        icon_button(id, mark, word, theme).size(size)
     };
     let full_screen = || {
         round("stage-full-screen", Icon::FullScreen, "Full screen")
@@ -1136,24 +1171,22 @@ fn render_transport_row(
     };
     let right = if let Some(question) = &asked {
         crate::undo_ask::undo_row(question, state, width < 800.0, theme, on_event)
+    } else if let Some(shows) = drawings {
+        drawings_buttons(state, shows, (tight, bare), theme, on_event)
+            .children((width >= 420.0).then(full_screen))
+    } else if song {
+        // What is about a shot waits until the video is back.
+        div().children((width >= 420.0).then(full_screen))
     } else if let Some(board) = &state.board {
         let board = state.asks_about_board().then_some(board);
         board_buttons(board, (tight, bare), theme, on_event)
             .children((width >= 420.0).then(full_screen))
     } else {
         let locked = state.locked_beat_here().is_some();
-        let first = if state.voice.active_render.is_some() {
-            // An agent's own render runs beside the work: it can be stopped from here.
-            let stop = pill("voice-cancel-render", "Stop saving");
-            Some(
-                stop.on_click(send(StageEvent::CancelRender))
-                    .into_any_element(),
-            )
-        } else {
-            (state.voice.can_undo && width >= 560.0 && !film_alone)
-                .then(|| round("voice-undo", Icon::Undo, "Undo").on_click(send(StageEvent::Undo)))
-                .map(IntoElement::into_any_element)
-        };
+        // An agent's own render runs beside the work: it can be stopped from here.
+        let stop_saving = (state.voice.active_render.is_some()).then(|| {
+            pill("voice-cancel-render", "Stop saving").on_click(send(StageEvent::CancelRender))
+        });
         let ink = crate::cinema::ink(theme);
         let lock = pill(
             "stage-lock-beat",
@@ -1177,16 +1210,8 @@ fn render_transport_row(
             "Lock this shot, so agents leave it alone"
         })
         .on_click(send(StageEvent::ToggleLockBeat));
-        let lock = if bare {
-            lock
-        } else {
-            lock.mark(crate::components::lock_clamp_mark_glide(
-                "lock-mark",
-                ink,
-                theme.ok,
-                locked,
-            ))
-        };
+        let mark = || crate::components::lock_clamp_mark_glide("lock-mark", ink, theme.ok, locked);
+        let lock = if bare { lock } else { lock.mark(mark()) };
         let redo = pill("stage-redo-beat", if tight { "Redo" } else { "Redo shot" })
             .spoken("Ask for this shot again")
             .on_click(send(StageEvent::ToggleRedoPopover));
@@ -1198,7 +1223,11 @@ fn render_transport_row(
             .flex_shrink_0()
             .items_center()
             .gap(px(if tight { 4.0 } else { 8.0 }))
-            .children(first)
+            .children(stop_saving)
+            .children((state.offers_drawings() && !film_alone && !tight).then(|| {
+                pill("drawings-show", "See the drawings")
+                    .on_click(send(StageEvent::Drawings(DrawingsEvent::Show)))
+            }))
             .when(!laying_out && !film_alone, |group| {
                 group.child(lock).child(redo)
             })
@@ -1212,12 +1241,29 @@ fn render_transport_row(
         .gap(px(if bare { 6.0 } else { 16.0 }))
         // A question that needs the room takes that of the time first, then of Play.
         .children(
-            (!asks || width >= 560.0)
+            (drawings.is_none() && (!asks || width >= 560.0))
                 .then(|| play_button("stage-play", state.playing, theme, on_event)),
         )
-        .children((!asks || width >= 800.0).then(|| {
+        .children((drawings.is_none() && (!asks || width >= 800.0)).then(|| {
             crate::stage_film::time_words(state.playhead_secs, state.project.duration_secs, theme)
         }))
+        .children(
+            (width >= 640.0
+                && drawings.is_none()
+                && !asks
+                && !film_alone
+                && song_rows::can_open(state))
+            .then(|| {
+                pill("stage-song-parts", "Song parts")
+                    .lit(if song_rows::shown(state) { 0.55 } else { 0.0 })
+                    .on_click(send(StageEvent::ToggleSongParts))
+            }),
+        )
+        .children(
+            ((song || state.offers_song()) && drawings.is_none() && !asks && !film_alone)
+                .then(|| song_switch(song, (width < 960.0, size), theme, on_event)),
+        )
+        .children(drawings.map(|shows| drawings_name(state, shows, theme)))
         .child(div().flex_1())
         .child(crate::motion::key_fade(
             "stage-right",

@@ -110,3 +110,49 @@ async fn a_note_goes_working_fixed_and_back_and_always_holds_for_later_edits() {
     assert_eq!(note_of(&state)["status"], "resolved");
     assert_eq!(note_of(&state)["always"], false);
 }
+
+#[tokio::test]
+async fn a_note_for_one_agent_reaches_only_that_agent() {
+    let ws = TempWorkspace::new("note-for-one");
+    let svc = ws.service();
+    let pid = create_sample_project(&svc, "Note For One").await;
+    let agent = |session: &str| CallerContext {
+        session_id: Some(session.to_string()),
+        ..CallerContext::for_channel("mcp")
+    };
+    let call = |input: serde_json::Value, caller: CallerContext| {
+        let svc = &svc;
+        let mut input = input;
+        input["project"] = json!(pid);
+        async move { svc.call(ToolVerb::Notes, input, caller).await }
+    };
+    let list = json!({ "action": "list" });
+    let you = CallerContext::for_channel("desktop");
+    let add = json!({ "action": "add", "text": "Make the lamp blue", "to": "team-light" });
+    // Only the person says who a note is for.
+    assert!(call(add.clone(), agent("team-sound")).await.is_err());
+    call(add.clone(), you.clone()).await.expect("add");
+    let other = call(list.clone(), agent("team-sound")).await.unwrap();
+    assert!(!other.text.contains("lamp"), "{}", other.text);
+    let state = svc.agent_state().read(&pid).await.unwrap();
+    assert_eq!(state.notes[0]["status"], "open", "nobody read it yet");
+    // Clearing the inbox leaves the lines of others.
+    call(json!({ "action": "ack" }), agent("team-sound"))
+        .await
+        .unwrap();
+    let light = call(list.clone(), agent("team-light")).await.unwrap();
+    assert!(
+        light.text.contains("[inbox] N1: Make the lamp blue"),
+        "{}",
+        light.text
+    );
+    let state = svc.agent_state().read(&pid).await.unwrap();
+    assert_eq!(state.notes[0]["status"], "seen");
+    let again = call(list.clone(), agent("team-light")).await.unwrap();
+    assert!(!again.text.contains("[inbox]"), "{}", again.text);
+    // An agent that ended before it read a note leaves it to whoever calls next.
+    call(add, you).await.expect("add again");
+    svc.free_notes_for(&pid, "team-light").await.unwrap();
+    let next = call(list, agent("team-sound")).await.unwrap();
+    assert!(next.text.contains("[inbox] N2: "), "{}", next.text);
+}

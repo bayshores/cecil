@@ -30,6 +30,7 @@ use crate::explore::{
     COPY, Drawn, KeptTry, NOTHING, Sheet, bad, draw_into, flat, keep_sheet, most_changed,
     most_different_first, read_sheets, sheet_plan, sheets_file, short,
 };
+use crate::idea_story;
 use crate::look::cache_picture;
 use crate::look_frames::tile;
 use crate::look_plan::sec;
@@ -246,6 +247,7 @@ fn draw_ideas(
     input: &Value,
     list: &[Value],
     asked: &BTreeSet<String>,
+    story: bool,
 ) -> Result<(ToolResponse, Value), AgentError> {
     if !(IDEAS_LISTED_FEWEST..=IDEAS_LISTED_MOST).contains(&list.len()) {
         return Err(bad(format!(
@@ -266,11 +268,17 @@ fn draw_ideas(
     let rows: Vec<Value> = picked
         .iter()
         .map(|i| {
-            json!({
+            let one = json!({
                 "name": said(&list[*i], "name"),
                 "on": said(&list[*i], "on"),
                 "ops": ["<add_layer: the words or footage>", "<add_animation effect:\"program\" with its code>"],
-            })
+            });
+            if !story {
+                return one;
+            }
+            let mut one = idea_story::with_parts(one, &list[*i]);
+            one["ops"] = idea_story::ops_slots();
+            one
         })
         .collect();
     let numbers: Vec<String> = picked.iter().map(|i| (i + 1).to_string()).collect();
@@ -280,6 +288,11 @@ fn draw_ideas(
         numbers.join(", "),
         angles(&seed, 0, 3).join(" / ")
     );
+    let text = if story {
+        format!("{text} {}", idea_story::HOW)
+    } else {
+        text
+    };
     let next = json!({ "tool": "look", "input": { "mode": "variants", "obvious": said(input, "obvious"), "ideas": rows } });
     let data = json!({ "drawn": picked.iter().map(|i| i + 1).collect::<Vec<_>>() });
     let line = |text: String| text.chars().take(LINE_KEPT).collect::<String>();
@@ -359,12 +372,17 @@ fn beside_the_obvious(
 }
 
 /// The look call that asks for the list the draw is made from.
-pub(crate) fn sketch_call() -> Value {
+pub(crate) fn sketch_call(story: bool) -> Value {
     let obvious = "<first, the film most agents would make from this brief: its surface, its first second, how the words arrive>";
     let one = json!({
         "name": "<what the subject does here, in one line>",
         "on": "<what it is made of and where it is: nothing the obvious film has>",
     });
+    let one = if story {
+        idea_story::with_parts(one, &Value::Null)
+    } else {
+        one
+    };
     let more = format!(
         "<{IDEAS_LISTED} in all, a line each, no two on the same thing or place; cecil draws {IDEAS_ASKED} by chance to sketch>"
     );
@@ -386,7 +404,7 @@ pub(crate) fn sketch_step(
         format!(
             "list {IDEAS_LISTED} ideas in a line each, then sketch {IDEAS_ASKED} ideas that cecil draws from them, before any plan (library {{topic:\"guide\", name:\"ideas\"}})"
         ),
-        sketch_call(),
+        sketch_call(idea_story::wanted(state, Some(doc))),
     ))
 }
 
@@ -429,6 +447,8 @@ struct Job {
     ideas: Vec<Idea>,
     refused: Vec<(String, String)>,
     past: Vec<program_prints::Past>,
+    /// The ideas are stories, each sketched from start to end.
+    story: bool,
     asked_edge: Option<u32>,
     obvious: String,
     /// The words of the brief: no sign that two ideas are one.
@@ -518,9 +538,14 @@ pub(crate) async fn look_ideas(
     }
     let shows_app = by_agent && crate::film_first::ideas_show_app(svc, project_id, state);
     let asked = asked_words(state, &doc.name);
+    let story = by_agent && idea_story::wanted(state, Some(&doc));
     let listed = input["ideas"].as_array().filter(|l| l.len() > 1);
     if let Some(list) = listed.filter(|l| l.iter().all(|one| one["ops"].is_null())) {
-        let (answer, draw) = draw_ideas(input, list, &asked)?;
+        if story && !idea_story::all_told(list) {
+            let answer = ToolResponse::error("no_story", idea_story::ASK);
+            return Ok(answer.with_next(crate::brief_save::call_text(&sketch_call(true))));
+        }
+        let (answer, draw) = draw_ideas(input, list, &asked, story)?;
         (svc.agent_state())
             .update(project_id, |state| {
                 state.extra.insert(DRAW_KEPT.to_string(), draw);
@@ -548,7 +573,12 @@ pub(crate) async fn look_ideas(
             refused.push((name, "has no ops: a list of edit ops".to_string()));
             continue;
         };
-        match Box::pin(document_with(svc, &doc, state, &scene.id, ops)).await {
+        let ops = if story {
+            idea_story::with_room(scene, ops)
+        } else {
+            ops.clone()
+        };
+        match Box::pin(document_with(svc, &doc, state, &scene.id, &ops)).await {
             Ok(made) => {
                 let Some(drawn) = scene_of(&made, &scene.id) else {
                     refused.push((name, "deletes the scene".to_string()));
@@ -561,11 +591,17 @@ pub(crate) async fn look_ideas(
                 let seconds = [one, input]
                     .iter()
                     .find_map(|from| from["seconds"].as_f64().filter(|s| *s > 0.0));
-                let times = moments(&made, drawn, &doc, seconds);
+                let times = if story {
+                    MOMENTS
+                        .map(|share| sec(idea_story::SECONDS * share))
+                        .to_vec()
+                } else {
+                    moments(&made, drawn, &doc, seconds)
+                };
                 ideas.push(Idea {
                     name,
                     on: one["on"].as_str().unwrap_or_default().trim().to_string(),
-                    ops: ops.clone(),
+                    ops,
                     doc: Arc::new(made),
                     times,
                 });
@@ -586,6 +622,7 @@ pub(crate) async fn look_ideas(
         ideas,
         refused,
         past: program_prints::past(&house),
+        story,
         asked_edge: (input["width"].as_f64()).map(|w| w.clamp(120.0, 480.0) as u32),
         obvious: (input["obvious"].as_str())
             .or_else(|| state.extra.get("ideas")?["obvious"].as_str())
@@ -713,6 +750,7 @@ impl Job {
                 scene: self.scene_id.clone(),
                 layer: String::new(),
                 variants: tries,
+                plays: self.story.then_some(idea_story::SECONDS),
             },
             crate::explore::SHEETS_KEPT,
         )?;
@@ -795,6 +833,11 @@ impl Job {
         if flat(&one) {
             return Err("blank: every moment is one color".to_string());
         }
+        if self.story
+            && let Some(why) = idea_story::untold(&one.frames)
+        {
+            return Err(why);
+        }
         let twin = kept.iter().find(|(other, drawn, _)| {
             other.times.len() == idea.times.len()
                 && apart(&one.features, &drawn.features) < NOTHING * COPY
@@ -842,23 +885,24 @@ impl Job {
 
 // ---- building and showing a kept idea --------------------------------------------------------
 
-/// A kept idea by its code: its name and its edit ops. `None` when that sheet holds programs
+/// A kept idea by its code: its name, its edit ops and how long it plays. `None` when that sheet holds programs
 /// tried on one layer, or there is no such code (the caller then says what it has).
 fn kept_idea(
     data_dir: &Path,
     project_id: &str,
     code: &str,
     sheet: Option<u64>,
-) -> Option<(String, Vec<Value>)> {
+) -> Option<(String, Vec<Value>, Option<f64>)> {
     let sheets = read_sheets(&sheets_file(data_dir, project_id));
     let sheet = match sheet {
         Some(n) => sheets.into_iter().find(|s| s.sheet == n),
         None => sheets.into_iter().next_back(),
     }?;
     let wanted = code.trim();
+    let plays = sheet.plays;
     let mut tries = sheet.variants.into_iter();
     let kept = tries.find(|v| v.variant.eq_ignore_ascii_case(wanted))?;
-    (!kept.ops.is_empty()).then_some((kept.label, kept.ops))
+    (!kept.ops.is_empty()).then_some((kept.label, kept.ops, plays))
 }
 
 /// The edit's input with each `pick_variant` of an idea replaced by the idea's own ops, so they
@@ -900,7 +944,7 @@ pub(crate) fn as_sketches(
 ) -> Result<Value, AgentError> {
     let sheet = input["sheet"].as_u64();
     let codes = input["ideas"].as_array().cloned().unwrap_or_default();
-    let mut options = Vec::new();
+    let (mut options, mut plays) = (Vec::new(), None);
     for sent in &codes {
         let code = (sent["idea"].as_str().or_else(|| sent.as_str())).unwrap_or("");
         let detail = sent["detail"].as_str().map_or("", str::trim);
@@ -910,11 +954,12 @@ pub(crate) fn as_sketches(
                 "The person cannot pick from a title and a short sketch: say what happens in each video. ideas:[{one}, ...]"
             )));
         }
-        let (label, ops) = kept_idea(data_dir, project_id, code, sheet).ok_or_else(|| {
+        let (label, ops, long) = kept_idea(data_dir, project_id, code, sheet).ok_or_else(|| {
             bad(format!(
                 "No idea {code} is kept: look {{mode:\"variants\", ideas:[...]}} makes a sheet of them."
             ))
         })?;
+        plays = long;
         let own = (sent["name"].as_str().map(str::trim))
             .filter(|name| !name.is_empty() && !name.starts_with('<'));
         let name = own.map_or(label, str::to_string);
@@ -937,13 +982,14 @@ pub(crate) fn as_sketches(
     map.remove("sheet");
     map.insert("kind".to_string(), json!("sketch"));
     map.insert("options".to_string(), Value::Array(options));
-    if map.get("to").is_none_or(Value::is_null) {
+    // A story is seen to its end; a moment stops with its moves.
+    if plays.is_none() && map.get("to").is_none_or(Value::is_null) {
         map.insert("endsWithMoves".to_string(), json!(true));
     }
     for (key, value) in [
         ("question", json!("Which idea should I make?")),
         ("from", json!(0.0)),
-        ("to", json!(seconds.min(CLIP_SECONDS))),
+        ("to", json!(plays.unwrap_or(seconds.min(CLIP_SECONDS)))),
     ] {
         map.entry(key).or_insert(value);
     }

@@ -49,7 +49,9 @@ pub fn ask_size(width: u32, height: u32, shown_height: f32, full_quality: bool) 
 pub enum StageFrame {
     Drawn {
         image: Arc<RenderImage>,
-        project_id: String,
+        /// What it is a frame of.
+        document: Arc<Document>,
+        time_secs: f64,
     },
     /// The frame just drawn was also kept as a shot card's small picture.
     ShotPictureKept,
@@ -195,7 +197,8 @@ fn paint(shared: &Shared, library: &MediaLibrary, tx: &mpsc::UnboundedSender<Sta
                 let sent = image.map(|image| {
                     tx.send(StageFrame::Drawn {
                         image,
-                        project_id: ask.document.id.clone(),
+                        document: Arc::clone(&ask.document),
+                        time_secs: ask.time_secs,
                     })
                 });
                 if matches!(sent, Some(Err(_))) {

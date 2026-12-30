@@ -1,8 +1,6 @@
 //! The panels a Settings tile grows into: every option of that tile, as rows.
 
-use cecil_schema::{
-    ALWAYS_ASK_KINDS, AUTO_KINDS, AppIcon, ApprovalMode, CURATED_STAGE_PACKS, ThreeStops,
-};
+use cecil_schema::{AppIcon, CURATED_STAGE_PACKS};
 use gpui::{
     AnyElement, App, Div, ElementId, FontWeight, ObjectFit, Role, SharedString, Toggled, Window,
     div, img, prelude::*, px,
@@ -13,8 +11,7 @@ use crate::components::{control_wash, optical_glass_slider_interactive};
 use crate::export_menu::{FORMATS, format_words};
 use crate::motion::{MotionSpec, lerp};
 use crate::new_video::load_stage_theme_assets_by_id;
-use crate::settings::{PerfPreset, SettingsEvent, copy_path_words, format_bytes, note_path_copied};
-use crate::show_first::{STOPS_OFF, STOPS_ON};
+use crate::settings::{SettingsEvent, format_bytes};
 use crate::state::{AppState, STAGE_THEMES, SettingsSection, StageBackgroundMode, StageMotionMode};
 use crate::theme::{BundledFonts, CecilTheme, ThemePreference, hex, hexa};
 use crate::tool_browser::check_mark;
@@ -65,7 +62,7 @@ where
     F: Fn(SettingsEvent, &mut Window, &mut App) + Clone + 'static,
 {
     let body = match section {
-        SettingsSection::General => div(),
+        SettingsSection::General | SettingsSection::Usage => div(),
         SettingsSection::Theme => theme_panel(state, theme, on_event),
         SettingsSection::Home => {
             home_panel(state, panel_w, browse_packs_open, theme, fonts, on_event)
@@ -78,10 +75,15 @@ where
             crate::settings_mods_panel::mods_panel(state, size, theme, fonts, on_event)
         }
         SettingsSection::Video => video_panel(state, theme, on_event),
-        SettingsSection::AskFirst => stops_panel(state, theme, fonts, on_event),
-        SettingsSection::Alerts => alerts_panel(state, theme, on_event),
-        SettingsSection::Performance => performance_panel(state, theme, on_event),
-        SettingsSection::Storage => storage_panel(state, theme, on_event),
+        SettingsSection::AskFirst => {
+            crate::settings_rules::stops_panel(state, panel_w, theme, fonts, on_event)
+        }
+        SettingsSection::Alerts => {
+            crate::settings_alerts::alerts_panel(state, panel_w, theme, on_event)
+        }
+        SettingsSection::Storage => {
+            crate::settings_storage::storage_panel(state, panel_w, theme, fonts, on_event)
+        }
         SettingsSection::Icon => icon_panel(state, panel_w, theme, on_event),
         SettingsSection::Updates => updates_panel(state, panel_w, theme, fonts, on_event),
     };
@@ -213,7 +215,7 @@ where
 
 /// `choices` with a note under the name.
 #[allow(clippy::too_many_arguments)]
-fn noted_choices<F>(
+pub(crate) fn noted_choices<F>(
     id: &str,
     title: &'static str,
     note: Option<&'static str>,
@@ -250,9 +252,24 @@ where
 }
 
 /// `-` value `+`: a number nudged by two small buttons, ids `{key}-dec` and `{key}-inc`.
-fn stepper<F>(
+pub(crate) fn stepper<F>(
     key: &str,
     value: String,
+    dec: SettingsEvent,
+    inc: SettingsEvent,
+    theme: &CecilTheme,
+    on_event: &F,
+) -> Div
+where
+    F: Fn(SettingsEvent, &mut Window, &mut App) + Clone + 'static,
+{
+    wide_stepper(key, (value, 104.0), dec, inc, theme, on_event)
+}
+
+/// `stepper` whose words get `value_w`.
+pub(crate) fn wide_stepper<F>(
+    key: &str,
+    (value, value_w): (String, f32),
     dec: SettingsEvent,
     inc: SettingsEvent,
     theme: &CecilTheme,
@@ -277,7 +294,7 @@ where
         .child(nudge("dec", "-", "Less", dec))
         .child(
             div()
-                .w(px(104.0))
+                .w(px(value_w))
                 .flex()
                 .items_center()
                 .justify_center()
@@ -1043,6 +1060,15 @@ where
             |val| SettingsEvent::SetExportEncoder(val.to_string()),
             theme,
             on_event,
+        ))
+        .child(choices(
+            "render-draft",
+            "Preview width",
+            &[("480", "480 px"), ("640", "640 px"), ("960", "960 px")],
+            |val| s.render_draft_size.to_string() == val,
+            |val| SettingsEvent::SetRenderDraftSize(val.parse().unwrap_or(640)),
+            theme,
+            on_event,
         ));
 
     // The media tools row only shows when cecil cannot export without one of them.
@@ -1160,545 +1186,6 @@ where
             .children(cards),
     )
     .items_start()
-}
-
-// ============================================================================
-// Stop to check
-// ============================================================================
-
-/// The mode cecil is in now, in words.
-fn mode_line(mode: ApprovalMode) -> &'static str {
-    match mode {
-        ApprovalMode::Ask => "Ask is on: cecil asks you before the steps set to Ask me.",
-        ApprovalMode::Auto => "Auto is on: cecil goes on by itself where a row says so.",
-    }
-}
-
-/// What Auto mode does with a row, as it is set now. `None` in Ask mode. Every row has its note
-/// while Auto is on, so a pick changes the words and never the height.
-pub(crate) fn auto_note(mode: ApprovalMode, kind: &str, saved: &str) -> Option<&'static str> {
-    if mode == ApprovalMode::Ask {
-        return None;
-    }
-    Some(match saved.to_ascii_lowercase().as_str() {
-        "allow" => "Goes on in both modes.",
-        "deny" => "Never goes on, also in Auto.",
-        _ if AUTO_KINDS.contains(&kind) => "Auto goes on without asking.",
-        _ => "Auto still asks you.",
-    })
-}
-
-/// The answers a row offers. A kind cecil always asks about has no Allow.
-pub(crate) fn policy_choices(kind: &str) -> &'static [(&'static str, &'static str)] {
-    if ALWAYS_ASK_KINDS.contains(&kind) {
-        &[("ask", "Ask me"), ("deny", "Never")]
-    } else {
-        &[("ask", "Ask me"), ("allow", "Allow"), ("deny", "Never")]
-    }
-}
-
-fn stops_panel<F>(state: &AppState, theme: &CecilTheme, fonts: &BundledFonts, on_event: &F) -> Div
-where
-    F: Fn(SettingsEvent, &mut Window, &mut App) + Clone + 'static,
-{
-    let s = &state.settings;
-    let auto = state.approval_mode == ApprovalMode::Auto;
-    let waits = state.three_stops == ThreeStops::On;
-    let mut body = rows();
-    for (key, title, enabled, event, secs) in [
-        (
-            "board",
-            "Storyboard",
-            s.stop_on_storyboard,
-            SettingsEvent::ToggleStopStoryboard,
-            s.skip_board_under,
-        ),
-        (
-            "rough",
-            "Rough cut",
-            s.stop_on_rough_cut,
-            SettingsEvent::ToggleStopRoughCut,
-            s.skip_rough_under,
-        ),
-        (
-            "color",
-            "Color and type",
-            s.stop_on_color,
-            SettingsEvent::ToggleStopColor,
-            s.skip_color_under,
-        ),
-        (
-            "sound",
-            "Sound mix",
-            s.stop_on_sound,
-            SettingsEvent::ToggleStopSound,
-            s.skip_sound_under,
-        ),
-    ] {
-        let skip = stepper(
-            &format!("skip-{key}"),
-            format!("Under {secs} s"),
-            SettingsEvent::StepSkipUnder {
-                stop: key.to_string(),
-                delta: -5,
-            },
-            SettingsEvent::StepSkipUnder {
-                stop: key.to_string(),
-                delta: 5,
-            },
-            theme,
-            on_event,
-        );
-        body = body.child(setting_row(
-            title,
-            Some(if !enabled {
-                "Never stops here.".into()
-            } else if matches!(key, "board" | "rough") {
-                // Auto does not cover these; the switch over the note box does.
-                if waits { STOPS_ON } else { STOPS_OFF }.into()
-            } else if auto {
-                "Auto goes on here, unless your brief asks for this stop.".into()
-            } else {
-                "Stops so you can check, except in short videos.".into()
-            }),
-            side_by_side()
-                .child(div().opacity(if enabled { 1.0 } else { 0.4 }).child(skip))
-                .child(switch(
-                    &format!("stop-sw-{key}"),
-                    title,
-                    enabled,
-                    event,
-                    theme,
-                    on_event,
-                )),
-        ));
-    }
-
-    // The switch itself is beside the note box; here the mode is only said.
-    body = body
-        .child(word(mode_line(state.approval_mode)))
-        .child(group_title("Ask before", fonts));
-    for (key, title, current) in [
-        (
-            "final-render",
-            "Final render",
-            s.approval_final_render.as_str(),
-        ),
-        (
-            "large-import",
-            "Large import",
-            s.approval_large_import.as_str(),
-        ),
-        (
-            "delete-scene",
-            "Delete a scene",
-            s.approval_delete_scene.as_str(),
-        ),
-        (
-            "delete-project",
-            "Delete a video",
-            s.approval_delete_project.as_str(),
-        ),
-        (
-            "overwrite-export",
-            "Overwrite an export",
-            s.approval_overwrite_export.as_str(),
-        ),
-        (
-            "share-link",
-            "Make a share link",
-            s.approval_share_link.as_str(),
-        ),
-        (
-            "crew-budget",
-            "Extra agents",
-            s.approval_crew_budget.as_str(),
-        ),
-        (
-            "film-site",
-            "Film a web page",
-            s.approval_film_site.as_str(),
-        ),
-        (
-            "film-app",
-            "Record your screen",
-            s.approval_film_app.as_str(),
-        ),
-        (
-            "film-risky",
-            "Press risky buttons",
-            s.approval_film_risky.as_str(),
-        ),
-    ] {
-        body = body.child(noted_choices(
-            &format!("appr-{key}"),
-            title,
-            auto_note(state.approval_mode, key, current),
-            policy_choices(key),
-            |policy| current.eq_ignore_ascii_case(policy),
-            |policy| SettingsEvent::SetApprovalPolicy {
-                key: key.to_string(),
-                policy: policy.to_string(),
-            },
-            theme,
-            on_event,
-        ));
-    }
-
-    body.child(group_title("Counts as big", fonts))
-        .child(setting_row(
-            "Renders over",
-            None,
-            stepper(
-                "appr-frames",
-                format!("{} frames", s.limit_final_render_frames),
-                SettingsEvent::StepFinalRenderFrames(-100),
-                SettingsEvent::StepFinalRenderFrames(100),
-                theme,
-                on_event,
-            ),
-        ))
-        .child(setting_row(
-            "Imports over",
-            None,
-            stepper(
-                "appr-mb",
-                format!("{} MB", s.limit_import_mb),
-                SettingsEvent::StepImportMegabytes(-50),
-                SettingsEvent::StepImportMegabytes(50),
-                theme,
-                on_event,
-            ),
-        ))
-}
-
-// ============================================================================
-// Alerts
-// ============================================================================
-
-fn alerts_panel<F>(state: &AppState, theme: &CecilTheme, on_event: &F) -> Div
-where
-    F: Fn(SettingsEvent, &mut Window, &mut App) + Clone + 'static,
-{
-    use crate::state::NotifyState;
-    let s = &state.settings;
-    let permission: AnyElement = match s.notify_permission {
-        NotifyState::Allowed => word("Allowed").into_any_element(),
-        NotifyState::Unavailable => word("Installed app only").into_any_element(),
-        NotifyState::Ask => button(
-            "notify-allow",
-            "Allow",
-            SettingsEvent::RequestNotifyPermission,
-            theme,
-            on_event,
-        )
-        .into_any_element(),
-        NotifyState::Denied => button(
-            "notify-allow",
-            "Open System Settings",
-            SettingsEvent::OpenExternalInstall(
-                "x-apple.systempreferences:com.apple.Notifications-Settings.extension".to_string(),
-            ),
-            theme,
-            on_event,
-        )
-        .into_any_element(),
-    };
-    let mut list = rows()
-        .child(setting_row(
-            "Questions and finished films",
-            Some("When cecil needs you, saves a film or fails, and you are in another app.".into()),
-            switch(
-                "notify-needs-you",
-                "Questions and finished films",
-                s.notify_needs_you,
-                SettingsEvent::ToggleNotifyNeedsYou,
-                theme,
-                on_event,
-            ),
-        ))
-        .child(setting_row(
-            "Agent stopped",
-            Some("When an agent finishes its turn, and you are in another app.".into()),
-            switch(
-                "notify-quiet",
-                "Agent stopped",
-                s.notify_quiet,
-                SettingsEvent::ToggleNotifyQuiet,
-                theme,
-                on_event,
-            ),
-        ))
-        .child(setting_row("Notifications from macOS", None, permission))
-        .child(setting_row(
-            "Trackpad taps",
-            Some("A small tap under your finger when you pick or drop something.".into()),
-            switch(
-                "trackpad-taps",
-                "Trackpad taps",
-                s.trackpad_taps,
-                SettingsEvent::ToggleTaps,
-                theme,
-                on_event,
-            ),
-        ));
-
-    if cfg!(target_os = "macos") {
-        let total = state.permissions.core_total_count();
-        let allowed = state.permissions.core_allowed_count();
-        let ready = state.permissions.all_core_ready();
-        let summary = if total == 0 {
-            "Screen Recording, Input Monitoring, Accessibility, Microphone, and folders."
-                .to_string()
-        } else if ready {
-            "All core permissions are enabled.".to_string()
-        } else {
-            format!("{allowed} of {total} core permissions enabled.")
-        };
-        let label = if ready || total == 0 {
-            "Manage"
-        } else {
-            "Set up"
-        };
-        list = list.child(setting_row(
-            "Mac permissions",
-            Some(summary.into()),
-            button(
-                "alerts-open-permissions",
-                label,
-                SettingsEvent::OpenPermissions,
-                theme,
-                on_event,
-            ),
-        ));
-    }
-
-    list
-}
-
-// ============================================================================
-// Performance
-// ============================================================================
-
-fn performance_panel<F>(state: &AppState, theme: &CecilTheme, on_event: &F) -> Div
-where
-    F: Fn(SettingsEvent, &mut Window, &mut App) + Clone + 'static,
-{
-    let s = &state.settings;
-    claim_control(ControlRole::PerformancePresets, "settings-perf");
-    let preset_of = |value: &str| match value {
-        "quiet" => PerfPreset::Quiet,
-        "max" => PerfPreset::Max,
-        _ => PerfPreset::Balanced,
-    };
-    // No marker shows when the numbers below are changed by hand.
-    let preset = PerfPreset::of(s);
-    let mut speed = choices(
-        "settings-perf",
-        "Speed",
-        &[
-            ("quiet", "Quiet"),
-            ("balanced", "Balanced"),
-            ("max", "Full"),
-        ],
-        |val| preset == Some(preset_of(val)),
-        |val| SettingsEvent::SetPerformancePreset(preset_of(val)),
-        theme,
-        on_event,
-    );
-    if let Some(preset) = preset {
-        speed = speed.child(div().w_full().text_size(px(15.0)).child(preset.caption()));
-    }
-    rows()
-        .child(speed)
-        .child(choices(
-            "render-par",
-            "Frames at once",
-            &[
-                ("0", "Auto"),
-                ("1", "1"),
-                ("2", "2"),
-                ("4", "4"),
-                ("6", "6"),
-                ("8", "8"),
-            ],
-            |val| s.render_frames_at_once.to_string() == val,
-            |val| SettingsEvent::SetRenderFramesAtOnce(val.parse().unwrap_or(0)),
-            theme,
-            on_event,
-        ))
-        .child(choices(
-            "settings-helper",
-            "Agents at once",
-            &[("1", "1"), ("2", "2"), ("3", "3"), ("4", "4")],
-            |val| s.max_helper_agents.to_string() == val,
-            |val| SettingsEvent::SetMaxHelperAgents(val.parse().unwrap_or(1)),
-            theme,
-            on_event,
-        ))
-        .child(choices(
-            "render-gpu",
-            "Draw films with",
-            &[("auto", "Graphics card"), ("processor", "Processor only")],
-            |val| s.render_gpu.eq_ignore_ascii_case(val),
-            |val| SettingsEvent::SetRenderGpu(val.to_string()),
-            theme,
-            on_event,
-        ))
-        .child(choices(
-            "render-draft",
-            "Preview width",
-            &[("480", "480 px"), ("640", "640 px"), ("960", "960 px")],
-            |val| s.render_draft_size.to_string() == val,
-            |val| SettingsEvent::SetRenderDraftSize(val.parse().unwrap_or(640)),
-            theme,
-            on_event,
-        ))
-        .child(setting_row(
-            "Memory kept free",
-            None,
-            stepper(
-                "render-mem",
-                format!("{}%", s.render_free_mem_pct),
-                SettingsEvent::StepRenderFreeMemPct(-5),
-                SettingsEvent::StepRenderFreeMemPct(5),
-                theme,
-                on_event,
-            ),
-        ))
-        .child(setting_row(
-            "Mac permissions",
-            Some("Screen Recording, Accessibility, Microphone and folders.".into()),
-            button(
-                "render-sys-screenrec",
-                "Check",
-                SettingsEvent::OpenPermissions,
-                theme,
-                on_event,
-            ),
-        ))
-}
-
-// ============================================================================
-// Storage
-// ============================================================================
-
-fn storage_panel<F>(state: &AppState, theme: &CecilTheme, on_event: &F) -> Div
-where
-    F: Fn(SettingsEvent, &mut Window, &mut App) + Clone + 'static,
-{
-    let s = &state.settings;
-    let cache_row = |kind: &'static str,
-                     key: &str,
-                     title: &'static str,
-                     used: u64,
-                     limit_mb: u32,
-                     step_mb: i32,
-                     extra: AnyElement| {
-        setting_row(
-            title,
-            Some(format!("{} used", format_bytes(used)).into()),
-            side_by_side()
-                .child(stepper(
-                    key,
-                    format!("{limit_mb} MB"),
-                    SettingsEvent::StepCacheLimitMb {
-                        kind: kind.to_string(),
-                        delta: -step_mb,
-                    },
-                    SettingsEvent::StepCacheLimitMb {
-                        kind: kind.to_string(),
-                        delta: step_mb,
-                    },
-                    theme,
-                    on_event,
-                ))
-                .child(extra),
-        )
-    };
-    let on_copy = on_event.clone();
-    rows()
-        .child(setting_row(
-            "Data folder",
-            Some(s.storage_path.clone().into()),
-            side_by_side()
-                .child(
-                    cinema::button("storage-copy-path", copy_path_words(), theme)
-                        .size(ButtonSize::Medium)
-                        .width(110.0)
-                        .on_click(move |_, window, cx| {
-                            note_path_copied(window, cx);
-                            on_copy(SettingsEvent::CopyStoragePath, window, cx);
-                        }),
-                )
-                .child(button(
-                    "storage-reveal",
-                    "Show in Finder",
-                    SettingsEvent::OpenStorageFolder,
-                    theme,
-                    on_event,
-                )),
-        ))
-        .child(cache_row(
-            "renders",
-            "cache-r",
-            "Render cache",
-            s.render_cache_used_bytes,
-            s.render_cache_mb,
-            256,
-            button(
-                "cache-r-clear",
-                "Clear",
-                SettingsEvent::ClearCache("renders".into()),
-                theme,
-                on_event,
-            )
-            .into_any_element(),
-        ))
-        .child(cache_row(
-            "preview",
-            "cache-p",
-            "Preview cache",
-            s.preview_cache_used_bytes,
-            s.preview_cache_mb,
-            256,
-            switch(
-                "cache-p-toggle",
-                "Data folder",
-                s.preview_cache_enabled,
-                SettingsEvent::TogglePreviewCache,
-                theme,
-                on_event,
-            )
-            .into_any_element(),
-        ))
-        .child(cache_row(
-            "frames",
-            "cache-f",
-            "Frame cache",
-            s.frame_cache_used_bytes,
-            s.frame_cache_mb,
-            128,
-            button(
-                "cache-f-clear",
-                "Clear",
-                SettingsEvent::ClearCache("frames".into()),
-                theme,
-                on_event,
-            )
-            .into_any_element(),
-        ))
-        .child(setting_row(
-            "Everything cecil can make again",
-            Some("Renders, previews and frames. Your videos stay.".into()),
-            button(
-                "cache-clear-all",
-                "Clear all",
-                SettingsEvent::ClearCache("all".into()),
-                theme,
-                on_event,
-            ),
-        ))
 }
 
 // ============================================================================

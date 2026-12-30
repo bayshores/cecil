@@ -6,13 +6,13 @@ use axum::Json;
 use axum::extract::{Path as AxumPath, State};
 use axum::http::HeaderMap;
 use axum::response::{IntoResponse, Response};
-use cecil_agent::{CallerContext, ToolVerb};
+use cecil_agent::{AgentLog, CallerContext, ToolVerb};
 use serde_json::{Value, json};
 
 use crate::ServerState;
 use crate::auth::{
-    ApiError, HEADER_AGENT, HEADER_CLIENT, HEADER_SESSION, HEADER_SIDE_CHAT, authorize_request,
-    require_owner,
+    ApiError, HEADER_AGENT, HEADER_AGENT_LOG, HEADER_CALL, HEADER_CLIENT, HEADER_SESSION,
+    HEADER_SIDE_CHAT, authorize_request, require_owner,
 };
 
 /// Whether this call answers a question cecil put to the person. `asked` is the person's click in
@@ -51,6 +51,10 @@ pub(super) async fn agent_verb_handler(
         .get(HEADER_SESSION)
         .and_then(|v| v.to_str().ok())
         .map(str::to_string);
+    caller.call_id = headers
+        .get(HEADER_CALL)
+        .and_then(|v| v.to_str().ok())
+        .map(str::to_string);
     caller.client = headers
         .get(HEADER_CLIENT)
         .and_then(|v| v.to_str().ok())
@@ -59,6 +63,10 @@ pub(super) async fn agent_verb_handler(
         .get(HEADER_AGENT)
         .and_then(|v| v.to_str().ok())
         .map(str::to_string);
+    caller.log = headers
+        .get(HEADER_AGENT_LOG)
+        .and_then(|v| v.to_str().ok())
+        .and_then(AgentLog::from_line);
     caller.agent_name = headers
         .get("x-cecil-agent-name")
         .and_then(|v| v.to_str().ok())

@@ -12,6 +12,38 @@ newest day's big changes once, one at a time; Settings > Updates has every day.
 - A line is about one thing people can see or do, in 54 characters or fewer.
 - At most 12 pictures in all: turn the oldest day's big changes into lines when there are more.
 
+## 2026-12-29
+
+### Watch your agent work
+
+The chat shows what your agent is doing right now.
+
+![agent-draws 1020 272 420](whats-new/2026-12-29-chat.jpg)
+
+### Check your AI usage
+
+You can now see how much AI each video took and how much of your plan is left.
+
+![usage 162 52 1114](whats-new/2026-12-29-usage.jpg)
+
+- Your agent can chop up a song and remix it.
+- Your agent asks you less before it shows the video.
+- Watch your agent cut up a song and rearrange it.
+- You can see how much space cecil uses, and clear it.
+- After an update, cecil opens the video you were in.
+- You can watch the storyboard while it is being made.
+- You can see every try of a drawing and compare two.
+- Click a spot in a drawing and say what to change.
+- Every edit is in the chat now. You can undo it there.
+- Your note to one agent no longer gets lost.
+- You can see what your agent will do next.
+- Claude can bring in helpers. You see what each does.
+- The video jumps to whatever your agent is changing.
+- You can see which part each agent is working on.
+- Each agent tells you what it is working on.
+- You can stop one helper while the others keep going.
+- Your agent can draw scribbles around someone who moves.
+
 ## 2026-12-28
 
 ### I show you a draft first
@@ -32,6 +64,14 @@ Ask the AI a question while it works.
 
 ![side-chat 780 398 660](whats-new/2026-12-28-side-chat.jpg)
 
+- I cleaned up the chat box. Extras are under the plus.
+- Click a version and you hear it too, not just see it.
+- Pick between your song and my remix for the video.
+- I can mix the drums, bass and singing of your song.
+- See what I changed in your song, and why.
+- Listen to just the drums, or just the singing.
+- The sound wave shrinks when the song gets quieter.
+- Drawn videos follow the song to its real last chord.
 - If you type a few words, I ask what you have in mind.
 - You can edit or reorder messages before I get to them.
 - Pause, stop and undo are small icons now.
@@ -56,7 +96,7 @@ Ask the AI a question while it works.
 - The model menu looks the same wherever you open it.
 - If you switch to another AI, it gets the chat so far.
 - I can add real sounds now, like paper ripping.
-- I can draw scribbles around a person as they move.
+- Your agent can draw pictures now if you have Codex.
 
 ## 2026-12-27
 

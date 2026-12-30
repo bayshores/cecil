@@ -17,7 +17,7 @@ the screen is not clear yet.
 | --- | --- | --- |
 | C1 One question at a time | One question on a screen, in its biggest words | A question in the panel and another in a card over it |
 | C2 There is always a way out | "None of these", "You decide" and their own words, for every question | A list where nothing fits |
-| C3 One place for the work | What the agent does, what comes next, Stop and the note box stand in one box | Five pieces on top of each other |
+| C3 One place for the work | What the agent does, what comes next and Stop stand right over the note box, which is one line; the rare things are behind its "+" | Five pieces on top of each other, or six equal buttons in one box |
 | C4 Say what comes next | "Next, I'll show you video ideas to pick from." | "Working", "Writing plan" |
 | C5 A button says what it does | "Save video", "Send after this" | "OK", "Queue", "Steer" |
 | C6 Show it | A picture from before and one from after | Only "I changed the title" |
@@ -28,6 +28,8 @@ the screen is not clear yet.
 | C11 No accidents | An answer, a stop or a delete needs a click, or a key with Cmd | A single letter that approves |
 | C12 Plain words | "I made a rough version of your video." | Codes, file paths, "checkpoint", "rev 12" |
 | C13 The smallest window | Stop, Send and every answer in view, or one scroll away | A note box below the edge |
+| C14 Three levels | One very large number, word or picture leads; then the parts, each with its own picture or number; then plain rows | A list where every line has the same size and weight |
+| C15 Only what is true | A number is what the button beside it really changes; a setting is read by the code it names | A size counted in another folder, a choice nobody reads |
 
 Power stays: a rule may move something one click away, never take it out. The keyboard, VoiceOver and
 the commands (`Cmd+K`) still reach it.

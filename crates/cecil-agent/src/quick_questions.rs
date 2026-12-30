@@ -253,7 +253,11 @@ pub(crate) async fn ask(
     }
     let asked = svc
         .agent_state()
-        .update(project_id, |state| save(state, &made))
+        .update(project_id, |state| {
+            let asked = save(state, &made);
+            crate::who_asked::note(svc, state);
+            asked
+        })
         .await??;
     let ids: Vec<&str> = asked
         .iter()

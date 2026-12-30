@@ -3,8 +3,8 @@
 use super::*;
 use crate::state::EditingQueued;
 
-/// What the app wrote in front of the person's words: the clips they had picked.
-const PICKED: &str = "[Selected on timeline: ";
+/// What the app wrote in front of the person's words: the clips they had picked, or the drawing.
+const PICKED: [&str; 2] = ["[Selected on timeline: ", "[About the drawing "];
 
 impl CecilWorkspaceView {
     /// Puts a waiting message in the note box. None is sent while it is edited.
@@ -17,7 +17,9 @@ impl CecilWorkspaceView {
             return;
         };
         let (picked, words) = match item.text.split_once("]\n") {
-            Some((picked, words)) if picked.starts_with(PICKED) => (format!("{picked}]\n"), words),
+            Some((picked, words)) if PICKED.iter().any(|tag| picked.starts_with(tag)) => {
+                (format!("{picked}]\n"), words)
+            }
             _ => (String::new(), item.text.as_str()),
         };
         let words = words.to_string();
@@ -124,7 +126,8 @@ mod tests {
         view.update_in(cx, |v, window, cx| {
             v.live_bridge = Some(bridge);
             v.state.editing_queued = None;
-            v.state.queued_messages[1].text = format!("{PICKED}\"Logo\" (layer:l1)]\nuse blue");
+            v.state.queued_messages[1].text =
+                format!("{}\"Logo\" (layer:l1)]\nuse blue", PICKED[0]);
             v.chat_draft = "half a thought".into();
             v.handle_drawer_event(DrawerEvent::EditQueued("q2".into()), window, cx);
             assert_eq!(v.chat_draft, "use blue");

@@ -6,6 +6,7 @@ use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 
 use cecil_store::current_turn;
+use cecil_store::usage::StartedBy;
 use chrono::Utc;
 use serde_json::{Map, Value, json};
 
@@ -104,7 +105,7 @@ pub fn is_mutating_call(verb: ToolVerb, input: &Value) -> bool {
                 .unwrap_or("list")
                 .trim()
                 .to_ascii_lowercase();
-            !matches!(action.as_str(), "list" | "diff")
+            !matches!(action.as_str(), "list" | "diff" | "usage")
         }
         ToolVerb::Render => {
             let action = input
@@ -321,12 +322,13 @@ async fn settle_before_gate(svc: &AgentService, pid: &str) -> Option<cecil_store
         .ok()
 }
 
-/// The name the app shows for a call: filming is no work on the project's setup, and `notes` does
+/// The name the app shows for a call: filming or drawing is no work on the project's setup, and `notes` does
 /// many jobs of which only one writes the plan.
 fn shown_name(verb: ToolVerb, input: &Value) -> &'static str {
     let action = input.get("action").and_then(Value::as_str);
     match verb {
         ToolVerb::Project if action == Some("record") => "record",
+        ToolVerb::Project if action == Some("draw") => "draw",
         ToolVerb::Notes => crate::notes::shown_name(action),
         _ => verb.as_str(),
     }
@@ -345,7 +347,11 @@ pub(crate) async fn run_verb(
         ToolVerb::Edit => Box::pin(handle_edit(svc, input, caller)).await,
         ToolVerb::Check => Box::pin(handle_check(svc, input, caller)).await,
         ToolVerb::Inspect => Box::pin(handle_inspect(svc, input, caller)).await,
-        ToolVerb::Look => Box::pin(handle_look(svc, input, caller)).await,
+        ToolVerb::Look => {
+            let seen = Box::pin(handle_look(svc, input, caller)).await;
+            crate::look::prune_pictures(svc);
+            seen
+        }
         ToolVerb::Render => Box::pin(handle_render(svc, input, caller)).await,
         ToolVerb::Notes => Box::pin(handle_notes(svc, input, caller)).await,
         ToolVerb::Library => Box::pin(handle_library(svc, input, caller)).await,
@@ -364,11 +370,21 @@ pub async fn dispatch(
     let caller = normalize_caller(&raw_caller);
     let input = crate::call_target::with_project_ids(svc, verb, input).await?;
     let project_id = crate::call_target::project_of_call(svc, verb, &input, &caller);
+    if let Some(log) = &caller.log
+        && (log.by == StartedBy::Cecil
+            || svc.dashboard_state().settings().agents.usage_from_terminal)
+    {
+        let work = crate::usage_watch::work_of(verb, &input);
+        let session = caller.session_id.as_deref();
+        svc.usage()
+            .called(log, session, project_id.as_deref(), work);
+    }
 
     if caller.side_chat {
         return crate::side_call::run(svc, verb, &input, &caller, project_id.as_deref()).await;
     }
 
+    let caller = svc.helpers().as_who_calls(caller).await?;
     let shown_name = shown_name(verb, &input);
 
     // 1. Register/touch crew presence for this caller.
@@ -379,26 +395,12 @@ pub async fn dispatch(
         caller.client.as_deref(),
         project_id.as_deref(),
     );
-    let scene_hint = input
-        .get("scene")
-        .or_else(|| input.get("sceneId"))
-        .and_then(Value::as_str);
-    let layer_hint = input
-        .get("layer")
-        .or_else(|| input.get("layerId"))
-        .and_then(Value::as_str);
-    let time_hint = input.get("at").and_then(Value::as_f64);
-    let why_hint = input.get("why").and_then(Value::as_str);
-    svc.crew().presence_start(
-        svc,
-        &member,
-        project_id.as_deref(),
-        shown_name,
-        scene_hint,
-        layer_hint,
-        time_hint,
-        why_hint,
-    );
+    let work = crate::call_work::CallWork::of(verb, &input);
+    let mut hints = crate::crew::CallHints::of(&input);
+    hints.work = work.as_ref();
+    hints.job = caller.leader.as_ref().map(|_| member.name.as_str());
+    svc.crew()
+        .presence_start(svc, &member, project_id.as_deref(), shown_name, hints);
 
     // 2. Enforce hold and checkpoint stop gates on mutating calls.
     if is_mutating_call(verb, &input) {
@@ -418,15 +420,8 @@ pub async fn dispatch(
             state_for_gate = settled;
         }
         if let Err(gate_err) = check_write_gate(&state_for_gate, &hold, &caller) {
-            svc.crew().presence_done(
-                svc,
-                &member,
-                project_id.as_deref(),
-                shown_name,
-                scene_hint,
-                layer_hint,
-                time_hint,
-            );
+            svc.crew()
+                .presence_done(svc, &member, project_id.as_deref(), shown_name, hints);
             return Err(gate_err);
         }
     }
@@ -434,27 +429,16 @@ pub async fn dispatch(
     // 3. Dispatch to the verb handler.
     let result = run_verb(svc, verb, &input, &caller).await;
 
-    svc.crew().presence_done(
-        svc,
-        &member,
-        project_id.as_deref(),
-        shown_name,
-        scene_hint,
-        layer_hint,
-        time_hint,
-    );
+    svc.crew()
+        .presence_done(svc, &member, project_id.as_deref(), shown_name, hints);
     if caller.channel != "desktop" {
         svc.crew().record_call(
             &member,
             project_id.as_deref(),
             shown_name,
-            why_hint,
+            hints.why,
             result.as_ref().is_ok_and(|r| r.ok),
-            result
-                .as_ref()
-                .ok()
-                .filter(|r| r.ok)
-                .and_then(|r| crate::crew::call_result_line(verb.as_str(), &r.data)),
+            (result.as_ref().ok()).filter(|r| r.ok).map(|r| &r.data),
         );
     }
 
@@ -569,22 +553,7 @@ pub async fn dispatch(
                 if !drains_inbox {
                     return Vec::new();
                 }
-                // A note the agent now reads is being worked on (shown as "working" in the app).
-                let read_notes: Vec<String> = draft
-                    .inbox
-                    .iter()
-                    .filter_map(|item| item.get("noteId").and_then(Value::as_str))
-                    .map(ToString::to_string)
-                    .collect();
-                for note in draft.notes.iter_mut() {
-                    let id = note.get("id").and_then(Value::as_str).unwrap_or("");
-                    if crate::note::is_unread(note)
-                        && read_notes.iter().any(|n| n.eq_ignore_ascii_case(id))
-                    {
-                        note["status"] = json!(crate::note::NoteStatus::Seen);
-                    }
-                }
-                std::mem::take(&mut draft.inbox)
+                crate::notes::read_inbox(draft, &caller)
             })
             .await
         {

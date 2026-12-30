@@ -20,7 +20,7 @@ mod place;
 use place::{area_words, note_area, note_point, note_range, trim_secs};
 
 /// All 34 canonical `notes` actions.
-pub const NOTES_ACTIONS: [&str; 35] = [
+pub const NOTES_ACTIONS: [&str; 36] = [
     "list",
     "add",
     "reply",
@@ -55,6 +55,7 @@ pub const NOTES_ACTIONS: [&str; 35] = [
     "helper",
     "release",
     "publish",
+    "making",
     "deck",
 ];
 
@@ -124,11 +125,12 @@ pub(crate) fn shown_name(action: Option<&str>) -> &'static str {
         "add" | "reply" | "resolve" | "keep" => "notes-reply",
         "viewer" | "critique" | "verdict" | "judge" | "intents" => "notes-review",
         "needs" => "notes-needs",
+        "making" => "draw",
         _ => "notes",
     }
 }
 
-/// Dispatch all 27 `notes` actions persisted via `cecil_store` agent/dashboard state.
+/// Dispatch all 28 `notes` actions persisted via `cecil_store` agent/dashboard state.
 pub async fn handle_notes(
     svc: &AgentService,
     input: &Value,
@@ -162,7 +164,7 @@ pub async fn handle_notes(
     }
 
     match raw_action.as_str() {
-        "list" | "get" => action_list(svc, &project_id, input).await,
+        "list" | "get" => action_list(svc, &project_id, input, caller).await,
         "set_plan" | "set-plan" | "plan" | "plan_done" => {
             action_set_plan(svc, &project_id, input, caller).await
         }
@@ -180,6 +182,7 @@ pub async fn handle_notes(
         "withdraw" => action_withdraw(svc, &project_id, input).await,
         "helper" | "release" => action_crew(svc, &project_id, input, caller, &raw_action),
         "publish" => crate::publish::notes_publish(svc, &project_id, input).await,
+        "making" => crate::making::notes_making(svc, &project_id, input).await,
         "deck" => Box::pin(crate::deck_notes::notes_deck(svc, &project_id, input)).await,
         "add" => action_add(svc, &project_id, input, caller).await,
         "reply" => action_reply(svc, &project_id, input, caller).await,
@@ -221,8 +224,8 @@ pub async fn handle_notes(
         "tries" | "try" | "ask" => action_tries(svc, &project_id, input, caller).await,
         "pick" => action_pick(svc, &project_id, input, caller).await,
         "judge" => action_judge(svc, &project_id, input).await,
-        "inbox" => action_inbox(svc, &project_id).await,
-        "ack" => action_ack(svc, &project_id, input).await,
+        "inbox" => action_inbox(svc, &project_id, caller).await,
+        "ack" => action_ack(svc, &project_id, input, caller).await,
         "summary" => action_summary(svc, &project_id).await,
         "reactions" => action_reactions(svc, &project_id, input).await,
         "intents" => Box::pin(crate::viewer::notes_intents(svc, &project_id, input)).await,
@@ -252,6 +255,7 @@ async fn action_list(
     svc: &AgentService,
     project_id: &str,
     input: &Value,
+    caller: &CallerContext,
 ) -> Result<ToolResponse, AgentError> {
     let state = svc.agent_state().read(project_id).await?;
     let status_filter = input
@@ -263,6 +267,7 @@ async fn action_list(
     let filtered: Vec<Value> = state
         .notes
         .iter()
+        .filter(|n| may_read(n, caller))
         .filter(|n| {
             let st = n.get("status").and_then(Value::as_str).unwrap_or("open");
             match status_filter.as_deref() {
@@ -318,6 +323,14 @@ async fn action_add(
         .filter(|s| !s.is_empty())
         .ok_or_else(|| AgentError::InvalidInput("add requires non-empty text.".to_string()))?;
 
+    // to: the sessions of the agents the person writes to, one or a whole team.
+    let to: Vec<&str> = match &input["to"] {
+        Value::Array(many) => many.iter().filter_map(Value::as_str).collect(),
+        one => one.as_str().into_iter().collect(),
+    };
+    if !to.is_empty() {
+        person_only(caller, "say which agent a note is for")?;
+    }
     let author = author_name(input, caller);
     let pinned = input
         .get("pin")
@@ -366,6 +379,7 @@ async fn action_add(
                 }),
                 author: Some(author.clone()),
                 text: text.to_string(),
+                to: (to.len() == 1).then(|| to[0].to_string()),
                 extra: Default::default(),
             }
             .to_value();
@@ -390,6 +404,15 @@ async fn action_add(
             }
             if let Some([x, y]) = point {
                 item["point"] = json!({ "x": x, "y": y });
+            }
+            for one in &to {
+                let id = item["id"].as_str().unwrap_or_default();
+                let at = time.map(|t| format!(" (at {} s)", trim_secs(t)));
+                let words = format!("{id}: {text}{}", at.unwrap_or_default());
+                let mut line = inbox_entry("note", words);
+                line["noteId"] = json!(id);
+                line["to"] = json!(one);
+                state.inbox.push(line);
             }
             state.notes.push(item.clone());
             if state.notes.len() > MAX_NOTES {
@@ -686,6 +709,57 @@ const PERSON_SAYS: [&str; 12] = [
     "pick",
     "verdict",
 ];
+
+/// The person sees every note; an agent those for everyone and its own.
+fn may_read(saved: &Value, caller: &CallerContext) -> bool {
+    by_person(caller) || crate::note::is_for(saved, caller)
+}
+
+/// The inbox lines this call brings its agent. A line for another agent waits for that one.
+pub(crate) fn read_inbox(
+    state: &mut cecil_store::AgentState,
+    caller: &CallerContext,
+) -> Vec<Value> {
+    let (read, kept): (Vec<_>, Vec<_>) = std::mem::take(&mut state.inbox)
+        .into_iter()
+        .partition(|line| crate::note::is_for(line, caller));
+    state.inbox = kept;
+    // A note the agent now reads is being worked on (shown as "working" in the app).
+    let ids: Vec<&str> = read.iter().filter_map(|l| l["noteId"].as_str()).collect();
+    for note in state.notes.iter_mut() {
+        let id = note["id"].as_str().unwrap_or_default();
+        if crate::note::is_unread(note) && ids.iter().any(|n| n.eq_ignore_ascii_case(id)) {
+            note["status"] = json!(NoteStatus::Seen);
+        }
+    }
+    read
+}
+
+impl AgentService {
+    /// The agent of `session` ended: what it did not read is for whoever calls next.
+    pub async fn free_notes_for(&self, project_id: &str, session: &str) -> Result<(), AgentError> {
+        let kept = self.agent_state().read(project_id).await?;
+        let left = |saved: &Value| saved["to"].as_str() == Some(session);
+        if !kept.inbox.iter().any(left) {
+            return Ok(());
+        }
+        self.agent_state()
+            .update(project_id, |state| {
+                let ids: Vec<Value> = (state.inbox.iter())
+                    .filter(|line| left(line))
+                    .map(|line| line["noteId"].clone())
+                    .collect();
+                let notes = state.notes.iter_mut().filter(|n| ids.contains(&n["id"]));
+                for saved in notes.chain(state.inbox.iter_mut().filter(|line| left(line))) {
+                    if let Some(fields) = saved.as_object_mut() {
+                        fields.remove("to");
+                    }
+                }
+            })
+            .await?;
+        Ok(())
+    }
+}
 
 fn person_only(caller: &CallerContext, what: &str) -> Result<(), AgentError> {
     if by_person(caller) {
@@ -1762,6 +1836,7 @@ async fn action_tries(
     input: &Value,
     caller: &CallerContext,
 ) -> Result<ToolResponse, AgentError> {
+    let input = &crate::tries::lists_from_text(input);
     if input.get("pick").is_some()
         && input.get("options").is_none()
         && input.get("variants").is_none()
@@ -1800,67 +1875,22 @@ async fn action_tries(
         && input.get("answer").is_none();
     let kind = input.get("kind").and_then(Value::as_str);
 
-    // Sound-first auditioning: 3 contrasting non-game audio direction options (energy arc,
-    // song moves like dropout/tape-stop/muffle, and CLAP/editorial foley SFX palette).
+    // The song as recorded beside the agent's own remix of it.
     if no_explicit_choices && kind == Some("sound") {
-        let entry = svc.store().get_project_readonly(project_id).await?;
-        let doc = entry.as_ref().map(|e| e.document.as_ref());
-        let state = svc.agent_state().read(project_id).await?;
-        let (options, has_ops, dur, not_placed) = Box::pin(
-            crate::footage_compose::synthesize_sound_auditions(svc, doc, &state, input),
-        )
-        .await?;
-        let question = input
-            .get("question")
-            .or_else(|| input.get("prompt"))
-            .or_else(|| input.get("title"))
-            .and_then(Value::as_str)
-            .filter(|s| !s.trim().is_empty())
-            .unwrap_or("Which sound direction fits best?");
-        let mut sound_input = json!({
-            "kind": "sound",
-            "question": question,
-            "topic": input.get("topic").and_then(Value::as_str).unwrap_or("sound direction"),
-            "options": options,
-        });
-        if has_ops {
-            sound_input["from"] = json!(0.0);
-            sound_input["to"] = json!(dur);
-        }
-        let prepared = if has_ops && doc.is_some() {
-            Box::pin(crate::try_clips::prepare_round(
-                svc,
-                project_id,
-                &sound_input,
-            ))
-            .await?
-        } else {
-            None
-        };
-        let extra_keys = [
-            "musicArc",
-            "songMoves",
-            "sfxPalette",
-            "resolvedSfx",
-            "soundDirection",
-            "soundDna",
-        ];
-        let kept = Some((options.as_slice(), extra_keys.as_slice()));
+        let two = crate::two_mixes::round(svc, project_id, input).await?;
+        let prepared = Box::pin(crate::try_clips::prepare_round(svc, project_id, &two)).await?;
+        let options = two["options"].as_array().cloned().unwrap_or_default();
+        let kept = Some((options.as_slice(), ["marks"].as_slice()));
         let (round, rendering, event) =
-            crate::try_rounds::start_round(svc, project_id, &sound_input, kept, prepared).await?;
+            crate::try_rounds::start_round(svc, project_id, &two, kept, prepared).await?;
+        let note = (two["note"].as_str()).map_or_else(String::new, |note| format!(" {note}"));
         let id = round.get("id").and_then(Value::as_str).unwrap_or("?");
         let q = round.get("question").and_then(Value::as_str).unwrap_or("");
         let mut resp = ToolResponse::ok(
             json!({ "projectId": project_id, "round": round }),
-            if rendering {
-                format!(
-                    "Created sound audition round {id}: {q} Its 3 contrasting audio directions render in the background; look {{mode:\"try\"}} inspects them.{not_placed}"
-                )
-            } else {
-                format!(
-                    "Created sound audition round {id}: {q} Pick A, B, or C to lock the music energy arc, song moves, and editorial SFX palette before animating.{not_placed}"
-                )
-            },
+            format!(
+                "Round {id}: {q} The original and your remix render over the same picture, equally loud; the person picks one by ear in cecil. notes {{action:\"wait\", id:\"{id}\"}} waits for it, and the picked mix is then in the video.{note}"
+            ),
         )
         .with_events(vec![event]);
         if rendering {
@@ -1967,7 +1997,9 @@ async fn action_tries(
                     "Created try round {id}: {q} Its clips render one after another; look {{mode:\"try\"}} shows them once ready.{missing_fonts}"
                 )
             } else {
-                format!("Created try round {id}: {q}")
+                format!(
+                    "Created try round {id}: {q} It has no pictures, so the person picks from the words alone. To show each choice, ask again with kind:\"try\" and in each option the ops that make it: the new round takes its place."
+                )
             },
         )
         .with_events(vec![event]));
@@ -2156,8 +2188,13 @@ async fn action_judge(
     .with_events(vec![event]))
 }
 
-async fn action_inbox(svc: &AgentService, project_id: &str) -> Result<ToolResponse, AgentError> {
-    let state = svc.agent_state().read(project_id).await?;
+async fn action_inbox(
+    svc: &AgentService,
+    project_id: &str,
+    caller: &CallerContext,
+) -> Result<ToolResponse, AgentError> {
+    let mut state = svc.agent_state().read(project_id).await?;
+    state.inbox.retain(|item| may_read(item, caller));
     Ok(ToolResponse::ok(
         json!({
             "projectId": project_id,
@@ -2172,6 +2209,7 @@ async fn action_ack(
     svc: &AgentService,
     project_id: &str,
     input: &Value,
+    caller: &CallerContext,
 ) -> Result<ToolResponse, AgentError> {
     let target_id = input
         .get("id")
@@ -2186,12 +2224,11 @@ async fn action_ack(
             let before = state.inbox.len();
             if let Some(ref wanted) = target_id {
                 state.inbox.retain(|item| {
-                    item.get("id")
-                        .and_then(Value::as_str)
-                        .is_none_or(|id| !id.eq_ignore_ascii_case(wanted))
+                    let id = item["id"].as_str().unwrap_or_default();
+                    !id.eq_ignore_ascii_case(wanted) || !may_read(item, caller)
                 });
             } else {
-                state.inbox.clear();
+                state.inbox.retain(|item| !may_read(item, caller));
             }
             before.saturating_sub(state.inbox.len())
         })

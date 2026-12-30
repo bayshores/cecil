@@ -6,10 +6,16 @@
 //! - No `"A · B"` dot-separated label strings and no connection jargon.
 
 mod board_view;
+mod crew;
+mod edits;
 mod film_stage;
 mod on_stage;
+pub mod song_stage;
+pub mod tries;
 
 pub use board_view::{BoardMoment, BoardVersion, BoardView, OpenVersions};
+pub use crew::{CREW_RECENT_SHOWN, CrewCallChip, CrewMember, WorkPlace};
+pub use edits::{ActivityTurn, EditState, InspectedFrame, ToolCallItem};
 pub use film_stage::{
     AddressChange, FilmAsk, FilmDesk, FilmMoment, FilmScene, ShootOver, film_place, plain_address,
     still_to_film,
@@ -84,10 +90,11 @@ pub enum SettingsSection {
     Video,
     AskFirst,
     Alerts,
-    Performance,
     Storage,
     Icon,
     Updates,
+    /// A page of its own, not a panel.
+    Usage,
 }
 
 impl SettingsSection {
@@ -101,10 +108,10 @@ impl SettingsSection {
             Self::Video => "Video",
             Self::AskFirst => "Stop to check",
             Self::Alerts => "Alerts",
-            Self::Performance => "Performance",
             Self::Storage => "Storage",
             Self::Icon => "App icon",
             Self::Updates => "Updates",
+            Self::Usage => "Usage",
         }
     }
 }
@@ -1060,7 +1067,7 @@ pub struct WorkStep {
     pub result: String,
     #[serde(default)]
     pub failed: bool,
-    /// When the call finished, in Unix milliseconds.
+    /// When the call finished, or began while it still runs, in Unix milliseconds.
     #[serde(default)]
     pub at_ms: Option<i64>,
     /// What the call touched: a command, path, pattern, query or URL (secrets masked).
@@ -1117,6 +1124,9 @@ pub struct ChatMessage {
     pub is_user: bool,
     pub text: String,
     pub timestamp_label: String,
+    /// When it was said, in Unix milliseconds. `None` for words still on their way.
+    #[serde(default)]
+    pub at_ms: Option<i64>,
     pub frame_time_secs: Option<f64>,
     pub is_frame_note: bool,
     /// The steps taken after this message, up to the next one.
@@ -1160,98 +1170,6 @@ pub struct EditingQueued {
     pub picked: String,
     /// What was in the note box before, given back after the edit.
     pub draft: String,
-}
-
-/// Single tool call inside Drawer -> `Activity`.
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
-pub struct ToolCallItem {
-    pub id: String,
-    pub agent_index: usize,
-    pub summary: String,
-    pub tool_name: String,
-    pub detail: String,
-    pub duration_label: String,
-    pub can_see: bool,
-    pub can_undo: bool,
-    pub inspected_frames: Vec<InspectedFrame>,
-}
-
-/// Inspected frame tile shown inline inside `Activity` when `See` is opened.
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
-pub struct InspectedFrame {
-    pub label: String,
-    pub time_secs: f64,
-    pub note: String,
-    /// The scene the frame was rendered from (the timeline marks frames of the shown scene).
-    #[serde(default)]
-    pub scene_id: String,
-}
-
-/// Chronological edit turn grouping tool calls inside `Activity`.
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
-pub struct ActivityTurn {
-    pub id: String,
-    pub number: u32,
-    pub summary: String,
-    pub timestamp_label: String,
-    pub expanded: bool,
-    pub can_undo: bool,
-    pub calls: Vec<ToolCallItem>,
-    /// The turn changed the video and is not undone: the person may revert it, newest or not.
-    #[serde(default)]
-    pub can_revert: bool,
-    /// Layers the turn's saves added or changed.
-    #[serde(default)]
-    pub changed_layer_ids: Vec<String>,
-    /// The version the turn's last save made (0 when it saved nothing).
-    #[serde(default)]
-    pub after_rev: u64,
-    /// Frames the agent rendered to look at during the turn.
-    #[serde(default)]
-    pub looked: Vec<InspectedFrame>,
-}
-
-impl ActivityTurn {
-    /// The turn saved something. A turn that only looked at the video is not an edit.
-    pub fn edited(&self) -> bool {
-        self.after_rev > 0 || !self.calls.is_empty()
-    }
-}
-
-/// Active agent session. Its card shows for one agent too; the multi-agent controls (watch,
-/// pause, stop) only appear when `crew.len() >= 2`.
-#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
-pub struct CrewMember {
-    pub id: String,
-    pub index: usize,
-    pub status: String,
-    pub working: bool,
-    pub watched: bool,
-    pub task_summary: String,
-    /// The app the agent runs in ("Claude Code", "Codex"); empty when it did not say.
-    #[serde(default)]
-    pub app: String,
-    /// Optional model identifier reported by the agent (`CECIL_AGENT_MODEL`).
-    #[serde(default)]
-    pub model: String,
-    /// Optional role label reported by the agent (`CECIL_AGENT_ROLE`).
-    #[serde(default)]
-    pub role: String,
-    /// Its recent finished calls, newest first (at most `CREW_RECENT_SHOWN`).
-    #[serde(default)]
-    pub recent: Vec<CrewCallChip>,
-}
-
-/// Recent calls shown on an agent's card.
-pub const CREW_RECENT_SHOWN: usize = 4;
-
-/// One recent call on an agent's card: the tool, whether it worked, and the agent's reason.
-#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
-pub struct CrewCallChip {
-    pub verb: String,
-    pub ok: bool,
-    #[serde(default)]
-    pub why: String,
 }
 
 /// What the agent studies now: references this turn's inspire calls found, and the project's
@@ -1374,6 +1292,17 @@ pub struct DecisionPayload {
     pub film: Option<FilmAsk>,
     #[serde(default)]
     pub quick: QuickAsk,
+    /// The versions are mixes of one song, picked by ear: what each changes (`mix_choices`).
+    /// Empty for every other question.
+    #[serde(default)]
+    pub mixes: Vec<Vec<MixMark>>,
+}
+
+/// What a mix changes at a second of its clip.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct MixMark {
+    pub at: f64,
+    pub words: String,
 }
 
 /// How a question with answers to tap is answered (`quick_ask`).
@@ -1384,6 +1313,13 @@ pub struct QuickAsk {
     pub picked: Vec<usize>,
     /// The answers have clips, which play on the big picture.
     pub clips: bool,
+    /// The answers are about one picture, which is on the big picture and not in their rows.
+    #[serde(default)]
+    pub one_picture: bool,
+    /// The person wrote to this question and the agent has not answered yet: how many messages of
+    /// the agent there were then.
+    #[serde(default)]
+    pub wrote: Option<usize>,
 }
 
 /// A question that a message in the chat answers.
@@ -1425,6 +1361,21 @@ pub struct StoryboardShot {
     pub title: String,
     pub duration_secs: f64,
     pub selected: bool,
+}
+
+impl StoryboardShot {
+    /// The name to write on its picture. `None` for a number that stands in for one ("Scene 1").
+    pub fn own_name(&self) -> Option<&str> {
+        let name = self.title.trim();
+        let number = ["scene", "shot"].iter().find_map(|word| {
+            let start = name.get(..word.len())?;
+            start
+                .eq_ignore_ascii_case(word)
+                .then(|| &name[word.len()..])
+        });
+        let says_nothing = number.unwrap_or(name).chars().all(|c| !c.is_alphabetic());
+        (!says_nothing).then_some(name)
+    }
 }
 
 /// Share capability link shown in the anchored Share popover.
@@ -1472,9 +1423,10 @@ pub struct SettingsState {
     pub agent_efforts: std::collections::BTreeMap<String, String>,
     pub channels_enabled: bool,
     pub web_media_search: bool,
+    /// Count what agents started in a terminal use on videos here.
+    pub usage_from_terminal: bool,
     pub freesound_key: String,
     pub external_agent_label: Option<String>,
-    pub max_helper_agents: u8,
     // Stops
     pub stop_on_storyboard: bool,
     pub stop_on_rough_cut: bool,
@@ -1495,6 +1447,7 @@ pub struct SettingsState {
     pub approval_film_site: String,
     pub approval_film_app: String,
     pub approval_film_risky: String,
+    pub approval_draw_picture: String,
     pub limit_final_render_frames: u32,
     pub limit_import_mb: u32,
     // Export
@@ -1506,9 +1459,7 @@ pub struct SettingsState {
     pub export_quality: String,
     pub export_folder: String,
     // Render & readiness
-    pub render_gpu: String,
-    pub render_frames_at_once: u8,
-    pub render_free_mem_pct: u8,
+    pub max_helper_agents: u8,
     pub render_draft_size: u16,
     pub ffmpeg_ok: bool,
     pub ffprobe_ok: bool,
@@ -1531,6 +1482,9 @@ pub struct SettingsState {
     pub storage_used_label: String,
     pub render_cache_mb: u32,
     pub render_cache_used_bytes: u64,
+    /// Finished videos in cecil's own folder: clearing keeps them.
+    #[serde(default)]
+    pub kept_videos_bytes: u64,
     pub preview_cache_enabled: bool,
     pub preview_cache_mb: u32,
     pub preview_cache_used_bytes: u64,
@@ -1559,6 +1513,7 @@ impl SettingsState {
             "film-site" => &mut self.approval_film_site,
             "film-app" => &mut self.approval_film_app,
             "film-risky" => &mut self.approval_film_risky,
+            "draw-picture" => &mut self.approval_draw_picture,
             _ => return,
         };
         *rule = policy;
@@ -1590,9 +1545,9 @@ impl Default for SettingsState {
             agent_efforts: std::collections::BTreeMap::new(),
             channels_enabled: false,
             web_media_search: true,
+            usage_from_terminal: true,
             freesound_key: String::new(),
             external_agent_label: None,
-            max_helper_agents: 2,
             stop_on_storyboard: true,
             stop_on_rough_cut: true,
             stop_on_color: false,
@@ -1611,6 +1566,7 @@ impl Default for SettingsState {
             approval_film_site: "ask".to_string(),
             approval_film_app: "ask".to_string(),
             approval_film_risky: "ask".to_string(),
+            approval_draw_picture: "ask".to_string(),
             limit_final_render_frames: 600,
             limit_import_mb: 200,
             export_encoder: "auto".to_string(),
@@ -1620,9 +1576,7 @@ impl Default for SettingsState {
             export_fps: 30,
             export_quality: "standard".to_string(),
             export_folder: String::new(),
-            render_gpu: "auto".to_string(),
-            render_frames_at_once: 0,
-            render_free_mem_pct: 20,
+            max_helper_agents: 5,
             render_draft_size: 640,
             ffmpeg_ok: true,
             ffprobe_ok: true,
@@ -1637,6 +1591,7 @@ impl Default for SettingsState {
             storage_used_label: "420 MB".to_string(),
             render_cache_mb: 2048,
             render_cache_used_bytes: 0,
+            kept_videos_bytes: 0,
             preview_cache_enabled: true,
             preview_cache_mb: 1024,
             preview_cache_used_bytes: 0,
@@ -1719,6 +1674,9 @@ pub struct AppState {
     /// The extras cecil can add to itself; empty until the first look.
     #[serde(skip)]
     pub mods: Vec<cecil_agent::mods::Mod>,
+    /// What the agents used, and what of it the Usage page shows.
+    #[serde(skip)]
+    pub usage: crate::settings_usage::UsageView,
     pub screen: AppScreen,
     pub stage_mode: StageMode,
     pub drawer_tab: DrawerTab,
@@ -1747,6 +1705,9 @@ pub struct AppState {
     pub activity_raw_calls: bool,
     pub overlay: OverlayState,
     pub crew: Vec<CrewMember>,
+    /// Helpers that were done a moment ago: the timeline still shows their last change.
+    #[serde(default)]
+    pub crew_leaving: Vec<CrewMember>,
 
     // New Video composer state
     pub new_video_prompt: String,
@@ -1770,6 +1731,9 @@ pub struct AppState {
     #[serde(default)]
     pub home_vault_open: bool,
     pub needs_items: Vec<NeedsItem>,
+    /// The video an agent works on right now, whichever app the agent runs in.
+    #[serde(default)]
+    pub agent_works_on: Option<String>,
 
     // Secondary screens & overlays parity state
     pub projects: Vec<ProjectMeta>,
@@ -1833,6 +1797,12 @@ pub struct AppState {
     /// Short live instruction shown in the header while walking a step.
     #[serde(default)]
     pub permissions_hint: Option<String>,
+    /// The list behind the note box's "+" is open.
+    #[serde(default)]
+    pub note_menu_open: bool,
+    /// The row of it the arrow keys are on.
+    #[serde(default)]
+    pub note_menu_lit: Option<usize>,
     /// The chat's agent picker is open. Home's is `new_video_popover`.
     #[serde(default)]
     pub model_switch_open: bool,
@@ -1918,7 +1888,7 @@ impl AppState {
     /// True when the active stage has no visual layers to show yet (either completely empty, or
     /// the agent is actively building and has only added audio tracks or a blank scene so far).
     pub fn stage_awaiting_visuals(&self) -> bool {
-        if self.plays_choices() || self.board.is_some() {
+        if self.plays_choices() || self.board.is_some() || self.drawings_on_stage().is_some() {
             // The choices have pictures of their own, and a storyboard plays its film.
             return false;
         }
@@ -1937,7 +1907,7 @@ impl AppState {
             || !self.lanes.voice.is_empty()
             || !self.lanes.captions.is_empty()
             || !self.lanes.agents.is_empty();
-        if has_timeline_items || self.picks_on_film() {
+        if has_timeline_items || self.picks_on_film() || self.drawings_on_stage().is_some() {
             return true;
         }
         if self.scenes.is_empty() {
@@ -2076,6 +2046,7 @@ impl AppState {
             video: OpenVideo::empty(),
             app_version: env!("CARGO_PKG_VERSION").to_string(),
             connections: None,
+            usage: Default::default(),
             mods: Vec::new(),
             screen: AppScreen::YourVideo,
             stage_mode: StageMode::NewVideo,
@@ -2094,6 +2065,7 @@ impl AppState {
             activity_raw_calls: false,
             overlay: OverlayState::None,
             crew: Vec::new(),
+            crew_leaving: Vec::new(),
             new_video_prompt: String::new(),
             new_video_format: "16:9 1080p".to_string(),
             new_video_aspect: "16:9".to_string(),
@@ -2111,6 +2083,7 @@ impl AppState {
             redo_popover_open: false,
             home_vault_open: false,
             needs_items: Vec::new(),
+            agent_works_on: None,
             projects: Vec::new(),
             render_done: None,
             render_failed: None,
@@ -2137,6 +2110,8 @@ impl AppState {
             permissions_active_step: None,
             permissions_active_folder: None,
             permissions_hint: None,
+            note_menu_open: false,
+            note_menu_lit: None,
             model_switch_open: false,
             model_switch_provider: None,
             model_switch_pending: None,
@@ -2295,6 +2270,7 @@ impl AppState {
                 text: "Make an 18-second launch teaser with bold yellow accents and crisp cuts."
                     .to_string(),
                 timestamp_label: "14:10".to_string(),
+                at_ms: None,
                 frame_time_secs: None,
                 is_frame_note: false,
                 work_steps: Vec::new(),
@@ -2309,6 +2285,7 @@ impl AppState {
                 text: "Built the three-beat cut and aligned the opening title to the downbeat."
                     .to_string(),
                 timestamp_label: "14:11".to_string(),
+                at_ms: None,
                 frame_time_secs: None,
                 is_frame_note: false,
                 work_steps: vec![
@@ -2333,6 +2310,7 @@ impl AppState {
                 is_user: true,
                 text: "Bring the title in 4 frames earlier so it hits the snare.".to_string(),
                 timestamp_label: "14:12".to_string(),
+                at_ms: None,
                 frame_time_secs: Some(4.2),
                 is_frame_note: true,
                 work_steps: Vec::new(),
@@ -2344,9 +2322,10 @@ impl AppState {
         state.activity_turns = vec![ActivityTurn {
             id: "turn-3".to_string(),
             number: 3,
-            summary: "Edit 3: tightened opening title cut".to_string(),
-            timestamp_label: "14:12".to_string(),
-            expanded: true,
+            summary: "The opening title comes in earlier".to_string(),
+            state: EditState::Made,
+            by_person: false,
+            at_ms: None,
             can_undo: true,
             calls: vec![
                 ToolCallItem {
@@ -2393,15 +2372,24 @@ impl AppState {
         }];
         state.crew = vec![
             CrewMember {
+                helper: false,
+                came_ms: 0,
+                place: None,
+                why: String::new(),
+                saved_rev: None,
+                last_call_ms: 0,
+                looks_at: None,
                 id: "agent-1".to_string(),
                 index: 0,
                 status: "Editing opening title".to_string(),
                 working: true,
                 watched: true,
                 task_summary: "Timing typography to beat".to_string(),
+                next: String::new(),
                 app: "Claude Code".to_string(),
                 model: String::new(),
                 role: String::new(),
+                since_ms: None,
                 recent: ["edit", "look", "check"]
                     .iter()
                     .map(|verb| CrewCallChip {
@@ -2412,15 +2400,24 @@ impl AppState {
                     .collect(),
             },
             CrewMember {
+                helper: false,
+                came_ms: 0,
+                place: None,
+                why: String::new(),
+                saved_rev: None,
+                last_call_ms: 0,
+                looks_at: None,
                 id: "agent-2".to_string(),
                 index: 1,
                 status: "Lighting 3D turntable".to_string(),
                 working: true,
                 watched: false,
                 task_summary: "Adjusting rim light angle".to_string(),
+                next: String::new(),
                 app: "Codex".to_string(),
                 model: String::new(),
                 role: String::new(),
+                since_ms: None,
                 recent: vec![CrewCallChip {
                     verb: "inspect".to_string(),
                     ok: true,
@@ -2608,6 +2605,7 @@ impl AppState {
             reject_label: Some(crate::decision::NONE_OF_THESE.to_string()),
             film: None,
             quick: Default::default(),
+            mixes: Vec::new(),
         });
         state
     }
@@ -2678,6 +2676,26 @@ mod tests {
         assert_eq!(render.progress_words(), "62%, about 20 seconds left");
         assert_eq!(time_left_words(150), "about 3 minutes left");
         assert_eq!(render_folder("/a/cecil/renders/x.mp4"), None);
+    }
+
+    #[test]
+    fn a_number_is_no_name_for_a_shot() {
+        let name = |title: &str| {
+            let shot = StoryboardShot {
+                id: "s".into(),
+                index: 1,
+                title: title.into(),
+                duration_secs: 1.0,
+                selected: false,
+            };
+            shot.own_name().map(str::to_string)
+        };
+        for number in ["Scene 1", "shot 3", "Shot_12", "2", " "] {
+            assert_eq!(name(number), None, "{number}");
+        }
+        for own in ["The break", "Scene 2: rain", "Shots of milk", "Été"] {
+            assert_eq!(name(own).as_deref(), Some(own));
+        }
     }
 
     #[test]

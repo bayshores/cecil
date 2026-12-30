@@ -13,6 +13,15 @@ fn effects_that_come_with_cecil_are_whole() {
         for step in &effect.look.steps {
             let code = step["code"].as_str().unwrap_or("fn");
             assert!(!code.starts_with("file:"), "{}: {code}", effect.name);
+            // The clip once more stands as the clip does, a mirrored one too.
+            let again = &step["properties"];
+            if again["src"] == "$clip.src" {
+                for field in ["x", "y", "width", "height", "rotation"] {
+                    assert_eq!(again[field], format!("$clip.{field}"), "{}", effect.name);
+                }
+                let mirrored = [&again["scaleX"], &again["scaleY"]];
+                assert_eq!(mirrored, ["$clip.scale_x", "$clip.scale_y"]);
+            }
         }
     }
     for (_, code) in PROGRAMS {

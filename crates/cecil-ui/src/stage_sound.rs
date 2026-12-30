@@ -1,6 +1,7 @@
-//! Plays the video's sound under the stage. One thread decodes and mixes it and owns the sound
+//! Plays the video's sound under the stage, or the sound of one clip the person picks from. One thread decodes and mixes it and owns the sound
 //! output; while it plays, its clock is the one the picture follows.
 
+use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU8, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, PoisonError, mpsc};
 use std::thread::JoinHandle;
@@ -8,7 +9,7 @@ use std::time::Duration;
 
 use cecil_agent::song_parts::{not_split_yet, split_later};
 use cecil_agent::stage_media::scene_sound_now;
-use cecil_audio::{AudioMixer, DecodedClipCache, LiveAudioEngine, TransportState};
+use cecil_audio::{AudioMixer, DecodedClipCache, LiveAudioEngine, MixerTrack, TransportState};
 use cecil_schema::{Document, LayerType};
 use cecil_store::MediaLibrary;
 
@@ -24,6 +25,8 @@ const PLAYING: u8 = 2;
 
 enum Order {
     Scene(Arc<Document>, usize),
+    /// The sound of a file of its own, in place of the video's.
+    Clip(PathBuf),
     Play(f64),
     Seek(f64),
     Pause,
@@ -104,6 +107,18 @@ impl StageSound {
         }
     }
 
+    /// The sound of the clip at `path`, in place of the video's until the next `set_document`.
+    /// Whoever plays its pictures plays it with what this gives.
+    pub fn set_clip(&mut self, path: &Path) -> ClipPlayer {
+        self.heard = format!("clip {}", path.display());
+        self.give(Order::Clip(path.to_path_buf()));
+        ClipPlayer {
+            orders: self.orders.clone(),
+            shared: Arc::clone(&self.shared),
+            transport: Arc::clone(&self.transport),
+        }
+    }
+
     pub fn play(&self, from_secs: f64) {
         self.give(Order::Play(from_secs));
     }
@@ -139,6 +154,52 @@ impl StageSound {
                 .lock()
                 .unwrap_or_else(PoisonError::into_inner),
         )
+    }
+}
+
+/// The sound of one clip, for the thread that plays its pictures.
+pub struct ClipPlayer {
+    orders: mpsc::Sender<Order>,
+    shared: Arc<Shared>,
+    transport: Arc<TransportState>,
+}
+
+impl ClipPlayer {
+    fn give(&self, order: Order) {
+        self.shared.given.fetch_add(1, Ordering::AcqRel);
+        let _ = self.orders.send(order);
+    }
+}
+
+/// A sound that plays with the pictures of a clip.
+pub trait ClipSound: Send {
+    /// From this second on.
+    fn play(&self, from: f64);
+    fn pause(&self);
+    /// Where it is. `Silent` only once it is known that there is none.
+    fn clock(&self) -> SoundClock;
+}
+
+impl ClipSound for ClipPlayer {
+    fn play(&self, from: f64) {
+        self.give(Order::Play(from));
+    }
+
+    fn pause(&self) {
+        self.give(Order::Pause);
+    }
+
+    fn clock(&self) -> SoundClock {
+        if self.shared.done.load(Ordering::Acquire) != self.shared.given.load(Ordering::Acquire) {
+            return SoundClock::Busy;
+        }
+        match self.shared.state.load(Ordering::Acquire) {
+            SILENT => SoundClock::Silent,
+            PLAYING if self.transport.is_playing() => {
+                SoundClock::At(self.transport.current_time_seconds())
+            }
+            _ => SoundClock::Ready,
+        }
     }
 }
 
@@ -238,6 +299,28 @@ fn run(
                     );
                 }
                 continue;
+            }
+            Order::Clip(path) => {
+                // The parts of the video's song are not waited for under a clip.
+                playing = None;
+                let sound = match cache.get_or_decode(&path) {
+                    Ok(sound) => Some(sound).filter(|sound| !sound.left.is_empty()),
+                    Err(error) => {
+                        problem(format!("This version has no sound to play: {error}"));
+                        None
+                    }
+                };
+                has_sound = sound.is_some();
+                engine.pause();
+                if let Some(sound) = sound {
+                    let mut mixer = AudioMixer::default_48k();
+                    mixer.add_track(MixerTrack::new("clip", sound));
+                    engine.replace_mixer(mixer);
+                } else {
+                    engine.stop_hardware_output();
+                }
+                let state = if has_sound { READY } else { SILENT };
+                shared.state.store(state, Ordering::Release);
             }
             Order::Play(from) if shared.state.load(Ordering::Acquire) != SILENT => {
                 engine.seek(from);
@@ -343,6 +426,39 @@ mod tests {
         );
         assert!((transport.current_time_seconds() - 4.0).abs() < 1e-6);
         assert_eq!(shared.state.load(Ordering::Acquire), SILENT);
+        let _ = std::fs::remove_dir_all(root);
+    }
+
+    /// A clip takes the place of the video's sound; one without sound says so.
+    #[test]
+    fn a_clip_brings_its_own_sound() {
+        let root = std::env::temp_dir().join(format!("cecil-clip-sound-{}", std::process::id()));
+        let library = MediaLibrary::open(root.join("media")).unwrap();
+        let wav = root.join("version.wav");
+        let sound =
+            cecil_audio::StereoAudio::new(vec![0.2; 9_600], vec![0.2; 9_600], 48_000, 48_000, 2);
+        let format = cecil_audio::WavSampleFormat::Pcm16;
+        cecil_audio::write_wav_file(&wav, &sound, format).unwrap();
+        for (file, state, problems) in [(wav, READY, 0), (root.join("gone.mp4"), SILENT, 1)] {
+            let shared = Shared {
+                state: AtomicU8::new(SILENT),
+                given: AtomicU64::new(1),
+                done: AtomicU64::new(0),
+                problems: Mutex::new(Vec::new()),
+            };
+            let engine = LiveAudioEngine::new_headless(AudioMixer::default_48k());
+            let transport = engine.transport();
+            let (tx, rx) = mpsc::channel();
+            tx.send(Order::Clip(file)).unwrap();
+            drop(tx);
+            run(engine, &library, &rx, &shared);
+            assert_eq!(shared.state.load(Ordering::Acquire), state);
+            assert_eq!(shared.done.load(Ordering::Acquire), 1);
+            assert_eq!(shared.problems.lock().unwrap().len(), problems);
+            if state == READY {
+                assert!((transport.duration_seconds() - 0.2).abs() < 1e-6);
+            }
+        }
         let _ = std::fs::remove_dir_all(root);
     }
 

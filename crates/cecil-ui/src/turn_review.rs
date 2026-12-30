@@ -1,13 +1,11 @@
 //! The person's view of the agent's turns, worked out from the turns the live sync brings:
 //! which layers the agent changed since the person last looked (timeline marks and the "N new"
 //! chip), the turn under review (`[` and `]` step through turns, a reviewed turn can be
-//! reverted), the frames the agent looked at, and where follow mode takes the stage.
+//! reverted) and the frames the agent looked at.
 //!
 //! Plain functions on `AppState`, so the window calls them after each sync and on each key.
 
 use std::collections::HashSet;
-
-use cecil_schema::Document;
 
 use crate::state::{ActivityTurn, AppState, DrawerTab};
 
@@ -77,13 +75,6 @@ pub fn refresh_marks(state: &mut AppState) {
     }
     state.unread_changes_count = count;
     state.looked_times = looked_times;
-    if let Some(id) = state.reviewed_turn.clone() {
-        for turn in &mut state.activity_turns {
-            if turn.id == id {
-                turn.expanded = true;
-            }
-        }
-    }
 }
 
 /// Marks everything up to the version on screen as seen: the change marks clear.
@@ -141,44 +132,6 @@ pub fn revertable_review(state: &AppState) -> Option<String> {
         .map(|t| t.id.clone())
 }
 
-/// Where follow mode takes the stage: the scene, time and layer of the agent's newest save.
-#[derive(Clone, Debug, PartialEq)]
-pub struct FollowMove {
-    pub scene_index: usize,
-    pub time_secs: f64,
-    pub layer_id: String,
-}
-
-/// The move for a save newer than the last one followed. Off, or while the video plays, it only
-/// notes the save as followed, so turning follow on (or stopping) never jumps to an old change.
-pub fn follow_move(state: &mut AppState, doc: &Document) -> Option<FollowMove> {
-    let video = &mut state.video;
-    let newest = video
-        .activity_turns
-        .iter()
-        .find(|t| t.can_revert && !t.changed_layer_ids.is_empty())?;
-    if newest.after_rev <= video.followed_rev {
-        return None;
-    }
-    video.followed_rev = newest.after_rev;
-    if !state.follow_agent || video.playing {
-        return None;
-    }
-    newest.changed_layer_ids.iter().rev().find_map(|id| {
-        doc.scenes
-            .iter()
-            .enumerate()
-            .find_map(|(scene_index, scene)| {
-                let layer = scene.layers.iter().find(|l| &l.id == id)?;
-                Some(FollowMove {
-                    scene_index,
-                    time_secs: layer.media_start.clamp(0.0, scene.duration.max(0.0)),
-                    layer_id: id.clone(),
-                })
-            })
-    })
-}
-
 /// The turns the edit history lists: every edit, and the turn the person opened by its frames
 /// ("/seen"), which may have changed nothing.
 pub(crate) fn history_turns(state: &AppState) -> impl Iterator<Item = &ActivityTurn> {
@@ -196,8 +149,9 @@ mod tests {
             id: id.to_string(),
             number: 1,
             summary: String::new(),
-            timestamp_label: String::new(),
-            expanded: false,
+            state: Default::default(),
+            by_person: false,
+            at_ms: None,
             can_undo: false,
             calls: Vec::new(),
             can_revert,
@@ -248,7 +202,6 @@ mod tests {
         step_review(&mut state, true);
         assert_eq!(state.reviewed_turn.as_deref(), Some("T1"));
         assert_eq!(revertable_review(&state).as_deref(), Some("T1"));
-        assert!(state.activity_turns[2].expanded);
         assert!(state.layers.iter().any(|l| l.id == "l-3d" && l.changed));
         step_review(&mut state, false);
         // The undone turn can be looked at but not reverted again.
@@ -272,33 +225,5 @@ mod tests {
             vec![frame(2.0, &scene), frame(1.0, &scene), frame(5.0, "other")];
         refresh_marks(&mut state);
         assert_eq!(state.looked_times, [1.0, 2.0]);
-    }
-
-    #[test]
-    fn follow_moves_once_per_new_save_and_never_while_off() {
-        let mut doc = cecil_schema::create_document();
-        let mut scene_a = cecil_schema::create_scene_with_id("s-a");
-        scene_a.duration = 6.0;
-        let mut scene_b = cecil_schema::create_scene_with_id("s-b");
-        scene_b.duration = 6.0;
-        let mut layer =
-            cecil_schema::create_layer_with_id(cecil_schema::LayerType::Text, "l-title");
-        layer.media_start = 2.5;
-        scene_b.layers.push(layer);
-        doc.scenes = vec![scene_a, scene_b];
-
-        let mut state = state_with_turns();
-        state.followed_rev = 10;
-        state.follow_agent = false;
-        assert_eq!(follow_move(&mut state, &doc), None);
-        assert_eq!(state.followed_rev, 14);
-
-        state.follow_agent = true;
-        state.activity_turns[0].after_rev = 15;
-        let moved = follow_move(&mut state, &doc).expect("a new save is followed");
-        assert_eq!(moved.scene_index, 1);
-        assert_eq!(moved.time_secs, 2.5);
-        assert_eq!(moved.layer_id, "l-title");
-        assert_eq!(follow_move(&mut state, &doc), None);
     }
 }

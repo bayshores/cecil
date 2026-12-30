@@ -17,6 +17,7 @@ pub mod normalize;
 pub mod paint;
 pub mod piece;
 pub mod recording;
+pub mod remix;
 pub mod settings;
 pub mod stage_themes;
 pub mod store;
@@ -64,7 +65,7 @@ pub use layer::{
     LayerRecipe, LayerRole, LayerType, LetterJitter, MAX_STEM_DROPOUT_WINDOWS,
     MAX_TEXT_PATH_POINTS, MaskMode, MediaFreeze, MediaInterpolation, MediaPitch, ParametricEq4,
     PathBounds, PlaybackWindow, ProceduralBackdropPreset, ProceduralBackdropSpec, ReverbFx,
-    SaturationFx, SidechainDuckFx, StandSpec, StemMixSpec, TextAlign, TextCase, TextLoop,
+    SaturationFx, SidechainDuckFx, SongPart, StandSpec, StemMixSpec, TextAlign, TextCase, TextLoop,
     TextPathKind, TextPathSpec, TextRangeStyle, TextResize, TextStyleRange, TimeBend,
     TransientShaperFx, VerticalAlign, create_layer, create_layer_with_id,
 };
@@ -77,12 +78,14 @@ pub use paint::{
 };
 pub use piece::{Piece, PieceCanvas, PieceKind, PieceMedia, parse_piece_value};
 pub use recording::{ClickButton, ClickSource, LayerRecording, validate_recording_value};
+pub use remix::{
+    FilterKeeps, RemixFault, RemixFaultKind, RemixFilter, RemixHit, RemixPiece, SongRemix,
+};
 pub use settings::{
     ALWAYS_ASK_KINDS, AUTO_KINDS, AgentTools, AgentsSettings, AppIcon, AppearanceSettings,
     ApprovalMode, ApprovalPolicy, ComputeSettings, DashboardSettings, ExportFormat, ExportSettings,
-    FramesAtOnce, FramesAtOnceAuto, LimitsSettings, MAX_STAGE_LIST, NotifySettings, NumericBound,
-    SettingsBounds, SoundsSettings, ThreeStops, VideoEncoder, VideoQuality, is_absolute_path,
-    is_valid_stage_id, load_settings,
+    LimitsSettings, MAX_STAGE_LIST, NotifySettings, NumericBound, SettingsBounds, SoundsSettings,
+    ThreeStops, VideoEncoder, VideoQuality, is_absolute_path, is_valid_stage_id, load_settings,
 };
 pub use stage_themes::{
     CORE_STAGE_THEME_IDS, CURATED_PACK_REGISTRY, CURATED_STAGE_PACKS, CuratedPackPalette,

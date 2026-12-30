@@ -12,7 +12,7 @@ use std::sync::Arc;
 use std::time::Instant;
 
 use cecil_agent::side_call::SIDE_RULES;
-use cecil_agent::{AgentError, AgentService, CallerContext, ToolResponse, ToolVerb};
+use cecil_agent::{AgentError, AgentLog, AgentService, CallerContext, ToolResponse, ToolVerb};
 use serde::Serialize;
 use serde_json::value::RawValue;
 use serde_json::{Map, Value, json};
@@ -578,7 +578,7 @@ impl ProtocolState {
 
         let prepared_input =
             with_home_folders(name, validated_input, self.options.home_override.as_deref());
-        let caller = self.build_caller_context(&prepared_input);
+        let caller = self.build_caller_context(&prepared_input, &params["_meta"]);
 
         let mut question = Value::Null;
         let mut result = match self.backend.call(verb, prepared_input, caller).await {
@@ -665,7 +665,7 @@ impl ProtocolState {
         };
         let result = if call.is_object() {
             // The person's own click, carried by cecil: the agent has no way to send this channel.
-            let mut caller = self.build_caller_context(call);
+            let mut caller = self.build_caller_context(call, &Value::Null);
             caller.channel = "asked".to_string();
             match self
                 .backend
@@ -787,15 +787,15 @@ impl ProtocolState {
         }
     }
 
-    fn build_caller_context(&self, input: &Value) -> CallerContext {
+    fn build_caller_context(&self, input: &Value, meta: &Value) -> CallerContext {
         let mut caller = CallerContext::for_channel("mcp");
         caller.session_id = Some(self.options.session.session_id.clone());
         caller.client = self.client_name.clone();
+        caller.log = AgentLog::of_call(caller.client.as_deref(), meta);
         caller.side_chat = self.options.side_chat;
-        caller.project_id = input
-            .get("project")
-            .and_then(Value::as_str)
-            .map(ToString::to_string);
+        let text = |value: &Value| value.as_str().map(str::to_string);
+        caller.call_id = text(&meta["claudecode/toolUseId"]);
+        caller.project_id = text(&input["project"]);
         caller.cwd = std::env::current_dir()
             .ok()
             .map(|p| p.to_string_lossy().into_owned());

@@ -109,7 +109,10 @@ with only "your call": fix what a viewer finds (cut a repeat), never waive it.
 not have is saved, and cecil asks them about it: any shape, picture or clip, a program or effect,
 another kind of text animation or shot change, a font, a text color, new words. The receipt says
 `C4 waits for the person in cecil: ...` (`data.look`). Never asked: timing, small moves, trims,
-sound, grading and what `check {fix}` does.
+sound, grading, what `check {fix}` does, and, while the rough cut is still to come, the final picture,
+clip or drawing in the place of a shot's own one.
+- It never holds up the rough cut: ask that (`checkpoint`) and the question is over, as they see all
+  of it there.
 - Leave out what the storyboard has no need of: no box behind each text. A look you do need goes in
   the storyboard before they approve it.
 - Name a layer or effect in words a stranger understands ("a light that spreads out"): the question
@@ -137,10 +140,12 @@ call; a shell: `cecil notes ask id=T1`, in the background if your app can). Answ
 words (`other`) or `yours` (your call: decide). An answer given in the chat: `notes {action:"ask",
 id:"T1", pick:"A", words:"<their words>"}` closes it in the app. The person can go back and change an
 answer: the inbox then says `changed their answer (it was A ...)`; undo what the first one led to.
+Say what the question is about: it must make sense to someone who did not read the chat ("Your
+rider: helmet on or off?", never "Want it like this?").
 An ask while others wait is queued behind them (`T4 is queued behind T3 (1 ahead)`): the app shows
 the first, the rest after it; at most 5 wait (a sixth is refused, `queue_full`). Its wait still
 works. `notes {action:"withdraw", id:"T4"}` takes one back; a wait on it returns `withdrawn`.
-Sound first: `notes {action:"try", kind:"sound"}` makes 3 sound directions to pick from; cut the picture on the picked song.
+The song, clean or remixed: `notes {action:"try", kind:"sound", ops:[<your remix>]}` ([mixing](mixing.md)).
 
 People pick a picture or a sound better than words: for looks, cuts or songs give each option a
 `clip`, a tile they play (still and muted until they press play): `{from, to, scene?}` (0.5 to 10 s

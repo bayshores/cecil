@@ -3,7 +3,9 @@
 use cecil_store::ApprovalResult;
 use serde::Deserialize;
 
+use cecil_agent::chat::ChatThread;
 use cecil_agent::new_look::{LookAnswer, answer_look};
+use cecil_agent::providers::ProviderKind;
 use cecil_schema::ThreeStops;
 
 use super::board_screen::{BoardAnswer, answer_of};
@@ -82,7 +84,7 @@ pub(super) async fn answer(ctx: &mut CommandCtx<'_>, answer: AnswerWork) {
     keep_share_links(ctx.service, ctx.state);
     ctx.state.mark_storage_dirty();
     if let (LiveEvent::StatusFlash(_), Some(said)) = (&flash, said)
-        && let Err(why) = super::chat::tell_answer(ctx, &project, &said, heard).await
+        && let Err(why) = super::chat::tell_answer(ctx, &target, &said, heard).await
     {
         ctx.fail(why);
     }
@@ -95,6 +97,35 @@ pub(super) async fn answer(ctx: &mut CommandCtx<'_>, answer: AnswerWork) {
 pub(super) fn agent_hears(service: &AgentService, project: &str) -> bool {
     (service.crew().snapshot().live.iter())
         .any(|one| one.running > 0 && one.project_id.as_deref() == Some(project))
+}
+
+/// The question `id` was asked by another agent than the app's own (`thread`), such as one in a
+/// terminal: that one gets the person's words, and the app's own is not started next to it.
+pub(super) async fn asked_from_outside(
+    service: &AgentService,
+    thread: &ChatThread,
+    target: &DecisionTarget,
+) -> bool {
+    let (project, id) = (target.project_id.as_str(), target.item_id.as_str());
+    let state = service.agent_state().read(project).await.ok();
+    let known = (state.as_ref()).and_then(|state| cecil_agent::who_asked::asked_in_app(state, id));
+    if let Some(in_app) = known {
+        return !in_app;
+    }
+    let round = state.and_then(|state| state.stops.into_iter().rfind(|round| round["id"] == id));
+    let app = round.and_then(|round| round["client"].as_str().and_then(ProviderKind::parse));
+    if app.is_some_and(|app| app != thread.app) {
+        return true;
+    }
+    let swarm = service.swarm().list_recent_summaries(project);
+    let Some(own_done) = super::at_work::own_done(Some(thread), swarm.as_ref()) else {
+        return false;
+    };
+    let now = i64::try_from(now_epoch_ms()).unwrap_or(i64::MAX);
+    let live = service.crew().snapshot().live;
+    let here = super::at_work::agents_on(&live, Some(project), now);
+    here.iter()
+        .any(|agent| super::at_work::works(agent, Some(own_done)))
 }
 
 /// One answer of the person, as `UiCommand::AnswerDecision` brings it.
@@ -897,5 +928,55 @@ mod tests {
         let _ = answer("p1", "Q2", true).await;
         let settings = service.dashboard_state().settings();
         assert_eq!(settings.policy_for(kind), ApprovalPolicy::Ask);
+    }
+
+    /// A pick by eye needs pictures. Without any it is asked in words, and the stage keeps the video.
+    #[test]
+    fn choices_without_pictures_are_a_question_in_words() {
+        let temp = TempDir::new("no-pictures");
+        let mut cfg = ServiceConfig::new(&temp.path);
+        cfg.no_outside = true;
+        let service = AgentService::open(cfg).expect("open AgentService");
+        let kind = |made: Value| {
+            let mut round = json!({ "id": "T1", "kind": "sketch", "status": "waiting",
+                "question": "Which face?", "options": [{ "letter": "A", "name": "He grins" },
+                { "letter": "B", "name": "He is serious" }] });
+            round["to"] = made;
+            let mut state = AgentState::default();
+            state.extra.insert("tries".into(), json!([round]));
+            project_open_decision(&service, "p1", &state)
+                .expect("asked")
+                .kind
+        };
+        assert_eq!(kind(Value::Null), DecisionKind::TryQuestion);
+        assert_eq!(kind(json!(2.0)), DecisionKind::TrySketch);
+    }
+
+    /// "Yes, like this" and "No, change it" about one drawing: the drawing is shown once, and
+    /// there is nothing to pick by eye.
+    #[test]
+    fn a_yes_and_a_no_about_one_picture_show_it_once() {
+        let temp = TempDir::new("one-picture");
+        let mut cfg = ServiceConfig::new(&temp.path);
+        cfg.no_outside = true;
+        let service = AgentService::open(cfg).expect("open AgentService");
+        let asked = |second: &str| {
+            let made = |name: &str, picture: &str| {
+                json!([{ "op": "add_layer", "layerType": "image", "name": name,
+                    "properties": { "src": picture } },
+                    { "op": "add_animation", "layer": name, "preset": "preset-fade" }])
+            };
+            let round = json!({ "id": "T1", "kind": "try", "status": "waiting", "to": 2.0,
+                "question": "Should it all look like this?", "options": [
+                { "letter": "A", "name": "Yes", "ready": true, "ops": made("rider", "/a.png") },
+                { "letter": "B", "name": "No", "ready": true, "ops": made("old", second) }] });
+            let mut state = AgentState::default();
+            state.extra.insert("tries".into(), json!([round]));
+            project_open_decision(&service, "p1", &state).expect("asked")
+        };
+        let one = asked("/a.png");
+        assert_eq!(one.kind, DecisionKind::TryQuestion);
+        assert!(one.quick.one_picture && one.quick.clips);
+        assert_eq!(asked("/b.png").kind, DecisionKind::TrySketch);
     }
 }

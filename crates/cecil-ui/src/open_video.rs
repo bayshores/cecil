@@ -102,6 +102,13 @@ pub struct OpenVideo {
     /// The newest version follow mode already moved to.
     #[serde(default)]
     pub followed_rev: u64,
+    /// The look the big picture already went to.
+    #[serde(default)]
+    pub followed_look: Option<crate::stage_follow::LookedAt>,
+    /// The person moved or played the video while an agent works: the big picture stays theirs
+    /// until that work is done or they write to it.
+    #[serde(default)]
+    pub own_look: bool,
     /// Times in the shown scene the agent rendered to look at (reviewed or newest turn).
     #[serde(default)]
     pub looked_times: Vec<f64>,
@@ -112,6 +119,9 @@ pub struct OpenVideo {
     /// while it is up is about that range.
     #[serde(default)]
     pub pointed_range: Option<(f64, f64)>,
+    /// What the song's parts show.
+    #[serde(default)]
+    pub song: crate::timeline::song_rows::SongView,
     /// The spot the person clicked on the frame while writing a frame note (0..1 of the
     /// picture's width and height); the note is pinned there.
     #[serde(default)]
@@ -142,6 +152,12 @@ pub struct OpenVideo {
     pub filming: Option<cecil_agent::shoot_screen::ShootScreen>,
     #[serde(default)]
     pub film_desk: crate::state::FilmDesk,
+    /// What the agent draws for this video, the newest first.
+    #[serde(default)]
+    pub making: Vec<cecil_agent::making::Work>,
+    /// Which drawing the person looks at, while the drawings are open.
+    #[serde(default)]
+    pub tries: Option<crate::state::tries::TriesShown>,
 }
 
 impl OpenVideo {
@@ -161,6 +177,8 @@ impl OpenVideo {
             agent_missing: None,
             agent_next: None,
             shows_next: None,
+            making: Vec::new(),
+            tries: None,
             stops_left: false,
             brief_summary: String::new(),
             plan_steps: Vec::new(),
@@ -203,9 +221,12 @@ impl OpenVideo {
             seen_rev: 0,
             reviewed_turn: None,
             followed_rev: 0,
+            followed_look: None,
+            own_look: false,
             looked_times: Vec::new(),
             pointed_items: Vec::new(),
             pointed_range: None,
+            song: Default::default(),
             pointed_spot: None,
             note_files: Vec::new(),
             active_chat_provider: None,

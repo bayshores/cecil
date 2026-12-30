@@ -9,7 +9,9 @@ use gpui::{App, Div, FontWeight, Hsla, IntoElement, RenderOnce, Window, div, pre
 
 use crate::mascots::{CAST, Front, Lineup};
 use crate::settings::SettingsEvent;
-use crate::settings_panels::{button, group_title, rows, setting_row, side_by_side, switch, word};
+use crate::settings_panels::{
+    button, group_title, noted_choices, rows, setting_row, side_by_side, switch, word,
+};
 use crate::state::AppState;
 use crate::theme::{BundledFonts, CecilTheme};
 
@@ -202,6 +204,16 @@ where
             fonts: fonts.clone(),
             act: Rc::new(on_event.clone()),
         })
+        .child(noted_choices(
+            "settings-helper",
+            "Agents at once",
+            Some("Claude can call in other agents to help with your video."),
+            &[("1", "1"), ("2", "2"), ("3", "3"), ("4", "4"), ("5", "5")],
+            |val| s.max_helper_agents.to_string() == val,
+            |val| SettingsEvent::SetMaxHelperAgents(val.parse().unwrap_or(1)),
+            theme,
+            on_event,
+        ))
         .child(setting_row(
             "Read files and the web",
             None,
@@ -222,6 +234,18 @@ where
                 "Find music and clips online",
                 s.web_media_search,
                 SettingsEvent::ToggleWebMediaSearch,
+                theme,
+                on_event,
+            ),
+        ))
+        .child(setting_row(
+            "Also count agents you start in Terminal",
+            Some("Only counts work they did on videos in this app.".into()),
+            switch(
+                "settings-usage-terminal",
+                "Also count agents you start in Terminal",
+                s.usage_from_terminal,
+                SettingsEvent::ToggleUsageFromTerminal,
                 theme,
                 on_event,
             ),

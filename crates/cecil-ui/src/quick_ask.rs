@@ -34,6 +34,11 @@ pub fn render_answers(
     on_event: &StageEventHandler,
 ) -> Div {
     let several = decision.quick.several;
+    let pictures = if decision.quick.one_picture {
+        &[]
+    } else {
+        pictures
+    };
     let rows = decision.options.iter().enumerate().map(|(index, option)| {
         let picture = pictures.get(index).cloned().flatten();
         // Only a checked answer is lit at rest: one press answers, so nothing is chosen before it.
@@ -77,7 +82,7 @@ pub fn render_answers(
     });
     let help = match (several, decision.quick.clips) {
         (true, _) => Some("Pick as many as you want."),
-        (_, true) => Some("Mouse over to watch, click to pick one."),
+        (_, true) if !decision.quick.one_picture => Some("Mouse over to watch, click to pick one."),
         _ => None,
     };
     let end = if several {
@@ -116,7 +121,7 @@ pub fn render_answers(
 
 fn row_inner() -> Div {
     div()
-        .size_full()
+        .w_full()
         .min_h(px(ROW_H))
         .pr(px(WORDS_PAD))
         .flex()
@@ -144,12 +149,15 @@ fn answer_row(
         .aria_label(spoken)
         .aria_selected(lit)
         .w_full()
+        .flex_none()
         .min_h(px(ROW_H))
         .on_click(move |_, _, _| on_event(event.clone()));
     // Under the strength that throws light on the rows around it.
     let rest = if lit { 0.65 } else { 0.0 };
     let glow = cinema::rest_glow(theme);
-    cinema::lit_box(light, row, RADIUS, glow, rest, theme, inner).glass()
+    cinema::lit_box(light, row, RADIUS, glow, rest, theme, inner)
+        .glass()
+        .grows()
 }
 
 /// The answer, what it means when it says so, and whether it is the agent's own pick.
@@ -158,6 +166,7 @@ fn answer_words(option: &DecisionOption, theme: &CecilTheme) -> Div {
     let words = div()
         .flex_1()
         .min_w(px(0.0))
+        .py(px(10.0))
         .flex()
         .flex_col()
         .child(
@@ -172,7 +181,7 @@ fn answer_words(option: &DecisionOption, theme: &CecilTheme) -> Div {
             div()
                 .text_size(px(15.0))
                 .line_height(px(20.0))
-                .line_clamp(1)
+                .line_clamp(2)
                 .child(about.to_string())
         }));
     div()

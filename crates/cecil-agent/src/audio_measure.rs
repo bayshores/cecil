@@ -163,7 +163,10 @@ fn cue_from_board_and_spine(
 }
 
 /// [`measure`] away from the call's own thread.
-async fn measured(file: PathBuf, shape: bool) -> Result<(BeatAnalysis, Option<Value>), String> {
+pub(crate) async fn measured(
+    file: PathBuf,
+    shape: bool,
+) -> Result<(BeatAnalysis, Option<Value>), String> {
     tokio::task::spawn_blocking(move || measure(&file, shape))
         .await
         .map_err(|error| format!("measuring the sound stopped: {error}"))?

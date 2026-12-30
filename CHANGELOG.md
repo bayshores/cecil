@@ -6,10 +6,57 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
-This becomes 0.2.3.
+### Added
+- cecil counts the tokens agents use: `history {action:"usage"}` (`cecil history usage 30`) gives them by day, agent, model, video and step, with the cost at API prices and what is left of a plan. Of an agent in a terminal only the messages that used cecil count, read from its own log: numbers, never words. Setting `agents.usageFromTerminal` turns that off (#474).
+- `remix_song` cuts a song of the video into pieces and lays them in a new order in its own tempo: any of its drums, bass, singing and the rest, chopped, backward, faster or with an echo. Without pieces it answers a map of the song. The timeline shows every cut as a box in the song's parts, and a click tells its reason (#478).
+- While an agent cuts a song up, the song has the big picture: how far it is split into drums, bass, singing and the rest, then the recording on top, the remix below it and a ribbon from each stretch to the place it went, as it is laid. A click on a ribbon tells why it is there, plays what it was cut from and starts a note about it; a drag along the recording starts a note about that stretch. The chat stays beside it, and the video comes back when the agent is done (#478).
+- A pick whose clips were not finished when cecil closed is finished when the project is shown again (#478).
+- Remixes that are more than a shorter song: `remix_song` tells which bars are the recording as it is, how many have a cut inside, which stretches come back unchanged and where every part changes at once. The guide says how the remixes people liked were built: long stretches as the ground, small cuts on top (#478).
+- Build-ups that rise and endings that are chosen: a piece of a remix takes a `filter` that sweeps, `remix_song` tells how loud each bar is, whether anything rises into a jump and how it ends, and the song map says how loud each phrase is and on which steps the kick and the snare strike (#505).
+- A remix keeps its chords together: cecil measures the notes of the parts an agent lays over each other, names a clash and the bar that fits, and the song map says where the song's phrases start (#478).
+- Remixes of all kinds of songs: bars of a slow song that was counted twice as fast are its real bars, a part that is hardly there no longer looks or counts as playing, and `library` search finds `remix_song` by "audio", "music", "song" or "chop" (#478).
+- The person picks between a song as recorded and its remix by ear: both play over the same picture, equally loud and whole, with the names of the song's parts over the remix. `notes {action:"try", kind:"sound"}` asks it for a song that is cut up in the video (#478).
+- cecil names what sounds wrong in a remix, with its second: a hole the song does not have, a sung word that is cut off, a place louder than the song ever gets. A red frame stands there until it is fixed, a click plays it, and `check` holds the final render (`remix_fault`). After a note about the remix the pieces that changed stay bright, and "Hear last version" plays them as they were (#478).
+- Settings has a Usage page: one large number for the last 7, 30 or 90 days, each agent with what is left of its plan, bars per day, and the videos the tokens went into. A click on a day, an agent or a video shows only that. `/usage` in a video opens the page of that video (#474).
+- The panel shows the work as it goes on: what the agent does now, in its own words and for how long, and over it the last three things it did. Every edit is a row of the chat where it was made, with its Undo; a click opens what it saved. The separate view behind the Edits button is gone (#472).
+- While an agent thinks between two calls, the panel says what it does next, in its own words: the `next` it gave with its last call (#487).
+- Claude Code, started by cecil, may start helper agents for parts of a job that do not touch each other. The panel lists each with what it is for, a helper's calls count as its own, and the turn ends when the last one is done. "Agents at once" in Settings now sets how many (1: none), and goes up to 5 (#491).
+- The big picture goes with the one agent at work: to the moment it looks at, and to the shot it changed, where the old shot turns into the new one. It stays where it is while the person plays the video, moved to another moment, writes a note or has a question, and with several agents at work (#496).
+- The timeline writes a name on a shot only when it has one; "Scene 1" and "Shot 3" are gone and the picture stands alone (#499).
+
+### Removed
+- Settings > Performance, whose settings were saved and never read: the Quiet, Balanced and Full presets, frames at once, memory kept free, and graphics card or processor. Preview width is now in Settings > Video, and "Agents at once" in Settings > Agents (#494).
+
+### Fixed
+- A clip or song that is only cut in two sounds as before: the short fade at every cut is left out where the sound goes on (#478).
+- After each `remix_song` call the words and waves of the song were made again. Its map takes a moment now, not a new listen (#478).
+- Settings > Storage counts what Clear really frees: old drafts were looked for in a folder that does not exist, and most pictures were left out. Its limits and the switch for previews now work (#490).
+- An agent's own draft no longer sends an alert that a video was saved (#490).
+- Building the shots of an approved storyboard asks nothing before the rough cut, where the person sees them. What is really new is asked by the name of its shot, and that question no longer holds up the rough cut (#475).
+- Antigravity is counted from the database it keeps for each conversation, in a terminal too. The numbers cecil took from its own runs before missed part of the input and named no model (#474).
+- Helpers that Claude Code starts in a workflow are counted too (#474).
+- A note to a team, or to one agent of it, comes with that agent's next call. Before, it was only counted in `status`, and any agent could read it as its own (#483).
+- The sound file of a loud remix was cut off at its peaks. It is heard only while the parts are made again, and measured for its loudness (#478).
+- A pick on a question that an agent in a terminal asked no longer starts the app's own agent next to it (#472).
+- Compare stays on when the newest drawing is picked, and a drawing with a marked spot stays on the big picture when the next one is done (#472).
+
+## [0.2.3] - 2026-12-29
+
+The native Mac app (Rust), signed and notarized for Apple silicon: `cecil-0.2.3-mac-arm64.dmg`, with the zip and `cecil-update.json` that in-app updates read, plus the Linux x86_64 archive built by GitHub Actions.
 
 ### Added
+- While an agent draws, every try stands in a row under the big picture with what changed in it. A click shows one large, Compare lays two over each other with a line to drag, a click on a spot starts a note about that spot of that drawing, and "Use this one" sends the agent on from it. The steps of a movement play (#455).
+- A question whose answers all make the same picture ("Yes, like this" or "No, change it") shows that picture once and large, with the answers in rows beside it (#469).
+- One agent is one line in the side panel, also when a script of it starts cecil once per call. A storyboard plays on the big picture while it is drawn. A note under a question goes to the agent that asked, and the question steps back until that agent answers (#468).
+- After an update or a restart cecil opens the video that was on screen, and Home has a button to the video an agent works on (#467).
+- Choices sent as text get their pictures too, choices without any are asked in words beside the video, and a question that is too long is refused, not cut off (#465).
+- An agent draws pictures from words with the person's own Codex (`project draw`), changes one try and keeps the rest of it, and goes by the project's own pictures. The person allows it once for each video (#455).
+- An agent numbers the drawings of a movement (`step`) and names a folder it draws into itself (`notes making`), so the app can list every try (#455).
 - cecil films a web page or a Mac app: the agent opens it, clicks through it and records it, and the clips land in the video. It asks before it opens a Mac app. A red frame shows when the camera runs, and the person can pause it, stop it, send it to another address or have a clip filmed again (#243).
+- `notes {action:"try", kind:"sound", ops}` puts the agent's remix of the song beside the song as recorded, over one picture and equally loud. The app shows both as waves; a switch keeps the place, and the picked one is in the video. It takes the place of three ready-made sound directions, and cecil no longer cuts up a song by itself (`place_sounds` does it with `song:true`). Agents see what their last remixes did (#454).
+- `mix_song {from, to, lanes, why}` turns a song's drums, bass, singing or the rest down, up or off for a stretch, on bars and beats, with the reason. The timeline opens the song into these four rows: each shows what is heard, each change shows its reason, one part can be heard alone, a stretch of one part can go with a note, and the original can be put back (#454).
+- Found songs are ranked by whether they can be cut cleanly to a drawn video, too: the answer says where the song would start, how it is joined, and how much the picture's speed changes (#323).
+- `fit_music {plan:"phrases"}` cuts a song by whole phrases for a drawn video: it starts where a phrase starts, has one join at most, and ends on the song's own last chord, which rings out. The song plays as recorded; the picture's length and speed change a little to follow it (#324).
 - Notes sent while a team of agents works reach every agent right away. Pause all and Stop all act on the whole team.
 - `/swarm` before a request starts a team of three agents on it, on Home and in the chat, each on the picked agent, model and effort (#435).
 - `/` in the note box lists every command, and Auto mode lets the agent ask less often. Permission questions have Allow, Always allow and Deny.
@@ -21,6 +68,7 @@ This becomes 0.2.3.
 - Songs are split into drums, bass, voice and the rest by a real model, on the computer: turn one part up, down or off, or let moves follow one part. It is a mod of 110 MB, for Macs; other computers split roughly, and the answer says so (#277).
 
 ### Changed
+- Settings > Storage, Stops and Alerts lead with one large number or picture: what cecil can make again, one shot at each step where cecil can stop, and each alert as it looks (#490).
 - A near-black and silver look for the whole app, a timeline as wide as the window with a picture for each second, and the whole video in view also when paused.
 - Six app icons to pick from in Settings.
 - 3D scenes export about a third faster, and final videos are about half the size.
@@ -28,6 +76,8 @@ This becomes 0.2.3.
 - The README, the UI doc and the other docs describe cecil as it is now (#268).
 
 ### Fixed
+- A song whose last chord rings out was read as a fade-out, so an ending on that chord was called a bad cut (34 of 212 songs tried) (#324).
+- The answer to `fit_music` shows its notes and the other plans; before, an agent never saw them (#324).
 - The first beat of a bar is found by where the chord and the bass note change, not by the hardest kick. Against a reference beat tracker it agreed on 61% of 84 songs, now on 90% of songs kept out of the tuning (#324). Songs measured before are measured once more.
 - A no to a song or a sound effect counts only in the video where it was said. It used to push that one, and others like it, down in every later video, and two noes closed a whole kind of music for good. A use still counts everywhere (#318).
 - An agent's song and undo answers no longer go in circles: `fit_music` takes a strong drop whose cut `check` accepts or names a payoff that passes, `check {fix:"auto"}` turns sounds down instead of making a song's level go up and down, and `history {action:"undo", rev}` takes back one edit.

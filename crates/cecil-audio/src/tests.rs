@@ -16,9 +16,9 @@ use crate::decode::{
     probe_audio_source, resample_planar_stereo,
 };
 use crate::dsp::{
-    AudioMixer, BusCompressor, BusCompressorConfig, ExternalStemBuffers, LevelLine, MixerConfig,
-    MixerTrack, SmoothedBiquad, TruePeakLimiter, VoiceCleanupChain, apply_true_peak_guard,
-    db_to_linear, drum_dropout_envelope, linear_to_db, pan_gains,
+    AudioMixer, BusCompressor, BusCompressorConfig, LevelLine, MixerConfig, MixerTrack,
+    SmoothedBiquad, TruePeakLimiter, VoiceCleanupChain, apply_true_peak_guard, db_to_linear,
+    linear_to_db, pan_gains,
 };
 use crate::export::{WavSampleFormat, encode_wav_bytes, stream_mixer_to_wav, write_wav_file};
 use crate::fx::{
@@ -26,6 +26,7 @@ use crate::fx::{
     time_stretch_wsola,
 };
 use crate::live::LiveAudioEngine;
+use crate::song_mix::{ExternalStemBuffers, drum_dropout_envelope};
 use crate::{OUTPUT_SAMPLE_RATE, TRUE_PEAK_TARGET_DBTP};
 
 /// Generates a stereo sine wave buffer (`freq_l` Hz on L, `freq_r` Hz on R, peak `amp`).
@@ -761,6 +762,32 @@ fn scene_mixer_evaluates_animated_volume_media_timing_and_scrub_reset() {
     // After media_start + media_duration (0.85..1.0s) should be silent
     assert_eq!(max_abs(&full.left[41_000..]), 0.0);
 
+    // A clip that is only cut in two sounds as before: nothing is eased where it goes on.
+    let sound = |cuts: &[(f64, f64, f64)]| {
+        let mut scene = scene.clone();
+        let clip = scene.layers.swap_remove(0);
+        scene.layers = (cuts.iter())
+            .map(|(start, duration, offset)| {
+                let mut clip = clip.clone();
+                clip.animations.clear();
+                (clip.media_start, clip.media_duration) = (*start, *duration);
+                clip.media_offset = *offset;
+                clip
+            })
+            .collect();
+        let mix = AudioMixer::from_scene(&scene, find, &cache, MixerConfig::default());
+        { mix.mixer }.render_all(1.0).left
+    };
+    let whole = sound(&[(0.2, 0.6, 0.1)]);
+    let apart = |other: Vec<f32>| {
+        let steps = whole.iter().zip(&other).map(|(a, b)| (a - b).abs());
+        steps.fold(0.0_f32, f32::max)
+    };
+    let cut = apart(sound(&[(0.2, 0.25, 0.1), (0.45, 0.35, 0.35)]));
+    assert!(cut < 0.001, "{cut}");
+    let skipped = apart(sound(&[(0.2, 0.25, 0.1), (0.45, 0.35, 0.4)]));
+    assert!(skipped > 0.05, "{skipped}");
+
     // Pull-based scrubbing in small 256-frame blocks matches non-zero audio and resets cleanly
     let mut blk_a = vec![0.0_f32; 256 * 2];
     let mut blk_b = vec![0.0_f32; 256 * 2];
@@ -1466,6 +1493,70 @@ fn cinema_dsp_rack_eq_ping_pong_delay_saturation_transient_and_width() {
         max_diff < 1e-6,
         "width 0.0 must be exact mono, diff={max_diff}"
     );
+}
+
+#[test]
+fn a_part_of_a_song_moves_by_itself_and_a_song_without_a_mix_stays_as_it_is() {
+    let sr = OUTPUT_SAMPLE_RATE;
+    let tone = |hz: f64| synth_stereo_sine(sr, 3.0, hz, hz, 0.2);
+    let rendered = |parts: &[&str]| {
+        let mut layer = create_layer(LayerType::Audio);
+        layer.media_duration = 3.0;
+        for part in parts {
+            // Off from 1 s to 2 s, with a move of 50 ms on each side.
+            for (start, from, to) in [(0.95, 1.0, 0.0), (2.0, 0.0, 1.0)] {
+                let moved: Animation = serde_json::from_value(json!({
+                    "id": format!("{part}-{start}"), "name": "Mix", "kind": "custom",
+                    "start": start, "duration": 0.05, "easing": "linear",
+                    "from": { *part: from }, "to": { *part: to }
+                }))
+                .expect("a move of one part");
+                layer.animations.push(moved);
+            }
+        }
+        let range = cecil_anim::MediaPlaybackRange {
+            start: 0.0,
+            end: 3.0,
+            offset: 0.0,
+            duration: 3.0,
+            remapped: false,
+        };
+        let silence = Arc::new(StereoAudio::silence((sr * 3) as usize, sr));
+        let mut mixer = AudioMixer::new(MixerConfig {
+            limiter_enabled: false,
+            ..MixerConfig::default()
+        });
+        let song = MixerTrack::from_layer(layer, range, silence, sr);
+        mixer.add_track(song.with_stems(ExternalStemBuffers {
+            drums: tone(500.0).into(),
+            bass: tone(80.0).into(),
+            vocals: tone(2000.0).into(),
+            other: tone(900.0).into(),
+        }));
+        mixer.render_all(3.0).left
+    };
+    let heard = |sound: &[f32], from: f64, to: f64, hz: f64| {
+        let at = |t: f64| (t * sr as f64) as usize;
+        tone_magnitude_at(&sound[at(from)..at(to)], sr, hz)
+    };
+
+    let whole = rendered(&[]);
+    let mixed = rendered(&["drums"]);
+    let drums = |from, to| heard(&mixed, from, to, 500.0) / heard(&whole, from, to, 500.0);
+    assert!(drums(1.1, 1.9) < 0.01, "the drums are off");
+    assert!((drums(0.2, 0.8) - 1.0).abs() < 0.01 && (drums(2.2, 2.8) - 1.0).abs() < 0.01);
+    for hz in [80.0, 900.0, 2000.0] {
+        let kept = heard(&mixed, 1.1, 1.9, hz) / heard(&whole, 1.1, 1.9, hz);
+        assert!((kept - 1.0).abs() < 0.01, "{hz} Hz plays on: {kept}");
+    }
+    let before = (0.9 * sr as f64) as usize;
+    assert_eq!(mixed[..before], whole[..before], "nothing else changes");
+    let step = |s: &[f32]| {
+        s.windows(2)
+            .map(|w| (w[1] - w[0]).abs())
+            .fold(0.0, f32::max)
+    };
+    assert!(step(&mixed) <= step(&whole) * 1.05, "no click");
 }
 
 #[test]

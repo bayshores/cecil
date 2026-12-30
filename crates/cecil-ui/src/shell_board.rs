@@ -176,6 +176,7 @@ impl CecilWorkspaceView {
                 None
             }
             TimelineEvent::SeekTo(_)
+            | TimelineEvent::StopHelper(_)
             | TimelineEvent::DragPlayhead { .. }
             | TimelineEvent::ZoomBy(_)
             | TimelineEvent::PanBy(_)
@@ -448,16 +449,15 @@ mod tests {
         assert_eq!(work, [BoardWork::ShowVersions, BoardWork::UseVersion('B')]);
     }
 
-    /// The change it is about stands as one whole row over the question; what it did comes back
-    /// after the answer.
+    /// The change it is about stands as one whole row over the question; the others come back after
+    /// the answer.
     #[gpui::test]
     fn a_question_leaves_the_newest_change_one_whole_row(cx: &mut gpui::TestAppContext) {
         for name in ["storyboard", "storyboard-new-look"] {
             let (view, cx) = cx.add_window_view(|_, cx| {
                 let mut state = fixture(name);
                 state.settings.reduce_motion = true;
-                let mut turn = AppState::demo_populated().activity_turns.remove(0);
-                turn.expanded = true;
+                let turn = AppState::demo_populated().activity_turns.remove(0);
                 assert!(!turn.calls.is_empty());
                 let turns = ["new", "old", "older"].map(|id| ActivityTurn {
                     id: id.to_string(),
@@ -482,9 +482,14 @@ mod tests {
                 cx.notify();
             });
             cx.run_until_parked();
+            assert!(cx.debug_bounds("turn-old").is_some(), "{name}");
+            // A click on one opens what it saved.
+            let row = cx.debug_bounds("turn-new").expect("the change");
+            let at = row.origin + gpui::point(gpui::px(60.0), gpui::px(16.0));
+            cx.simulate_click(at, gpui::Modifiers::default());
+            cx.run_until_parked();
             let row = cx.debug_bounds("turn-new").expect("the change");
             assert!(row.size.height > gpui::px(50.0), "{name}: {row:?}");
-            assert!(cx.debug_bounds("turn-old").is_some(), "{name}");
         }
     }
 

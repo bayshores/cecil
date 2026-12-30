@@ -9,6 +9,7 @@ publish.workspace = true
 cecil-schema = { workspace = true }
 cecil-anim = { workspace = true }
 cecil-audio-plan = { workspace = true }
+realfft = { workspace = true }
 symphonia = { workspace = true }
 rubato = { workspace = true }
 ebur128 = { workspace = true }

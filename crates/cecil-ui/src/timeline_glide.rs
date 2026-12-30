@@ -17,6 +17,9 @@ const SEEK: Duration = Duration::from_millis(350);
 const NEW_SHOT: Duration = Duration::from_millis(600);
 const PICTURE: Duration = Duration::from_millis(450);
 
+/// How long the bars and the agents at work take to change places.
+const CREW: Duration = Duration::from_millis(420);
+
 pub struct TimelineGlide {
     video: String,
     playhead: SoftValue,
@@ -27,6 +30,10 @@ pub struct TimelineGlide {
     picked: HashMap<String, SoftValue>,
     /// 1 = the lanes gave their place to the versions of a storyboard's shot.
     versions: SoftValue,
+    /// 1 = the bars gave their place to the agents at work.
+    crew: SoftValue,
+    /// When the last of them is out of the picture.
+    crew_until: Option<Instant>,
     /// Width of the timeline when it was last drawn.
     pub track_w: f32,
     /// The cut the dragged playhead rests on.
@@ -48,6 +55,8 @@ pub struct TimelineHands<'a> {
     pub playing: bool,
     /// The mouse is down on the timeline: what is in view stays put.
     pub pressed: bool,
+    /// Something on it is picked: its bars are needed.
+    pub picks: bool,
     pub preview: Option<&'a TimelineDragPreview>,
 }
 
@@ -60,6 +69,8 @@ impl Default for TimelineGlide {
             shots: HashMap::new(),
             picked: HashMap::new(),
             versions: SoftValue::fade(0.0, MotionSpec::STATE_TONE),
+            crew: SoftValue::fade(0.0, CREW),
+            crew_until: None,
             track_w: 800.0,
             rests_on: None,
         }
@@ -121,6 +132,33 @@ impl TimelineGlide {
             self.versions.set(versions, now);
         }
         self.versions.sample(window, reduce_motion);
+
+        let workers = crate::timeline::crew::workers(state);
+        let works = !workers.is_empty();
+        if opened || hands.picks {
+            self.crew_until = None;
+        }
+        if works && !hands.picks {
+            let (start, seconds) = self.view(state.project.duration_secs.max(0.1), zoom, now);
+            let view = crate::crew_walk::View {
+                start,
+                seconds,
+                width: self.track_w,
+            };
+            self.crew_until = Some(now + crate::crew_walk::way_out(&workers, view));
+        }
+        let leaves = !reduce_motion && self.crew_until.is_some_and(|until| now < until);
+        let crew = if (works && !hands.picks) || leaves {
+            1.0
+        } else {
+            0.0
+        };
+        if opened {
+            self.crew.snap(crew);
+        } else {
+            self.crew.set(crew, now);
+        }
+        self.crew.sample(window, reduce_motion);
 
         let (view_start, view_len) = self.view(state.project.duration_secs, zoom, now);
         // The shots a video opens with are not new.
@@ -199,6 +237,16 @@ impl TimelineGlide {
     /// How much of the lanes is in view (0 to 1): versions of a shot take their place.
     pub fn lanes_shown(&self, now: Instant) -> f32 {
         1.0 - self.versions.value_at(now)
+    }
+
+    /// Agents are at work, or on their way out.
+    pub fn crew_is_here(&self) -> bool {
+        self.crew.target() > 0.5
+    }
+
+    /// How far the agents at work took the place of the bars (0 to 1).
+    pub fn crew_shown(&self, now: Instant) -> f32 {
+        self.crew.value_at(now)
     }
 
     /// The first second in view and how many are.

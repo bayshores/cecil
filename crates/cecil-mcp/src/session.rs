@@ -278,6 +278,15 @@ pub fn infer_client_name(program: &str, full_path: Option<&str>) -> Option<Strin
     None
 }
 
+/// The agent a call belongs to: the nearest agent app cecil knows. A script it runs starts a new
+/// process for each call, and is not an agent of its own. Else the nearest program that does more
+/// than forward a command.
+fn owning_agent(chain: &[ChainEntry]) -> Option<&ChainEntry> {
+    let known = |e: &&ChainEntry| infer_client_name(&e.program, e.full_path.as_deref()).is_some();
+    let mut own = chain.iter().filter(|entry| !entry.passes);
+    own.clone().find(known).or_else(|| own.next())
+}
+
 /// Resolve an agent session from an explicit process table and `ppid` (deterministic for tests).
 pub fn resolve_session_from_table(
     named_env: Option<&str>,
@@ -287,7 +296,7 @@ pub fn resolve_session_from_table(
 ) -> ResolvedSession {
     let processes = parse_process_table(table);
     let chain = process_chain(&processes, ppid);
-    let agent = chain.iter().find(|entry| !entry.passes);
+    let agent = owning_agent(&chain);
 
     let client_name = agent
         .and_then(|e| infer_client_name(&e.program, e.full_path.as_deref()))
@@ -328,7 +337,7 @@ pub fn resolve_current_session() -> ResolvedSession {
     let fallback = format!("agent-{}", std::process::id());
 
     let chain = query_current_process_chain();
-    let agent = chain.iter().find(|entry| !entry.passes);
+    let agent = owning_agent(&chain);
     let client_name = agent
         .and_then(|e| infer_client_name(&e.program, e.full_path.as_deref()))
         .or_else(|| {

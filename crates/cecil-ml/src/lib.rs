@@ -81,7 +81,7 @@ pub use onnx::{
     DEFAULT_INTRA_THREADS, OnnxRuntimeManager, OnnxSessionConfig, discover_onnx_dylib,
     onnx_dylib_candidates,
 };
-pub use stems::{SONG_RATE, SongParts, Stereo, split_song, split_song_roughly};
+pub use stems::{SONG_RATE, SongParts, SplitStep, Stereo, split_song, split_song_roughly};
 pub use transcribe::{
     COARSE_CHUNKS, ChunkConfig, FINE_CHUNKS, RawWhisperWord, SPEECH_SAMPLE_RATE, SnappedWord,
     SoundEnvelope, TimeSpan, TranscribeFuture, TranscribeRequest, Transcriber, TranscriptResult,

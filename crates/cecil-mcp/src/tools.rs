@@ -25,7 +25,7 @@ pub const RELOADED_LINE: &str =
 /// Notice appended when `x-cecil-tools` detects an update that could not be fetched.
 pub const RECONNECT_LINE: &str = "cecil was updated; reconnect the cecil MCP server (/mcp in Claude Code) to get the new tools. Until then the cecil command takes the same call (cecil look mode=critique).";
 
-/// The 23 `notes` actions an agent may send.
+/// The 24 `notes` actions an agent may send.
 pub const NOTES_ACTIONS: &[&str] = &[
     "list",
     "set_plan",
@@ -50,6 +50,7 @@ pub const NOTES_ACTIONS: &[&str] = &[
     "verdict",
     "needs",
     "publish",
+    "making",
 ];
 
 /// The 20 `library` topics.
@@ -127,7 +128,7 @@ pub const AGENT_INSTRUCTIONS: &str = concat!(
     "- Start with status and answer inbox notes first. A person may be watching in the cecil app and can leave notes, approve or undo.\n",
     "- 1) Import footage and audio (project import), then run status, notes brief {ask}, and look mode:\"source\" (usable clip spans, safe zones, speech boundaries, contrast tokens).\n",
     "- 2) Study 2 vetted references into RefDna: library {topic:\"inspire\", search} -> skip doubt:/same frames slop -> save 2 high-richnessScore refs before the first build (name:\"save yt:<a> yt:<b>\", take).\n",
-    "- 3) Before any plan, list 12 ideas in a line each: look {mode:\"variants\", obvious:\"<the film most agents would make: use none of it>\", ideas:[{name, on}]}. cecil draws 4 by chance; sketch those on real frames (the same call with ops), each moved by a GPU program you write (library {topic:\"effects\", name:\"program\"}). The person picks: notes {action:\"tries\", ideas:[\"V1\",\"V3\"]} shows those a viewer would describe to a friend; notes wait {id:\"T1\"}.\n",
+    "- 3) Before any plan, list 12 ideas: look {mode:\"variants\", obvious:\"<the film most agents would make>\", ideas:[{name, on, start, middle, end}]}. cecil draws 4 by chance; sketch those on real frames (the same call with ops), each moved by a GPU program you write (library {topic:\"effects\", name:\"program\"}). The person picks: notes {action:\"tries\", ideas:[\"V1\",\"V3\"]} shows those a viewer would describe to a friend; notes wait {id:\"T1\"}.\n",
     "- 4) Save its storyboard, ask, then the cut around it: compose {from:\"dna\"} for footage, J/L-cuts (audioLead/audioTrail), sounds you write (make_sound).\n",
     "- 5) Inspect look mode:\"review\" and mode:\"versus\", fix objective defects with check fix:\"auto\", then render quality:\"final\".\n",
     "- Every answer ends with next:. Read each edit's receipt instead of calling status again; refer to items by name or code (L1, s1, A1). A refused edit saves nothing: resend via retry and fix.\n",
@@ -933,7 +934,7 @@ pub fn default_agent_tools() -> Vec<JsonNode> {
             (
                 "description",
                 JsonNode::s(
-                    "list; revert, or undo: {turn} (one turn) or {rev} (only that edit); restore {rev} (reverts to rev) or {scene} (a deleted scene).",
+                    "list; revert, or undo: {turn} (one turn) or {rev} (only that edit); restore {rev} (reverts to rev) or {scene} (a deleted scene); usage {days} (tokens the agents used, all videos or {project}).",
                 ),
             ),
             (
@@ -944,12 +945,16 @@ pub fn default_agent_tools() -> Vec<JsonNode> {
                             "action",
                             JsonNode::obj(vec![
                                 ("type", JsonNode::s("string")),
-                                ("enum", JsonNode::str_array(&["list", "revert", "restore"])),
+                                (
+                                    "enum",
+                                    JsonNode::str_array(&["list", "revert", "restore", "usage"]),
+                                ),
                             ]),
                         ),
                         ("turn", str_prop()),
                         ("rev", int_min(1)),
                         ("scene", str_prop()),
+                        ("days", int_min(1)),
                         ("project", str_prop()),
                     ],
                     &[],
@@ -964,7 +969,7 @@ pub fn default_agent_tools() -> Vec<JsonNode> {
             (
                 "description",
                 JsonNode::s(
-                    "brief {ask|fields?}; try {auto:true | kind:\"sound\"} (3 rendered sketches or sound auditions); set_plan {steps|done}; add/reply/resolve/keep; deck {reroll|swap}; checkpoint {id}; answer {id, rev, words, read_as}; ask {question, options}; release; judge; intents; viewer/critique; verdict; needs; publish.",
+                    "brief {ask|fields?}; try {auto:true (3 rendered sketches) | kind:\"sound\", ops (song clean or remixed)}; set_plan {steps|done}; add/reply/resolve/keep; deck {reroll|swap}; checkpoint {id}; answer {id, rev, words, read_as}; ask {question, options}; release; judge; intents; viewer/critique; verdict; needs; publish; making {text, fields:{folder}}.",
                 ),
             ),
             (
@@ -1083,7 +1088,7 @@ pub fn default_agent_tools() -> Vec<JsonNode> {
             (
                 "description",
                 JsonNode::s(
-                    "list; create {id, name, width, height, duration}; open/archive {id}; duplicate {id, name}; import {file, credit?: {title, maker, license, link}}; share {id, role}; record {options}; mods {install|remove: name}: cecil's extras; manage {options}.",
+                    "list; create {id, name, width, height, duration}; open/archive {id}; duplicate {id, name}; import {file, credit?: {title, maker, license, link}}; draw {name, options: {words, from?, like?, step?}}: a picture; share {id, role}; record {options}; mods {install|remove: name}: cecil's extras; manage {options}.",
                 ),
             ),
             (
@@ -1103,6 +1108,7 @@ pub fn default_agent_tools() -> Vec<JsonNode> {
                                         "duplicate",
                                         "archive",
                                         "import",
+                                        "draw",
                                         "settings",
                                         "share",
                                         "record",
@@ -1479,15 +1485,15 @@ mod tests {
             INSTRUCTIONS_CHAR_LIMIT
         );
         // Catalog hash for the ten cecil tools.
-        assert_eq!(tools_hash(&tools), "7be6c818fbc05a9a");
+        assert_eq!(tools_hash(&tools), "3faa20baf1b1279c");
         assert!(
             report.definition_tokens <= 5_400,
             "tool list is {} tokens ({} chars), over 5,400 target",
             report.definition_tokens,
             report.definition_chars
         );
-        assert_eq!(report.definition_chars, 10_615);
-        assert_eq!(report.definition_tokens, 5_055);
+        assert_eq!(report.definition_chars, 10_846);
+        assert_eq!(report.definition_tokens, 5_165);
 
         // No em dashes (U+2014) anywhere in instructions or tool definitions.
         assert!(!AGENT_INSTRUCTIONS.contains('\u{2014}'));

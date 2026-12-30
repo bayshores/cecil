@@ -84,10 +84,7 @@ impl SettingsBounds {
         min: 64,
         max: 65_536,
     };
-    pub const FRAMES_AT_ONCE: NumericBound = NumericBound { min: 1, max: 8 };
-    pub const KEEP_FREE_PERCENT: NumericBound = NumericBound { min: 5, max: 60 };
     pub const MAX_HELPER_AGENTS: NumericBound = NumericBound { min: 1, max: 6 };
-    pub const GRAPHICS_NAME: NumericBound = NumericBound { min: 1, max: 120 };
     pub const SCRIM_OPACITY: NumericBound = NumericBound { min: 0, max: 70 };
 }
 
@@ -146,26 +143,6 @@ pub enum VideoQuality {
     #[default]
     Standard,
     High,
-}
-
-/// Parallel frame rasterization concurrency (`1..=8` or `"auto"`).
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
-#[serde(untagged)]
-pub enum FramesAtOnce {
-    Count(u32),
-    Auto(FramesAtOnceAuto),
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
-#[serde(rename_all = "lowercase")]
-pub enum FramesAtOnceAuto {
-    Auto,
-}
-
-impl Default for FramesAtOnce {
-    fn default() -> Self {
-        Self::Auto(FramesAtOnceAuto::Auto)
-    }
 }
 
 /// Tools available to a chat agent besides cecil's own tools.
@@ -235,8 +212,9 @@ impl Default for ExportSettings {
     }
 }
 
+/// The agent the person talks with, and four helpers.
 fn default_max_helper_agents() -> u8 {
-    2
+    5
 }
 
 /// Render and preview cache compute settings (`settings.compute`).
@@ -245,9 +223,6 @@ fn default_max_helper_agents() -> u8 {
 pub struct ComputeSettings {
     pub draft_width: u32,
     pub frame_cache_megabytes: u64,
-    pub graphics: String,
-    pub frames_at_once: FramesAtOnce,
-    pub keep_free_percent: u64,
     #[serde(default = "default_max_helper_agents")]
     pub max_helper_agents: u8,
     pub render_cache_megabytes: u64,
@@ -261,14 +236,11 @@ impl Default for ComputeSettings {
     fn default() -> Self {
         Self {
             draft_width: 960,
-            frame_cache_megabytes: 1024,
-            graphics: "auto".to_string(),
-            frames_at_once: FramesAtOnce::default(),
-            keep_free_percent: 20,
+            frame_cache_megabytes: 512,
             max_helper_agents: default_max_helper_agents(),
-            render_cache_megabytes: 512,
+            render_cache_megabytes: 2048,
             preview_cache: true,
-            preview_cache_megabytes: 2048,
+            preview_cache_megabytes: 512,
             extra: BTreeMap::new(),
         }
     }
@@ -335,8 +307,15 @@ pub struct AgentsSettings {
     /// the chosen model does not take, leaves it to the app.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub efforts: BTreeMap<String, String>,
+    /// Count what agents started in a terminal use while they work with cecil.
+    #[serde(default = "counts_terminal")]
+    pub usage_from_terminal: bool,
     #[serde(flatten)]
     pub extra: BTreeMap<String, Value>,
+}
+
+fn counts_terminal() -> bool {
+    true
 }
 
 impl Default for AgentsSettings {
@@ -346,6 +325,7 @@ impl Default for AgentsSettings {
             tools: AgentTools::Cecil,
             models: BTreeMap::new(),
             efforts: BTreeMap::new(),
+            usage_from_terminal: counts_terminal(),
             extra: BTreeMap::new(),
         }
     }
@@ -780,42 +760,6 @@ pub fn load_settings(stored: &Value) -> (DashboardSettings, Vec<String>) {
                             Some(n) => settings.compute.frame_cache_megabytes = n,
                             None => dropped
                                 .push("compute.frameCacheMegabytes: out of bounds".to_string()),
-                        },
-                        "graphics" => {
-                            let ok = field_val.as_str().filter(|s| {
-                                !s.trim().is_empty()
-                                    && s.len() <= SettingsBounds::GRAPHICS_NAME.max as usize
-                                    && !s.chars().any(|c| c.is_control())
-                            });
-                            match ok {
-                                Some(g) => settings.compute.graphics = g.to_string(),
-                                None => dropped
-                                    .push("compute.graphics: invalid graphics setting".to_string()),
-                            }
-                        }
-                        "framesAtOnce" => {
-                            if field_val.as_str() == Some("auto") {
-                                settings.compute.frames_at_once =
-                                    FramesAtOnce::Auto(FramesAtOnceAuto::Auto);
-                            } else if let Some(n) = field_val.as_u64().filter(|&n| {
-                                (SettingsBounds::FRAMES_AT_ONCE.min
-                                    ..=SettingsBounds::FRAMES_AT_ONCE.max)
-                                    .contains(&n)
-                            }) {
-                                settings.compute.frames_at_once = FramesAtOnce::Count(n as u32);
-                            } else {
-                                dropped.push("compute.framesAtOnce: out of bounds".to_string());
-                            }
-                        }
-                        "keepFreePercent" => match field_val.as_u64().filter(|&n| {
-                            (SettingsBounds::KEEP_FREE_PERCENT.min
-                                ..=SettingsBounds::KEEP_FREE_PERCENT.max)
-                                .contains(&n)
-                        }) {
-                            Some(n) => settings.compute.keep_free_percent = n,
-                            None => {
-                                dropped.push("compute.keepFreePercent: out of bounds".to_string())
-                            }
                         },
                         "maxHelperAgents" => match field_val.as_u64().filter(|&n| {
                             (SettingsBounds::MAX_HELPER_AGENTS.min

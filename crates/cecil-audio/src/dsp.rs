@@ -26,6 +26,7 @@ use cecil_schema::{AudioFxRack, Layer, LayerType, MediaPitch, Scene, StemMixSpec
 
 use crate::decode::{ClipSound, DecodedClipCache, StereoAudio};
 use crate::fx::{TrackFxRack, WsolaTimeStretch};
+use crate::song_mix::{ExternalStemBuffers, PartLevels, StemVocalDucker, drum_dropout_envelope};
 use crate::{AudioError, OUTPUT_SAMPLE_RATE, TRUE_PEAK_TARGET_DBTP};
 
 /// The scene's layers that make sound, with when each one plays.
@@ -50,10 +51,6 @@ pub fn sounding_layers(scene: &Scene) -> Vec<(&Layer, Vec<MediaPlaybackRange>)> 
 /// Automatic equal-power micro-fade duration applied to raw audio cut boundaries
 /// when explicit fades are zero (eliminates clicks/pops at hard cuts).
 pub const CUT_MICRO_FADE_SECONDS: f64 = 0.015;
-
-/// Micro-crossfade duration (15 ms) applied at the edges of stem drum dropout windows
-/// so drum mutes and re-entries are click-free.
-pub const DRUM_DROPOUT_FADE_SECONDS: f64 = CUT_MICRO_FADE_SECONDS;
 
 /// Sub-block size (samples) between control-rate parameter evaluations.
 /// 32 samples at 48 kHz = 0.67 ms, with per-sample linear ramping inside each sub-block.
@@ -843,147 +840,6 @@ pub struct LevelLine {
     pub gain_db: f64,
 }
 
-/// Pre-separated 4-stem PCM buffers attached to a [`MixerTrack`].
-///
-/// Populated externally (by Layer 4 from `cecil-ml` / disk cache) so `cecil-audio` remains pure
-/// Layer-3 DSP with zero dependency on `cecil-ml`.
-#[derive(Debug, Clone)]
-pub struct ExternalStemBuffers {
-    pub vocals: Arc<StereoAudio>,
-    pub drums: Arc<StereoAudio>,
-    pub bass: Arc<StereoAudio>,
-    pub other: Arc<StereoAudio>,
-}
-
-impl ExternalStemBuffers {
-    /// Creates stem buffers from four decoded stereo clips.
-    pub fn new(
-        vocals: Arc<StereoAudio>,
-        drums: Arc<StereoAudio>,
-        bass: Arc<StereoAudio>,
-        other: Arc<StereoAudio>,
-    ) -> Self {
-        Self {
-            vocals,
-            drums,
-            bass,
-            other,
-        }
-    }
-
-    /// Decodes four pre-separated WAV/audio stem files from disk via `cache`.
-    pub fn from_paths(
-        vocals: &Path,
-        drums: &Path,
-        bass: &Path,
-        other: &Path,
-        cache: &DecodedClipCache,
-    ) -> Result<Self, AudioError> {
-        Ok(Self {
-            vocals: cache.get_or_decode(vocals)?,
-            drums: cache.get_or_decode(drums)?,
-            bass: cache.get_or_decode(bass)?,
-            other: cache.get_or_decode(other)?,
-        })
-    }
-}
-
-/// Smooth 15 ms half-cosine micro-crossfaded drum dropout envelope in `[0.0, 1.0]`.
-///
-/// Returns `1.0` outside dropout windows, ramps smoothly down to `0.0` over the first 15 ms of
-/// each window, holds `0.0` across the interior, and ramps smoothly back up to `1.0` over the
-/// final 15 ms (zero clicks).
-#[inline]
-pub fn drum_dropout_envelope(scene_time: f64, windows: &[(f64, f64)]) -> f64 {
-    let mut gain = 1.0_f64;
-    for &(start, end) in windows {
-        if !start.is_finite() || !end.is_finite() || end <= start {
-            continue;
-        }
-        if scene_time < start || scene_time > end {
-            continue;
-        }
-        let fade = DRUM_DROPOUT_FADE_SECONDS.min(0.5 * (end - start));
-        if fade <= 1e-6 {
-            return 0.0;
-        }
-        let w_gain = if scene_time < start + fade {
-            let u = ((scene_time - start) / fade).clamp(0.0, 1.0);
-            0.5 * (1.0 + (PI * u).cos())
-        } else if scene_time > end - fade {
-            let u = ((scene_time - (end - fade)) / fade).clamp(0.0, 1.0);
-            0.5 * (1.0 - (PI * u).cos())
-        } else {
-            0.0
-        };
-        gain = gain.min(w_gain);
-    }
-    gain
-}
-
-/// Dynamic envelope follower that ducks only the song's `vocals` stem underneath a voiceover key
-/// track while leaving `drums`, `bass`, and `other` stems at full level.
-#[derive(Debug, Clone)]
-struct StemVocalDucker {
-    det_attack_coeff: f64,
-    det_release_coeff: f64,
-    gr_attack_coeff: f64,
-    gr_release_coeff: f64,
-    env_sq: f64,
-    current_gr_db: f64,
-}
-
-impl StemVocalDucker {
-    fn new(sample_rate: f64) -> Self {
-        let sr = sample_rate.max(1.0);
-        Self {
-            det_attack_coeff: (-1.0 / (0.004 * sr)).exp(),
-            det_release_coeff: (-1.0 / (0.020 * sr)).exp(),
-            gr_attack_coeff: (-1.0 / (0.008 * sr)).exp(),
-            gr_release_coeff: (-1.0 / (0.090 * sr)).exp(),
-            env_sq: 0.0,
-            current_gr_db: 0.0,
-        }
-    }
-
-    fn reset(&mut self) {
-        self.env_sq = 0.0;
-        self.current_gr_db = 0.0;
-    }
-
-    #[inline]
-    fn next_gain(&mut self, key_sample: f32, max_duck_db: f64) -> f32 {
-        let max_red = max_duck_db.abs();
-        if max_red <= 1e-4 {
-            return 1.0;
-        }
-        let energy = (key_sample as f64) * (key_sample as f64);
-        let env_c = if energy > self.env_sq {
-            self.det_attack_coeff
-        } else {
-            self.det_release_coeff
-        };
-        self.env_sq = env_c * self.env_sq + (1.0 - env_c) * energy;
-
-        const THRESH_DB: f64 = -38.0;
-        const SLOPE: f64 = 0.9; // 10:1 vocal ducking ratio above threshold
-        let key_db = linear_to_db(self.env_sq.sqrt());
-        let target_gr = if key_db > THRESH_DB {
-            (-((key_db - THRESH_DB) * SLOPE)).max(-max_red)
-        } else {
-            0.0
-        };
-
-        let gr_c = if target_gr < self.current_gr_db {
-            self.gr_attack_coeff
-        } else {
-            self.gr_release_coeff
-        };
-        self.current_gr_db = gr_c * self.current_gr_db + (1.0 - gr_c) * target_gr;
-        db_to_linear(self.current_gr_db) as f32
-    }
-}
-
 /// Which sound settings of a layer change over time.
 #[derive(Debug, Clone, Copy)]
 struct SoundMoves {
@@ -1025,6 +881,9 @@ pub struct MixerTrack {
     pub fade_in_seconds: f64,
     /// Optional clip equal-power fade-out duration in seconds.
     pub fade_out_seconds: f64,
+    /// Another track plays the same file up to where this one begins, and on from where it ends:
+    /// the sound goes on there, so nothing is eased.
+    goes_on: [bool; 2],
     /// Static low-pass cutoff in Hz (`0.0` = open/off). Used when `layer` is `None`.
     pub lowpass_hz: f64,
     /// Static high-pass cutoff in Hz (`0.0` = open/off). Used when `layer` is `None`.
@@ -1085,6 +944,7 @@ impl MixerTrack {
             pan: 0.0,
             fade_in_seconds: 0.0,
             fade_out_seconds: 0.0,
+            goes_on: [false; 2],
             lowpass_hz: 0.0,
             highpass_hz: 0.0,
             level_db: 0.0,
@@ -1213,6 +1073,7 @@ impl MixerTrack {
             pan,
             fade_in_seconds,
             fade_out_seconds,
+            goes_on: [false; 2],
             lowpass_hz,
             highpass_hz,
             level_db,
@@ -1573,6 +1434,11 @@ impl MixerTrack {
         let audio_sr = self.audio.sample_rate.max(1) as f64;
         let (pan_l, pan_r) = pan_gains(self.pan);
         let moves = self.sound_moves();
+        let mut part_levels = self
+            .layer
+            .as_ref()
+            .filter(|_| self.stems.is_some())
+            .and_then(PartLevels::of);
         // Where the file is at the start of every sub-block, and at the end of the last.
         let mut file_times = std::mem::take(&mut self.file_times);
         file_times.clear();
@@ -1617,6 +1483,10 @@ impl MixerTrack {
             let t1 = file_times[offset / SUBBLOCK_FRAMES + 1];
             let dt = (t1 - t0) / chunk as f64;
 
+            let parts = match (&mut part_levels, &self.layer) {
+                (Some(levels), Some(layer)) => levels.between(layer, sub_start_t, sub_end_t),
+                _ => [(1.0, 1.0); 4],
+            };
             if let Some(ref stems) = self.stems {
                 let default_spec = StemMixSpec::default();
                 let spec = self.stem_mix.as_ref().unwrap_or(&default_spec);
@@ -1680,10 +1550,15 @@ impl MixerTrack {
                         1.0
                     };
 
-                    scratch_l[i] =
-                        vl * g_voc * voc_duck_g + dl * g_drm * drop_g + bl * g_bas + ol * g_oth;
-                    scratch_r[i] =
-                        vr * g_voc * voc_duck_g + dr * g_drm * drop_g + br * g_bas + or * g_oth;
+                    let along = i as f32 / chunk as f32;
+                    let [drums, bass, vocals, other] =
+                        parts.map(|(from, to)| from + (to - from) * along);
+                    let g_voc = g_voc * voc_duck_g * vocals;
+                    let g_drm = g_drm * drop_g * drums;
+                    let g_bas = g_bas * bass;
+                    let g_oth = g_oth * other;
+                    scratch_l[i] = vl * g_voc + dl * g_drm + bl * g_bas + ol * g_oth;
+                    scratch_r[i] = vr * g_voc + dr * g_drm + br * g_bas + or * g_oth;
                 }
             } else if use_wsola {
                 let wsola = self.wsola.as_mut().expect("wsola initialized above");
@@ -1737,12 +1612,12 @@ impl MixerTrack {
             // 4. Zipper-free ramped gain + automatic 15 ms equal-power micro-fades on raw cut
             //    boundaries (applied pre-delay/reverb so tails ring naturally past clip end).
             let max_micro = (self.duration_seconds * 0.5).min(CUT_MICRO_FADE_SECONDS);
-            let micro_in = if self.fade_in_seconds == 0.0 {
+            let micro_in = if self.fade_in_seconds == 0.0 && !self.goes_on[0] {
                 max_micro
             } else {
                 0.0
             };
-            let micro_out = if self.fade_out_seconds == 0.0 {
+            let micro_out = if self.fade_out_seconds == 0.0 && !self.goes_on[1] {
                 max_micro
             } else {
                 0.0
@@ -1976,7 +1851,7 @@ impl AudioMixer {
             }
             let stems = find_stems(layer).unwrap_or_else(|error| {
                 problems.push(format!(
-                    "\"{}\" could not be split into its parts, so stemMix does nothing: {error}",
+                    "\"{}\" could not be split into its parts, so it plays whole: {error}",
                     layer.name
                 ));
                 None
@@ -1996,7 +1871,38 @@ impl AudioMixer {
             }
         }
 
+        mixer.join_tracks();
+
         SceneMix { mixer, problems }
+    }
+
+    /// Finds the tracks that go on in one another: a clip that was only cut in two sounds as before.
+    fn join_tracks(&mut self) {
+        let goes_on = |a: &MixerTrack, b: &MixerTrack| {
+            const NEAR: f64 = 0.0005;
+            let same = |of: fn(&MixerTrack) -> f64| (of(a) - of(b)).abs() < 1e-6;
+            let file = |track: &MixerTrack| track.layer.as_ref().map(|layer| layer.src.clone());
+            let plain = |track: &MixerTrack| {
+                !track.reverse && track.voice_chain.is_none() && track.fx_rack.is_none()
+            };
+            (a.end_seconds() - b.start_seconds).abs() < NEAR
+                && plain(a)
+                && plain(b)
+                && same(|track| track.speed)
+                && same(|track| track.volume)
+                && same(|track| track.lowpass_hz)
+                && same(|track| track.highpass_hz)
+                && (a.offset_seconds + a.duration_seconds * a.speed - b.offset_seconds).abs() < NEAR
+                && file(a) == file(b)
+        };
+        for a in 0..self.tracks.len() {
+            for b in 0..self.tracks.len() {
+                if a != b && goes_on(&self.tracks[a], &self.tracks[b]) {
+                    self.tracks[a].goes_on[1] = true;
+                    self.tracks[b].goes_on[0] = true;
+                }
+            }
+        }
     }
 
     /// Adds a track to the mixer.

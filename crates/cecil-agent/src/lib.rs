@@ -4,6 +4,7 @@
 
 #![recursion_limit = "256"]
 
+mod agent_env;
 mod ahead;
 pub mod approval_mode;
 pub mod approvals;
@@ -25,6 +26,7 @@ mod borrow_rhythm;
 pub mod brief;
 pub mod brief_save;
 mod call_target;
+pub mod call_work;
 mod camera_op;
 mod camera_track;
 pub mod change_pictures;
@@ -56,6 +58,7 @@ mod depth_file;
 mod depth_op;
 mod direction_lock;
 mod doc_ops;
+mod draw_picture;
 mod drawn_edges;
 mod drawn_film;
 mod drawn_finder;
@@ -92,9 +95,11 @@ pub mod frame_op;
 mod frame_shot_op;
 mod glyph_fallback;
 mod heard_speech;
+pub mod helpers;
 mod heroes;
 pub mod history;
 mod idea_sheet;
+mod idea_story;
 pub mod ideas_stop;
 mod import_jobs;
 pub mod inspect;
@@ -108,6 +113,7 @@ pub mod kit_ops;
 mod layer_span;
 mod layer_words;
 pub mod layout_ops;
+pub mod left_tries;
 pub mod library;
 mod library_media;
 mod library_sounds;
@@ -116,12 +122,14 @@ mod line_peak;
 mod lines_heard;
 mod lip_look;
 mod lip_sync_op;
+pub mod live_words;
 mod local_models;
 pub mod look;
 mod look_frames;
 mod look_plan;
 pub mod loudness;
 mod lyrics_lookup;
+pub mod making;
 pub mod manage;
 pub mod manage_exports;
 pub mod manage_files;
@@ -188,11 +196,14 @@ mod ref_text;
 pub mod references;
 pub mod refs;
 pub mod refusal;
+mod remix_op;
+mod remix_told;
 pub mod render;
 pub mod render_checks;
 mod render_jobs;
 mod returns;
 mod review;
+pub mod same_picture;
 mod scene_cues;
 mod scene_ops;
 mod scout;
@@ -215,7 +226,9 @@ pub mod side_call;
 pub mod signal;
 mod skeleton;
 mod snap;
+mod song_cut_fit;
 pub mod song_parts;
+pub mod song_work;
 mod sound_code;
 mod sound_heard;
 mod sound_library;
@@ -260,13 +273,20 @@ pub mod tries;
 pub mod try_clips;
 mod try_rounds;
 pub mod turn_words;
+mod two_mixes;
 pub mod types;
+mod usage_agy;
+pub mod usage_logs;
+pub mod usage_report;
+mod usage_told;
+pub mod usage_watch;
 mod versus_pairs;
 mod viewer;
 mod voice_cache;
 pub mod voice_lane;
 mod voice_op;
 mod waiver_ops;
+pub mod who_asked;
 
 use std::collections::{HashMap, VecDeque};
 use std::sync::atomic::{AtomicI64, AtomicUsize, Ordering};
@@ -284,6 +304,7 @@ use tokio::sync::{Mutex, RwLock, broadcast};
 
 pub use shoot_screen::{ShootButton, ShootClip, ShootHand, ShootNow, ShootScreen, ShootWish};
 pub use types::{AgentError, CallerContext, ServiceConfig, ToolResponse, ToolVerb};
+pub use usage_logs::AgentLog;
 
 /// Default window (ms) during which a dashboard read counts as an active viewer.
 pub const APP_SEEN_MS: i64 = 15_000;
@@ -355,7 +376,9 @@ pub struct AgentService {
     pieces: Arc<PieceStore>,
     house: Arc<HouseMemory>,
     taste_log: Arc<TasteLog>,
+    usage: usage_watch::UsageWatch,
     crew: Arc<crew::CrewRegistry>,
+    helpers: Arc<helpers::HelperRegistry>,
     chat: Arc<chat::ChatManager>,
     side_chats: Arc<chat::ChatManager>,
     swarm: Arc<swarm::SwarmManager>,
@@ -423,6 +446,7 @@ impl AgentService {
         let pieces = Arc::new(PieceStore::new(pieces_dir, media_dir));
         let house = Arc::new(HouseMemory::new(house_dir));
         let taste_log = Arc::new(TasteLog::new(taste_dir));
+        let usage = usage_watch::UsageWatch::new(&agent_dir, usage_logs::LogHomes::from_env());
         let crew_reg = Arc::new(crew::CrewRegistry::open(&agent_dir));
         let chat_mgr = Arc::new(chat::ChatManager::new(data_dir));
         let side_chats = Arc::new(chat::ChatManager::for_side_chats(data_dir));
@@ -444,7 +468,9 @@ impl AgentService {
             pieces,
             house,
             taste_log,
+            usage,
             crew: crew_reg,
+            helpers: Arc::default(),
             chat: chat_mgr,
             side_chats,
             swarm: swarm_mgr,
@@ -821,6 +847,16 @@ impl AgentService {
     /// Access the append-only taste choice log.
     pub fn taste_log(&self) -> &Arc<TasteLog> {
         &self.taste_log
+    }
+
+    /// What the agents used: tokens by day, video, model and step.
+    pub fn usage(&self) -> &usage_watch::UsageWatch {
+        &self.usage
+    }
+
+    /// The helper agents that cecil's own agents started.
+    pub fn helpers(&self) -> &helpers::HelperRegistry {
+        &self.helpers
     }
 
     /// Access the multi-agent crew registry, presence tracker, and lock manager.

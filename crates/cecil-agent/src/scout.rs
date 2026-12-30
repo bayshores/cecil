@@ -518,6 +518,7 @@ impl Job {
                 scene: self.scene.id.clone(),
                 layer: String::new(),
                 variants: kept,
+                plays: None,
             },
             SHEETS,
         )?;

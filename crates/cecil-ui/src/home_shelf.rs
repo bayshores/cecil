@@ -18,6 +18,7 @@ use crate::state::{AppState, ProjectMeta, format_short_time};
 mod tilt;
 #[path = "home_shelf_view.rs"]
 mod view;
+pub(crate) use view::paint_picture;
 
 use tilt::Tilts;
 

@@ -159,6 +159,15 @@ impl DesktopRuntime {
 
         (state, active_doc)
     }
+
+    /// The video that was on screen when an update or a restart ended cecil. `None` after the
+    /// person quit it, and after a crash, as the video may be what it crashed on.
+    pub fn place_to_open(&self, state: &AppState) -> Option<String> {
+        let there = |id: &String| state.projects.iter().any(|p| p.id == *id && !p.trashed);
+        (cecil_ui::read_place(&self.service.config().data_dir))
+            .filter(|_| state.crash_log.is_none())
+            .filter(there)
+    }
 }
 
 #[cfg(test)]
@@ -272,6 +281,13 @@ mod tests {
         assert!(!state.drawer_open);
         assert_eq!(state.projects.len(), 1);
         assert_eq!(state.project.title, "Studio intro reel");
+        // The video that was on screen comes back, and one that is gone does not.
+        assert_eq!(rt2.place_to_open(&state), None);
+        for (kept, opens) in [(state.project.id.as_str(), true), ("gone", false)] {
+            cecil_ui::save_place(&dir, Some(kept.to_string())).expect("save the place");
+            let place = rt2.place_to_open(&state);
+            assert_eq!(place.as_deref(), opens.then_some(kept));
+        }
         assert_eq!(state.brief_summary, "Studio intro reel");
         assert_eq!(state.settings.stage_theme_id, "still-water");
         assert_eq!(state.settings.dock_layout, DockLayout::WhisperRail);
