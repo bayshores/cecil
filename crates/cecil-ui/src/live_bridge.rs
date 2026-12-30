@@ -6035,21 +6035,19 @@ mod tests {
     where
         F: Fn(&WorkspaceSyncPayload, Option<&Document>) -> bool,
     {
-        for _ in 0..40 {
-            let mut latest = None;
+        // Time and not a count: every wake would use one up on a busy machine.
+        let until = tokio::time::Instant::now() + Duration::from_secs(20);
+        while tokio::time::Instant::now() < until {
             for ev in bridge.drain_events() {
                 if let LiveEvent::WorkspaceSynced {
                     state_patch,
                     active_document,
                 } = ev
+                    && predicate(&state_patch, active_document.as_ref())
                 {
-                    if predicate(&state_patch, active_document.as_ref()) {
-                        return (state_patch, active_document);
-                    }
-                    latest = Some((state_patch, active_document));
+                    return (state_patch, active_document);
                 }
             }
-            let _ = latest;
             let _ = tokio::time::timeout(Duration::from_millis(150), wake.recv()).await;
         }
         panic!("timed out waiting for matching WorkspaceSynced event");

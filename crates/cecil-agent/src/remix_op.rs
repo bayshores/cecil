@@ -10,6 +10,7 @@ use std::path::{Path, PathBuf};
 
 use cecil_audio::remix_chords::Clash;
 use cecil_audio::remix_faults::Sung;
+use cecil_audio::remix_shape::Shape;
 use cecil_audio_plan::common::{is_effect, round3};
 use cecil_audio_plan::mix_song::{song_of, without_mixes};
 use cecil_audio_plan::music::SongShape;
@@ -59,7 +60,7 @@ fn fills(scene: &Scene, start: f64, seconds: f64) -> bool {
     start + seconds >= scene.duration * FILLED
 }
 
-pub(crate) const HELP: &str = "remix_song {layer?, pieces?: [{parts?, from | off:true, bars | steps, at?, hits?, gain?, reverse?, speed?, echo?, clean?, why}], drop?: [\"p3\"], start?: s, original?: true}: cuts a song into pieces and lays them in a new order, in its own tempo. Without pieces it answers a map of the song: its bars, sections, which parts play, the words. parts: drums, bass, vocals, other (default all four). from is a bar of the song (9, or \"9:13\" for step 13 of 16), at a bar of the remix (default: after the last piece). A later piece takes the place of what its parts played there; off:true makes them silent. hits [[step it plays at, step of the piece it takes, steps long, gain?], ...] chop the piece up: bass notes ring until the next hit, hats go on under drum hits. gain: 1 is as recorded, or [start, end]. speed changes the pitch too. echo 0 to 1. clean:true takes out what leaked into the singing. Each edit adds to the remix; drop takes pieces out by id; original:true puts the song back.";
+pub(crate) const HELP: &str = "remix_song {layer?, pieces?: [{parts?, from | off:true, bars | steps, at?, hits?, gain?, reverse?, speed?, echo?, filter?, clean?, why}], drop?: [\"p3\"], start?: s, original?: true}: cuts a song into pieces and lays them in a new order, in its own tempo. Without pieces it answers a map of the song: its bars, sections, which parts play, the words. parts: drums, bass, vocals, other (default all four). from is a bar of the song (9, or \"9:13\" for step 13 of 16), at a bar of the remix (default: after the last piece). A later piece takes the place of what its parts played there; off:true makes them silent. hits [[step it plays at, step of the piece it takes, steps long, gain?], ...] chop the piece up: bass notes ring until the next hit, hats go on under drum hits. gain: 1 is as recorded, or [start, end]. speed changes the pitch too. echo 0 to 1. filter {above: Hz} keeps what is higher, {below: Hz} what is lower; [start, end] sweeps. clean:true takes out what leaked into the singing. Each edit adds to the remix; drop takes pieces out by id; original:true puts the song back.";
 
 /// Under this share of the song's loudest moment a part is not heard.
 const HEARD: f32 = 0.03;
@@ -139,6 +140,7 @@ pub(crate) async fn apply(
         faults,
         clashes,
         sung,
+        shape,
     } = {
         let (remix, words) = (
             remix.clone(),
@@ -183,6 +185,7 @@ pub(crate) async fn apply(
     }
     note.push_str(&faults_told(&remix, sung));
     note.push_str(&clashes_told(&remix, &clashes));
+    note.push_str(&shape_told(&shape));
     if fills(scene, start, seconds) {
         note.push_str(ASK);
     }
@@ -386,6 +389,73 @@ fn clashes_told(remix: &SongRemix, clashes: &[Clash]) -> String {
     told
 }
 
+/// The shape of the remix in numbers. Every one is a fact to work with, not a fault to fix.
+fn shape_told(shape: &Shape) -> String {
+    /// More bars than this are told as one number for every two.
+    const EACH: usize = 48;
+    /// A lead that ends this much louder or brighter than it begins rises, in dB.
+    const RISES: f32 = 3.0;
+    let Some(loudest) = shape.bars.iter().map(|bar| bar.all).reduce(f32::max) else {
+        return String::new();
+    };
+    let list = |some: &[f32]| {
+        let said: Vec<String> = some
+            .iter()
+            .map(|db| (db.round() as i64).to_string())
+            .collect();
+        said.join(" ")
+    };
+    let every = if shape.bars.len() > EACH { 2 } else { 1 };
+    let bars: Vec<f32> = (shape.bars.chunks(every))
+        .map(|some| {
+            some.iter()
+                .map(|bar| bar.all - loudest)
+                .fold(f32::MIN, f32::max)
+        })
+        .collect();
+    let mut told = format!(
+        "\nloudness (dB, 0 is the loudest) of {}: {}",
+        if every == 1 {
+            "each bar"
+        } else {
+            "every 2 bars"
+        },
+        list(&bars)
+    );
+    for jump in &shape.jumps {
+        let lead = shape.lead(*jump);
+        let (Some(first), Some(last)) = (lead.first(), lead.last()) else {
+            continue;
+        };
+        let all: Vec<f32> = lead.iter().map(|bar| bar.all - loudest).collect();
+        let bright: Vec<f32> = lead.iter().map(|bar| bar.bright - first.bright).collect();
+        let rises = last.all - first.all >= RISES || last.bright - first.bright >= RISES;
+        let _ = write!(
+            told,
+            "\nit jumps at bar {}; the bars before it: loudness {}, brightness {}: {}",
+            jump + 1,
+            list(&all),
+            list(&bright),
+            if rises {
+                "it rises into it"
+            } else {
+                "nothing rises into it"
+            }
+        );
+    }
+    if let Some(from) = shape.falls_from {
+        let _ = write!(
+            told,
+            "\nthe ending falls: from bar {} the last {} bars are far quieter than what came before. After a \
+             loud part that sounds like the song broke off. To end it loud: a last hit that rings (echo), or \
+             the parts leaving one by one",
+            from + 1,
+            shape.bars.len() - from
+        );
+    }
+    told
+}
+
 /// The song's phrases are this many bars.
 const PHRASE: i64 = 4;
 
@@ -439,6 +509,65 @@ fn sections_of(song: &Path, bar_of: impl Fn(f64) -> f64) -> (Vec<(String, i64)>,
     (bars.collect(), None)
 }
 
+/// How loud the song is, one number for each phrase of bars, as a line of the map.
+fn song_levels(song: &Path, bar_of: impl Fn(f64) -> f64) -> Option<String> {
+    /// This far under the loudest nothing is heard.
+    const SILENT_DB: f64 = -60.0;
+    let shape = crate::timeline_ops::saved_song_shape(song)?;
+    let bars = serde_json::from_value::<SongShape>(shape).ok()?.bars?;
+    let mut phrases = std::collections::BTreeMap::<i64, Vec<f64>>::new();
+    for (at, level) in bars.lines.iter().zip(&bars.all) {
+        let phrase = (bar_of(*at).round() as i64 - 1).div_euclid(PHRASE);
+        phrases.entry(phrase).or_default().push(*level);
+    }
+    let mean = |some: &Vec<f64>| some.iter().sum::<f64>() / some.len() as f64;
+    let loudest = phrases.values().map(mean).reduce(f64::max)?;
+    let said: Vec<String> = (phrases.values().map(|some| mean(some) - loudest))
+        .map(|db| match db < SILENT_DB {
+            true => "silent".to_string(),
+            false => (db.round() as i64).to_string(),
+        })
+        .collect();
+    Some(format!(
+        "\nloudness (dB, 0 is the loudest) of every {PHRASE} bars from bar 1: {}",
+        said.join(" ")
+    ))
+}
+
+/// Which steps the drums strike in the first bar of each section: a chop needs to know what it takes.
+async fn drums_told(drums: &Path, remix: &SongRemix, sections: &[(String, i64)]) -> String {
+    let (drums, bar) = (drums.to_path_buf(), remix.bar());
+    let bars: Vec<i64> = sections.iter().map(|(_, bar)| *bar).collect();
+    let starts = bars
+        .iter()
+        .map(|at| remix.first_bar + (at - 1) as f64 * bar);
+    let starts: Vec<f64> = starts.collect();
+    let work = move || {
+        let sound = cecil_audio::decode_file(&drums, None).ok()?;
+        Some(cecil_audio::remix_shape::drum_steps(&sound, &starts, bar))
+    };
+    let steps = tokio::task::spawn_blocking(work).await.ok().flatten();
+    let list = |steps: &[usize]| {
+        let said: Vec<String> = steps.iter().map(usize::to_string).collect();
+        said.join(" ")
+    };
+    let mut told = String::new();
+    for (bar, steps) in bars.iter().zip(steps.unwrap_or_default()) {
+        let kinds = [("kick", &steps.kick), ("snare", &steps.snare)];
+        let said: Vec<String> = (kinds.iter())
+            .filter(|(_, steps)| !steps.is_empty())
+            .map(|(kind, steps)| format!("{kind} {}", list(steps)))
+            .collect();
+        if !said.is_empty() {
+            let _ = write!(told, "; bar {bar}: {}", said.join(", "));
+        }
+    }
+    match told.strip_prefix("; ") {
+        Some(told) => format!("\ndrum steps of 16: {told}"),
+        None => told,
+    }
+}
+
 /// The song in words: what an agent needs to know to cut it.
 async fn map_of(
     svc: &AgentService,
@@ -474,8 +603,10 @@ async fn map_of(
             first + PHRASE * 2
         );
     }
+    map.extend(song_levels(&bed.file, bar_of));
     let (parts, rough) = crate::song_parts::get(svc, &bed.file, None).await?;
     let singing = parts.of(SongPart::Vocals);
+    map.push_str(&drums_told(&parts.of(SongPart::Drums), remix, &sections).await);
     let mut sung = Vec::new();
     if let Some(peaks) = crate::audio_peaks::peaks_of_parts(parts).await {
         let loudest = (peaks.iter().flat_map(|p| &p.peaks)).fold(0.0_f32, |a, b| a.max(*b));

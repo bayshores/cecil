@@ -14,6 +14,7 @@ pub mod music;
 pub mod remix;
 pub mod remix_chords;
 pub mod remix_faults;
+pub mod remix_shape;
 pub mod song_mix;
 
 #[cfg(test)]

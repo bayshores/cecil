@@ -4,7 +4,7 @@
 //! that becomes seconds, and the pieces that lie over each other become one line of cuts for every
 //! part ([`cuts_of`]), which is what is heard and what the app draws.
 
-use cecil_schema::{RemixHit, RemixPiece, SongPart, SongRemix};
+use cecil_schema::{FilterKeeps, RemixFilter, RemixHit, RemixPiece, SongPart, SongRemix};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
@@ -117,6 +117,16 @@ pub fn even_bars(analysis: &BeatAnalysis) -> Result<SongBars, AudioPlanError> {
     })
 }
 
+/// A filter as the agent says it: `{above: [30, 900]}` or `{below: [300, 16000]}`.
+#[derive(Debug, Clone, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct SaidFilter {
+    #[serde(default)]
+    pub above: Option<Value>,
+    #[serde(default)]
+    pub below: Option<Value>,
+}
+
 /// A piece as the agent says it.
 #[derive(Debug, Clone, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
@@ -143,6 +153,8 @@ pub struct SaidPiece {
     pub echo: Option<f64>,
     #[serde(default)]
     pub clean: bool,
+    #[serde(default)]
+    pub filter: Option<SaidFilter>,
     #[serde(default)]
     pub off: bool,
     #[serde(default)]
@@ -343,8 +355,32 @@ fn read(
         speed,
         echo,
         clean: said.clean,
+        filter: said.filter.as_ref().map(filter_of).transpose()?,
         why: why.to_string(),
     })
+}
+
+fn filter_of(said: &SaidFilter) -> Result<RemixFilter, AudioPlanError> {
+    let (keeps, hz) = match (&said.above, &said.below) {
+        (Some(hz), None) => (FilterKeeps::Above, hz),
+        (None, Some(hz)) => (FilterKeeps::Below, hz),
+        _ => return Err(refuse("filter is {above: Hz} or {below: Hz}, one of them")),
+    };
+    let ends = match hz {
+        Value::Number(_) => [hz.as_f64(), hz.as_f64()],
+        _ => [hz[0].as_f64(), hz[1].as_f64()],
+    };
+    match ends {
+        [Some(from), Some(to)] if [from, to].iter().all(|hz| (20.0..=20_000.0).contains(hz)) => {
+            Ok(RemixFilter {
+                keeps,
+                hz: [from, to],
+            })
+        }
+        _ => Err(refuse(
+            "filter takes a frequency from 20 to 20000 Hz, or [start, end] for a sweep",
+        )),
+    }
 }
 
 /// `pieces` without the ones that nothing is left of.
@@ -382,6 +418,7 @@ pub struct Cut {
     pub echo: f64,
     /// Of the singing: without what leaked into it.
     pub clean: bool,
+    pub filter: Option<RemixFilter>,
     /// Only the hats and cymbals of the drums, under a drum cut.
     pub tops: bool,
 }
@@ -411,13 +448,18 @@ impl Cut {
             seconds: z - a,
             from: self.from + skipped * self.speed,
             gain: [level(a), level(z)],
+            filter: self.filter.map(|filter| {
+                let along = |time: f64| (time - self.at) / self.seconds.max(1e-9);
+                filter.between(along(a), along(z))
+            }),
             ..*self
         })
     }
 
     /// `next` goes on where this one stops, in the recording too.
     fn goes_on_in(&self, next: &Self) -> bool {
-        let plain = |cut: &Self| !cut.reverse && cut.speed == 1.0 && !cut.tops;
+        let plain =
+            |cut: &Self| !cut.reverse && cut.speed == 1.0 && !cut.tops && cut.filter.is_none();
         plain(self)
             && plain(next)
             && (self.end() - next.at).abs() < TOUCH
@@ -460,6 +502,7 @@ pub fn cuts_of(remix: &SongRemix, part: SongPart) -> Vec<Cut> {
                 reverse: piece.reverse,
                 echo: piece.echo,
                 clean: piece.clean && part == SongPart::Vocals,
+                filter: piece.filter,
                 tops: false,
             });
             continue;
@@ -495,6 +538,10 @@ pub fn cuts_of(remix: &SongRemix, part: SongPart) -> Vec<Cut> {
                     reverse: piece.reverse,
                     echo: piece.echo,
                     clean: piece.clean && part == SongPart::Vocals,
+                    filter: piece.filter.map(|filter| {
+                        let share = |at: f64| at / piece.seconds.max(1e-9);
+                        filter.between(share(hit.at), share(hit.at + seconds))
+                    }),
                     tops: false,
                 });
             }
