@@ -25,7 +25,7 @@ const ACTIONS_H: f32 = 40.0;
 
 /// The timeline's row sizes with lower last steps: four parts and the shots fit a small window.
 pub(super) fn density() -> [(f32, f32, f32, f32, f32); 5] {
-    let mut steps = super::DENSITY;
+    let mut steps = super::layout::DENSITY;
     steps[3] = (42.0, 20.0, 22.0, 4.0, 2.0);
     steps[4] = (36.0, 20.0, 19.0, 3.0, 2.0);
     steps

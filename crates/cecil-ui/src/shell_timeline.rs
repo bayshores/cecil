@@ -41,14 +41,18 @@ impl CecilWorkspaceView {
             )
     }
 
-    /// The open timeline's height `open_h`, or more while the song's four parts need it: the
-    /// picture gives it, down to its own least (`max_h` is what that leaves).
+    /// The open timeline's height `open_h`, or more while the song's four parts or the agents at
+    /// work need it: the picture gives it, down to its own least (`max_h` is what that leaves).
     pub(super) fn song_height(&self, open_h: f32, max_h: f32) -> f32 {
-        if !crate::timeline::song_rows::shown(&self.state) {
+        let lanes = &self.state.lanes;
+        let needed = if crate::timeline::song_rows::shown(&self.state) {
+            crate::timeline::song_rows::room_needed(lanes.agents.len())
+        } else if self.timeline_glide.crew_is_here() {
+            crate::timeline::layout::crew_room(!lanes.music_ids.is_empty())
+        } else {
             return open_h;
-        }
-        open_h
-            .max(crate::timeline::song_rows::room_needed(self.state.lanes.agents.len()).min(max_h))
+        };
+        open_h.max(needed.min(max_h))
     }
 
     /// Whether the edge over the timeline can be dragged: only while the timeline itself is there.
@@ -152,6 +156,7 @@ impl CecilWorkspaceView {
                 playing: self.state.playing,
                 pressed: ruler_held || preview.is_some() || marquee.is_some(),
                 preview: preview.as_ref(),
+                picks: self.shown.timeline.selection_active,
             },
             window,
             reduce_motion,

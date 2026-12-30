@@ -336,7 +336,7 @@ fn paint(
 
 /// Counts drawings, and stands still while nobody can see them.
 #[derive(Default)]
-struct Clock {
+pub(crate) struct Clock {
     /// Drawings shown before `since`.
     before: u64,
     since: Option<Instant>,
@@ -350,7 +350,7 @@ fn beats(time: Duration) -> u64 {
 }
 
 impl Clock {
-    fn beat(&mut self, runs: bool, now: Instant) -> u64 {
+    pub(crate) fn beat(&mut self, runs: bool, now: Instant) -> u64 {
         let beat = self.before
             + self
                 .since
@@ -364,7 +364,7 @@ impl Clock {
     }
 
     /// The time for a new timer that ends when `beat` begins; `None` when one waits already.
-    fn wait_for(&mut self, beat: u64) -> Option<Instant> {
+    pub(crate) fn wait_for(&mut self, beat: u64) -> Option<Instant> {
         let ahead = beat.saturating_sub(self.before);
         let due = self.since? + Duration::from_nanos((ahead * 1_000_000_000).div_ceil(FPS));
         (self.timer.replace(due) != Some(due)).then_some(due)

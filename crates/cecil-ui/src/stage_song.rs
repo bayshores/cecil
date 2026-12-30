@@ -12,8 +12,6 @@ use gpui::{
 };
 
 use crate::cinema::{self, ButtonSize, button};
-use crate::icon_button::icon_button;
-use crate::icons::Icon;
 use crate::reach::Reach;
 use crate::stage::{StageEvent, StageEventHandler};
 use crate::state::song_stage::{Ribbon, SongStage, SplitSoFar, Wave, fault_words, section_name};
@@ -784,30 +782,6 @@ fn reason(
                 .on_click(move |_, _, _| send(&on_hear, SongStageEvent::HearOriginal)),
         )
         .into_any_element()
-}
-
-/// The buttons of the row under the song: what is about a shot waits until the video is back.
-pub fn song_buttons(
-    can_undo: bool,
-    size: ButtonSize,
-    theme: &CecilTheme,
-    on_event: Option<&StageEventHandler>,
-) -> Div {
-    let on_undo = on_event.cloned();
-    div()
-        .flex()
-        .flex_shrink_0()
-        .items_center()
-        .gap(px(8.0))
-        .children(can_undo.then(|| {
-            icon_button("voice-undo", Icon::Undo, "Undo", theme)
-                .size(size)
-                .on_click(move |_, _, _| {
-                    if let Some(on_event) = &on_undo {
-                        on_event(StageEvent::Undo);
-                    }
-                })
-        }))
 }
 
 /// The button that brings the song onto the big picture, or the video back.

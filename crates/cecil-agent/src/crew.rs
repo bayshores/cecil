@@ -11,6 +11,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
 use crate::AgentService;
+use crate::call_work::CallWork;
 use crate::types::AgentError;
 
 /// Default quiet window (ms) after which an inactive agent's locks automatically expire.
@@ -718,6 +719,9 @@ pub struct LivePresence {
     /// Optional role label reported by the agent (`CECIL_AGENT_ROLE`).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub role: Option<String>,
+    /// The job of its last call that was one, and where in the video.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub work: Option<CallWork>,
 }
 
 /// What a call says about itself: where in the video it works, why, and what comes after it.
@@ -730,6 +734,7 @@ pub struct CallHints<'a> {
     pub next: Option<&'a str>,
     /// What a helper is for, in its leader's words.
     pub job: Option<&'a str>,
+    pub work: Option<&'a CallWork>,
 }
 
 impl<'a> CallHints<'a> {
@@ -742,6 +747,7 @@ impl<'a> CallHints<'a> {
             why: text("why"),
             next: text("next"),
             job: None,
+            work: None,
         }
     }
 }
@@ -1096,6 +1102,11 @@ impl CrewRegistry {
                 *count
             };
             guard.locks.touch(&member.id);
+            // A call that is no job (reading the outline) leaves the agent at its last one.
+            let last = guard.live.get(&member.id);
+            let last = last.filter(|live| live.project_id.as_deref() == project_id);
+            let work = hints.work.or(last.and_then(|live| live.work.as_ref()));
+            let work = work.cloned();
             let p = LivePresence {
                 agent_id: member.id.clone(),
                 name: member.name.clone(),
@@ -1114,6 +1125,7 @@ impl CrewRegistry {
                 next: clean_why(hints.next),
                 model: env_presence_field("CECIL_AGENT_MODEL"),
                 role: clean_why(hints.job).or_else(|| env_presence_field("CECIL_AGENT_ROLE")),
+                work,
             };
             guard.live.insert(member.id.clone(), p.clone());
             if guard.live.len() > MAX_PRESENCE_KEPT
@@ -1147,12 +1159,12 @@ impl CrewRegistry {
                 *count = count.saturating_sub(1);
                 *count
             };
-            let (why, next, model, role) = guard
+            let (why, next, model, role, work) = guard
                 .live
                 .get(&member.id)
                 .map(|p| {
                     let said = p.clone();
-                    (said.why, said.next, said.model, said.role)
+                    (said.why, said.next, said.model, said.role, said.work)
                 })
                 .unwrap_or_else(|| {
                     (
@@ -1160,6 +1172,7 @@ impl CrewRegistry {
                         None,
                         env_presence_field("CECIL_AGENT_MODEL"),
                         env_presence_field("CECIL_AGENT_ROLE"),
+                        hints.work.cloned(),
                     )
                 });
             let p = LivePresence {
@@ -1180,6 +1193,7 @@ impl CrewRegistry {
                 next,
                 model,
                 role,
+                work,
             };
             // One that left while this call ran does not come back.
             if let Some(live) = guard.live.get_mut(&member.id) {

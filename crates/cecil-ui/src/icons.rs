@@ -20,7 +20,6 @@ pub enum Icon {
     Close,
     Edit,
     Remove,
-    Undo,
 }
 
 /// `kind` at `size` px in `color`.
@@ -240,12 +239,6 @@ fn draw(kind: Icon, pen: &mut Pen) {
             pen.line(&[(6.4, 6.8), (7.3, 19.6), (16.7, 19.6), (17.6, 6.8)]);
             pen.line(&[(10.2, 10.4), (10.4, 16.2)]);
             pen.line(&[(13.8, 10.4), (13.6, 16.2)]);
-        }
-        Icon::Undo => {
-            pen.line(&[(8.6, 4.6), (4.6, 8.8), (8.6, 13.0)]);
-            pen.line(&[(4.6, 8.8), (14.4, 8.8)]);
-            pen.arc(14.4, 13.8, 5.0, -PI / 2.0, PI / 2.0);
-            pen.line(&[(14.4, 18.8), (8.2, 18.8)]);
         }
     }
 }

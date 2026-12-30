@@ -95,6 +95,7 @@ mod timeline;
 mod undo_words;
 mod updates;
 mod usage;
+mod work_place;
 pub use usage::UsageRead;
 mod waiting;
 
@@ -3043,6 +3044,7 @@ async fn build_workspace_snapshot_inner(
         .and_then(|pid| bridge_state.agent_missing.get(pid).cloned());
 
     let mut active_doc: Option<Document> = None;
+    let mut work_places = HashMap::new();
     let mut active_chat_provider_sync: Option<String> = None;
     let mut active_chat_has_session_sync = false;
     let mut active_chat_message_count_sync = 0usize;
@@ -3111,6 +3113,7 @@ async fn build_workspace_snapshot_inner(
         if board_screen::turned_down(&agent_state) {
             doc.board = None;
         }
+        work_places = work_place::places(&crew_snap.live, &pid, &doc, &agent_state.codes);
         storyboard = storyboard_from_document(&doc);
         // The voice lane's sentences: kept transcripts, read once per revision.
         spoken = match bridge_state.get_cached_spoken(&pid, rev) {
@@ -3317,7 +3320,7 @@ async fn build_workspace_snapshot_inner(
     bridge_state.agent_leaves = at_work::next_leaves(&crew_snap.live, now_ms);
     // Active crew presence across the workspace.
     let active_pid_ref = active_project.as_ref().map(|p| p.id.as_str());
-    let crew = at_work::crew_on(&crew_snap, active_pid_ref, own_done, now_ms);
+    let crew = at_work::crew_on(&crew_snap, active_pid_ref, own_done, &work_places, now_ms);
 
     // The parts of the open video each agent holds, and the first scene's lanes.
     let held_parts: Vec<HeldPart> = crew_snap
@@ -6790,6 +6793,7 @@ mod tests {
                 next: None,
                 model: None,
                 role: None,
+                work: None,
             }],
             activity: Vec::new(),
             calls: vec![
