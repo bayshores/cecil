@@ -85,9 +85,9 @@ render wrote, unchanged since, is replaced. Any other file there asks the person
 {"action":"start","quality":"draft","format":"mp4","options":{"duration":1,"videoEncoder":"software","videoQuality":"high"}}
 ```
 
-- The graphics card, frames at once and memory to leave free are the person's dashboard
-  settings; you cannot change them. `wait` says what drew each file and what encoded it, such as `drawn on Apple M3 Pro (Metal) (graphics card), 1 frame at once; encoded
-  with h264_videotoolbox, standard quality`. A `graphics-card-not-used`
+- cecil draws on the graphics card when there is one, one frame at a time. `wait` says
+  what drew each file and what encoded it, such as `drawn on Apple M3 Pro (Metal) (graphics
+  card), 1 frame at once; encoded with h264_videotoolbox, standard quality`. A `graphics-card-not-used`
   warning means the processor drew although this computer has a card: tell the person
   (docs/running.md says how).
 - File checks cover dimensions, frames, duration, codec, audio-stream offset and sound peak

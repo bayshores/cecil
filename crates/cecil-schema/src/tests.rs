@@ -1065,7 +1065,10 @@ fn piece_settings_and_store_schemas() {
     assert_eq!(settings.exports.fps, FrameRate::FPS_29_97);
     assert_eq!(settings.exports.format, ExportFormat::Mov);
     assert_eq!(settings.exports.resolution, "4k");
-    assert_eq!(settings.compute.frames_at_once, FramesAtOnce::Count(4));
+    // A setting this version no longer has is dropped by name; its neighbors stay.
+    assert_eq!(settings.compute.draft_width, 640);
+    let gone = "compute.framesAtOnce: not a setting this version of cecil knows";
+    assert!(dropped.iter().any(|d| d == gone));
     assert_eq!(settings.compute.max_helper_agents, 4);
     let (_, bad_helpers_dropped) = load_settings(&json!({
         "compute": { "maxHelperAgents": 99 }
@@ -1104,8 +1107,7 @@ fn piece_settings_and_store_schemas() {
         settings.appearance.disabled_stages,
         vec!["concrete".to_string()]
     );
-    assert_eq!(dropped.len(), 4);
-    assert_eq!(SettingsBounds::FRAMES_AT_ONCE.max, 8);
+    assert_eq!(dropped.len(), 5);
     assert_eq!(SettingsBounds::SCRIM_OPACITY.max, 70);
 
     let store_json = json!({

@@ -91,12 +91,7 @@ pub enum SettingsEvent {
     SetExportQuality(String),
     SetExportEncoder(String),
     // Render
-    SetRenderGpu(String),
-    SetRenderFramesAtOnce(u8),
-    StepRenderFreeMemPct(i32),
     SetRenderDraftSize(u16),
-    /// Frames at once, memory kept free and helper agents, set together.
-    SetPerformancePreset(PerfPreset),
     OpenSystemScreenRecording,
     OpenPermissions,
     CopyBrewInstallCommand,
@@ -124,54 +119,6 @@ pub enum SettingsEvent {
     CheckForUpdates,
     DownloadUpdate,
     RestartToUpdate,
-}
-
-/// How hard cecil works the Mac while it renders and runs agents.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
-pub enum PerfPreset {
-    Quiet,
-    Balanced,
-    Max,
-}
-
-impl PerfPreset {
-    pub const ALL: [Self; 3] = [Self::Quiet, Self::Balanced, Self::Max];
-
-    /// Frames rendered at once (0 = cecil picks), percent of memory kept free, agents at once.
-    pub fn values(self) -> (u8, u8, u8) {
-        match self {
-            Self::Quiet => (2, 35, 1),
-            Self::Balanced => (0, 20, 5),
-            Self::Max => (8, 10, 5),
-        }
-    }
-
-    /// The preset these settings match, if any.
-    pub fn of(settings: &crate::state::SettingsState) -> Option<Self> {
-        let now = (
-            settings.render_frames_at_once,
-            settings.render_free_mem_pct,
-            settings.max_helper_agents,
-        );
-        Self::ALL.into_iter().find(|p| p.values() == now)
-    }
-
-    pub fn label(self) -> &'static str {
-        match self {
-            Self::Quiet => "Quiet",
-            Self::Balanced => "Balanced",
-            Self::Max => "Max",
-        }
-    }
-
-    /// What picking it does, in a few words.
-    pub fn caption(self) -> &'static str {
-        match self {
-            Self::Quiet => "Cool and quiet, slower renders",
-            Self::Balanced => "Fast renders, Mac stays usable",
-            Self::Max => "Fastest renders, fans may spin",
-        }
-    }
 }
 
 /// Renders the `Settings` screen with default GPUI action dispatch for navigation/theme.
@@ -340,7 +287,6 @@ pub(crate) enum Tile {
     Video,
     Stops,
     Alerts,
-    Performance,
     Storage,
     Icon,
     Updates,
@@ -349,15 +295,14 @@ pub(crate) enum Tile {
 
 impl Tile {
     /// Every tile, in reading order.
-    const ALL: [Self; 12] = [
-        Self::Theme,
+    const ALL: [Self; 11] = [
         Self::Home,
+        Self::Theme,
         Self::Agents,
         Self::Mods,
         Self::Video,
         Self::Stops,
         Self::Alerts,
-        Self::Performance,
         Self::Storage,
         Self::Icon,
         Self::Updates,
@@ -374,7 +319,6 @@ impl Tile {
             Self::Video => Some(SettingsSection::Video),
             Self::Stops => Some(SettingsSection::AskFirst),
             Self::Alerts => Some(SettingsSection::Alerts),
-            Self::Performance => Some(SettingsSection::Performance),
             Self::Storage => Some(SettingsSection::Storage),
             Self::Icon => Some(SettingsSection::Icon),
             Self::Updates => Some(SettingsSection::Updates),
@@ -391,7 +335,6 @@ impl Tile {
             Self::Video => "video",
             Self::Stops => "stops",
             Self::Alerts => "alerts",
-            Self::Performance => "performance",
             Self::Storage => "storage",
             Self::Icon => "icon",
             Self::Updates => "updates",
@@ -409,7 +352,6 @@ impl Tile {
             Self::Video => "Video",
             Self::Stops => "Stops",
             Self::Alerts => "Alerts",
-            Self::Performance => "Performance",
             Self::Storage => "Storage",
             Self::Icon => "App icon",
             Self::Updates => "Updates",
@@ -428,7 +370,6 @@ impl Tile {
             SettingsSection::Video => Self::Video,
             SettingsSection::AskFirst => Self::Stops,
             SettingsSection::Alerts => Self::Alerts,
-            SettingsSection::Performance => Self::Performance,
             SettingsSection::Storage => Self::Storage,
             SettingsSection::Icon => Self::Icon,
             SettingsSection::Updates => Self::Updates,
@@ -453,7 +394,8 @@ const PAGE_MAX_W: f32 = 1200.0;
 const TILES_TOP: f32 = 72.0;
 
 /// Where every tile goes in a `w` by `h` page, and how tall the page is. A wide window has three
-/// rows of four; narrower ones have more rows and scroll.
+/// rows of four; narrower ones have more rows and scroll. Home's picture takes two places, so
+/// the rows are full.
 pub(crate) fn layout_tiles(w: f32, h: f32) -> (Vec<(Tile, Rect)>, f32) {
     let places: usize = if w >= 1060.0 {
         4
@@ -462,7 +404,12 @@ pub(crate) fn layout_tiles(w: f32, h: f32) -> (Vec<(Tile, Rect)>, f32) {
     } else {
         1
     };
-    let rows = Tile::ALL.len().div_ceil(places) as f32;
+    let spans = |tile| match tile {
+        Tile::Home => places.min(2),
+        _ => 1,
+    };
+    let taken: usize = Tile::ALL.into_iter().map(spans).sum();
+    let rows = taken.div_ceil(places) as f32;
     let row_h = if places == 4 {
         ((h - TILES_TOP - 36.0 - TILE_GAP * (rows - 1.0)) / rows).clamp(190.0, 224.0)
     } else {
@@ -473,15 +420,20 @@ pub(crate) fn layout_tiles(w: f32, h: f32) -> (Vec<(Tile, Rect)>, f32) {
     let page_w = (w - 2.0 * pad).clamp(0.0, PAGE_MAX_W);
     let left = ((w - page_w) / 2.0).floor();
     let place_w = ((page_w - TILE_GAP * (places as f32 - 1.0)) / places as f32).floor();
-    let place = |i: usize| Rect {
-        x: left + (i % places) as f32 * (place_w + TILE_GAP),
-        y: TILES_TOP + (i / places) as f32 * (row_h + TILE_GAP),
-        w: place_w,
-        h: row_h,
+    let mut next = 0;
+    let place = |tile| {
+        let (i, span) = (next, spans(tile));
+        next += span;
+        let rect = Rect {
+            x: left + (i % places) as f32 * (place_w + TILE_GAP),
+            y: TILES_TOP + (i / places) as f32 * (row_h + TILE_GAP),
+            w: place_w * span as f32 + TILE_GAP * (span as f32 - 1.0),
+            h: row_h,
+        };
+        (tile, rect)
     };
-    let placed = Tile::ALL.into_iter().enumerate();
     (
-        placed.map(|(i, tile)| (tile, place(i))).collect(),
+        Tile::ALL.into_iter().map(place).collect(),
         TILES_TOP + rows * (row_h + TILE_GAP) - TILE_GAP + 36.0,
     )
 }
@@ -989,7 +941,7 @@ mod tests {
     #[test]
     fn wide_tiles_fill_the_window_without_overlapping() {
         let (tiles, height) = layout_tiles(1280.0, 736.0);
-        assert_eq!(tiles.len(), 12);
+        assert_eq!(tiles.len(), Tile::ALL.len());
         assert!(height <= 736.0 + 0.5, "three rows fit: {height}");
         for (i, (_, a)) in tiles.iter().enumerate() {
             assert!(a.x >= 0.0 && a.x + a.w <= 1280.0 - 21.0);
@@ -999,25 +951,19 @@ mod tests {
                 assert!(apart, "{a:?} overlaps {b:?}");
             }
         }
-        let (narrow, narrow_h) = layout_tiles(480.0, 750.0);
-        assert_eq!(narrow.len(), 12);
-        assert!(narrow_h > 750.0, "a narrow window scrolls");
-    }
-
-    #[test]
-    fn performance_presets_match_their_own_values() {
-        let mut s = crate::state::SettingsState::default();
-        assert_eq!(PerfPreset::of(&s), Some(PerfPreset::Balanced));
-        for preset in PerfPreset::ALL {
-            (
-                s.render_frames_at_once,
-                s.render_free_mem_pct,
-                s.max_helper_agents,
-            ) = preset.values();
-            assert_eq!(PerfPreset::of(&s), Some(preset));
+        for w in [1280.0, 800.0] {
+            let (tiles, _) = layout_tiles(w, 736.0);
+            let end = |r: &Rect| r.x + r.w;
+            let right = tiles.iter().map(|(_, r)| end(r)).fold(0.0, f32::max);
+            assert_eq!(
+                end(&tiles[tiles.len() - 1].1),
+                right,
+                "the last row is full"
+            );
         }
-        s.max_helper_agents = 3;
-        assert_eq!(PerfPreset::of(&s), None);
+        let (narrow, narrow_h) = layout_tiles(480.0, 750.0);
+        assert_eq!(narrow.len(), Tile::ALL.len());
+        assert!(narrow_h > 750.0, "a narrow window scrolls");
     }
 
     #[test]

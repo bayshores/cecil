@@ -5072,13 +5072,6 @@ impl CecilWorkspaceView {
             }
             SettingsEvent::InstallMod(key) => self.send_bridge_cmd(UiCommand::InstallMod(key)),
             SettingsEvent::RemoveMod(key) => self.send_bridge_cmd(UiCommand::RemoveMod(key)),
-            SettingsEvent::SetPerformancePreset(preset) => {
-                let (frames, free_mem, helpers) = preset.values();
-                self.state.settings.render_frames_at_once = frames;
-                self.state.settings.render_free_mem_pct = free_mem;
-                self.state.settings.max_helper_agents = helpers;
-                self.send_settings_sync();
-            }
             SettingsEvent::SetMaxHelperAgents(max_helpers) => {
                 self.state.settings.max_helper_agents = max_helpers.clamp(1, 6);
                 self.send_settings_sync();
@@ -5147,20 +5140,6 @@ impl CecilWorkspaceView {
             }
             SettingsEvent::SetExportEncoder(enc) => {
                 self.state.settings.export_encoder = enc;
-                self.send_settings_sync();
-            }
-            SettingsEvent::SetRenderGpu(gpu) => {
-                self.state.settings.render_gpu = gpu;
-                self.send_settings_sync();
-            }
-            SettingsEvent::SetRenderFramesAtOnce(n) => {
-                self.state.settings.render_frames_at_once = n.min(8);
-                self.send_settings_sync();
-            }
-            SettingsEvent::StepRenderFreeMemPct(delta) => {
-                let next =
-                    (self.state.settings.render_free_mem_pct as i32 + delta).clamp(5, 60) as u8;
-                self.state.settings.render_free_mem_pct = next;
                 self.send_settings_sync();
             }
             SettingsEvent::SetRenderDraftSize(w) => {

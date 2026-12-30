@@ -17,6 +17,9 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 - Claude Code, started by cecil, may start helper agents for parts of a job that do not touch each other. The panel lists each with what it is for, a helper's calls count as its own, and the turn ends when the last one is done. "Agents at once" in Settings now sets how many (1: none), and goes up to 5 (#491).
 - The big picture goes with the one agent at work: to the moment it looks at, and to the shot it changed, where the old shot turns into the new one. It stays where it is while the person plays the video, moved to another moment, writes a note or has a question, and with several agents at work (#496).
 
+### Removed
+- Settings > Performance, whose settings were saved and never read: the Quiet, Balanced and Full presets, frames at once, memory kept free, and graphics card or processor. Preview width is now in Settings > Video, and "Agents at once" in Settings > Agents (#494).
+
 ### Fixed
 - A clip or song that is only cut in two sounds as before: the short fade at every cut is left out where the sound goes on (#478).
 - After each `remix_song` call the words and waves of the song were made again. Its map takes a moment now, not a new listen (#478).
