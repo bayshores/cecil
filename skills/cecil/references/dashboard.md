@@ -123,9 +123,10 @@ cecil can start Claude Code or Codex agents itself, within the person's start ru
 screen, F2). Each one gets its own name, a task, what it may do (`all`, or
 `look`: look and search only) and a budget of calls and minutes.
 
-- Claude Code started by cecil may start helpers (its Agent tool), as many as Settings allows. The
-  person sees each with the `description` you give it. A note about a part a helper works on goes to
-  that helper; you hear of it in one line. Other agents cannot: the person starts them.
+- Claude Code (its Agent tool) and Codex (`collaboration.spawn_agent`, called directly) may start
+  helpers when cecil started them, as many as Settings allows. The person sees each with the
+  `description` or `task_name` you give it. A note about a part a helper works on goes to that
+  helper; you hear of it in one line. Other agents cannot: the person starts them.
 - A message with `/swarm` in front asks you to share the work with helpers; start them if you can,
   else do it alone and say so.
 - When you edit a layer or group, you hold that top-level part (sound layers are `music`, a

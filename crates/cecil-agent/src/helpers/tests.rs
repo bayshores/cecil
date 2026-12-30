@@ -177,7 +177,8 @@ async fn a_helper_the_person_stopped_makes_no_more_calls_and_its_leader_goes_on(
 fn so_many_helpers_work_beside_the_agent_that_leads() {
     let helpers = [1, 2, 5, 6].map(|most| beside_leader(ProviderKind::ClaudeCode, most));
     assert_eq!(helpers, [0, 1, 4, 4]);
-    assert_eq!(beside_leader(ProviderKind::Codex, 5), 0);
+    assert_eq!(beside_leader(ProviderKind::Codex, 5), 4);
+    assert_eq!(beside_leader(ProviderKind::Agy, 5), 0);
 }
 
 #[test]
@@ -260,4 +261,106 @@ async fn a_note_for_a_helper_reaches_it_or_the_agent_that_leads() {
     assert_eq!(left.len(), 1, "{left:?}");
     assert!(left[0].ends_with("N3: Warmer (at 1 s)"), "{left:?}");
     assert!(svc.take_unread_of_helpers(&pid).await.unwrap().is_empty());
+}
+
+/// The logs of two Codex helpers in a folder of its own, the first one done.
+fn codex_logs(ws: &TempWorkspace, ids: [&str; 2]) -> LogHomes {
+    let homes = LogHomes {
+        claude: ws.dir.join("claude"),
+        codex: ws.dir.join("codex"),
+        agy: ws.dir.join("agy"),
+    };
+    for (id, name, last) in [
+        (ids[0], "making_the_letters_brighter", "task_complete"),
+        (ids[1], "slowing_the_boat_down", "token_count"),
+    ] {
+        let begun = i64::from_str_radix(&id.replace('-', "")[..12], 16).unwrap();
+        let day = cecil_store::usage::day_of(begun).replace('-', "/");
+        let folder = homes.codex.join(day);
+        std::fs::create_dir_all(&folder).unwrap();
+        let first =
+            json!({ "type": "session_meta", "payload": { "agent_path": format!("/root/{name}") } });
+        let last = json!({ "type": "event_msg", "payload": { "type": last } });
+        let text = format!("{first}\n{last}\n");
+        std::fs::write(folder.join(format!("rollout-{id}.jsonl")), text).unwrap();
+    }
+    homes
+}
+
+#[tokio::test]
+async fn a_codex_helper_is_known_by_its_own_conversation() {
+    let ws = TempWorkspace::new("codex-helpers");
+    let (lead, one, two) = (
+        "01a2c40c-dba8-78e1-8814-b0a40c39ca70",
+        "01a2c40d-1fb3-7740-8c0f-58d1a554f416",
+        "01a2c40d-3c31-7210-807c-e86400e5c8e8",
+    );
+    let logs = codex_logs(&ws, [one, two]);
+    let registry = HelperRegistry::default();
+    let spawned = |id: &str| {
+        json!({ "type": "item.completed", "item": { "type": "collab_tool_call",
+            "tool": "spawn_agent", "sender_thread_id": lead, "receiver_thread_ids": [id] } })
+    };
+    for id in [one, two] {
+        let news = codex_news(&spawned(id));
+        assert_eq!(news.len(), 1);
+        registry.hear("chat", &news[0]);
+    }
+    // Every conversation has its own cecil, so the sessions say nothing about each other.
+    let calls = |thread: &str, session: &str| {
+        let log = crate::usage_logs::AgentLog {
+            app: UsageApp::Codex,
+            by: cecil_store::usage::StartedBy::Cecil,
+            session: Some(thread.to_string()),
+        };
+        let caller = CallerContext {
+            session_id: Some(session.into()),
+            log: Some(log),
+            ..CallerContext::for_channel("mcp")
+        };
+        registry.as_who_calls(caller, &logs)
+    };
+    let first = calls(one, "s1").await.unwrap();
+    assert_eq!(
+        first.agent_name.as_deref(),
+        Some("Making the letters brighter")
+    );
+    let leader = calls(lead, "s0").await.unwrap();
+    assert!(leader.leader.is_none() && leader.agent_name.is_none());
+    assert_eq!(
+        first.leader, leader.session_id,
+        "it called before its leader"
+    );
+    let second = calls(two, "s2").await.unwrap();
+    assert_eq!(second.leader, leader.session_id);
+    assert_ne!(second.session_id, first.session_id);
+    // Codex says that one ended. The logs say which.
+    let ended = json!({ "type": "item.completed",
+        "item": { "type": "sub_agent_activity", "kind": "completed" } });
+    assert_eq!(codex_news(&ended), [HelperNews::OneEnded]);
+    let gone = registry.which_ended("chat", &logs);
+    let done = HelperNews::Ended {
+        id: one.into(),
+        state: HelperState::Done,
+    };
+    assert_eq!(gone, [done]);
+    registry.hear("chat", &gone[0]);
+    assert!(registry.which_ended("chat", &logs).is_empty());
+    // More work brings it back; Stop refuses its next call.
+    calls(one, "s1").await.unwrap();
+    assert_eq!(registry.stop(one).as_deref(), Some("chat"));
+    let refused = calls(one, "s1").await.unwrap_err();
+    assert!(refused.to_string().contains("stopped you"), "{refused}");
+    // The next turn of the chat has a new cecil.
+    registry.run_ended("chat");
+    let later = calls(lead, "s9").await.unwrap();
+    assert_eq!(later.session_id.as_deref(), Some("s9"));
+}
+
+#[test]
+fn codex_is_told_how_many_helpers_it_may_start() {
+    let rules = helper_rules(ProviderKind::Codex, 3);
+    assert!(rules.contains("collaboration.spawn_agent") && rules.contains("at most 3 at once"));
+    assert!(helper_rules(ProviderKind::ClaudeCode, 3).contains("with the Agent tool"));
+    assert_eq!(helper_rules(ProviderKind::Codex, 0), "");
 }

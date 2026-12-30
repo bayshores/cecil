@@ -246,6 +246,11 @@ impl UsageWatch {
         }))
     }
 
+    /// Where the logs of the agents are.
+    pub(crate) fn logs(&self) -> &LogHomes {
+        &self.0.homes
+    }
+
     pub fn ledger(&self) -> &UsageLedger {
         &self.0.ledger
     }

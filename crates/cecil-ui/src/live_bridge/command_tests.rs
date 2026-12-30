@@ -1258,7 +1258,14 @@ async fn a_note_for_a_helper_goes_past_the_agent_that_leads() {
         .expect("a thread");
     let id = || "h1".to_string();
     let job = "Making the lamp warmer".to_string();
-    service.hear_helper(&thread.id, &HelperNews::Started { id: id(), job });
+    service.hear_helper(
+        &thread.id,
+        &HelperNews::Started {
+            id: id(),
+            job,
+            by: None,
+        },
+    );
     let calls = HelperNews::Calls {
         call: "call-1".to_string(),
         helper: Some(id()),
