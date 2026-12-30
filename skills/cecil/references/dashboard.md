@@ -123,7 +123,8 @@ cecil can start Claude Code or Codex agents itself, within the person's start ru
 screen, F2). Each one gets its own name, a task, what it may do (`all`, or
 `look`: look and search only) and a budget of calls and minutes.
 
-- You cannot start a helper: the person starts agents.
+- Claude Code started by cecil may start helpers (its Agent tool), as many as Settings allows. The
+  person sees each with the `description` you give it. Other agents cannot: the person starts them.
 - When you edit a layer or group, you hold that top-level part (sound layers are `music`, a
   render is `render`) until you make no call for 90 s. Another agent's edit of it answers
   `{crew:"waiting", waiting:"<part>", holder}` and saves nothing: work on another part or try

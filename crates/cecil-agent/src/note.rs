@@ -102,10 +102,13 @@ pub fn waits_for_the_agent(saved: &Value) -> bool {
         .is_some_and(|note| note.is_unread() && note.is_from_person() && note.to.is_none())
 }
 
-/// Whether the agent of `session` may read a saved note or inbox line: it is for everyone, or
-/// for this agent.
-pub fn is_for(saved: &Value, session: Option<&str>) -> bool {
-    saved["to"].as_str().is_none_or(|to| session == Some(to))
+/// Whether `caller` may read a saved note or inbox line: it is for this agent, or for everyone. A
+/// helper gets only its own: what is for everyone goes to the agent that leads.
+pub fn is_for(saved: &Value, caller: &crate::types::CallerContext) -> bool {
+    match saved["to"].as_str() {
+        Some(to) => caller.session_id.as_deref() == Some(to),
+        None => caller.leader.is_none(),
+    }
 }
 
 /// The new note of the person an event brings, or None. The app's notes arrive as `note_added`,

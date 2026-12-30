@@ -712,7 +712,7 @@ const PERSON_SAYS: [&str; 12] = [
 
 /// The person sees every note; an agent those for everyone and its own.
 fn may_read(saved: &Value, caller: &CallerContext) -> bool {
-    by_person(caller) || crate::note::is_for(saved, caller.session_id.as_deref())
+    by_person(caller) || crate::note::is_for(saved, caller)
 }
 
 /// The inbox lines this call brings its agent. A line for another agent waits for that one.
@@ -720,10 +720,9 @@ pub(crate) fn read_inbox(
     state: &mut cecil_store::AgentState,
     caller: &CallerContext,
 ) -> Vec<Value> {
-    let session = caller.session_id.as_deref();
     let (read, kept): (Vec<_>, Vec<_>) = std::mem::take(&mut state.inbox)
         .into_iter()
-        .partition(|line| crate::note::is_for(line, session));
+        .partition(|line| crate::note::is_for(line, caller));
     state.inbox = kept;
     // A note the agent now reads is being worked on (shown as "working" in the app).
     let ids: Vec<&str> = read.iter().filter_map(|l| l["noteId"].as_str()).collect();

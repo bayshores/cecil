@@ -11,8 +11,8 @@ use serde_json::{Value, json};
 
 use crate::ServerState;
 use crate::auth::{
-    ApiError, HEADER_AGENT, HEADER_AGENT_LOG, HEADER_CLIENT, HEADER_SESSION, HEADER_SIDE_CHAT,
-    authorize_request, require_owner,
+    ApiError, HEADER_AGENT, HEADER_AGENT_LOG, HEADER_CALL, HEADER_CLIENT, HEADER_SESSION,
+    HEADER_SIDE_CHAT, authorize_request, require_owner,
 };
 
 /// Whether this call answers a question cecil put to the person. `asked` is the person's click in
@@ -49,6 +49,10 @@ pub(super) async fn agent_verb_handler(
     caller.side_chat |= headers.contains_key(HEADER_SIDE_CHAT);
     caller.session_id = headers
         .get(HEADER_SESSION)
+        .and_then(|v| v.to_str().ok())
+        .map(str::to_string);
+    caller.call_id = headers
+        .get(HEADER_CALL)
         .and_then(|v| v.to_str().ok())
         .map(str::to_string);
     caller.client = headers

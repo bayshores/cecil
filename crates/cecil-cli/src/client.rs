@@ -427,6 +427,9 @@ pub async fn call_live_mcp_server(
     if let Some(ref log) = caller.log {
         req = req.header("x-cecil-agent-log", log.to_line());
     }
+    if let Some(ref call) = caller.call_id {
+        req = req.header("x-cecil-call", call);
+    }
     if let Some(ref aid) = caller.agent_id {
         req = req.header("x-cecil-agent", aid);
     }

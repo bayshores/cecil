@@ -14,6 +14,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 - Settings has a Usage page: one large number for the last 7, 30 or 90 days, each agent with what is left of its plan, bars per day, and the videos the tokens went into. A click on a day, an agent or a video shows only that. `/usage` in a video opens the page of that video (#474).
 - The panel shows the work as it goes on: what the agent does now, in its own words and for how long, and over it the last three things it did. Every edit is a row of the chat where it was made, with its Undo; a click opens what it saved. The separate view behind the Edits button is gone (#472).
 - While an agent thinks between two calls, the panel says what it does next, in its own words: the `next` it gave with its last call (#487).
+- Claude Code, started by cecil, may start helper agents for parts of a job that do not touch each other. The panel lists each with what it is for, a helper's calls count as its own, and the turn ends when the last one is done. "Agents at once" in Settings now sets how many (1: none), and goes up to 5 (#491).
 
 ### Fixed
 - A clip or song that is only cut in two sounds as before: the short fade at every cut is left out where the sound goes on (#478).

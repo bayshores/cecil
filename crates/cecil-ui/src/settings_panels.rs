@@ -1319,7 +1319,7 @@ where
         .child(choices(
             "settings-helper",
             "Agents at once",
-            &[("1", "1"), ("2", "2"), ("3", "3"), ("4", "4")],
+            &[("1", "1"), ("2", "2"), ("3", "3"), ("4", "4"), ("5", "5")],
             |val| s.max_helper_agents.to_string() == val,
             |val| SettingsEvent::SetMaxHelperAgents(val.parse().unwrap_or(1)),
             theme,

@@ -793,8 +793,9 @@ impl ProtocolState {
         caller.client = self.client_name.clone();
         caller.log = AgentLog::of_call(caller.client.as_deref(), meta);
         caller.side_chat = self.options.side_chat;
-        let project = input["project"].as_str();
-        caller.project_id = project.map(str::to_string);
+        let text = |value: &Value| value.as_str().map(str::to_string);
+        caller.call_id = text(&meta["claudecode/toolUseId"]);
+        caller.project_id = text(&input["project"]);
         caller.cwd = std::env::current_dir()
             .ok()
             .map(|p| p.to_string_lossy().into_owned());

@@ -94,6 +94,7 @@ pub mod frame_op;
 mod frame_shot_op;
 mod glyph_fallback;
 mod heard_speech;
+pub mod helpers;
 mod heroes;
 pub mod history;
 mod idea_sheet;
@@ -373,6 +374,7 @@ pub struct AgentService {
     taste_log: Arc<TasteLog>,
     usage: usage_watch::UsageWatch,
     crew: Arc<crew::CrewRegistry>,
+    helpers: Arc<helpers::HelperRegistry>,
     chat: Arc<chat::ChatManager>,
     side_chats: Arc<chat::ChatManager>,
     swarm: Arc<swarm::SwarmManager>,
@@ -464,6 +466,7 @@ impl AgentService {
             taste_log,
             usage,
             crew: crew_reg,
+            helpers: Arc::default(),
             chat: chat_mgr,
             side_chats,
             swarm: swarm_mgr,
@@ -845,6 +848,11 @@ impl AgentService {
     /// What the agents used: tokens by day, video, model and step.
     pub fn usage(&self) -> &usage_watch::UsageWatch {
         &self.usage
+    }
+
+    /// The helper agents that cecil's own agents started.
+    pub fn helpers(&self) -> &helpers::HelperRegistry {
+        &self.helpers
     }
 
     /// Access the multi-agent crew registry, presence tracker, and lock manager.

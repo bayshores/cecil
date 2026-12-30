@@ -1211,6 +1211,7 @@ impl ChatManager {
             }
             // Kept where the run was started (`UsageWatch::from_run`).
             ChatStreamEvent::Limits { .. } => {}
+            ChatStreamEvent::Helper(news) => svc.hear_helper(chat_id, news),
             ChatStreamEvent::Problem { text } => {
                 self.change_thread(chat_id, |thread| {
                     thread.error = Some(text.clone());

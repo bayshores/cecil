@@ -380,6 +380,7 @@ pub async fn dispatch(
         return crate::side_call::run(svc, verb, &input, &caller, project_id.as_deref()).await;
     }
 
+    let caller = svc.helpers().as_who_calls(caller).await;
     let shown_name = shown_name(verb, &input);
 
     // 1. Register/touch crew presence for this caller.
@@ -390,7 +391,8 @@ pub async fn dispatch(
         caller.client.as_deref(),
         project_id.as_deref(),
     );
-    let hints = crate::crew::CallHints::of(&input);
+    let mut hints = crate::crew::CallHints::of(&input);
+    hints.job = caller.leader.as_ref().map(|_| member.name.as_str());
     svc.crew()
         .presence_start(svc, &member, project_id.as_deref(), shown_name, hints);
 

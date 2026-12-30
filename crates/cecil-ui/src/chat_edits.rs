@@ -390,6 +390,7 @@ fn did(summary: &str) -> &str {
         "Searching files" => "Searched files",
         "Searching the web" => "Searched the web",
         "Loading tools" => "Loaded tools",
+        "A helper is on it" => "A helper took this one",
         other => other,
     }
 }

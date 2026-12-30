@@ -1575,7 +1575,7 @@ impl Default for SettingsState {
             usage_from_terminal: true,
             freesound_key: String::new(),
             external_agent_label: None,
-            max_helper_agents: 2,
+            max_helper_agents: 5,
             stop_on_storyboard: true,
             stop_on_rough_cut: true,
             stop_on_color: false,
