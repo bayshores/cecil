@@ -1,14 +1,14 @@
 #!/usr/bin/env bash
 #
-# Fetch the ONNX Runtime library that kino.app carries, and print the folder that holds it with its
-# license texts. A signed app may load only libraries signed with it, so the copy kino fetches into
+# Fetch the ONNX Runtime library that cecil.app carries, and print the folder that holds it with its
+# license texts. A signed app may load only libraries signed with it, so the copy cecil fetches into
 # its data folder does not open there. Address, size and hashes are read from
-# crates/kino-ml/src/onnx.rs, the one place that pins them.
+# crates/cecil-ml/src/onnx.rs, the one place that pins them.
 
 set -euo pipefail
 
 REPO_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
-PINS="${REPO_ROOT}/crates/kino-ml/src/onnx.rs"
+PINS="${REPO_ROOT}/crates/cecil-ml/src/onnx.rs"
 
 pin() {
   local value

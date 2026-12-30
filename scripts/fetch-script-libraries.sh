@@ -129,7 +129,7 @@ if ! command -v curl >/dev/null 2>&1; then
   exit 1
 fi
 
-TMP_DIR="$(mktemp -d "${TMPDIR:-/tmp}/kino-script-libs.XXXXXX")"
+TMP_DIR="$(mktemp -d "${TMPDIR:-/tmp}/cecil-script-libs.XXXXXX")"
 trap 'rm -rf "${TMP_DIR}"' EXIT
 
 download_and_verify() {

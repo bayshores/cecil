@@ -1,56 +1,56 @@
 [workspace]
 resolver = "2"
 members = [
-    "crates/kino-schema",
-    "crates/kino-geom",
-    "crates/kino-program",
-    "crates/kino-text",
-    "crates/kino-anim",
-    "crates/kino-audio-plan",
-    "crates/kino-ops",
-    "crates/kino-blocks",
-    "crates/kino-quality",
-    "crates/kino-store",
-    "crates/kino-parity",
-    "crates/kino-render-gpu",
-    "crates/kino-audio",
-    "crates/kino-ml",
-    "crates/kino-platform",
-    "crates/kino-agent",
-    "crates/kino-server",
-    "crates/kino-mcp",
-    "crates/kino-cli",
-    "crates/kino-ui",
-    "crates/kino-app",
+    "crates/cecil-schema",
+    "crates/cecil-geom",
+    "crates/cecil-program",
+    "crates/cecil-text",
+    "crates/cecil-anim",
+    "crates/cecil-audio-plan",
+    "crates/cecil-ops",
+    "crates/cecil-blocks",
+    "crates/cecil-quality",
+    "crates/cecil-store",
+    "crates/cecil-parity",
+    "crates/cecil-render-gpu",
+    "crates/cecil-audio",
+    "crates/cecil-ml",
+    "crates/cecil-platform",
+    "crates/cecil-agent",
+    "crates/cecil-server",
+    "crates/cecil-mcp",
+    "crates/cecil-cli",
+    "crates/cecil-ui",
+    "crates/cecil-app",
 ]
 
 [workspace.package]
-# The one version of kino: the app, the CLI and the update feed all read it.
+# The one version of cecil: the app, the CLI and the update feed all read it.
 version = "0.2.3"
 edition = "2024"
 license = "AGPL-3.0-only"
 publish = false
 
 [workspace.dependencies]
-kino-schema = { path = "crates/kino-schema" }
-kino-geom = { path = "crates/kino-geom" }
-kino-program = { path = "crates/kino-program" }
-kino-text = { path = "crates/kino-text" }
-kino-anim = { path = "crates/kino-anim" }
-kino-audio-plan = { path = "crates/kino-audio-plan" }
-kino-ops = { path = "crates/kino-ops" }
-kino-blocks = { path = "crates/kino-blocks" }
-kino-quality = { path = "crates/kino-quality" }
-kino-store = { path = "crates/kino-store" }
-kino-render-gpu = { path = "crates/kino-render-gpu" }
-kino-audio = { path = "crates/kino-audio" }
-kino-ml = { path = "crates/kino-ml" }
-kino-platform = { path = "crates/kino-platform" }
-kino-agent = { path = "crates/kino-agent" }
-kino-server = { path = "crates/kino-server" }
-kino-mcp = { path = "crates/kino-mcp" }
-kino-cli = { path = "crates/kino-cli" }
-kino-ui = { path = "crates/kino-ui" }
+cecil-schema = { path = "crates/cecil-schema" }
+cecil-geom = { path = "crates/cecil-geom" }
+cecil-program = { path = "crates/cecil-program" }
+cecil-text = { path = "crates/cecil-text" }
+cecil-anim = { path = "crates/cecil-anim" }
+cecil-audio-plan = { path = "crates/cecil-audio-plan" }
+cecil-ops = { path = "crates/cecil-ops" }
+cecil-blocks = { path = "crates/cecil-blocks" }
+cecil-quality = { path = "crates/cecil-quality" }
+cecil-store = { path = "crates/cecil-store" }
+cecil-render-gpu = { path = "crates/cecil-render-gpu" }
+cecil-audio = { path = "crates/cecil-audio" }
+cecil-ml = { path = "crates/cecil-ml" }
+cecil-platform = { path = "crates/cecil-platform" }
+cecil-agent = { path = "crates/cecil-agent" }
+cecil-server = { path = "crates/cecil-server" }
+cecil-mcp = { path = "crates/cecil-mcp" }
+cecil-cli = { path = "crates/cecil-cli" }
+cecil-ui = { path = "crates/cecil-ui" }
 axum = { version = "0.8", features = ["ws", "multipart", "macros"] }
 tokio-stream = "0.1"
 futures-util = "0.3"

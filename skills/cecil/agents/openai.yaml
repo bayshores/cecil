@@ -1,0 +1,10 @@
+interface:
+  display_name: "cecil"
+  short_description: "Make and edit motion videos with cecil"
+policy:
+  allow_implicit_invocation: true
+dependencies:
+  tools:
+    - type: "mcp"
+      value: "cecil"
+      description: "cecil's ten tools (status, edit, check, look, inspect, render, library, history, notes, project). cecil setup adds them."

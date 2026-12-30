@@ -1,0 +1,3664 @@
+//! The Director notes panel beside the stage.
+//!
+//! One unified tabless stream carries chat notes, live agent work, the expandable plan,
+//! references being studied, multi-agent Crew controls (when 2+ agents run), and the agent's edits
+//! (`chat_edits`).
+
+use gpui::{
+    AnyElement, App, BorderStyle, Bounds, Corners, Div, Edges, FontWeight, Hsla, PaintQuad,
+    SharedString, Stateful, Window, canvas, div, prelude::*, px, size, transparent_black,
+};
+
+use crate::chat_edits::ChatPart;
+use crate::cinema::{ButtonSize, button};
+use crate::input::render_editable_multiline;
+use crate::lettering::{Ink, Word};
+use crate::live_bridge::{NoteActionKind, without_addresses};
+use crate::motion::presence_keep_h;
+use crate::reach::Reach;
+use crate::situation::{Mood, just_saved, shown_mood};
+use crate::slash_menu::{NOTE_BOX_PLACE, SlashEvent, SlashView, render_slash_menu};
+use crate::state::{
+    AppState, ChatMessage, DecisionKind, DrawerTab, FoundRef, NeedsItem, NoteRow, NoteStatus,
+    OverlayState, StoppedEdit, StudyingView, WorkStep, format_moment,
+};
+use crate::theme::{BundledFonts, CecilTheme, Geometry, ThemeMode, hex, hexa};
+use crate::tool_browser::{BrowserView, render_tool_browser, render_tool_chips};
+use crate::topbar::TopbarEvent;
+
+/// Live interactive composer state passed into `render_drawer_with`.
+#[derive(Clone, Copy, Debug, Default)]
+pub struct DrawerInputState<'a> {
+    pub composer_text: &'a str,
+    pub composer_focused: bool,
+    pub comment_on_frame: bool,
+    /// The spot of the picture the note is about.
+    pub spot: Option<&'a crate::spot_note::Spot>,
+    /// The tool browser over the chat box. `None` shows it at rest, as the state says.
+    pub tools: Option<&'a BrowserView>,
+    /// The open list of commands behind "/".
+    pub slash: Option<&'a SlashView>,
+    /// Fade (0 to 1) and rise in pixels of the view under the tabs while it changes; the tabs
+    /// themselves stay still. `None` shows the view at rest.
+    pub body_reveal: Option<(f32, f32)>,
+    /// The caret is in the Activity log's filter (`/`).
+    pub activity_filter_focused: bool,
+}
+
+thread_local! {
+    /// Where the Notes feed is scrolled to.
+    static CHAT_SCROLL: gpui::ScrollHandle = gpui::ScrollHandle::new();
+    /// What the feed held when last drawn, so a new message or step can follow it down.
+    static CHAT_FEED_KEY: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
+    /// How high the feed was when last drawn: the team or a question over it takes room away.
+    static CHAT_FEED_H: std::cell::Cell<f32> = const { std::cell::Cell::new(0.0) };
+    /// How far down the feed could go when last drawn.
+    static CHAT_FEED_END: std::cell::Cell<f32> = const { std::cell::Cell::new(0.0) };
+    /// Whether the feed is pinned to the bottom (stays true unless the person scrolls up > 120px).
+    static CHAT_PINNED_BOTTOM: std::cell::Cell<bool> = const { std::cell::Cell::new(true) };
+    /// Remaining frames to re-apply `scroll_to_bottom()` after a feed change so post-layout
+    /// tall cards/thumbnails settle cleanly at the bottom without stopping halfway.
+    static CHAT_FOLLOW_FRAMES: std::cell::Cell<u8> = const { std::cell::Cell::new(0) };
+}
+
+/// Distance from the bottom (in pixels) within which the Notes feed stays pinned to follow new
+/// messages and steps.
+const CHAT_PIN_THRESHOLD_PX: f32 = 120.0;
+
+/// Pure state step for sticky auto-scroll in `follow_chat_feed`: returns
+/// `(next_pinned, should_scroll_to_bottom, next_follow_frames)`.
+fn step_chat_scroll_follow(
+    pinned: bool,
+    follow_frames: u8,
+    changed: bool,
+    max_offset: f32,
+    from_end: f32,
+) -> (bool, bool, u8) {
+    let next_pinned = if follow_frames == 0 {
+        max_offset <= 1.0 || from_end <= CHAT_PIN_THRESHOLD_PX
+    } else {
+        pinned
+    };
+    let mut frames = follow_frames;
+    if changed && next_pinned {
+        frames = 2;
+    }
+    if frames > 0 {
+        (next_pinned, true, frames - 1)
+    } else {
+        (next_pinned, false, 0)
+    }
+}
+
+/// Stops following the newest message, for a place further up.
+pub(crate) fn stop_following() {
+    CHAT_FOLLOW_FRAMES.with(|frames| frames.set(0));
+    CHAT_PINNED_BOTTOM.with(|pinned| pinned.set(false));
+}
+
+/// Shows the feed from its top, where the references stand, and stops following the newest message
+/// until the person scrolls down to it.
+pub(crate) fn show_feed_top() {
+    stop_following();
+    CHAT_SCROLL.with(|scroll| scroll.set_offset(gpui::point(px(0.0), px(0.0))));
+}
+
+/// Follows the Notes feed down when a message or step arrives or its room changes, unless the person has scrolled
+/// up to read (more than `CHAT_PIN_THRESHOLD_PX` from the end).
+fn follow_chat_feed(state: &AppState) -> gpui::ScrollHandle {
+    let scroll = CHAT_SCROLL.with(|handle| handle.clone());
+    let last_live = state
+        .live_steps
+        .last()
+        .map(|s| format!("{}|{}|{}|{}", s.summary, s.detail, s.target, s.done))
+        .unwrap_or_default();
+    let plan_sig = state
+        .plan_progress
+        .as_ref()
+        .map(|p| format!("{}|{}|{}", p.done, p.total, p.awaiting_approval))
+        .unwrap_or_default();
+    let key = text_key(&format!(
+        "{}|{}|{}|{}|{}|{}|{}|{}",
+        crate::chat_edits::edit_count(state),
+        state.chat_messages.len(),
+        state
+            .chat_messages
+            .last()
+            .map(|m| m.id.as_str())
+            .unwrap_or(""),
+        state
+            .chat_messages
+            .last()
+            .map(|m| m.text.len())
+            .unwrap_or(0),
+        state.live_steps.len(),
+        state.live_steps.iter().filter(|s| s.done).count(),
+        last_live,
+        plan_sig,
+    ));
+    let height = f32::from(scroll.bounds().size.height);
+    let resized = (CHAT_FEED_H.with(|last| last.replace(height)) - height).abs() > 0.1;
+    let max_offset = f32::from(scroll.max_offset().y);
+    // A row that opens grows for a while after it came.
+    let grows = max_offset - CHAT_FEED_END.with(|last| last.replace(max_offset)) > 0.1;
+    let changed = CHAT_FEED_KEY.with(|last| last.replace(key)) != key || resized || grows;
+    let from_end = max_offset + f32::from(scroll.offset().y);
+    let pinned = CHAT_PINNED_BOTTOM.with(|p| p.get());
+    let follow_frames = CHAT_FOLLOW_FRAMES.with(|f| f.get());
+    let (next_pinned, should_scroll, next_follow) =
+        step_chat_scroll_follow(pinned, follow_frames, changed, max_offset, from_end);
+    CHAT_PINNED_BOTTOM.with(|p| p.set(next_pinned));
+    CHAT_FOLLOW_FRAMES.with(|f| f.set(next_follow));
+    if should_scroll {
+        scroll.scroll_to_bottom();
+    }
+    scroll
+}
+
+/// Interactive events emitted by controls inside the 3-View Drawer.
+#[derive(Clone, Debug, PartialEq)]
+pub enum DrawerEvent {
+    SelectTab(DrawerTab),
+    SetChatNotesOnly(bool),
+    /// Opens a step list in full, or folds it again (a message id, or the live list's id).
+    ToggleWorkSteps(String),
+    FocusComposer,
+    SendChat,
+    /// Queue the typed note to run automatically after the active agent turn finishes.
+    QueueChat,
+    /// Interrupt the active turn and immediately steer the agent with the typed note.
+    SteerChat,
+    /// Promote a queued prompt to run now (steers when working, sends when idle).
+    SendQueuedNow(String),
+    /// Remove a waiting prompt from the queue.
+    RemoveQueued(String),
+    /// Put a waiting prompt in the note box to change its words.
+    EditQueued(String),
+    /// Leave the prompt being edited as it was.
+    CancelEditQueued,
+    /// Move a waiting prompt to another place in the line, 0 first.
+    MoveQueued {
+        id: String,
+        to: usize,
+    },
+    ToggleCommentOnFrame,
+    /// Clears timeline items attached for `Ask Agent`.
+    ClearPointedItems,
+    /// Takes a pasted file off the note. It stays in the video's media.
+    RemoveNoteFile(usize),
+    /// Asks the agent to fix what the check found.
+    FixChecks,
+    /// The "+" of the note box: opens or closes the list behind it.
+    ToggleNoteMenu,
+    CloseNoteMenu,
+    /// Asks for files that go with the note.
+    AddFile,
+    /// Opens or closes the tool browser.
+    ToggleTools,
+    CloseTools,
+    /// The list behind "/".
+    Slash(SlashEvent),
+    /// Whether the agent shows its ideas, the storyboard and the rough cut first.
+    SwitchThreeStops(cecil_schema::ThreeStops),
+    FocusToolSearch,
+    /// Adds a tool to the note, or takes it off.
+    ToggleTool(&'static str),
+    /// The pointer came over a tool's card (true) or left it.
+    HoverTool(&'static str, bool),
+    OpenNeedsItem(String),
+    DismissNeedsItem(crate::state::DecisionTarget),
+    /// The person's answer on a note, a stopped edit or a material need.
+    NoteAnswer(crate::live_bridge::NoteActionKind),
+    /// Approves the drafted plan so the agent may tick steps done and start building.
+    ApprovePlan,
+    /// Start the agent app again on the last note (it was not found before).
+    RetryAgent,
+    /// Open Settings > Agents to set up the agent app.
+    OpenAgentSettings,
+    /// Open the rewind steps directly on a user note.
+    OpenRewind(String),
+    /// Rewind, step 1: the note picked to roll back to.
+    RewindPick(String),
+    /// Rewind, step 2: back to the list of notes.
+    RewindBack,
+    /// Rewind, step 2: roll back to the note, as `scope` says.
+    RewindConfirm {
+        message_id: String,
+        scope: crate::state::RewindScope,
+    },
+    /// Leave the rewind steps without rolling back.
+    RewindCancel,
+    /// "Change" on an answered question (its id).
+    ChangeAnswer(String),
+    /// Copy a message (or the words selected in it).
+    CopyMessage(String),
+    /// Quote a message (or the words selected in it) in the note being written.
+    ReplyTo(String),
+    /// A Markdown link inside a chat message was clicked.
+    OpenLink(String),
+    ToggleRawCalls,
+    UndoTurn,
+    /// Opens a turn for review (marks what it changed), or closes the review.
+    ReviewTurn(String),
+    /// Reverts the reviewed turn, newest or older.
+    RevertTurn(String),
+    /// A frame the agent looked at was clicked: show that scene at that time.
+    SeeLooked {
+        scene_id: String,
+        time_secs: f64,
+    },
+    SeeCall(String),
+    CrewWatch(String),
+    SeekToTime(f64),
+    /// Plays the moment the last change is seen best at.
+    WatchChange(cecil_agent::change_pictures::ChangedMoment),
+    /// The Activity log's filter line was clicked.
+    FocusActivityFilter,
+    /// A found sound effect marked use (true) or no (false).
+    MarkSound {
+        id: String,
+        used: bool,
+    },
+    /// Active-project composer model indicator pill and switcher popover events.
+    ModelSwitch(crate::model_switch::ModelSwitchEvent),
+    OpenSideChat,
+    /// Swarm header chip and inline multi-provider panel events.
+    Swarm(crate::swarm_sheet::SwarmEvent),
+}
+
+/// What the top of the side panel asks for: its own fixes for a failed save, or an event the
+/// title row or the conversation handles.
+#[derive(Clone, Debug, PartialEq)]
+pub enum PanelEvent {
+    Topbar(TopbarEvent),
+    Drawer(DrawerEvent),
+    /// Frees the disk space of old previews.
+    ClearPreviews,
+    /// Exports again, as before.
+    SaveAgain,
+    /// Asks for a folder and exports into it.
+    SaveElsewhere,
+}
+
+/// What the panel puts around the conversation.
+#[derive(Default)]
+pub struct PanelParts {
+    /// Between the conversation and the note box: the team, or an open question.
+    pub over_note: Option<AnyElement>,
+    /// Right over the note box: what the agent does now (`work_box::render_work_head`).
+    pub note_head: Option<AnyElement>,
+    /// The panel is low: only what belongs to this video stands in it.
+    pub low: bool,
+}
+
+/// Renders the consolidated chat + live activity drawer,
+/// routing every click through `on_event`. No tab bar is shown because chat and activity share one
+/// unified stream.
+pub fn render_drawer_with<F>(
+    state: &AppState,
+    theme: &CecilTheme,
+    fonts: &BundledFonts,
+    width: f32,
+    input: DrawerInputState<'_>,
+    parts: PanelParts,
+    on_event: F,
+) -> AnyElement
+where
+    F: Fn(DrawerEvent, &mut Window, &mut App) + Clone + 'static,
+{
+    let low = parts.low;
+    let body = render_chat_view(state, theme, fonts, width, input, parts, on_event.clone());
+
+    // No box of its own: the panel's column (`shell_side.rs`) stands on the light.
+    let mut shell = div()
+        .w_full()
+        .flex_1()
+        .min_h(px(0.0))
+        .flex()
+        .flex_col()
+        .overflow_hidden();
+
+    // The card fades and rises in when a new item needs the person, and its height eases open
+    // and shut, so the panel below slides instead of jumping.
+    let first_need = card_need(state, low).cloned();
+    let need_theme = *theme;
+    shell = shell.child(presence_keep_h(
+        "needs-you-room",
+        first_need,
+        move |item, t| {
+            crate::motion::entrance(
+                SharedString::from(format!("needs-you-{}", item.id)),
+                render_needs_you_card(&item, &need_theme, on_event).opacity(t),
+            )
+            .duration(crate::motion::MotionSpec::ITEM_ENTER)
+            .rise(crate::motion::MotionSpec::ITEM_RISE_PX)
+        },
+    ));
+
+    let (body_alpha, body_rise) = input.body_reveal.unwrap_or((1.0, 0.0));
+    shell
+        .child(
+            div()
+                .flex_1()
+                .min_h(px(0.0))
+                .w_full()
+                .flex()
+                .flex_col()
+                .opacity(body_alpha)
+                .mt(px(body_rise))
+                .child(body),
+        )
+        .into_any_element()
+}
+
+/// What the card over the conversation says. An open question is the only one on the screen, and a
+/// `low` panel has no room for another video.
+pub(crate) fn card_need(state: &AppState, low: bool) -> Option<&NeedsItem> {
+    let mut needs = state.needs_beside_question();
+    needs.find(|need| !state.asks_in_panel() && !(low && need.elsewhere))
+}
+
+/// The first thing another part of cecil needs from the person: one line and two buttons. The next
+/// one comes when this one is answered or dismissed.
+fn render_needs_you_card<F>(item: &NeedsItem, theme: &CecilTheme, on_event: F) -> Div
+where
+    F: Fn(DrawerEvent, &mut Window, &mut App) + Clone + 'static,
+{
+    let id = item.id.clone();
+    let target = item.target();
+    let on_dismiss = on_event.clone();
+    // The words of another video's question are read there, beside what they are about.
+    let (words, about) = if item.elsewhere {
+        let video = item.detail.trim();
+        (
+            format!("I have a question on your {video} video. I'll wait."),
+            None,
+        )
+    } else {
+        let detail = Some(item.detail.clone()).filter(|words| !words.trim().is_empty());
+        (item.label.clone(), detail)
+    };
+    div()
+        .w_full()
+        .flex_shrink_0()
+        .px(px(Geometry::PANEL_PAD))
+        .pb(px(8.0))
+        .child(
+            answer_card(theme)
+                .text_color(crate::cinema::ink(theme))
+                .child(
+                    div()
+                        .text_size(px(15.0))
+                        .font_weight(FontWeight::SEMIBOLD)
+                        .line_clamp(2)
+                        .child(crate::reach::says(words)),
+                )
+                .children(about.map(|about| {
+                    div()
+                        .text_size(px(15.0))
+                        .line_clamp(2)
+                        .child(crate::reach::says(about))
+                }))
+                .child(
+                    div()
+                        .pt(px(4.0))
+                        .w_full()
+                        .flex()
+                        .flex_row()
+                        .gap(px(8.0))
+                        .child(
+                            div().flex_1().min_w(px(0.0)).child(
+                                crate::cinema::button("drawer-needs-open", "Answer now", theme)
+                                    .lit(0.5)
+                                    .wide()
+                                    .on_click(move |_, window, cx| {
+                                        on_event(
+                                            DrawerEvent::OpenNeedsItem(id.clone()),
+                                            window,
+                                            cx,
+                                        );
+                                    }),
+                            ),
+                        )
+                        .child(
+                            div().flex_shrink_0().child(
+                                crate::cinema::button("drawer-needs-dismiss", "Dismiss", theme)
+                                    .on_click(move |_, window, cx| {
+                                        on_dismiss(
+                                            DrawerEvent::DismissNeedsItem(target.clone()),
+                                            window,
+                                            cx,
+                                        );
+                                    }),
+                            ),
+                        ),
+                ),
+        )
+}
+
+/// The ink of labels and inactive names: full strength, their size sets them apart.
+fn quiet_ink(theme: &CecilTheme) -> Hsla {
+    crate::cinema::ink(theme)
+}
+
+/// A small chip on the light. `tone`: 0 neutral, 1 selected, 2 good, 3 waiting.
+fn note_chip(tone: u8, theme: &CecilTheme, fonts: &BundledFonts) -> Div {
+    let bg = match tone {
+        1 => theme.fg0.opacity(0.22),
+        2 => theme.ok.opacity(0.22),
+        3 => theme.needs_orange.opacity(0.24),
+        _ => crate::cinema::soft_fill(theme),
+    };
+    div()
+        .h(px(30.0))
+        .px(px(11.0))
+        .rounded(px(10.0))
+        .bg(bg)
+        .flex()
+        .flex_row()
+        .items_center()
+        .gap(px(6.0))
+        .font_family(fonts.ui_sans.clone())
+        .text_size(px(14.0))
+        .font_weight(FontWeight::MEDIUM)
+        .text_color(crate::cinema::ink(theme))
+        .whitespace_nowrap()
+}
+
+/// The lettering for what goes on: the word and its colors.
+pub(crate) fn status_word(state: &AppState) -> (Word, Ink) {
+    if state.held {
+        return (Word::HoldOn, Ink::silver());
+    }
+    match shown_mood(state) {
+        Mood::Mix => (Word::MixingItUp, Ink::silver()),
+        Mood::Team => (Word::InTheKitchen, Ink::silver()),
+        Mood::Draft => (Word::GettingToWork, Ink::silver()),
+        // It waits for you: an open question, a plan to read, something it needs, or a video
+        // with nothing in it yet.
+        Mood::Pick | Mood::Wait => (Word::YourCall, Ink::silver()),
+        Mood::Stop => (Word::HoldOn, Ink::stop()),
+        Mood::Save => (Word::WaitForIt, Ink::silver()),
+        Mood::Done | Mood::Play if just_saved(state) => (Word::WaitForIt, Ink::silver()),
+        Mood::Done | Mood::Play => (Word::WatchThis, Ink::silver()),
+        _ => (Word::CuttingItUp, Ink::silver()),
+    }
+}
+
+/// The colors of what goes on, for everything in the panel that is lit.
+pub(crate) fn state_ink(state: &AppState) -> Ink {
+    status_word(state).1
+}
+
+/// Whether an agent works, or is held: then Pause and Stop have something to act on.
+pub fn agent_can_pause(state: &AppState) -> bool {
+    state.held || state.voice.working || state.just_worked || state.crew.iter().any(|c| c.working)
+}
+
+thread_local! {
+    /// Where the team's list is scrolled to.
+    static TEAM_SCROLL: gpui::ScrollHandle = gpui::ScrollHandle::new();
+}
+
+/// What went wrong and its fixes, under the title.
+pub fn render_panel_problem<F>(
+    state: &AppState,
+    theme: &CecilTheme,
+    on_event: F,
+) -> impl IntoElement
+where
+    F: Fn(PanelEvent, &mut Window, &mut App) + Clone + 'static,
+{
+    let theme = *theme;
+    let problem = crate::panel_problem::problem_of(state);
+    presence_keep_h("panel-problem-room", problem, move |problem, t| {
+        div()
+            .w_full()
+            .pb(px(PART_GAP))
+            .opacity(t)
+            .child(crate::panel_problem::render_problem(
+                problem, &theme, on_event,
+            ))
+    })
+}
+
+/// The agents of a team, over the note box. `team_h` is the most they take (0 hides them).
+pub fn render_panel_team<F>(state: &AppState, theme: &CecilTheme, team_h: f32, on_event: F) -> Div
+where
+    F: Fn(PanelEvent, &mut Window, &mut App) + Clone + 'static,
+{
+    let theme = *theme;
+    let team = crate::panel_team::team_view(state).filter(|_| team_h > 0.0);
+    let team = presence_keep_h("panel-team-room", team, move |team, t| {
+        let rows = crate::panel_team::render_team(team, &theme, move |event, window, cx| {
+            on_event(PanelEvent::Drawer(event), window, cx);
+        });
+        // A long team scrolls; rows that go on past the edge fade into the light.
+        let scroll = TEAM_SCROLL.with(Clone::clone);
+        let below = f32::from(scroll.max_offset().y + scroll.offset().y);
+        let more = (below / 24.0).clamp(0.0, 1.0);
+        div().w_full().pt(px(PART_GAP)).opacity(t).child(
+            div()
+                .relative()
+                .child(
+                    div()
+                        .id("panel-team-scroll")
+                        .w_full()
+                        .max_h(px(team_h))
+                        .overflow_y_scroll()
+                        .track_scroll(&scroll)
+                        .child(rows),
+                )
+                .child(crate::light_field::soft_edge(
+                    crate::light_field::Edge::Bottom,
+                    28.0,
+                    more,
+                )),
+        )
+    });
+    div()
+        .w_full()
+        .flex_shrink_0()
+        .px(px(Geometry::PANEL_PAD))
+        .child(team)
+}
+
+/// Room between the parts of the panel.
+const PART_GAP: f32 = 12.0;
+
+// ============================================================================
+// Unified Stream: Chat + Live Work + Plan + Activity + Composer
+// ============================================================================
+
+/// Every step of the agent's newest turn, oldest first: those told with its messages, then those
+/// that came after.
+pub(crate) fn turn_steps(state: &AppState) -> Vec<WorkStep> {
+    let asked = state.chat_messages.iter().rposition(|msg| msg.is_user);
+    let said = &state.chat_messages[asked.unwrap_or(0)..];
+    let mut steps: Vec<WorkStep> = said.iter().flat_map(|msg| msg.work_steps.clone()).collect();
+    steps.extend(visible_live_steps(
+        &state.live_steps,
+        &state.chat_messages,
+        true,
+    ));
+    steps
+}
+
+fn render_chat_view<F>(
+    state: &AppState,
+    theme: &CecilTheme,
+    fonts: &BundledFonts,
+    width: f32,
+    input: DrawerInputState<'_>,
+    parts: PanelParts,
+    on_event: F,
+) -> Div
+where
+    F: Fn(DrawerEvent, &mut Window, &mut App) + Clone + 'static,
+{
+    let any_working = state.voice.working || state.crew.iter().any(|c| c.working);
+    let low = parts.low;
+
+    // Frame notes: in sight while the pointer is over the panel or it is on.
+    let on_notes = on_event.clone();
+    let notes_only = state.chat_notes_only;
+    // The filter is offered only when there is a frame note to filter to.
+    let show_filter = notes_only || state.chat_messages.iter().any(|m| m.is_frame_note);
+    let chip_r = 10.0;
+    let filter_chip = note_chip(if notes_only { 1 } else { 0 }, theme, fonts)
+        .id("chat-filter-notes")
+        .role(gpui::Role::Button)
+        .aria_label("Show only frame notes")
+        .tab_index(0)
+        .cursor_pointer()
+        .child(crate::components::control_wash(chip_r, false, theme))
+        .on_click(move |_, window, cx| {
+            on_notes(DrawerEvent::SetChatNotesOnly(!notes_only), window, cx);
+        })
+        .child("Frame notes");
+    // It fades in while the pointer is in the panel, while it is on, and when Tab reaches it.
+    // Its row has its room at the top all the time; it stands in a layer over the whole panel,
+    // which is what the pointer has to be over.
+    let header = show_filter.then(|| div().w_full().flex_shrink_0().h(px(38.0)));
+    let chips = show_filter.then(|| {
+        crate::motion::hover_tween("chat-chips", move |over| {
+            let seen = move |chip: Stateful<Div>| {
+                chip.when(!notes_only, |d| {
+                    d.opacity(over)
+                        .focus_visible(|s| s.opacity(1.0).underline())
+                })
+            };
+            div().absolute().inset_0().child(
+                div()
+                    .w_full()
+                    .h(px(38.0))
+                    .px(px(Geometry::PANEL_PAD))
+                    .flex()
+                    .flex_row()
+                    .items_center()
+                    .justify_end()
+                    .gap(px(6.0))
+                    .child(seen(filter_chip)),
+            )
+        })
+    });
+
+    // Filter line (`/`) eases in when focused or populated.
+    let filter_shown = input.activity_filter_focused || !state.activity_filter.is_empty();
+    let filter_text = state.activity_filter.clone();
+    let filter_theme = *theme;
+    let filter_cb = on_event.clone();
+    let filter_focused = input.activity_filter_focused;
+    let filter_slot = crate::motion::presence("activity-filter", filter_shown, move |t| {
+        div()
+            .id("activity-filter")
+            .mx(px(Geometry::PANEL_PAD))
+            .mb(px(8.0 * t))
+            .h(px(30.0 * t))
+            .opacity(t)
+            .overflow_hidden()
+            .px(px(10.0))
+            .flex()
+            .items_center()
+            .rounded(px(8.0))
+            .bg(filter_theme.bg2)
+            .cursor_text()
+            .text_size(px(13.0))
+            .child(crate::input::render_editable_line(
+                &filter_text,
+                "Filter edits",
+                filter_focused,
+                filter_theme.fg2,
+                &filter_theme,
+            ))
+            .on_click(move |_, window, cx| filter_cb(DrawerEvent::FocusActivityFilter, window, cx))
+    });
+
+    let visible = crate::chat_edits::chat_parts(state);
+
+    let list = div()
+        .id("drawer-chat-scroll")
+        .track_scroll(&follow_chat_feed(state));
+    let mut open_at = None;
+    let mut list = crate::select_text::track_drag(list)
+        .flex_1()
+        .min_h(px(0.0))
+        .w_full()
+        .overflow_y_scroll()
+        .px(px(Geometry::PANEL_PAD))
+        .pt(px(4.0))
+        .pb(px(2.0))
+        .flex()
+        .flex_col()
+        .gap(px(4.0));
+
+    let searches = !state.activity_filter.is_empty();
+    if searches && visible.is_empty() {
+        list = list.child(
+            div()
+                .py(px(8.0))
+                .text_size(px(15.0))
+                .text_color(crate::cinema::ink(theme))
+                .child("No matching edits"),
+        );
+    } else {
+        // A short conversation stands at the bottom, by the composer.
+        list = list.child(div().flex_1().min_h(px(0.0)));
+        // Stopped edits wait for an answer above the conversation.
+        for item in &state.notes_view.stopped {
+            list = list.child(
+                crate::motion::entrance(
+                    SharedString::from(format!("stopped-{}", item.id)),
+                    render_stopped_card(item, theme, fonts, on_event.clone()),
+                )
+                .duration(crate::motion::MotionSpec::ITEM_ENTER)
+                .rise(crate::motion::MotionSpec::ITEM_RISE_PX),
+            );
+        }
+
+        // References and sounds the agent is currently studying fold smoothly into the stream.
+        let studying = (!state.studying.is_empty() && !state.chat_notes_only)
+            .then(|| render_studying(&state.studying, theme, fonts, on_event.clone()));
+        list = list.child(crate::motion::presence_h(
+            "activity-studying",
+            studying.is_some(),
+            move |t| div().w_full().opacity(t).children(studying),
+        ));
+
+        if let Some(copy) = state
+            .empty_chat_words()
+            .filter(|_| visible.is_empty() && !any_working)
+        {
+            list = list.child(
+                div()
+                    .py(px(12.0))
+                    .text_size(px(13.5))
+                    .text_color(theme.fg1)
+                    .child(copy),
+            );
+        } else if !visible.is_empty() {
+            // While rewinding, the note it would roll back to is marked and every message from it on
+            // (which the rewind takes away) fades.
+            let rewind_from = rewind_mark(state);
+            let mut fading = false;
+            let mut first_said = (state.chat_messages.iter())
+                .find(|msg| msg.is_user)
+                .map(|msg| msg.id.clone());
+            // A new message fades and rises in once; all of them arrive together, never one by one.
+            let before = 2 + state.notes_view.stopped.len();
+            let mut pieces = before;
+            for part in visible {
+                let msg = match part {
+                    ChatPart::Said(msg) => msg,
+                    ChatPart::Edits(turns) => {
+                        if (turns.iter()).any(|turn| state.reviewed_turn.as_ref() == Some(&turn.id))
+                        {
+                            open_at = Some(pieces);
+                        }
+                        pieces += 1;
+                        let edits =
+                            crate::chat_edits::render_edits(state, &turns, theme, fonts, &on_event);
+                        list = list.child(edits.when(fading, |d| d.opacity(0.4)));
+                        continue;
+                    }
+                };
+                pieces += 2;
+                let marked = rewind_from.is_some_and(|id| id == msg.id);
+                fading |= marked;
+                list = list.child(
+                    crate::motion::entrance(
+                        SharedString::from(format!("chat-msg-{}", msg.id)),
+                        render_chat_message(
+                            msg,
+                            state.notes_view.note_for(&msg.id),
+                            &state.open_steps,
+                            &state.studying.saved,
+                            marked,
+                            theme,
+                            fonts,
+                            on_event.clone(),
+                        )
+                        .when(fading && !marked, |d| d.opacity(0.4))
+                        // A new video's prompt flies here from Home (`shell_pages.rs`).
+                        .when(
+                            first_said.take_if(|id| *id == msg.id).is_some(),
+                            |d| {
+                                let place = crate::motion::FIRST_BUBBLE_PLACE;
+                                let shown = crate::motion::place_opacity(place);
+                                d.relative()
+                                    .when(shown < 1.0, |d| d.opacity(shown))
+                                    .child(crate::motion::remember_place(place))
+                            },
+                        ),
+                    )
+                    .duration(crate::motion::MotionSpec::ITEM_ENTER)
+                    .rise(crate::motion::MotionSpec::ITEM_RISE_PX),
+                );
+                let change =
+                    crate::change_view::render_change(state, &msg.id, theme, on_event.clone());
+                list = list.child(crate::motion::presence_h(
+                    SharedString::from(format!("chat-change-{}", msg.id)),
+                    change.is_some(),
+                    move |t| div().w_full().opacity(t).children(change),
+                ));
+            }
+        }
+
+        // Live work block: expandable animated Plan card + real-time tool steps.
+        // The live phase word and animated meter live once in the drawer header.
+        if !state.chat_notes_only {
+            if let Some(plan) = state.plan_progress.as_ref().filter(|p| p.total > 0)
+                && (plan.awaiting_approval
+                    || state.open_steps.contains(crate::state::PLAN_STEPS_ID))
+            {
+                let has_stop_decision = state.decision.as_ref().is_some_and(|d| {
+                    matches!(d.kind, DecisionKind::Stop | DecisionKind::Storyboard)
+                });
+                let plan_open = plan.awaiting_approval
+                    || state.open_steps.contains(crate::state::PLAN_STEPS_ID);
+                list = list.child(render_plan_card(
+                    plan,
+                    plan_open,
+                    any_working,
+                    state.held,
+                    !has_stop_decision,
+                    theme,
+                    fonts,
+                    on_event.clone(),
+                ));
+            }
+
+            // A click on what the agent does now opens all of them. Else the last ones stand there
+            // while it goes on, and a step that failed stays in sight.
+            let all = any_working && state.open_steps.contains(crate::state::LIVE_STEPS_ID);
+            if any_working && !all && !searches {
+                list = list.child(crate::chat_edits::render_last_done(state, theme));
+            }
+            let shown_live_steps = if all {
+                turn_steps(state)
+            } else {
+                visible_live_steps(&state.live_steps, &state.chat_messages, false)
+            };
+            if !shown_live_steps.is_empty() {
+                let animate_running = any_working && !state.held && !state.settings.reduce_motion;
+                let work_block = div()
+                    .w_full()
+                    .py(px(4.0))
+                    .flex()
+                    .flex_col()
+                    .gap(px(4.0))
+                    .child(render_step_rows(
+                        &shown_live_steps,
+                        crate::state::LIVE_STEPS_ID,
+                        &state.open_steps,
+                        &state.studying.saved,
+                        animate_running,
+                        theme,
+                        fonts,
+                        on_event.clone(),
+                    ));
+                list = list.child(work_block);
+            }
+        }
+    }
+
+    CHAT_SCROLL.with(|scroll| crate::chat_edits::scroll_to_open(state, scroll, open_at));
+    let mut root = div()
+        .flex_1()
+        .min_h(px(0.0))
+        .w_full()
+        .relative()
+        .flex()
+        .flex_col()
+        .children(header);
+    let hidden_above = follow_chat_feed(state).offset().y < px(-1.0);
+    let list = div()
+        .relative()
+        .flex_1()
+        // An open question in a low panel takes the room of the older messages.
+        .min_h(px(
+            if state.decision.is_some() || card_need(state, low).is_some() {
+                0.0
+            } else {
+                72.0
+            },
+        ))
+        .w_full()
+        .flex()
+        .flex_col()
+        .child(list)
+        .child(
+            crate::light_field::soft_edge(
+                crate::light_field::Edge::Top,
+                40.0,
+                if hidden_above { 1.0 } else { 0.0 },
+            )
+            .left(px(Geometry::PANEL_PAD)),
+        );
+    root = root
+        .child(filter_slot)
+        .child(list)
+        .children(chips)
+        .children(parts.over_note);
+    root.child(
+        if let OverlayState::Rewind {
+            target_message_id,
+            selected,
+            direct,
+        } = &state.overlay
+        {
+            div()
+                .w_full()
+                .children(
+                    parts
+                        .note_head
+                        .map(|head| div().px(px(COMPOSER_INSET)).child(head)),
+                )
+                .child(crate::rewind_inline::render(
+                    state,
+                    target_message_id.as_deref(),
+                    *selected,
+                    *direct,
+                    theme,
+                    fonts,
+                    on_event,
+                ))
+        } else {
+            let head = parts.note_head;
+            render_chat_composer(state, theme, fonts, width, input, head, on_event)
+        },
+    )
+}
+
+/// Interactive, animated Plan card in the live feed: shows smoothly-eased progress, the full
+/// readable active step without mid-word truncation, and expands cleanly to show every step.
+#[allow(clippy::too_many_arguments)]
+fn render_plan_card<F>(
+    plan: &crate::state::PlanProgress,
+    expanded: bool,
+    working: bool,
+    held: bool,
+    show_approve_controls: bool,
+    theme: &CecilTheme,
+    fonts: &BundledFonts,
+    on_event: F,
+) -> Div
+where
+    F: Fn(DrawerEvent, &mut Window, &mut App) + Clone + 'static,
+{
+    let dark = theme.mode == ThemeMode::Dark;
+    let draft = plan.awaiting_approval;
+    let step_no = if draft {
+        0
+    } else {
+        (plan.done + 1).min(plan.total)
+    };
+    let frac = if draft {
+        0.06
+    } else if plan.done >= plan.total {
+        1.0
+    } else {
+        ((plan.done as f32 + 0.25) / plan.total as f32).clamp(0.08, 1.0)
+    };
+    let track_bg = if dark {
+        hexa(0xffffff14)
+    } else {
+        hexa(0x12161f14)
+    };
+    let fill_col = if held || draft {
+        theme.needs_orange
+    } else {
+        theme.ok
+    };
+    let card_bg = if draft {
+        if dark { hex(0x0c1117) } else { hex(0xebeef0) }
+    } else {
+        theme.fg0.opacity(if dark { 0.045 } else { 0.04 })
+    };
+    let card_border = if draft {
+        if dark {
+            hexa(0xd6e4f255)
+        } else {
+            hexa(0x22334548)
+        }
+    } else {
+        transparent_black()
+    };
+    let has_steps = !plan.steps.is_empty();
+
+    let on_toggle = on_event.clone();
+    let header = div()
+        .id("drawer-plan-toggle")
+        .w_full()
+        .flex()
+        .flex_row()
+        .items_center()
+        .justify_between()
+        .gap(px(8.0))
+        .when(has_steps && !draft, |d| {
+            d.control(gpui::Role::Button, "Plan, all steps", theme)
+                .aria_expanded(expanded)
+                .cursor_pointer()
+                .on_click(move |_, window, cx| {
+                    on_toggle(
+                        DrawerEvent::ToggleWorkSteps(crate::state::PLAN_STEPS_ID.to_string()),
+                        window,
+                        cx,
+                    );
+                })
+        })
+        .child(
+            div()
+                .flex()
+                .flex_row()
+                .items_baseline()
+                .gap(px(8.0))
+                .child(
+                    div()
+                        .font_family(fonts.display.clone())
+                        .text_size(px(14.0))
+                        .font_weight(FontWeight::SEMIBOLD)
+                        .text_color(if draft { theme.needs_orange } else { theme.fg0 })
+                        .child(if draft { "Draft plan" } else { "Plan" }),
+                )
+                .child(
+                    div()
+                        .font_family(fonts.display.clone())
+                        .text_size(px(12.0))
+                        .text_color(quiet_ink(theme))
+                        .child(crate::motion::text_swap(
+                            "drawer-plan-count",
+                            if draft {
+                                format!("{} steps", plan.total)
+                            } else {
+                                format!("{step_no} / {}", plan.total)
+                            },
+                        )),
+                ),
+        )
+        .when(has_steps && !draft, |d| {
+            d.child(
+                div()
+                    .font_family(fonts.display.clone())
+                    .text_size(px(12.0))
+                    .text_color(quiet_ink(theme))
+                    .child(crate::motion::text_swap(
+                        "drawer-plan-toggle-words",
+                        if expanded { "Hide" } else { "All steps" },
+                    )),
+            )
+        });
+
+    let progress_bar = crate::motion::tween("drawer-plan-progress", frac, move |eased| {
+        let pct = eased.clamp(0.0, 1.0);
+        div()
+            .w_full()
+            .h(px(3.0))
+            .rounded(px(999.0))
+            .bg(track_bg)
+            .overflow_hidden()
+            .relative()
+            .child(
+                canvas(
+                    |_, _, _| (),
+                    move |bounds, _, window, _| {
+                        let total_w = f32::from(bounds.size.width);
+                        let fill_w = (total_w * pct).max(6.0);
+                        window.paint_quad(PaintQuad {
+                            bounds: Bounds::new(
+                                bounds.origin,
+                                size(px(fill_w), bounds.size.height),
+                            ),
+                            corner_radii: Corners::all(bounds.size.height * 0.5),
+                            background: fill_col.into(),
+                            border_widths: Edges::all(px(0.0)),
+                            border_color: transparent_black(),
+                            border_style: BorderStyle::Solid,
+                        });
+                    },
+                )
+                .absolute()
+                .inset_0(),
+            )
+    })
+    .duration(crate::motion::MotionSpec::PANEL_GLIDE);
+
+    let active_idx = plan.steps.iter().position(|s| !s.done);
+    let expanded_steps = (expanded && has_steps).then(|| {
+        (
+            plan.steps.clone(),
+            active_idx,
+            working && !held && !draft,
+            theme.ok,
+            running_bar_accent(theme),
+            theme.fg0,
+            theme.fg_mid,
+            theme.fg2,
+        )
+    });
+
+    let mut card = div()
+        .w_full()
+        .px(px(14.0))
+        .py(px(12.0))
+        .rounded(px(12.0))
+        .bg(card_bg)
+        .border_1()
+        .border_color(card_border)
+        .flex()
+        .flex_col()
+        .child(header);
+
+    // Only show progress once the plan is approved; an unapproved draft at 0/N stays clean
+    // without a short horizontal accent bar under the title.
+    if !draft {
+        card = card.child(div().w_full().pt(px(8.0)).child(progress_bar));
+    }
+
+    if !expanded && !plan.current.is_empty() {
+        card = card.child(
+            div()
+                .w_full()
+                .pt(px(8.0))
+                .text_size(px(13.0))
+                .text_color(theme.fg0)
+                .child(plan.current.clone()),
+        );
+    }
+
+    card =
+        card.child(presence_keep_h(
+            "drawer-plan-checklist",
+            expanded_steps,
+            move |(steps, active_ix, is_working, ok, run_accent, fg0, fg_mid, fg2), t| {
+                let mut col = div()
+                    .w_full()
+                    .pt(px(8.0 * t))
+                    .flex()
+                    .flex_col()
+                    .gap(px(6.0))
+                    .opacity(t);
+                for (idx, step) in steps.into_iter().enumerate() {
+                    let is_active = active_ix == Some(idx);
+                    let bar_col = if step.done {
+                        ok.opacity(0.55)
+                    } else if is_active && is_working {
+                        run_accent
+                    } else if is_active {
+                        fg0.opacity(0.75)
+                    } else {
+                        fg2.opacity(0.32)
+                    };
+                    let ink = if step.done {
+                        fg_mid
+                    } else if is_active {
+                        fg0
+                    } else {
+                        fg_mid
+                    };
+                    col =
+                        col.child(
+                            div()
+                                .w_full()
+                                .flex()
+                                .flex_row()
+                                .items_start()
+                                .gap(px(10.0))
+                                .child(div().pt(px(2.0)).flex_shrink_0().child(
+                                    div().w(px(3.0)).h(px(14.0)).rounded(px(999.0)).bg(bar_col),
+                                ))
+                                .child(
+                                    div()
+                                        .flex_1()
+                                        .min_w(px(0.0))
+                                        .text_size(px(13.0))
+                                        .text_color(ink)
+                                        .child(step.text),
+                                ),
+                        );
+                }
+                col
+            },
+        ));
+
+    if draft && show_approve_controls {
+        let on_approve = on_event.clone();
+        let on_change = on_event.clone();
+        card = card.child(
+            div()
+                .w_full()
+                .pt(px(10.0))
+                .flex()
+                .flex_row()
+                .items_center()
+                .gap(px(8.0))
+                .child(
+                    button("drawer-plan-approve", "Approve plan", theme)
+                        .size(ButtonSize::Small)
+                        .lit(0.5)
+                        .on_click(move |_, window, cx| {
+                            on_approve(DrawerEvent::ApprovePlan, window, cx);
+                        }),
+                )
+                .child(
+                    button("drawer-plan-change", "Suggest changes", theme)
+                        .size(ButtonSize::Small)
+                        .on_click(move |_, window, cx| {
+                            on_change(DrawerEvent::FocusComposer, window, cx);
+                        }),
+                ),
+        );
+    }
+
+    card
+}
+
+/// The note a rewind in progress would roll back to: the one picked, or the highlighted one.
+fn rewind_mark(state: &AppState) -> Option<&str> {
+    let OverlayState::Rewind {
+        target_message_id,
+        selected,
+        ..
+    } = &state.overlay
+    else {
+        return None;
+    };
+    target_message_id.as_deref().or_else(|| {
+        let notes = crate::overlays::rewindable_messages(state);
+        notes
+            .get((*selected).min(notes.len().saturating_sub(1)))
+            .map(|m| m.id.as_str())
+    })
+}
+
+/// Place names as one phrase: "Music", "Music and Desktop", "Music, Downloads and Desktop".
+pub(crate) fn join_places(places: &[String]) -> String {
+    match places {
+        [] => String::new(),
+        [one] => one.clone(),
+        [rest @ .., last] => format!("{} and {last}", rest.join(", ")),
+    }
+}
+
+/// "Looking in Music and Downloads", with what macOS may do while it runs.
+pub(crate) fn places_words(places: &[String], running: bool) -> String {
+    let places = join_places(places);
+    if running {
+        format!("Looking in {places}. macOS may ask you to allow cecil.")
+    } else {
+        format!("Looked in {places}")
+    }
+}
+
+/// The line under a step or a reply that reached macOS-guarded places: an orange bar and
+/// "Looking in Music and Downloads" (with what macOS may do while it runs).
+fn places_line(places: &[String], running: bool, theme: &CecilTheme) -> Div {
+    let words = places_words(places, running);
+    div()
+        .w_full()
+        .flex()
+        .flex_row()
+        .gap(px(10.0))
+        .child(
+            div()
+                .w(px(3.0))
+                .flex_shrink_0()
+                .rounded(px(999.0))
+                .bg(theme.needs_orange),
+        )
+        .child(
+            div()
+                .flex_1()
+                .min_w(px(0.0))
+                .text_size(px(12.0))
+                .text_color(if running {
+                    theme.needs_orange
+                } else {
+                    theme.fg_mid
+                })
+                .child(words),
+        )
+}
+
+/// Every guarded place a reply's steps reached, each once, in the order they came.
+fn reply_places(steps: &[WorkStep]) -> Vec<String> {
+    let mut places: Vec<String> = Vec::new();
+    for place in steps.iter().flat_map(|s| s.places.iter()) {
+        if !places.contains(place) {
+            places.push(place.clone());
+        }
+    }
+    places
+}
+
+/// Plural group label for consecutive finished steps of the same kind.
+fn step_group_label(summary: &str, count: usize) -> String {
+    match summary {
+        "Running a command" => format!("Ran {count} commands"),
+        "Reading a file" => format!("Read {count} files"),
+        "Writing a file" => format!("Updated {count} files"),
+        "Searching files" => format!("Searched files ({count})"),
+        "Searching the web" => format!("Searched the web ({count})"),
+        "Editing" => format!("Edited scene ({count})"),
+        "Checking the video" => format!("Checked video ({count})"),
+        "Looking at frames" => format!("Looked at frames ({count})"),
+        "Writing the plan" => format!("Updated plan ({count})"),
+        "Inspecting layers" => format!("Inspected layers ({count})"),
+        "Searching library" => format!("Searched library ({count})"),
+        "A helper is on it" => format!("{count} helpers got to work on it"),
+        other => format!("{other} ({count})"),
+    }
+}
+
+/// Active present-tense plural group label while at least one step in the group is running.
+fn step_group_running_label(summary: &str, count: usize) -> String {
+    match summary {
+        "Running a command" => format!("Running {count} commands"),
+        "Reading a file" => format!("Reading {count} files"),
+        "Writing a file" => format!("Updating {count} files"),
+        "Searching files" => format!("Searching files ({count})"),
+        "Searching the web" => format!("Searching the web ({count})"),
+        "Editing" => format!("Editing scene ({count})"),
+        "Checking the video" => format!("Checking video ({count})"),
+        "Looking at frames" => format!("Looking at frames ({count})"),
+        "Writing the plan" => format!("Updating plan ({count})"),
+        "Inspecting layers" => format!("Inspecting layers ({count})"),
+        "Searching library" => format!("Searching library ({count})"),
+        "A helper is on it" => format!("{count} helpers are on it"),
+        other => format!("{other} ({count})"),
+    }
+}
+
+/// The light of the vertical left state bar on an actively running step.
+fn running_bar_accent(theme: &CecilTheme) -> Hsla {
+    crate::cinema::rest_glow(theme)
+}
+
+/// Calm breathing vertical left state bar for an actively running single step or group.
+fn step_running_bar(key: SharedString, bar_h: f32, active: bool, theme: &CecilTheme) -> Div {
+    let accent = running_bar_accent(theme);
+    div()
+        .w(px(3.0))
+        .h(px(bar_h))
+        .flex_shrink_0()
+        .child(crate::motion::loop_canvas(
+            key,
+            active,
+            move |bounds, age, still, window| {
+                let alpha = if still || age.is_none() {
+                    0.88
+                } else {
+                    let t = age.unwrap_or(0.0);
+                    let wave = 0.5 + 0.5 * (t * std::f32::consts::TAU / 5.2).sin();
+                    0.55 + 0.45 * wave
+                };
+                window.paint_quad(PaintQuad {
+                    bounds,
+                    corner_radii: Corners::all(px(1.5)),
+                    background: accent.opacity(alpha).into(),
+                    border_widths: Edges::all(px(0.0)),
+                    border_color: transparent_black(),
+                    border_style: BorderStyle::Solid,
+                });
+            },
+        ))
+}
+
+/// True when a target string looks like a noisy inline shell/script snippet rather than a
+/// short filename or human-readable phrase.
+fn looks_like_shell_snippet(target: &str) -> bool {
+    let t = target.trim();
+    t.starts_with("/usr/")
+        || t.starts_with("/opt/")
+        || t.starts_with("/bin/")
+        || t.starts_with("mkdir ")
+        || t.starts_with("ls ")
+        || t.starts_with("mdfind ")
+        || t.starts_with("find ")
+        || t.starts_with("cat ")
+        || t.starts_with("rg ")
+        || t.starts_with("grep ")
+        || t.starts_with("curl ")
+        || t.starts_with("python")
+        || t.starts_with("ffmpeg")
+        || t.starts_with("ffprobe")
+        || t.starts_with("yt-dlp")
+        || t.contains(" && ")
+        || t.contains(" | ")
+        || t.contains("; ")
+        || t.contains(" -c ")
+}
+
+/// True when a work step relates to studying references or contact strips.
+fn step_relates_to_references(step: &WorkStep) -> bool {
+    let haystack = format!(
+        "{} {} {} {}",
+        step.summary, step.detail, step.target, step.result
+    )
+    .to_ascii_lowercase();
+    [
+        "studying",
+        "study ",
+        "reference",
+        "inspire",
+        "looking up moves",
+        "contact sheet",
+        "preview sheet",
+        "strip",
+    ]
+    .iter()
+    .any(|needle| haystack.contains(needle))
+        || (step.summary.eq_ignore_ascii_case("Searching library")
+            && (haystack.contains("trailer")
+                || haystack.contains("edit")
+                || haystack.contains("motion")
+                || haystack.contains("ref")))
+}
+
+/// Finds the best matching `strip_path` in `saved` for a step that relates to studying
+/// references: prefers a direct title/stem/id match, then falls back to the newest studied
+/// (or any) saved reference with a non-empty `strip_path`.
+fn matching_step_strip_path<'a>(
+    step: &WorkStep,
+    saved: &'a [crate::state::SavedRefView],
+) -> Option<&'a str> {
+    if saved.is_empty() || !step_relates_to_references(step) {
+        return None;
+    }
+    let haystack = format!(
+        "{} {} {} {}",
+        step.summary, step.detail, step.target, step.result
+    )
+    .to_ascii_lowercase();
+
+    for item in saved.iter().rev() {
+        let Some(path) = item.strip_path.as_deref().filter(|p| !p.is_empty()) else {
+            continue;
+        };
+        let title_low = item.title.trim().to_ascii_lowercase();
+        let stem_low = std::path::Path::new(item.title.trim())
+            .file_stem()
+            .and_then(|s| s.to_str())
+            .unwrap_or("")
+            .to_ascii_lowercase();
+        let id_low = item.id.trim().to_ascii_lowercase();
+        let matched = (!title_low.is_empty() && haystack.contains(&title_low))
+            || (stem_low.len() >= 3 && haystack.contains(&stem_low))
+            || (id_low.len() >= 4 && haystack.contains(&id_low));
+        if matched {
+            return Some(path);
+        }
+    }
+
+    saved
+        .iter()
+        .rev()
+        .find(|item| item.studied && item.strip_path.as_deref().is_some_and(|p| !p.is_empty()))
+        .or_else(|| {
+            saved
+                .iter()
+                .rev()
+                .find(|item| item.strip_path.as_deref().is_some_and(|p| !p.is_empty()))
+        })
+        .and_then(|item| item.strip_path.as_deref())
+}
+
+/// Decoded miniature contact strip for a reference-studying step, cached via `strip_picture`.
+fn matching_step_strip(
+    step: &WorkStep,
+    saved: &[crate::state::SavedRefView],
+) -> Option<std::sync::Arc<gpui::RenderImage>> {
+    let path = matching_step_strip_path(step, saved)?;
+    strip_picture(path)
+}
+
+/// Splits a step into a crisp human title and an optional plain-English subtitle, never jamming
+/// a raw shell command or monospace slug+note onto one line.
+pub(crate) fn step_row_copy(step: &WorkStep) -> (String, Option<String>) {
+    let summary = step.summary.trim();
+    let detail = step.detail.trim();
+    let raw_target = step.target.trim();
+    let has_detail = !detail.is_empty() && !detail.eq_ignore_ascii_case(summary);
+    let has_clean_target = !raw_target.is_empty()
+        && !raw_target.eq_ignore_ascii_case(summary)
+        && !looks_like_shell_snippet(raw_target);
+    let target_lbl = if has_clean_target {
+        let lbl = step.target_label();
+        (!lbl.is_empty() && !lbl.eq_ignore_ascii_case(summary)).then_some(lbl)
+    } else {
+        None
+    };
+
+    let generic_summary = matches!(
+        summary,
+        "Running a command" | "Reading a file" | "Writing a file" | "Searching files"
+    );
+    if generic_summary && has_detail {
+        let sub = target_lbl.filter(|t| !t.eq_ignore_ascii_case(detail));
+        (detail.to_string(), sub)
+    } else if !summary.is_empty() {
+        let sub = if has_detail {
+            Some(detail.to_string())
+        } else {
+            target_lbl
+        };
+        (summary.to_string(), sub)
+    } else if has_detail {
+        (detail.to_string(), target_lbl)
+    } else {
+        (target_lbl.unwrap_or_else(|| "Working".to_string()), None)
+    }
+}
+
+/// Steps shown in the live work feed: every step while working, plus any failed steps kept
+/// visible after the turn settles so real errors (such as a failed download) never disappear.
+/// A step that already stands with a message of the chat is left out.
+fn visible_live_steps(
+    steps: &[WorkStep],
+    messages: &[ChatMessage],
+    any_working: bool,
+) -> Vec<WorkStep> {
+    // Both lists are in the order of time, so what comes after the newest told step is new.
+    let told = (messages.iter().rev())
+        .find_map(|m| m.work_steps.iter().filter_map(|step| step.at_ms).max());
+    steps
+        .iter()
+        .filter(|step| any_working || step.failed)
+        .filter(|step| !step.done || step.at_ms.is_none_or(|at| told.is_none_or(|t| at > t)))
+        .cloned()
+        .collect()
+}
+
+/// Computes content-anchored keys for each step in `steps` using `(summary, detail, target)`
+/// plus its per-signature occurrence count (`0, 1, ...`), so inserting or shifting an earlier
+/// step never changes keys, replays entrance animations, or collapses expanded rows.
+fn step_stable_keys(list_id: &str, steps: &[WorkStep]) -> Vec<String> {
+    let mut seen: std::collections::HashMap<(&str, &str, &str), usize> =
+        std::collections::HashMap::with_capacity(steps.len());
+    steps
+        .iter()
+        .map(|step| {
+            let sig = (
+                step.summary.as_str(),
+                step.detail.as_str(),
+                step.target.as_str(),
+            );
+            let occ = {
+                let entry = seen.entry(sig).or_insert(0);
+                let cur = *entry;
+                *entry += 1;
+                cur
+            };
+            step_stable_key(list_id, step, occ)
+        })
+        .collect()
+}
+
+/// Stable animation key for one step keyed by its content signature and occurrence count
+/// (never raw list index or `at_ms`).
+fn step_stable_key(list_id: &str, step: &WorkStep, occurrence: usize) -> String {
+    let hash = text_key(&format!(
+        "{}|{}|{}|{}",
+        step.summary, step.detail, step.target, occurrence
+    ));
+    format!("{list_id}-{hash:x}")
+}
+
+/// One visual row in the feed: either a single step or a calm collapsible run of similar steps.
+enum FeedEntry<'a> {
+    Single(usize, &'a WorkStep),
+    Group {
+        summary: String,
+        items: Vec<(usize, &'a WorkStep)>,
+    },
+}
+
+/// Collapses consecutive non-failed, non-guarded calls with the same summary into calm
+/// expandable groups, including a trailing in-flight step so starting the next call in a burst
+/// never bounces row counts or `+N earlier`.
+fn group_work_steps<'a>(steps: &'a [WorkStep]) -> Vec<FeedEntry<'a>> {
+    let mut out: Vec<FeedEntry<'a>> = Vec::new();
+    for (ix, step) in steps.iter().enumerate() {
+        let can_group = !step.failed && step.places.is_empty();
+        if can_group {
+            match out.last_mut() {
+                Some(FeedEntry::Group { summary, items }) if *summary == step.summary => {
+                    items.push((ix, step));
+                    continue;
+                }
+                Some(FeedEntry::Single(prev_ix, prev_step))
+                    if !prev_step.failed
+                        && prev_step.places.is_empty()
+                        && prev_step.summary == step.summary =>
+                {
+                    let prev = (*prev_ix, *prev_step);
+                    let sum = step.summary.clone();
+                    out.pop();
+                    out.push(FeedEntry::Group {
+                        summary: sum,
+                        items: vec![prev, (ix, step)],
+                    });
+                    continue;
+                }
+                _ => {}
+            }
+        }
+        out.push(FeedEntry::Single(ix, step));
+    }
+    out
+}
+
+/// Renders one single step row with a `3px` vertical left state bar, subtle elevated tonal fill
+/// while running, clean plain-English hierarchy (`>= 12px`), and an inline `64x32px` reference
+/// strip thumbnail when the step studies a saved reference with a strip on disk.
+#[allow(clippy::too_many_arguments)]
+fn render_single_step_row<F>(
+    step: &WorkStep,
+    step_key: String,
+    open_steps: &std::collections::HashSet<String>,
+    saved_refs: &[crate::state::SavedRefView],
+    animate_running: bool,
+    indented: bool,
+    theme: &CecilTheme,
+    fonts: &BundledFonts,
+    on_event: F,
+) -> Div
+where
+    F: Fn(DrawerEvent, &mut Window, &mut App) + Clone + 'static,
+{
+    let (title, subtitle) = step_row_copy(step);
+    let strip_thumb = matching_step_strip(step, saved_refs);
+    let has_places = !step.places.is_empty();
+    let bar_h = if has_places {
+        36.0
+    } else if strip_thumb.is_some() {
+        32.0
+    } else if subtitle.is_some() {
+        26.0
+    } else {
+        18.0
+    };
+    let dark = theme.mode == ThemeMode::Dark;
+    let mark = if !step.done {
+        let bar_key = if indented {
+            SharedString::from(format!("step-live-bar-child-{step_key}"))
+        } else {
+            SharedString::from(format!("step-live-bar-{step_key}"))
+        };
+        step_running_bar(bar_key, bar_h, animate_running, theme)
+    } else if step.failed {
+        div()
+            .w(px(3.0))
+            .h(px(bar_h))
+            .flex_shrink_0()
+            .rounded(px(999.0))
+            .bg(theme.needs_orange)
+    } else {
+        div()
+            .w(px(3.0))
+            .h(px(bar_h))
+            .flex_shrink_0()
+            .rounded(px(999.0))
+            .bg(theme.ok.opacity(if dark { 0.55 } else { 0.65 }))
+    };
+
+    let ink = if step.done { theme.fg_mid } else { theme.fg0 };
+    let sub_ink = if step.failed {
+        theme.needs_orange
+    } else {
+        quiet_ink(theme)
+    };
+    let mut copy_col = div()
+        .flex_1()
+        .min_w(px(0.0))
+        .flex()
+        .flex_col()
+        .gap(px(2.0))
+        .child(
+            div()
+                .w_full()
+                .overflow_hidden()
+                .whitespace_nowrap()
+                .text_ellipsis()
+                .font_family(fonts.display.clone())
+                .text_size(px(13.0))
+                .font_weight(FontWeight::MEDIUM)
+                .text_color(ink)
+                .child(title),
+        );
+    if let Some(sub) = subtitle {
+        copy_col = copy_col.child(
+            div()
+                .w_full()
+                .overflow_hidden()
+                .whitespace_nowrap()
+                .text_ellipsis()
+                .font_family(fonts.ui_sans.clone())
+                .text_size(px(12.0))
+                .text_color(sub_ink)
+                .child(sub),
+        );
+    }
+    if has_places {
+        let mut words = format!(
+            "{} {}",
+            if !step.done {
+                "Looking in"
+            } else {
+                "Looked in"
+            },
+            join_places(&step.places)
+        );
+        if !step.done {
+            words.push_str(". macOS may ask you to allow cecil.");
+        }
+        copy_col = copy_col.child(
+            div()
+                .w_full()
+                .pt(px(2.0))
+                .font_family(fonts.ui_sans.clone())
+                .text_size(px(12.0))
+                .text_color(if !step.done {
+                    theme.needs_orange
+                } else {
+                    theme.fg_mid
+                })
+                .child(words),
+        );
+    }
+
+    let raw_target = step.target.trim();
+    let has_target =
+        !raw_target.is_empty() && !raw_target.eq_ignore_ascii_case(step.summary.trim());
+    let expanded = has_target && open_steps.contains(&step_key);
+    let row_bg = if !step.done {
+        if dark { hex(0x1c2229) } else { hex(0xffffff) }
+    } else {
+        transparent_black()
+    };
+    let row_shadows = if !step.done && !dark {
+        vec![gpui::BoxShadow {
+            color: hexa(0x12161f12),
+            offset: gpui::point(px(0.0), px(4.0)),
+            blur_radius: px(12.0),
+            spread_radius: px(0.0),
+            inset: false,
+        }]
+    } else {
+        Vec::new()
+    };
+    let hover_bg = if !step.done {
+        row_bg
+    } else {
+        theme.fg0.opacity(0.035)
+    };
+    let mut row = div()
+        .id(SharedString::from(format!("step-row-{step_key}")))
+        .w_full()
+        .min_h(px(34.0))
+        .rounded(px(if indented { 8.0 } else { 10.0 }))
+        .bg(row_bg)
+        .shadow(row_shadows)
+        .when(indented, |d| d.pl(px(22.0)).pr(px(10.0)).py(px(5.0)))
+        .when(!indented, |d| d.px(px(10.0)).py(px(7.0)))
+        .flex()
+        .flex_row()
+        .items_center()
+        .gap(px(10.0))
+        .child(mark)
+        .child(copy_col);
+    // When an inline reference strip thumbnail is shown on a non-failed step, let the strip serve
+    // as the visual proof on the right so title and subtitle keep full breathing room.
+    if !step.result.is_empty() && (strip_thumb.is_none() || step.failed) {
+        let result_max_w = if strip_thumb.is_some() { 72.0 } else { 128.0 };
+        row = row.child(
+            div()
+                .flex_shrink_0()
+                .max_w(px(result_max_w))
+                .overflow_hidden()
+                .whitespace_nowrap()
+                .text_ellipsis()
+                .font_family(fonts.ui_sans.clone())
+                .text_size(px(12.0))
+                .text_color(sub_ink)
+                .child(step.result.clone()),
+        );
+    }
+    if let Some(picture) = strip_thumb {
+        row = row.child(
+            div()
+                .w(px(64.0))
+                .h(px(32.0))
+                .flex_shrink_0()
+                .rounded(px(4.0))
+                .overflow_hidden()
+                .bg(theme.bg2)
+                .child(
+                    gpui::img(picture)
+                        .size_full()
+                        .object_fit(gpui::ObjectFit::Cover),
+                ),
+        );
+    }
+    if has_target {
+        let toggle = on_event;
+        let key = step_key.clone();
+        row = row
+            .control(gpui::Role::Button, step.summary.clone(), theme)
+            .aria_expanded(expanded)
+            .cursor_pointer()
+            .hover(move |s| s.bg(hover_bg))
+            .on_click(move |_, window, cx| {
+                toggle(DrawerEvent::ToggleWorkSteps(key.clone()), window, cx);
+            });
+    }
+
+    let mut block = div().w_full().flex().flex_col().child(row);
+    let target_text = (expanded).then(|| step.target.clone());
+    let pad_left = if indented { 35.0 } else { 23.0 };
+    let code_mono = fonts.code_mono.clone();
+    let fg_mid = theme.fg_mid;
+    let sel_bg = theme.accent.opacity(0.32);
+    let target_key = step_key.clone();
+    block = block.child(presence_keep_h(
+        SharedString::from(format!("step-expand-{step_key}")),
+        target_text,
+        move |text, t| {
+            div()
+                .pl(px(pad_left))
+                .pr(px(10.0))
+                .pt(px(4.0 * t))
+                .pb(px(2.0 * t))
+                .font_family(code_mono.clone())
+                .text_size(px(12.0))
+                .text_color(fg_mid)
+                .opacity(t)
+                .child(crate::select_text::selectable(
+                    format!("step-target-{target_key}"),
+                    text,
+                    sel_bg,
+                ))
+        },
+    ));
+    block
+}
+
+/// How long a new step takes to come in.
+const STEP_ENTER: std::time::Duration = std::time::Duration::from_millis(420);
+
+/// A grouped, smoothly animated list of work steps: consecutive finished commands fold into
+/// calm expandable summary rows, duplicates are stripped, and keys stay anchored across updates.
+#[allow(clippy::too_many_arguments)]
+fn render_step_rows<F>(
+    steps: &[WorkStep],
+    list_id: &str,
+    open_steps: &std::collections::HashSet<String>,
+    saved_refs: &[crate::state::SavedRefView],
+    animate_running: bool,
+    theme: &CecilTheme,
+    fonts: &BundledFonts,
+    on_event: F,
+) -> Div
+where
+    F: Fn(DrawerEvent, &mut Window, &mut App) + Clone + 'static,
+{
+    let step_keys = step_stable_keys(list_id, steps);
+    let entries = group_work_steps(steps);
+    let dark = theme.mode == ThemeMode::Dark;
+    let mut rows = div().w_full().flex().flex_col().gap(px(3.0));
+
+    for entry in entries {
+        match entry {
+            FeedEntry::Single(ix, step) => {
+                let first_key = step_keys[ix].clone();
+                let entry_id = SharedString::from(format!("feed-entry-{first_key}"));
+                let entry_is_done = step.done;
+                let block = render_single_step_row(
+                    step,
+                    first_key,
+                    open_steps,
+                    saved_refs,
+                    animate_running,
+                    false,
+                    theme,
+                    fonts,
+                    on_event.clone(),
+                );
+                if !entry_is_done && animate_running {
+                    // Its room opens as it fades in, so the rows over it glide up.
+                    rows = rows.child(
+                        crate::motion::tween(entry_id, 1.0, move |t| {
+                            crate::motion::ease_size(
+                                "room",
+                                crate::motion::SizeAxis::Height,
+                                t,
+                                block.opacity(t),
+                            )
+                        })
+                        .from(0.0)
+                        .duration(STEP_ENTER),
+                    );
+                } else {
+                    rows = rows.child(block.id(entry_id));
+                }
+            }
+            FeedEntry::Group { summary, items } => {
+                let first_key = items
+                    .first()
+                    .map(|(ix, _)| step_keys[*ix].clone())
+                    .unwrap_or_else(|| list_id.to_string());
+                let entry_id = SharedString::from(format!("feed-entry-{first_key}"));
+                let group_key = format!("grp-{first_key}");
+                let expanded = open_steps.contains(&group_key);
+                let any_running = items.iter().any(|(_, s)| !s.done);
+                let all_running = items.iter().all(|(_, s)| !s.done);
+                let label = if any_running {
+                    step_group_running_label(&summary, items.len())
+                } else {
+                    step_group_label(&summary, items.len())
+                };
+                let spoken = label.clone();
+                let running_detail = if any_running {
+                    items
+                        .iter()
+                        .rev()
+                        .find(|(_, s)| !s.done)
+                        .and_then(|(_, s)| {
+                            let (title, sub) = step_row_copy(s);
+                            if !title.eq_ignore_ascii_case(&summary) {
+                                Some(title)
+                            } else {
+                                sub
+                            }
+                        })
+                } else {
+                    None
+                };
+                let group_thumb = items
+                    .iter()
+                    .rev()
+                    .find_map(|(_, s)| matching_step_strip(s, saved_refs));
+                let toggle = on_event.clone();
+                let click_key = group_key.clone();
+                let row_bg = if any_running {
+                    if dark { hex(0x1c2229) } else { hex(0xffffff) }
+                } else {
+                    transparent_black()
+                };
+                let row_shadows = if any_running && !dark {
+                    vec![gpui::BoxShadow {
+                        color: hexa(0x12161f12),
+                        offset: gpui::point(px(0.0), px(4.0)),
+                        blur_radius: px(12.0),
+                        spread_radius: px(0.0),
+                        inset: false,
+                    }]
+                } else {
+                    Vec::new()
+                };
+                let hover_bg = if any_running {
+                    row_bg
+                } else {
+                    theme.fg0.opacity(0.035)
+                };
+                let bar_h = if group_thumb.is_some() { 32.0 } else { 18.0 };
+                let mark = if any_running {
+                    step_running_bar(
+                        SharedString::from(format!("step-live-bar-{first_key}")),
+                        bar_h,
+                        animate_running,
+                        theme,
+                    )
+                } else {
+                    div()
+                        .w(px(3.0))
+                        .h(px(bar_h))
+                        .flex_shrink_0()
+                        .rounded(px(999.0))
+                        .bg(theme.ok.opacity(if dark { 0.55 } else { 0.65 }))
+                };
+                let label_ink = if any_running { theme.fg0 } else { theme.fg_mid };
+                let label_el = if let Some(detail) = running_detail {
+                    div()
+                        .flex_1()
+                        .min_w(px(0.0))
+                        .flex()
+                        .flex_row()
+                        .items_baseline()
+                        .gap(px(8.0))
+                        .overflow_hidden()
+                        .child(
+                            div()
+                                .flex_shrink_0()
+                                .max_w(px(200.0))
+                                .font_family(fonts.display.clone())
+                                .text_size(px(13.0))
+                                .font_weight(FontWeight::MEDIUM)
+                                .text_color(label_ink)
+                                .overflow_hidden()
+                                .whitespace_nowrap()
+                                .text_ellipsis()
+                                .child(label),
+                        )
+                        .child(
+                            div()
+                                .flex_1()
+                                .min_w(px(0.0))
+                                .font_family(fonts.ui_sans.clone())
+                                .text_size(px(12.0))
+                                .text_color(quiet_ink(theme))
+                                .overflow_hidden()
+                                .whitespace_nowrap()
+                                .text_ellipsis()
+                                .child(detail),
+                        )
+                } else {
+                    div()
+                        .flex_1()
+                        .min_w(px(0.0))
+                        .font_family(fonts.display.clone())
+                        .text_size(px(13.0))
+                        .font_weight(FontWeight::MEDIUM)
+                        .text_color(label_ink)
+                        .overflow_hidden()
+                        .whitespace_nowrap()
+                        .text_ellipsis()
+                        .child(label)
+                };
+                let mut header = div()
+                    .id(SharedString::from(format!("step-group-{group_key}")))
+                    .control(gpui::Role::Button, spoken, theme)
+                    .aria_expanded(expanded)
+                    .w_full()
+                    .min_h(px(34.0))
+                    .rounded(px(10.0))
+                    .bg(row_bg)
+                    .shadow(row_shadows)
+                    .px(px(10.0))
+                    .py(px(7.0))
+                    .flex()
+                    .flex_row()
+                    .items_center()
+                    .gap(px(10.0))
+                    .cursor_pointer()
+                    .hover(move |s| s.bg(hover_bg))
+                    .on_click(move |_, window, cx| {
+                        toggle(DrawerEvent::ToggleWorkSteps(click_key.clone()), window, cx);
+                    })
+                    .child(mark)
+                    .child(label_el)
+                    .child(
+                        div()
+                            .flex_shrink_0()
+                            .font_family(fonts.ui_sans.clone())
+                            .text_size(px(12.0))
+                            .text_color(quiet_ink(theme))
+                            .child(if expanded { "Hide" } else { "Show" }),
+                    );
+                if let Some(picture) = group_thumb {
+                    header = header.child(
+                        div()
+                            .w(px(64.0))
+                            .h(px(32.0))
+                            .flex_shrink_0()
+                            .rounded(px(4.0))
+                            .overflow_hidden()
+                            .bg(theme.bg2)
+                            .child(
+                                gpui::img(picture)
+                                    .size_full()
+                                    .object_fit(gpui::ObjectFit::Cover),
+                            ),
+                    );
+                }
+
+                let group_children = expanded.then(|| {
+                    items
+                        .iter()
+                        .map(|(ix, s)| (step_keys[*ix].clone(), (*s).clone()))
+                        .collect::<Vec<_>>()
+                });
+                let open_clone = open_steps.clone();
+                let saved_clone = saved_refs.to_vec();
+                let theme_clone = *theme;
+                let fonts_clone = fonts.clone();
+                let ev_clone = on_event.clone();
+                let block = div()
+                    .w_full()
+                    .flex()
+                    .flex_col()
+                    .child(header)
+                    .child(presence_keep_h(
+                        SharedString::from(format!("step-group-body-{group_key}")),
+                        group_children,
+                        move |children, t| {
+                            let mut col = div()
+                                .w_full()
+                                .flex()
+                                .flex_col()
+                                .gap(px(2.0))
+                                .pt(px(3.0 * t))
+                                .opacity(t);
+                            for (ck, cs) in children {
+                                col = col.child(render_single_step_row(
+                                    &cs,
+                                    ck,
+                                    &open_clone,
+                                    &saved_clone,
+                                    animate_running,
+                                    true,
+                                    &theme_clone,
+                                    &fonts_clone,
+                                    ev_clone.clone(),
+                                ));
+                            }
+                            col
+                        },
+                    ));
+                if all_running && animate_running {
+                    rows = rows.child(
+                        crate::motion::entrance(entry_id, block)
+                            .duration(std::time::Duration::from_millis(160))
+                            .rise(4.0),
+                    );
+                } else {
+                    rows = rows.child(block.id(entry_id));
+                }
+            }
+        }
+    }
+    rows
+}
+
+/// A short key for a line of words, so an element can be told apart when its words change.
+fn text_key(text: &str) -> u64 {
+    use std::hash::{Hash, Hasher};
+    let mut hasher = std::collections::hash_map::DefaultHasher::new();
+    text.hash(&mut hasher);
+    hasher.finish()
+}
+
+#[allow(clippy::too_many_arguments)]
+fn render_chat_message<F>(
+    msg: &ChatMessage,
+    note: Option<&NoteRow>,
+    open_steps: &std::collections::HashSet<String>,
+    saved_refs: &[crate::state::SavedRefView],
+    rewind_marked: bool,
+    theme: &CecilTheme,
+    fonts: &BundledFonts,
+    on_event: F,
+) -> gpui::Stateful<Div>
+where
+    F: Fn(DrawerEvent, &mut Window, &mut App) + Clone + 'static,
+{
+    let note_line = note.map(|n| render_note_line(n, theme, fonts, on_event.clone()));
+
+    // The moment the message is about; a click goes there.
+    let left_meta = msg.frame_time_secs.map(|secs| {
+        let on_seek = on_event.clone();
+        let tone = if msg.is_frame_note { 1 } else { 0 };
+        note_chip(tone, theme, fonts)
+            .id(SharedString::from(format!("chat-time-{}", msg.id)))
+            .control(
+                gpui::Role::Button,
+                format!("Go to {}", format_moment(secs)),
+                theme,
+            )
+            .cursor_pointer()
+            .child(crate::components::control_wash(10.0, false, theme))
+            .on_click(move |_, window, cx| on_seek(DrawerEvent::SeekToTime(secs), window, cx))
+            .child(format!("At {}", format_moment(secs)))
+    });
+
+    let mut right_meta = div().flex().flex_row().items_center().gap(px(8.0));
+    // Copy, Reply, and Rewind reveal on hover (or while words in the message are selected);
+    // they stand in the gap under the message, with the time it was sent.
+    let group = SharedString::from(format!("chat-row-{}", msg.id));
+    let selected_here = crate::select_text::selected_in(&msg.id).is_some();
+    let quiet_action = |id: &str, label: SharedString, event: DrawerEvent| {
+        let on_click = on_event.clone();
+        let (on_key, key_event) = (on_event.clone(), event.clone());
+        let (group, edge) = (group.clone(), crate::reach::ring(theme));
+        div()
+            .id(SharedString::from(format!("chat-{id}-{}", msg.id)))
+            .control(gpui::Role::Button, label.clone(), theme)
+            .focus_visible(move |s| s.opacity(1.0).shadow(edge))
+            .also_by_key(move |window, cx| on_key(key_event.clone(), window, cx))
+            .px(px(5.0))
+            .rounded(px(6.0))
+            .font_family(fonts.ui_sans.clone())
+            .text_size(px(13.0))
+            .text_color(quiet_ink(theme))
+            .cursor_pointer()
+            .when(!selected_here, |d| {
+                d.opacity(0.0)
+                    .group_hover(group.clone(), |s| s.opacity(1.0))
+            })
+            .child(crate::components::control_wash(6.0, false, theme))
+            // On press, before the chat list's press drops the selected words it acts on.
+            .on_mouse_down(gpui::MouseButton::Left, move |_, window, cx| {
+                cx.stop_propagation();
+                on_click(event.clone(), window, cx);
+            })
+            .child(label)
+    };
+    let has_text_actions = msg.id != "streaming" && !msg.text.is_empty();
+    // What it did stands with Copy and Reply; once open, or when a step failed, as a button.
+    let quiet_steps = !msg.work_steps.is_empty() && !steps_in_sight(msg, open_steps);
+    if quiet_steps {
+        let words = steps_words(&msg.work_steps, msg.earlier_steps);
+        let open = DrawerEvent::ToggleWorkSteps(msg.id.clone());
+        right_meta = right_meta.child(quiet_action("steps", words.into(), open));
+    }
+    if has_text_actions {
+        right_meta = right_meta
+            .child(quiet_action(
+                "copy",
+                "Copy".into(),
+                DrawerEvent::CopyMessage(msg.id.clone()),
+            ))
+            .child(quiet_action(
+                "reply",
+                "Reply".into(),
+                DrawerEvent::ReplyTo(msg.id.clone()),
+            ));
+    }
+    // Quiet rewind trigger on persisted user notes (matches Claude Code CLI rewind).
+    let has_rewind = msg.is_user && !msg.id.starts_with("note-") && msg.id != "streaming";
+    if has_rewind {
+        let on_rewind = on_event.clone();
+        let rewind_id = msg.id.clone();
+        let group_rewind = group.clone();
+        let edge = crate::reach::ring(theme);
+        right_meta = right_meta.child(
+            div()
+                .id(SharedString::from(format!("chat-rewind-{}", msg.id)))
+                .control(gpui::Role::Button, "Rewind to this note", theme)
+                .focus_visible(move |s| s.opacity(1.0).shadow(edge))
+                .px(px(5.0))
+                .rounded(px(6.0))
+                .font_family(fonts.ui_sans.clone())
+                .text_size(px(13.0))
+                .text_color(quiet_ink(theme))
+                .cursor_pointer()
+                .when(!selected_here, |d| {
+                    d.opacity(0.0).group_hover(group_rewind, |s| s.opacity(1.0))
+                })
+                .child(crate::components::control_wash(6.0, false, theme))
+                .on_click(move |_, window, cx| {
+                    on_rewind(DrawerEvent::OpenRewind(rewind_id.clone()), window, cx);
+                })
+                .child("Rewind"),
+        );
+    }
+    let has_time = !msg.timestamp_label.trim().is_empty();
+    if has_time {
+        right_meta = right_meta.child(
+            div()
+                .font_family(fonts.ui_sans.clone())
+                .text_size(px(13.0))
+                .text_color(quiet_ink(theme))
+                .when(!selected_here, |d| {
+                    d.opacity(0.0)
+                        .group_hover(group.clone(), |s| s.opacity(1.0))
+                })
+                .child(msg.timestamp_label.clone()),
+        );
+    }
+    let meta_row = (has_text_actions || has_rewind || has_time || quiet_steps).then(|| {
+        let row = div().w_full().h(px(18.0)).flex().flex_row().items_center();
+        if msg.is_user {
+            row.justify_end().child(right_meta)
+        } else {
+            row.child(right_meta.ml(px(-5.0)))
+        }
+    });
+
+    let mut inner = render_said(msg, open_steps, theme, fonts, on_event.clone());
+
+    inner = inner
+        .children(left_meta.map(|time| div().flex().child(time)))
+        .children(note_line);
+
+    let steps = render_message_steps(msg, open_steps, saved_refs, theme, fonts, on_event.clone());
+    if let Some(asked) = &msg.answers {
+        return div()
+            .id(SharedString::from(format!("chat-said-{}", msg.id)))
+            .w_full()
+            .pb(px(4.0))
+            .child(crate::quick_ask::render_answered(
+                asked, &msg.text, theme, on_event,
+            ))
+            .children(steps.map(|steps| steps.pt(px(4.0))));
+    }
+    let column = div()
+        .id(SharedString::from(format!("chat-said-{}", msg.id)))
+        .role(gpui::Role::Group)
+        .aria_label(if msg.is_user { "You" } else { "Agent" })
+        .group(group.clone())
+        .w_full()
+        .flex()
+        .flex_col()
+        .gap(px(2.0));
+    if msg.is_user {
+        // Yours stand in a bubble at the right; the agent's words stand plain on the light.
+        // While rewinding, the note it rolls back to is brighter.
+        let bubble = crate::cinema::bubble(inner, theme)
+            .when(rewind_marked, |d| d.bg(theme.fg0.opacity(0.32)));
+        column
+            .child(div().w_full().flex().justify_end().child(bubble))
+            .children(meta_row)
+            .children(steps.map(|steps| steps.pb(px(14.0))))
+    } else {
+        column
+            .child(crate::cinema::reply(inner, theme).w_full().pr(px(12.0)))
+            .children(steps.map(|steps| steps.pt(px(4.0))))
+            .children(meta_row)
+    }
+}
+
+/// A message's words. A long one shows its first lines, "Read the rest", and the question it ends
+/// with (`chat_fold`).
+fn render_said<F>(
+    msg: &ChatMessage,
+    open_steps: &std::collections::HashSet<String>,
+    theme: &CecilTheme,
+    fonts: &BundledFonts,
+    on_event: F,
+) -> Div
+where
+    F: Fn(DrawerEvent, &mut Window, &mut App) + Clone + 'static,
+{
+    let body_color = crate::cinema::ink(theme);
+    let whole = without_addresses(&msg.text);
+    let folded = crate::chat_fold::fold(&whole);
+    let rest_id = format!("rest-{}", msg.id);
+    let unfolded = open_steps.contains(&rest_id);
+    let words = |id: &str, text: &str| {
+        let on_open_link = on_event.clone();
+        crate::markdown::render_markdown(
+            id,
+            text,
+            body_color,
+            theme,
+            fonts,
+            move |url, window, cx| on_open_link(DrawerEvent::OpenLink(url), window, cx),
+        )
+    };
+    let lead = match &folded {
+        Some(folded) if !unfolded => &folded.lead,
+        _ => whole.as_ref(),
+    };
+    let on_rest = on_event.clone();
+    let rest = folded.as_ref().map(|_| {
+        let label = if unfolded {
+            "Show less"
+        } else {
+            "Read the rest"
+        };
+        let button = button(SharedString::from(format!("chat-{rest_id}")), label, theme)
+            .size(ButtonSize::Small)
+            .on_click(move |_, window, cx| {
+                on_rest(DrawerEvent::ToggleWorkSteps(rest_id.clone()), window, cx);
+            });
+        div().pt(px(4.0)).flex().child(button)
+    });
+    let question = folded
+        .as_ref()
+        .and_then(|folded| folded.question.as_deref())
+        .filter(|_| !unfolded)
+        .map(|question| words(&format!("{}-asks", msg.id), question));
+    div()
+        .min_w(px(0.0))
+        .flex()
+        .flex_col()
+        .gap(px(6.0))
+        .child(words(&msg.id, lead))
+        .children(rest)
+        .children(question)
+}
+
+/// Whether the steps after `msg` stand in sight: opened by the person, or one of them failed.
+fn steps_in_sight(msg: &ChatMessage, open_steps: &std::collections::HashSet<String>) -> bool {
+    open_steps.contains(&msg.id) || msg.work_steps.iter().any(|step| step.failed)
+}
+
+/// The steps the agent took after `msg`; a click opens and closes them. They stand on the agent's side, also under the person's own message.
+fn render_message_steps<F>(
+    msg: &ChatMessage,
+    open_steps: &std::collections::HashSet<String>,
+    saved_refs: &[crate::state::SavedRefView],
+    theme: &CecilTheme,
+    fonts: &BundledFonts,
+    on_event: F,
+) -> Option<Div>
+where
+    F: Fn(DrawerEvent, &mut Window, &mut App) + Clone + 'static,
+{
+    if msg.work_steps.is_empty() {
+        return None;
+    }
+    let open = open_steps.contains(&msg.id);
+    let in_sight = steps_in_sight(msg, open_steps);
+    let words = steps_words(&msg.work_steps, msg.earlier_steps);
+    let msg_id = msg.id.clone();
+    let on_toggle = on_event.clone();
+    let chip = note_chip(if open { 1 } else { 0 }, theme, fonts)
+        .id(SharedString::from(format!("steps-chip-{}", msg.id)))
+        .control(gpui::Role::Button, words.clone(), theme)
+        .aria_expanded(open)
+        .cursor_pointer()
+        .child(crate::components::control_wash(6.0, false, theme))
+        .on_click(move |_, window, cx| {
+            on_toggle(DrawerEvent::ToggleWorkSteps(msg_id.clone()), window, cx);
+        })
+        .child(words);
+    let expanded_steps = open.then(|| msg.work_steps.clone());
+    let list_id = msg.id.clone();
+    let open_clone = open_steps.clone();
+    let saved_clone = saved_refs.to_vec();
+    let theme_clone = *theme;
+    let fonts_clone = fonts.clone();
+    let steps_box = div()
+        .w_full()
+        .pl(px(4.0))
+        .flex()
+        .flex_col()
+        .children(in_sight.then(|| div().flex().child(chip)))
+        .child(presence_keep_h(
+            SharedString::from(format!("msg-steps-body-{}", msg.id)),
+            expanded_steps,
+            move |steps, t| {
+                div()
+                    .w_full()
+                    .pt(px(6.0 * t))
+                    .opacity(t)
+                    .child(render_step_rows(
+                        &steps,
+                        &list_id,
+                        &open_clone,
+                        &saved_clone,
+                        false,
+                        &theme_clone,
+                        &fonts_clone,
+                        on_event,
+                    ))
+            },
+        ));
+    // What the agent reached outside the project stays in sight after the turn.
+    let places = reply_places(&msg.work_steps);
+    let places =
+        (!places.is_empty()).then(|| div().pt(px(6.0)).child(places_line(&places, false, theme)));
+    Some(steps_box.children(places))
+}
+
+/// "14 things I did in 3 min, 1 failed"; `earlier` steps are counted but no longer listed.
+fn steps_words(steps: &[WorkStep], earlier: usize) -> String {
+    let total = steps.len() + earlier;
+    let mut words = crate::work_box::did_words(total);
+    let times = || steps.iter().filter_map(|s| s.at_ms);
+    if let (Some(first), Some(last)) = (times().min(), times().max()) {
+        let mins = (last - first) / 60_000;
+        if mins >= 1 {
+            words.push_str(&format!(" in {mins} min"));
+        }
+    }
+    let failed = steps.iter().filter(|s| s.failed).count();
+    if failed > 0 {
+        words.push_str(&format!(", {failed} failed"));
+    }
+    words
+}
+
+/// A frame note's state under its words: one word that cross-fades as it changes, the always
+/// switch, and the answers the state allows ("Looks good" / "Not yet" once fixed, else "Done").
+fn render_note_line<F>(note: &NoteRow, theme: &CecilTheme, fonts: &BundledFonts, on_event: F) -> Div
+where
+    F: Fn(DrawerEvent, &mut Window, &mut App) + Clone + 'static,
+{
+    let id = note.id.clone();
+    let word_ink = quiet_ink(theme);
+    let mut row = div()
+        .flex()
+        .flex_row()
+        .flex_wrap()
+        .items_center()
+        .gap(px(6.0))
+        .child(
+            div()
+                .id(SharedString::from(format!("note-status-{id}")))
+                .role(gpui::Role::Status)
+                .aria_label(format!("Note {}", note.status.word()))
+                .font_family(fonts.display.clone())
+                .text_size(px(12.0))
+                .font_weight(FontWeight::SEMIBOLD)
+                .text_color(word_ink)
+                .mr(px(4.0))
+                .child(crate::motion::text_swap(
+                    SharedString::from(format!("note-word-{id}")),
+                    note.status.word(),
+                )),
+        );
+
+    let on_always = on_event.clone();
+    let (always_id, always) = (id.clone(), note.always);
+    row = row.child(
+        note_chip(if always { 1 } else { 0 }, theme, fonts)
+            .id(SharedString::from(format!("note-always-{id}")))
+            .role(gpui::Role::Switch)
+            .aria_label("Keep rule")
+            .aria_description("Keep this note for every later edit")
+            .aria_toggled(if always {
+                gpui::Toggled::True
+            } else {
+                gpui::Toggled::False
+            })
+            .cursor_pointer()
+            .child(crate::components::control_wash(6.0, false, theme))
+            .on_click(move |_, window, cx| {
+                on_always(
+                    DrawerEvent::NoteAnswer(NoteActionKind::Always {
+                        id: always_id.clone(),
+                        on: !always,
+                    }),
+                    window,
+                    cx,
+                );
+            })
+            .child("Keep rule"),
+    );
+
+    let answer = |key: &str, label: &'static str, primary: bool, action: NoteActionKind| {
+        let on_answer = on_event.clone();
+        button(SharedString::from(format!("note-{key}-{id}")), label, theme)
+            .size(ButtonSize::Small)
+            .lit(if primary { 0.5 } else { 0.0 })
+            .on_click(move |_, window, cx| {
+                on_answer(DrawerEvent::NoteAnswer(action.clone()), window, cx);
+            })
+    };
+    match note.status {
+        NoteStatus::Fixed => {
+            row = row
+                .child(answer(
+                    "good",
+                    "Looks good",
+                    true,
+                    NoteActionKind::Resolve { id: id.clone() },
+                ))
+                .child(answer(
+                    "notyet",
+                    "Not yet",
+                    false,
+                    NoteActionKind::Reopen { id: id.clone() },
+                ));
+        }
+        NoteStatus::Done => {}
+        _ => {
+            row = row.child(answer(
+                "done",
+                "Done",
+                false,
+                NoteActionKind::Resolve { id: id.clone() },
+            ));
+        }
+    }
+    row
+}
+
+/// The words a card opens with ("Blocked edit", "Missing media").
+fn card_label(text: impl Into<SharedString>, theme: &CecilTheme, fonts: &BundledFonts) -> Div {
+    div()
+        .font_family(fonts.display.clone())
+        .text_size(px(15.0))
+        .font_weight(FontWeight::SEMIBOLD)
+        .text_color(quiet_ink(theme))
+        .child(crate::reach::says(text))
+}
+
+/// The frame shared by the cards of the conversation.
+fn answer_card(theme: &CecilTheme) -> Div {
+    crate::cinema::slab(crate::cinema::SlabTone::Shade, theme)
+        .w_full()
+        .px(px(14.0))
+        .py(px(12.0))
+        .flex()
+        .flex_col()
+        .gap(px(6.0))
+}
+
+/// An agent edit stopped by an always note: keep what it would remove, or let the agent.
+fn render_stopped_card<F>(
+    item: &StoppedEdit,
+    theme: &CecilTheme,
+    fonts: &BundledFonts,
+    on_event: F,
+) -> Div
+where
+    F: Fn(DrawerEvent, &mut Window, &mut App) + Clone + 'static,
+{
+    let let_label = SharedString::from("Allow edit");
+    let answer = |key: &str, label: SharedString, keep: bool| {
+        let on_answer = on_event.clone();
+        let id = item.id.clone();
+        button(
+            SharedString::from(format!("stopped-{key}-{id}")),
+            label,
+            theme,
+        )
+        .size(ButtonSize::Small)
+        .lit(if keep { 0.5 } else { 0.0 })
+        .on_click(move |_, window, cx| {
+            on_answer(
+                DrawerEvent::NoteAnswer(NoteActionKind::Stopped {
+                    id: id.clone(),
+                    keep,
+                }),
+                window,
+                cx,
+            );
+        })
+    };
+    answer_card(theme)
+        .child(card_label("Blocked edit", theme, fonts))
+        .child(
+            div()
+                .text_size(px(13.5))
+                .text_color(theme.fg0)
+                .child(crate::reach::says(item.summary.clone())),
+        )
+        .when_some(item.note_text.clone(), |d, text| {
+            d.child(
+                div()
+                    .text_size(px(12.5))
+                    .text_color(theme.fg_mid)
+                    .child(crate::reach::says(format!("\u{201c}{text}\u{201d}"))),
+            )
+        })
+        .child(
+            div()
+                .flex()
+                .flex_row()
+                .flex_wrap()
+                .gap(px(6.0))
+                .child(answer("keep", "Keep".into(), true))
+                .child(answer("let", let_label, false)),
+        )
+}
+
+/// What the empty composer asks, in the words of what goes on.
+fn composer_hint(state: &AppState, on_frame: bool, steered: Option<&str>) -> String {
+    if let Some(role) = steered {
+        return format!("What should {role} do?");
+    }
+    if crate::swarm_sheet::active_swarm_count(state) > 0 {
+        return "What should the team change?".to_string();
+    }
+    if let Some(or) = state.other_answer_words() {
+        return or.to_string();
+    }
+    if state.voice.active_render.is_some() {
+        return "What should change next?".to_string();
+    }
+    if state.pointed_spot.is_some() {
+        return "What should I change right here?".to_string();
+    }
+    // A stretch stands over the field with its own seconds.
+    let elsewhere = state.drawings_on_stage().is_some() || state.pointed_range.is_some();
+    if on_frame && !elsewhere {
+        return format!(
+            "What should change at {}?",
+            format_moment(state.playhead_secs)
+        );
+    }
+    "What should change?".to_string()
+}
+
+/// How long Send takes to leave the line of the words, and to come back.
+const COMPOSER_SWAP: std::time::Duration = std::time::Duration::from_millis(480);
+
+/// A cross, for what a click takes off the note.
+const REMOVE_MARK: &str =
+    "M6.4 5L5 6.4L10.6 12L5 17.6L6.4 19L12 13.4L17.6 19L19 17.6L13.4 12L19 6.4L17.6 5L12 10.6Z";
+
+/// Between the edge of the note box and its row of buttons.
+const COMPOSER_ROW_PAD: f32 = 8.0;
+
+/// The buttons on a line of their own under the words, when Send alone does not do.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum SendWays {
+    /// An agent works: the note waits for it, or goes at once.
+    WaitOrNow,
+    /// A waiting message is being changed.
+    SaveOrCancel,
+}
+
+/// The note box: one line with "+", the words and Send, which grows with the words. What is
+/// attached to the note stands over it, and what the agent does now (`head`) over the box.
+fn render_chat_composer<F>(
+    state: &AppState,
+    theme: &CecilTheme,
+    fonts: &BundledFonts,
+    width: f32,
+    input: DrawerInputState<'_>,
+    head: Option<AnyElement>,
+    on_event: F,
+) -> Div
+where
+    F: Fn(DrawerEvent, &mut Window, &mut App) + Clone + 'static,
+{
+    let ink = crate::cinema::ink(theme);
+
+    let on_model_pop = on_event.clone();
+    let model_popover =
+        crate::model_switch::render_model_popover(state, theme, fonts, width, move |ev, w, cx| {
+            on_model_pop(DrawerEvent::ModelSwitch(ev), w, cx);
+        });
+    let browser = input
+        .tools
+        .cloned()
+        .unwrap_or_else(|| BrowserView::at_rest(state));
+    let any_working = state.voice.working || state.crew.iter().any(|c| c.working);
+    // Under a question the note goes to it at once, and so does a command: there is one way.
+    let answers = state.words_go_to_question();
+    let edits = state.editing_queued.is_some();
+    let ways = if edits {
+        Some(SendWays::SaveOrCancel)
+    } else if any_working
+        && !answers
+        && !input.composer_text.trim().is_empty()
+        && input.slash.is_none()
+    {
+        Some(SendWays::WaitOrNow)
+    } else {
+        None
+    };
+
+    // The moment the note is about: a stretch, a spot on the picture, or the frame shown.
+    let moment = match state.pointed_range {
+        Some((start, end)) => match state.song.about_name() {
+            Some(name) => format!("{name}, {}", crate::timeline::range_label(start, end)),
+            None => crate::timeline::range_label(start, end),
+        },
+        None => format_moment(state.playhead_secs),
+    };
+    let send = {
+        let (theme, on_event) = (*theme, on_event.clone());
+        move |id: &'static str, label: &'static str, spoken: &'static str, event: DrawerEvent| {
+            let on_send = on_event.clone();
+            crate::cinema::button(id, label, &theme)
+                .size(ButtonSize::Small)
+                .spoken(spoken)
+                .on_click(move |_, window, cx| on_send(event.clone(), window, cx))
+        }
+    };
+    let empty = input.composer_text.trim().is_empty() && state.note_files.is_empty();
+    let send_one =
+        send("chat-send", "Send", "Send", DrawerEvent::SendChat).lit(if empty { 0.0 } else { 0.7 });
+    let beside = crate::motion::tween_on("chat-send-room", ways.is_none(), move |t| {
+        div().when(t > 0.0, |el| {
+            el.child(crate::motion::ease_size(
+                "send-room",
+                crate::motion::SizeAxis::Width,
+                t,
+                div().opacity(t).child(send_one),
+            ))
+        })
+    })
+    .duration(COMPOSER_SWAP);
+    let under = crate::motion::presence_keep_h("chat-send-ways", ways, move |ways, t| {
+        let (first, then) = match ways {
+            SendWays::WaitOrNow => (
+                send(
+                    "chat-queue",
+                    "Send after this",
+                    "Send when the agent is done with this",
+                    DrawerEvent::QueueChat,
+                ),
+                send(
+                    "chat-steer",
+                    "Send right away",
+                    "Send right away",
+                    DrawerEvent::SteerChat,
+                ),
+            ),
+            SendWays::SaveOrCancel => (
+                send(
+                    "chat-cancel-edit",
+                    "Cancel",
+                    "Leave the message as it was",
+                    DrawerEvent::CancelEditQueued,
+                ),
+                send(
+                    "chat-save-edit",
+                    "Save",
+                    "Save the message",
+                    DrawerEvent::SendChat,
+                ),
+            ),
+        };
+        div()
+            .w_full()
+            .px(px(COMPOSER_ROW_PAD))
+            .pb(px(COMPOSER_ROW_PAD))
+            .flex()
+            .flex_row()
+            // The narrowest panel has them under each other.
+            .flex_wrap()
+            .justify_end()
+            .gap(px(6.0))
+            .opacity(t)
+            .child(first)
+            .child(then.lit(0.7))
+    });
+
+    // What is attached to the note: who it is for, the picked clips, the tools.
+    let steered = (crate::swarm_sheet::active_swarm_count(state) > 0)
+        .then(|| crate::swarm_sheet::active_steer_target_label(state))
+        .flatten();
+    let removable = |id: SharedString, label: String, spoken: String, event: DrawerEvent| {
+        let on_remove = on_event.clone();
+        let place = id.to_string();
+        note_chip(0, theme, fonts)
+            .h(px(34.0))
+            .px(px(14.0))
+            .rounded(px(17.0))
+            .id(id)
+            .debug_selector(move || place)
+            .role(gpui::Role::Button)
+            .aria_label(spoken)
+            .tab_index(0)
+            .relative()
+            .max_w_full()
+            .cursor_pointer()
+            .focus_visible(|s| s.underline())
+            .child(crate::components::control_wash(17.0, false, theme))
+            .on_click(move |_, window, cx| on_remove(event.clone(), window, cx))
+            .child(div().min_w(px(0.0)).truncate().child(label))
+            .child(crate::path_marks::path_mark(REMOVE_MARK, 16.0, ink))
+    };
+    let target_chip = steered.as_ref().map(|role| {
+        removable(
+            "chat-swarm-target-chip".into(),
+            format!("To {role}"),
+            format!("Clear steer target {role}"),
+            DrawerEvent::Swarm(crate::swarm_sheet::SwarmEvent::SetSteerTarget(None)),
+        )
+    });
+    // Over a drawing the note is about that drawing, not about a moment of the video.
+    let moment = match state.drawings_on_stage() {
+        Some(shows) => format!("Drawing {}", shows.shown.number),
+        None => moment,
+    };
+    let moment_chip = (input.comment_on_frame || input.spot.is_some()).then(|| {
+        removable(
+            "chat-moment-chip".into(),
+            moment.clone(),
+            format!("The note is about {moment}. Take that off"),
+            DrawerEvent::ToggleCommentOnFrame,
+        )
+    });
+    let pointed_chip = (!state.pointed_items.is_empty()).then(|| {
+        let name = state.pointed_items[0].name.trim();
+        let label = match state.pointed_items.len() {
+            1 if !name.is_empty() => name.to_string(),
+            n => format!("{n} selected"),
+        };
+        removable(
+            "chat-pointed-items-chip".into(),
+            label,
+            "Clear selected timeline items".to_string(),
+            DrawerEvent::ClearPointedItems,
+        )
+    });
+    let tool_chips = (!state.chat_tools.is_empty())
+        .then(|| render_tool_chips(&state.chat_tools, theme, fonts, on_event.clone()));
+    let file_chips: Vec<_> = state
+        .note_files
+        .iter()
+        .enumerate()
+        .map(|(index, file)| {
+            removable(
+                SharedString::from(format!("chat-file-{index}")),
+                file.name.clone(),
+                format!("Take {} off the note", file.name),
+                DrawerEvent::RemoveNoteFile(index),
+            )
+        })
+        .collect();
+    let attached = (target_chip.is_some()
+        || moment_chip.is_some()
+        || pointed_chip.is_some()
+        || tool_chips.is_some()
+        || !file_chips.is_empty())
+    .then(|| {
+        div()
+            .w_full()
+            .px(px(8.0))
+            .pt(px(8.0))
+            .flex()
+            .flex_row()
+            .flex_wrap()
+            .items_center()
+            .gap(px(6.0))
+            .children(target_chip)
+            .children(moment_chip)
+            .children(pointed_chip)
+            .children(file_chips)
+            .children(tool_chips)
+    });
+
+    // The field is known by its hint, so a hint that names the time stays out while there are
+    // words: the caret would jump to the end each second of a playing video.
+    let hint = if input.composer_text.is_empty() {
+        composer_hint(state, input.comment_on_frame, steered.as_deref())
+    } else {
+        "Your note".to_string()
+    };
+    let hint_ink = ink;
+    let on_focus = on_event.clone();
+    let words = div()
+        .id("chat-composer-input")
+        .w_full()
+        .min_h(px(50.0))
+        .max_h(px(150.0))
+        .overflow_y_scroll()
+        .px(px(12.0))
+        .pt(px(14.0))
+        .pb(px(6.0))
+        .text_size(px(15.0))
+        .cursor_text()
+        .on_click(move |_, window, cx| on_focus(DrawerEvent::FocusComposer, window, cx))
+        .child(render_editable_multiline(
+            input.composer_text,
+            &hint,
+            input.composer_focused,
+            hint_ink,
+            ink,
+            theme,
+        ));
+
+    let menu = crate::note_menu::render_note_menu(state, &moment, theme, on_event.clone());
+    let plus = crate::note_menu::render_plus(state.note_menu_open, theme, on_event.clone());
+    div()
+        .relative()
+        .w_full()
+        .flex_shrink_0()
+        .px(px(COMPOSER_INSET))
+        .pt(px(8.0))
+        .pb(px(COMPOSER_INSET))
+        .flex()
+        .flex_col()
+        .children(crate::waiting_notes::render_waiting(
+            state,
+            any_working,
+            theme,
+            fonts,
+            on_event.clone(),
+        ))
+        .child(
+            div()
+                .relative()
+                .w_full()
+                .flex()
+                .flex_col()
+                .child(crate::motion::remember_place(NOTE_AREA_PLACE))
+                .children(head.filter(|_| !answers))
+                // What opens from the box hangs over it, from where it starts.
+                .child(
+                    div()
+                        .relative()
+                        .w_full()
+                        .h(px(0.0))
+                        .children(model_popover)
+                        .child(render_tool_browser(
+                            browser,
+                            0.0,
+                            theme,
+                            fonts,
+                            on_event.clone(),
+                        ))
+                        .child(menu)
+                        .child(render_slash_menu(
+                            input.slash.cloned(),
+                            NOTE_BOX_PLACE,
+                            width - 2.0 * COMPOSER_INSET,
+                            theme,
+                            move |event, window, cx| {
+                                on_event(DrawerEvent::Slash(event), window, cx)
+                            },
+                        )),
+                )
+                .child(
+                    crate::cinema::slab(crate::cinema::SlabTone::Shade, theme)
+                        .relative()
+                        .debug_selector(|| "note-box".into())
+                        .child(crate::motion::remember_place(NOTE_BOX_PLACE))
+                        .w_full()
+                        .rounded(px(26.0))
+                        .flex()
+                        .flex_col()
+                        .children(attached)
+                        .children(input.spot.map(|spot| {
+                            div()
+                                .px(px(COMPOSER_ROW_PAD))
+                                .pt(px(COMPOSER_ROW_PAD))
+                                .child(crate::spot_note::render_spot(spot.clone()))
+                        }))
+                        .child(
+                            div()
+                                .w_full()
+                                .px(px(COMPOSER_ROW_PAD))
+                                .flex()
+                                .flex_row()
+                                .items_end()
+                                .child(div().pb(px(COMPOSER_ROW_PAD)).child(plus))
+                                .child(div().flex_1().min_w(px(0.0)).child(words))
+                                .child(div().pb(px(COMPOSER_ROW_PAD)).child(beside)),
+                        )
+                        .child(under),
+                ),
+        )
+}
+
+/// Where the note box and what the agent does over it were drawn, for `place_on_screen`.
+pub(crate) const NOTE_AREA_PLACE: &str = "chat-note-area";
+
+/// Space at each side of the chat box.
+pub(crate) const COMPOSER_INSET: f32 = Geometry::PANEL_PAD;
+
+// ============================================================================
+// Inline Activity Sections (Studying references, Turn history)
+// ============================================================================
+
+/// Decoded reference strips kept for the activity view (at most `STRIPS_KEPT`, by file path;
+/// a file that does not decode is remembered too, so it is read once).
+const STRIPS_KEPT: usize = 12;
+
+thread_local! {
+    static STRIPS: std::cell::RefCell<
+        std::collections::HashMap<String, Option<std::sync::Arc<gpui::RenderImage>>>,
+    > = std::cell::RefCell::default();
+}
+
+pub(crate) fn strip_picture(path: &str) -> Option<std::sync::Arc<gpui::RenderImage>> {
+    if let Some(found) = STRIPS.with(|strips| strips.borrow().get(path).cloned()) {
+        return found;
+    }
+    let picture = crate::new_video::decode_poster_image(std::path::Path::new(path));
+    STRIPS.with(|strips| {
+        let mut strips = strips.borrow_mut();
+        if strips.len() >= STRIPS_KEPT {
+            strips.clear();
+        }
+        strips.insert(path.to_string(), picture.clone());
+    });
+    picture
+}
+
+/// What the agent studies: the project's saved references (a strip of frames, the name and
+/// what the video takes from it), then what this turn's searches found.
+fn render_studying<F>(
+    studying: &StudyingView,
+    theme: &CecilTheme,
+    fonts: &BundledFonts,
+    on_event: F,
+) -> impl IntoElement + use<F>
+where
+    F: Fn(DrawerEvent, &mut Window, &mut App) + Clone + 'static,
+{
+    let mut section = div()
+        .id("studying")
+        .role(gpui::Role::Group)
+        .aria_label("References")
+        .w_full()
+        .flex_shrink_0()
+        .pt(px(4.0))
+        .pb(px(6.0))
+        .flex()
+        .flex_col()
+        .gap(px(8.0))
+        .child(
+            div()
+                .font_family(fonts.display.clone())
+                .text_size(px(12.0))
+                .font_weight(FontWeight::SEMIBOLD)
+                .text_color(quiet_ink(theme))
+                .child("References"),
+        );
+    for saved in &studying.saved {
+        let picture = saved.strip_path.as_deref().and_then(strip_picture);
+        let spoken = if saved.take.is_empty() {
+            saved.title.clone()
+        } else {
+            format!("{}: {}", saved.title, saved.take)
+        };
+        let card = div()
+            .id(SharedString::from(format!("studying-{}", saved.id)))
+            .role(gpui::Role::Group)
+            .aria_label(spoken)
+            .w_full()
+            .flex()
+            .flex_col()
+            .gap(px(4.0))
+            .when_some(picture, |d, picture| {
+                d.child(
+                    div()
+                        .w_full()
+                        .h(px(34.0))
+                        .rounded(px(6.0))
+                        .overflow_hidden()
+                        .bg(theme.bg2)
+                        .child(
+                            gpui::img(picture)
+                                .size_full()
+                                .object_fit(gpui::ObjectFit::Cover),
+                        ),
+                )
+            })
+            .child(
+                div()
+                    .w_full()
+                    .overflow_hidden()
+                    .text_ellipsis()
+                    .whitespace_nowrap()
+                    .text_size(px(13.0))
+                    .text_color(theme.fg0)
+                    .child(saved.title.clone()),
+            )
+            .when(!saved.take.is_empty(), |d| {
+                d.child(
+                    div()
+                        .w_full()
+                        .line_clamp(2)
+                        .text_size(px(12.0))
+                        .text_color(theme.fg1)
+                        .child(saved.take.clone()),
+                )
+            });
+        section = section.child(
+            crate::motion::entrance(
+                SharedString::from(format!("studying-in-{}", saved.id)),
+                card,
+            )
+            .duration(crate::motion::MotionSpec::ITEM_ENTER)
+            .rise(crate::motion::MotionSpec::ITEM_RISE_PX),
+        );
+    }
+    if !studying.found.is_empty() {
+        let mut chips = div().w_full().flex().flex_row().flex_wrap().gap(px(4.0));
+        for found in &studying.found {
+            let spoken = match (found.maker.is_empty(), found.length_label.is_empty()) {
+                (true, true) => found.title.clone(),
+                (false, true) => format!("{} by {}", found.title, found.maker),
+                (true, false) => format!("{}, {}", found.title, found.length_label),
+                (false, false) => {
+                    format!("{} by {}, {}", found.title, found.maker, found.length_label)
+                }
+            };
+            // A sound marked no steps back.
+            let title_ink = theme.fg1;
+            let title = div()
+                .min_w(px(0.0))
+                .overflow_hidden()
+                .text_ellipsis()
+                .whitespace_nowrap()
+                .child(found.title.clone());
+            let mut chip = div()
+                .id(SharedString::from(format!("found-{}", found.id)))
+                .role(if found.sound {
+                    gpui::Role::Group
+                } else {
+                    gpui::Role::Status
+                })
+                .aria_label(spoken)
+                .max_w(px(if found.sound { 300.0 } else { 220.0 }))
+                .px(px(8.0))
+                .when(found.sound, |d| d.pr(px(4.0)))
+                .min_h(px(if found.sound {
+                    Geometry::BTN_COMPACT_H + 4.0
+                } else {
+                    26.0
+                }))
+                .py(px(2.0))
+                .flex()
+                .items_center()
+                .gap(px(6.0))
+                .rounded(px(8.0))
+                .bg(theme.bg2)
+                .text_size(px(12.0))
+                .child(crate::motion::tween_on(
+                    SharedString::from(format!("found-ink-{}", found.id)),
+                    found.taste == Some(false),
+                    move |t| title.text_color(title_ink.opacity(1.0 - 0.5 * t)),
+                ))
+                .when(!found.length_label.is_empty(), |d| {
+                    d.child(
+                        div()
+                            .flex_shrink_0()
+                            .text_color(theme.fg2)
+                            .child(found.length_label.clone()),
+                    )
+                });
+            if found.sound {
+                chip = chip
+                    .child(sound_mark_button(found, true, theme, on_event.clone()))
+                    .child(sound_mark_button(found, false, theme, on_event.clone()));
+            }
+            chips = chips.child(
+                crate::motion::entrance(SharedString::from(format!("found-in-{}", found.id)), chip)
+                    .duration(crate::motion::MotionSpec::ITEM_ENTER)
+                    .rise(crate::motion::MotionSpec::ITEM_RISE_PX),
+            );
+        }
+        section = section.child(chips);
+    }
+    section
+}
+
+/// A found sound's Use or Skip: kept as the person's sound taste. The marked one takes a quiet
+/// fill that eases in (still under reduced motion); pressing it again marks it again. Tab
+/// reaches it and Return presses it; focused from the keyboard it shows the text fields' focus
+/// color as a ring (`input_border_color`), drawn at once, so reduced motion changes nothing.
+fn sound_mark_button<F>(
+    found: &FoundRef,
+    used: bool,
+    theme: &CecilTheme,
+    on_event: F,
+) -> Stateful<Div>
+where
+    F: Fn(DrawerEvent, &mut Window, &mut App) + Clone + 'static,
+{
+    let (word, label) = if used {
+        ("use", "Use".to_string())
+    } else {
+        ("no", format!("Skip {}", found.title))
+    };
+    let on = found.taste == Some(used);
+    let id = found.id.clone();
+    let (fill, quiet, lit) = (theme.fg0, theme.fg2, theme.fg0);
+    let ring = crate::input::input_border_color(true, theme);
+    let face = div()
+        .h(px(Geometry::BTN_COMPACT_H))
+        .px(px(10.0))
+        .rounded(px(6.0))
+        .flex()
+        .items_center()
+        .text_size(px(12.0))
+        .font_weight(FontWeight::MEDIUM)
+        .child(if used { "Use" } else { "Skip" });
+    div()
+        .id(SharedString::from(format!("found-{word}-{}", found.id)))
+        .role(gpui::Role::Button)
+        .aria_label(label)
+        .aria_toggled(if on {
+            gpui::Toggled::True
+        } else {
+            gpui::Toggled::False
+        })
+        .tab_index(0)
+        .flex_shrink_0()
+        .cursor_pointer()
+        // The ring sits just outside the face; the negative margin keeps the layout unchanged.
+        .m(px(-1.0))
+        .border_1()
+        .border_color(gpui::transparent_black())
+        .rounded(px(5.0))
+        .focus_visible(move |s| s.border_color(ring))
+        // A click marks the sound without taking the keyboard from the window.
+        .on_mouse_down(gpui::MouseButton::Left, |_, window, _| {
+            window.prevent_default()
+        })
+        .on_click(move |_, window, cx| {
+            on_event(
+                DrawerEvent::MarkSound {
+                    id: id.clone(),
+                    used,
+                },
+                window,
+                cx,
+            );
+        })
+        .child(
+            div()
+                .rounded(px(4.0))
+                .hover(|d| d.bg(theme.fg0.opacity(0.06)))
+                .child(crate::motion::tween_on(
+                    SharedString::from(format!("found-{word}-tone-{}", found.id)),
+                    on,
+                    move |t| {
+                        face.bg(fill.opacity(0.12 * t))
+                            .text_color(crate::motion::mix(quiet, lit, t))
+                    },
+                )),
+        )
+}
+
+/// Turns the filter to the frame notes on or off; on, it closes what the person looks at in the
+/// edits.
+pub(crate) fn set_chat_notes_only(state: &mut AppState, notes_only: bool) {
+    state.chat_notes_only = notes_only;
+    if notes_only {
+        crate::chat_edits::close_edits(state);
+    }
+}
+
+#[cfg(test)]
+mod status_and_edits_tests {
+    use super::*;
+
+    #[test]
+    fn the_top_of_the_feed_shows_and_frame_notes_close_an_open_edit() {
+        // "/references" shows the feed's top, also while the feed still follows a new message.
+        CHAT_SCROLL.with(|scroll| scroll.set_offset(gpui::point(px(0.0), px(-900.0))));
+        CHAT_FOLLOW_FRAMES.with(|frames| frames.set(2));
+        show_feed_top();
+        assert_eq!(CHAT_SCROLL.with(|scroll| scroll.offset().y), px(0.0));
+        assert_eq!(CHAT_FOLLOW_FRAMES.with(|frames| frames.get()), 0);
+
+        let mut state = AppState::demo_populated();
+        state.reviewed_turn = Some("turn-3".to_string());
+        state.activity_filter = "cut".to_string();
+        set_chat_notes_only(&mut state, true);
+        assert!(state.chat_notes_only && !crate::chat_edits::looks_at_edits(&state));
+    }
+
+    #[test]
+    fn consecutive_finished_commands_group_and_running_stays_single() {
+        let mk = |summary: &str, done: bool| WorkStep {
+            summary: summary.into(),
+            done,
+            ..Default::default()
+        };
+        let steps = vec![
+            mk("Running a command", true),
+            mk("Running a command", true),
+            mk("Running a command", true),
+            mk("Editing", true),
+            mk("Running a command", false),
+        ];
+        let grouped = group_work_steps(&steps);
+        assert_eq!(grouped.len(), 3);
+        assert!(
+            matches!(&grouped[0], FeedEntry::Group { summary, items } if summary == "Running a command" && items.len() == 3)
+        );
+        assert!(matches!(&grouped[1], FeedEntry::Single(_, s) if s.summary == "Editing"));
+        assert!(matches!(&grouped[2], FeedEntry::Single(_, s) if !s.done));
+        assert_eq!(step_group_label("Running a command", 3), "Ran 3 commands");
+    }
+
+    #[test]
+    fn group_work_steps_keeps_trailing_running_step_in_same_group() {
+        let mk = |summary: &str, done: bool| WorkStep {
+            summary: summary.into(),
+            done,
+            ..Default::default()
+        };
+        let four_done = vec![
+            mk("Reading a file", true),
+            mk("Reading a file", true),
+            mk("Reading a file", true),
+            mk("Reading a file", true),
+        ];
+        let mut five_with_running = four_done.clone();
+        five_with_running.push(mk("Reading a file", false));
+        let mut five_done = four_done.clone();
+        five_done.push(mk("Reading a file", true));
+
+        let g4 = group_work_steps(&four_done);
+        let g5_running = group_work_steps(&five_with_running);
+        let g5_done = group_work_steps(&five_done);
+
+        // Starting and finishing file #5 keeps entries.len() constant so `+N earlier` never bounces.
+        assert_eq!(g4.len(), 1);
+        assert_eq!(g5_running.len(), 1);
+        assert_eq!(g5_done.len(), 1);
+        assert!(matches!(
+            &g5_running[0],
+            FeedEntry::Group { summary, items }
+                if summary == "Reading a file"
+                    && items.len() == 5
+                    && items.iter().any(|(_, s)| !s.done)
+        ));
+
+        // Failed and macOS-guarded steps still break out as prominent single rows.
+        let mut with_failed = four_done.clone();
+        with_failed.push(WorkStep {
+            summary: "Reading a file".into(),
+            done: true,
+            failed: true,
+            ..Default::default()
+        });
+        let g_failed = group_work_steps(&with_failed);
+        assert_eq!(g_failed.len(), 2);
+        assert!(matches!(&g_failed[1], FeedEntry::Single(_, s) if s.failed));
+
+        let mut with_places = four_done;
+        with_places.push(WorkStep {
+            summary: "Reading a file".into(),
+            done: false,
+            places: vec!["Desktop".into()],
+            ..Default::default()
+        });
+        let g_places = group_work_steps(&with_places);
+        assert_eq!(g_places.len(), 2);
+        assert!(matches!(&g_places[1], FeedEntry::Single(_, s) if !s.places.is_empty()));
+    }
+
+    #[test]
+    fn step_group_running_label_produces_present_tense_labels() {
+        assert_eq!(
+            step_group_running_label("Reading a file", 5),
+            "Reading 5 files"
+        );
+        assert_eq!(
+            step_group_running_label("Looking at frames", 2),
+            "Looking at frames (2)"
+        );
+        assert_eq!(
+            step_group_running_label("Searching library", 3),
+            "Searching library (3)"
+        );
+        assert_eq!(
+            step_group_running_label("Searching the web", 4),
+            "Searching the web (4)"
+        );
+        assert_eq!(
+            step_group_running_label("Running a command", 6),
+            "Running 6 commands"
+        );
+        assert_eq!(
+            step_group_running_label("Writing a file", 2),
+            "Updating 2 files"
+        );
+        assert_eq!(
+            step_group_running_label("Checking the video", 2),
+            "Checking video (2)"
+        );
+        assert_eq!(
+            step_group_running_label("Custom tool", 3),
+            "Custom tool (3)"
+        );
+    }
+
+    #[test]
+    fn chat_scroll_follow_stays_pinned_for_tall_cards_and_respects_scroll_up() {
+        // Frame 1: pinned at bottom, new tall card arrives -> scroll and arm post-layout frame.
+        let (pinned, scroll, frames) = step_chat_scroll_follow(true, 0, true, 500.0, 0.0);
+        assert!(pinned);
+        assert!(scroll);
+        assert_eq!(frames, 1);
+
+        // Frame 2: post-layout frame sees 180px new height before scroll settles -> stays pinned and
+        // scrolls to bottom a second time to catch the full card height.
+        let (pinned, scroll, frames) = step_chat_scroll_follow(pinned, frames, false, 680.0, 180.0);
+        assert!(pinned);
+        assert!(scroll);
+        assert_eq!(frames, 0);
+
+        // Frame 3: user scrolls up 200px to read history -> unpins and does not jump on updates.
+        let (pinned, scroll, frames) = step_chat_scroll_follow(pinned, frames, true, 680.0, 200.0);
+        assert!(!pinned);
+        assert!(!scroll);
+        assert_eq!(frames, 0);
+
+        // Frame 4: user scrolls back within 120px of bottom -> re-pins and follows next update.
+        let (pinned, scroll, frames) = step_chat_scroll_follow(pinned, frames, true, 680.0, 96.0);
+        assert!(pinned);
+        assert!(scroll);
+        assert_eq!(frames, 1);
+    }
+
+    #[test]
+    fn step_stable_key_holds_steady_when_running_step_finishes() {
+        let running = WorkStep {
+            summary: "Looking at frames".into(),
+            detail: "check opening beat".into(),
+            target: "/tmp/scene.json".into(),
+            done: false,
+            at_ms: None,
+            ..Default::default()
+        };
+        let mut finished = running.clone();
+        finished.done = true;
+        finished.at_ms = Some(1_735_000_000_000);
+        finished.result = "4 frames".into();
+
+        assert_eq!(
+            step_stable_key("live", &running, 0),
+            step_stable_key("live", &finished, 0)
+        );
+    }
+
+    #[test]
+    fn step_stable_keys_survive_earlier_insertions_and_disambiguate_duplicates() {
+        let a = WorkStep {
+            summary: "Reading a file".into(),
+            target: "/tmp/a.md".into(),
+            done: true,
+            ..Default::default()
+        };
+        let b = WorkStep {
+            summary: "Looking at frames".into(),
+            detail: "check act 1".into(),
+            done: false,
+            ..Default::default()
+        };
+        let earlier = WorkStep {
+            summary: "Setting up the project".into(),
+            detail: "import song".into(),
+            done: true,
+            ..Default::default()
+        };
+
+        let before = step_stable_keys("live", &[a.clone(), b.clone()]);
+        let after = step_stable_keys("live", &[earlier, a.clone(), b.clone()]);
+        assert_eq!(before[0], after[1]);
+        assert_eq!(before[1], after[2]);
+
+        let dup = step_stable_keys("live", &[a.clone(), a]);
+        assert_ne!(dup[0], dup[1]);
+    }
+
+    #[test]
+    fn visible_live_steps_keeps_failed_steps_when_idle() {
+        let ok_step = WorkStep {
+            summary: "Editing".into(),
+            done: true,
+            failed: false,
+            ..Default::default()
+        };
+        let err_step = WorkStep {
+            summary: "Fetching Scorned".into(),
+            detail: "yt-dlp failed: timeout".into(),
+            done: true,
+            failed: true,
+            ..Default::default()
+        };
+        let all = vec![ok_step.clone(), err_step.clone()];
+        assert_eq!(visible_live_steps(&all, &[], true).len(), 2);
+        assert_eq!(visible_live_steps(&all, &[], false), vec![err_step]);
+        assert!(visible_live_steps(std::slice::from_ref(&ok_step), &[], false).is_empty());
+
+        // A step the chat shows with a message is not in the live list as well.
+        let at = |at_ms| WorkStep {
+            at_ms: Some(at_ms),
+            ..ok_step.clone()
+        };
+        let mut told = crate::fixtures::fixture("populated")
+            .unwrap()
+            .chat_messages
+            .clone();
+        told[0].work_steps = vec![at(10), at(70_020)];
+        told.truncate(1);
+        assert_eq!(
+            visible_live_steps(&[at(10), at(70_020), at(80_000)], &told, true),
+            [at(80_000)]
+        );
+        assert_eq!(
+            steps_words(&told[0].work_steps, 3),
+            "5 things I did in 1 min"
+        );
+    }
+
+    #[test]
+    fn step_row_copy_promotes_specific_command_detail_and_hides_shell_snippets() {
+        let cmd = WorkStep {
+            summary: "Running a command".into(),
+            detail: "Inspect catalog fonts".into(),
+            target: "/usr/bin/python3 -c 'import json'".into(),
+            done: true,
+            ..Default::default()
+        };
+        assert_eq!(step_row_copy(&cmd), ("Inspect catalog fonts".into(), None));
+
+        let read = WorkStep {
+            summary: "Reading a file".into(),
+            target: "/Users/you/Code/learnharness/README.md".into(),
+            done: true,
+            ..Default::default()
+        };
+        assert_eq!(
+            step_row_copy(&read),
+            ("Reading a file".into(), Some("README.md".into()))
+        );
+
+        let check = WorkStep {
+            summary: "Checking the video".into(),
+            detail: "before the first look".into(),
+            result: "2 errors".into(),
+            done: true,
+            failed: true,
+            ..Default::default()
+        };
+        assert_eq!(
+            step_row_copy(&check),
+            (
+                "Checking the video".into(),
+                Some("before the first look".into())
+            )
+        );
+    }
+
+    #[test]
+    fn matching_step_strip_path_links_reference_steps_to_saved_strips() {
+        let saved = vec![
+            crate::state::SavedRefView {
+                id: "ref-1".into(),
+                title: "05-launch-film.mp4".into(),
+                take: "slow push per shot".into(),
+                strip_path: Some("/tmp/launch-strip.png".into()),
+                studied: true,
+            },
+            crate::state::SavedRefView {
+                id: "ref-2".into(),
+                title: "02-linear-launch.mp4".into(),
+                take: "3D tilted dark UI".into(),
+                strip_path: Some("/tmp/linear-strip.png".into()),
+                studied: true,
+            },
+        ];
+
+        // Direct stem match selects the exact reference strip.
+        let direct = WorkStep {
+            summary: "Reading a file".into(),
+            detail: "Inspecting 05-launch-film contact sheet".into(),
+            done: false,
+            ..Default::default()
+        };
+        assert_eq!(
+            matching_step_strip_path(&direct, &saved),
+            Some("/tmp/launch-strip.png")
+        );
+
+        // Generic reference-studying step picks the newest studied strip.
+        let general = WorkStep {
+            summary: "Looking up moves".into(),
+            detail: "reference trailers".into(),
+            done: false,
+            ..Default::default()
+        };
+        assert_eq!(
+            matching_step_strip_path(&general, &saved),
+            Some("/tmp/linear-strip.png")
+        );
+
+        // Unrelated editing or planning step never false-matches even a short ref stem.
+        let mut with_short_stem = saved.clone();
+        with_short_stem.push(crate::state::SavedRefView {
+            id: "ref-3".into(),
+            title: "plan.mp4".into(),
+            take: "clean cut".into(),
+            strip_path: Some("/tmp/plan-strip.png".into()),
+            studied: true,
+        });
+        let unrelated = WorkStep {
+            summary: "Writing the plan".into(),
+            detail: "Set 46.6s 1080p60 scene".into(),
+            done: true,
+            ..Default::default()
+        };
+        assert_eq!(matching_step_strip_path(&unrelated, &with_short_stem), None);
+    }
+}

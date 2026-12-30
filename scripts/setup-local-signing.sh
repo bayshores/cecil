@@ -1,11 +1,11 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-# Creates a steady self-signed code-signing certificate ("kino local dev") in your macOS login
-# keychain so local rebuilds of kino.app keep Screen Recording, Input Monitoring, Accessibility,
+# Creates a steady self-signed code-signing certificate ("cecil local dev") in your macOS login
+# keychain so local rebuilds of cecil.app keep Screen Recording, Input Monitoring, Accessibility,
 # Microphone, and folder permissions instead of resetting them on every build.
 
-CERT_NAME="${1:-kino local dev}"
+CERT_NAME="${1:-cecil local dev}"
 
 if [[ "$(uname -s)" != "Darwin" ]]; then
   echo "error: setup-local-signing.sh is only for macOS" >&2
@@ -17,7 +17,7 @@ if security find-identity -v -p codesigning 2>/dev/null | grep -Fq "\"${CERT_NAM
   exit 0
 fi
 
-TMP_DIR="$(mktemp -d "${TMPDIR:-/tmp}/kino-local-sign.XXXXXX")"
+TMP_DIR="$(mktemp -d "${TMPDIR:-/tmp}/cecil-local-sign.XXXXXX")"
 trap 'rm -rf "${TMP_DIR}"' EXIT
 
 cat > "${TMP_DIR}/cert.cfg" <<EOF
@@ -47,13 +47,13 @@ openssl pkcs12 -export -legacy \
   -inkey "${TMP_DIR}/key.pem" \
   -in "${TMP_DIR}/cert.pem" \
   -out "${TMP_DIR}/cert.p12" \
-  -passout pass:kino-local-dev 2>/dev/null
+  -passout pass:cecil-local-dev 2>/dev/null
 
 LOGIN_KEYCHAIN="${HOME}/Library/Keychains/login.keychain-db"
 echo "==> Importing into login keychain (macOS may ask to trust code signing)..."
 security import "${TMP_DIR}/cert.p12" \
   -k "${LOGIN_KEYCHAIN}" \
-  -P kino-local-dev \
+  -P cecil-local-dev \
   -T /usr/bin/codesign \
   -T /usr/bin/security >/dev/null
 
