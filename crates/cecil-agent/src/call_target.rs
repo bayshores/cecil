@@ -75,6 +75,34 @@ pub(crate) fn project_of_call(
     }
 }
 
+/// The next call an answer suggests, naming the project when the same call without it would mean
+/// another one: the open project, or the caller's own.
+pub(crate) fn next_in_project(
+    svc: &AgentService,
+    next: String,
+    project: &str,
+    caller: &CallerContext,
+) -> String {
+    if call_project(svc, &Value::Null, caller).is_none_or(|meant| meant == project) {
+        return next;
+    }
+    let Some((tool, input)) = next.split_once(' ') else {
+        return next;
+    };
+    // Finding things and starting projects belong to no project.
+    if matches!(tool, "library" | "project") {
+        return next;
+    }
+    let Ok(Value::Object(mut fields)) = serde_json::from_str(input) else {
+        return next;
+    };
+    if fields.contains_key("project") || fields.contains_key("projectId") {
+        return next;
+    }
+    fields.insert("project".into(), Value::String(project.into()));
+    format!("{tool} {}", Value::Object(fields))
+}
+
 /// [`project_tool_project`], for an action that cannot go on without one.
 pub(crate) fn need_project_tool_project(
     svc: &AgentService,
@@ -433,5 +461,26 @@ mod tests {
         // A project to be made keeps its own name, whoever else has it.
         let new = json!({ "action": "create", "name": "Twin" });
         ws.call(ToolVerb::Project, new).await.expect("a third twin");
+    }
+
+    #[tokio::test]
+    async fn the_next_call_names_the_project_when_another_one_is_open() {
+        let ws = Workspace::new("next");
+        let first = ws.project("First").await;
+        let open = ws.project("Second").await;
+        let check = async |project: &str| {
+            let caller = CallerContext::for_channel("test");
+            let ops = json!([{ "op": "add_layer", "layerType": "rectangle", "name": "Box" }]);
+            let input = json!({ "project": project, "ops": ops });
+            let answer = ws.svc.call(ToolVerb::Edit, input, caller).await;
+            answer.expect("edit").next.expect("a next call")
+        };
+        let other = check(&first).await;
+        assert!(
+            other.contains(&format!("\"project\":\"{first}\"")),
+            "{other}"
+        );
+        let same = check(&open).await;
+        assert!(!same.contains("project"), "{same}");
     }
 }
