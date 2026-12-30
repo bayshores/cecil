@@ -5,6 +5,12 @@
 //!
 //! Plain functions on `AppState`, so the window calls them after each sync and on each key.
 
+use gpui::{IntoElement, div, prelude::*};
+
+use crate::cinema::{ButtonSize, button};
+use crate::motion::presence_keep;
+use crate::stage::{StageEvent, StageEventHandler};
+use crate::theme::CecilTheme;
 use std::collections::HashSet;
 
 use crate::state::{ActivityTurn, AppState, DrawerTab};
@@ -137,6 +143,38 @@ pub fn revertable_review(state: &AppState) -> Option<String> {
 pub(crate) fn history_turns(state: &AppState) -> impl Iterator<Item = &ActivityTurn> {
     let opened = state.reviewed_turn.as_deref();
     (state.activity_turns.iter()).filter(move |t| t.edited() || opened == Some(t.id.as_str()))
+}
+
+/// "3 new": the agent changed that much since the person looked; a click marks it seen. Agents that
+/// work under the film are not done yet.
+pub(crate) fn new_changes(
+    state: &AppState,
+    size: ButtonSize,
+    theme: &CecilTheme,
+    on_event: Option<&StageEventHandler>,
+) -> impl IntoElement {
+    let unread = state.unread_changes_count;
+    let crew = state.crew.iter();
+    let waits = crew
+        .filter(|agent| crate::timeline::crew::is_drawn(state, agent))
+        .count()
+        > 0;
+    let (theme, on_event) = (*theme, on_event.cloned());
+    presence_keep(
+        "stage-new-changes",
+        (unread > 0 && !waits).then_some(unread),
+        move |unread, t| {
+            let new = button("stage-mark-seen", format!("{unread} new"), &theme)
+                .size(size)
+                .spoken(format!("Mark {unread} changes as seen"))
+                .on_click(move |_, _, _| {
+                    if let Some(handler) = &on_event {
+                        handler(StageEvent::MarkSeen);
+                    }
+                });
+            div().opacity(t).child(new)
+        },
+    )
 }
 
 #[cfg(test)]

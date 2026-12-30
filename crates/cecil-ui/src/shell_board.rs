@@ -182,8 +182,7 @@ impl CecilWorkspaceView {
             | TimelineEvent::PanBy(_)
             | TimelineEvent::PointRange(..)
             | TimelineEvent::NoteRange
-            | TimelineEvent::ClearRange
-            | TimelineEvent::MarkSeen => Some(event),
+            | TimelineEvent::ClearRange => Some(event),
             _ => None,
         }
     }

@@ -40,6 +40,7 @@ You can now see how much AI each video took and how much of your plan is left.
 - Claude can bring in helpers. You see what each does.
 - The video jumps to whatever your agent is changing.
 - You can see which part each agent is working on.
+- You can see the whole button for new changes now.
 - Each agent tells you what it is working on.
 - You can stop one helper while the others keep going.
 - Copy an effect from a TikTok, Reel or YouTube link.
