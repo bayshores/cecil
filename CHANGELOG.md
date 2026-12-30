@@ -16,6 +16,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 - While an agent thinks between two calls, the panel says what it does next, in its own words: the `next` it gave with its last call (#487).
 - Claude Code, started by cecil, may start helper agents for parts of a job that do not touch each other. The panel lists each with what it is for, a helper's calls count as its own, and the turn ends when the last one is done. "Agents at once" in Settings now sets how many (1: none), and goes up to 5 (#491).
 - The big picture goes with the one agent at work: to the moment it looks at, and to the shot it changed, where the old shot turns into the new one. It stays where it is while the person plays the video, moved to another moment, writes a note or has a question, and with several agents at work (#496).
+- The timeline writes a name on a shot only when it has one; "Scene 1" and "Shot 3" are gone and the picture stands alone (#499).
 
 ### Removed
 - Settings > Performance, whose settings were saved and never read: the Quiet, Balanced and Full presets, frames at once, memory kept free, and graphics card or processor. Preview width is now in Settings > Video, and "Agents at once" in Settings > Agents (#494).

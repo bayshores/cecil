@@ -1277,19 +1277,20 @@ fn film_card(
     let foot = place.y + place.h - CARD_FOOT;
     // Over a picture the name is white in both themes, on a shade that comes up from the foot.
     let words = mix(shades.ink, gpui::white(), pictured);
-    if right - left >= 18.0 && pictured > 0.0 {
+    let name = shot.own_name().filter(|_| right - left >= 18.0);
+    if name.is_some() && pictured > 0.0 {
         sheet.add(shown * pictured, name_shade(place));
     }
     if locked && right - left >= 14.0 {
         lock_marks(sheet, shown, left, foot + 4.0, words);
         left += 16.0;
     }
-    if right - left >= 18.0 {
+    if let Some(name) = name {
         sheet.add(
             shown,
             Mark::Words {
                 place: Place::new(left, foot, right - left, CARD_FOOT - 2.0),
-                text: one_line(&shot.title),
+                text: one_line(name),
                 size: 13.0,
                 weight: FontWeight::SEMIBOLD,
                 color: words.opacity(0.86 + 0.14 * lit),
