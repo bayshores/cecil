@@ -4,6 +4,7 @@
 use std::rc::Rc;
 use std::time::Duration;
 
+use cecil_agent::call_work::Tool;
 use cecil_store::usage::UsageApp;
 use gpui::{
     App, Bounds, IntoElement, MouseButton, Pixels, RenderOnce, Role, SharedString, Window, canvas,
@@ -19,7 +20,7 @@ use crate::mascot_work::Who;
 use crate::mascots::Clock;
 use crate::motion::{motion_reduced, wake_at};
 use crate::reach::Reach;
-use crate::state::AppState;
+use crate::state::{AppState, CrewMember, WorkPlace};
 use crate::theme::CecilTheme;
 
 /// How high the row is: the tallest character with its headphones on.
@@ -37,50 +38,108 @@ fn now_ms() -> i64 {
     i64::try_from(crate::live_bridge::now_epoch_ms()).unwrap_or(i64::MAX)
 }
 
-/// The agents that have a place in the scene on the timeline. One alone has the big picture to
-/// itself (`stage_follow`) and is not drawn here.
+/// Everyone at work on the video, those that were done a moment ago too. One alone has the big
+/// picture to itself (`stage_follow`) and is not drawn.
+fn at_work(state: &AppState) -> Vec<&CrewMember> {
+    let working = state.crew.iter().filter(|agent| agent.working);
+    let all: Vec<_> = working.chain(&state.crew_leaving).collect();
+    if all.len() < 2 { Vec::new() } else { all }
+}
+
+/// The part of the scene on the timeline where `agent` works.
+fn place_of<'a>(state: &AppState, agent: &'a CrewMember) -> Option<&'a WorkPlace> {
+    let scene = state.scenes.get(state.active_scene_index)?;
+    (agent.place.as_ref()).filter(|place| place.scene_id == scene.id)
+}
+
+/// The agents that have a place in the scene on the timeline.
 pub(crate) fn workers(state: &AppState) -> Vec<Worker> {
-    let all = || (state.crew.iter().filter(|agent| agent.working)).chain(&state.crew_leaving);
-    if all().count() < 2 {
-        return Vec::new();
-    }
-    let scene = state.scenes.get(state.active_scene_index);
-    let now = now_ms();
-    let leaving = |id: &str| state.crew_leaving.iter().any(|agent| agent.id == id);
-    all()
+    (at_work(state).into_iter())
+        .filter_map(|agent| worker(state, agent, place_of(state, agent)?.into()))
+        .collect()
+}
+
+/// The agents at work without such a place, who stand on the note box: the one that leads first.
+pub(crate) fn on_note_box(state: &AppState) -> Vec<Worker> {
+    let mut all: Vec<&CrewMember> = (at_work(state).into_iter())
+        .filter(|agent| agent.working && place_of(state, agent).is_none())
+        .filter(|agent| !is_leaving(state, &agent.id))
+        .collect();
+    all.sort_by_key(|agent| !agent.leads);
+    (all.into_iter())
         .filter_map(|agent| {
-            let place = agent.place.as_ref()?;
-            scene.filter(|scene| scene.id == place.scene_id)?;
-            let app = match agent.app.as_str() {
-                "Claude Code" => UsageApp::ClaudeCode,
-                "Codex" => UsageApp::Codex,
-                "Antigravity" => UsageApp::Agy,
-                _ => UsageApp::Other,
+            let at = At {
+                tool: agent.tool.unwrap_or(Tool::Magnifier),
+                part: (0.0, 0.0),
             };
-            let lately = agent.since_ms.is_some() || now - agent.last_call_ms < STILL_BUSY_MS;
-            Some(Worker {
-                words: words(agent, place.tool, lately),
-                did: words(agent, place.tool, true),
-                saved_rev: agent.saved_rev,
-                news: now - agent.last_call_ms < NEWS_MS,
-                helper: (agent.helper || leaving(&agent.id)).then(|| Helping {
-                    since_ms: agent.came_ms,
-                    left_ms: leaving(&agent.id).then_some(agent.last_call_ms),
-                }),
-                id: agent.id.clone(),
-                who: Who::of(app)?,
-                at_secs: (place.start_secs + place.end_secs) / 2.0,
-                part: (place.start_secs, place.end_secs),
-                tool: place.tool,
-                quiet: agent.since_ms.is_none() && now - agent.last_call_ms > QUIET_MS,
-                busy: lately,
-                name: [&agent.role, &agent.app]
-                    .into_iter()
-                    .find(|n| !n.is_empty())?
-                    .clone(),
-            })
+            let mut worker = worker(state, agent, at)?;
+            // A call that is no job, like reading the outline, needs no tool.
+            worker.busy &= agent.tool.is_some();
+            // One that leads waits for the others; it does not rest.
+            worker.quiet &= !agent.leads;
+            Some(worker)
         })
         .collect()
+}
+
+/// True while `agent` is drawn as a character, so no other row has to say what it does.
+pub(crate) fn is_drawn(state: &AppState, agent: &CrewMember) -> bool {
+    who(agent).is_some() && at_work(state).iter().any(|one| one.id == agent.id)
+}
+
+/// What an agent works with, and at which seconds.
+struct At {
+    tool: Tool,
+    part: (f64, f64),
+}
+
+impl From<&WorkPlace> for At {
+    fn from(place: &WorkPlace) -> Self {
+        Self {
+            tool: place.tool,
+            part: (place.start_secs, place.end_secs),
+        }
+    }
+}
+
+fn is_leaving(state: &AppState, id: &str) -> bool {
+    state.crew_leaving.iter().any(|agent| agent.id == id)
+}
+
+fn who(agent: &CrewMember) -> Option<Who> {
+    Who::of(match agent.app.as_str() {
+        "Claude Code" => UsageApp::ClaudeCode,
+        "Codex" => UsageApp::Codex,
+        "Antigravity" => UsageApp::Agy,
+        _ => UsageApp::Other,
+    })
+}
+
+fn worker(state: &AppState, agent: &CrewMember, At { tool, part }: At) -> Option<Worker> {
+    let now = now_ms();
+    let leaving = is_leaving(state, &agent.id);
+    let lately = agent.since_ms.is_some() || now - agent.last_call_ms < STILL_BUSY_MS;
+    Some(Worker {
+        words: words(agent, tool, lately),
+        did: words(agent, tool, true),
+        saved_rev: agent.saved_rev,
+        news: now - agent.last_call_ms < NEWS_MS,
+        helper: (agent.helper || leaving).then(|| Helping {
+            since_ms: agent.came_ms,
+            left_ms: leaving.then_some(agent.last_call_ms),
+        }),
+        id: agent.id.clone(),
+        who: who(agent)?,
+        at_secs: (part.0 + part.1) / 2.0,
+        part,
+        tool,
+        quiet: agent.since_ms.is_none() && now - agent.last_call_ms > QUIET_MS,
+        busy: lately,
+        name: [&agent.role, &agent.app]
+            .into_iter()
+            .find(|n| !n.is_empty())?
+            .clone(),
+    })
 }
 
 /// Each worker's part has its color along the foot of the shots, over the lines of others there.
@@ -329,7 +388,7 @@ impl RenderOnce for CrewRow {
 }
 
 /// Draws one character on whole pixels of the display, its feet on the row's foot.
-fn paint(bounds: Bounds<Pixels>, one: &Drawn, window: &mut Window) {
+pub(super) fn paint(bounds: Bounds<Pixels>, one: &Drawn, window: &mut Window) {
     let dots = window.scale_factor();
     let on_dots = |v: Pixels| f32::from(v) * dots;
     let cell = (one.who.cell() * dots).round().max(1.0);
@@ -347,10 +406,7 @@ fn paint(bounds: Bounds<Pixels>, one: &Drawn, window: &mut Window) {
 
 #[cfg(test)]
 mod tests {
-    use cecil_agent::call_work::Tool;
-
     use super::*;
-    use crate::state::WorkPlace;
 
     #[test]
     fn the_card_stays_while_the_pointer_goes_from_the_agent_to_it() {
@@ -401,5 +457,14 @@ mod tests {
         let who: Vec<(&str, Who)> = shown.iter().map(|w| (w.id.as_str(), w.who)).collect();
         assert_eq!(who, [("a", Who::Claude), ("d", Who::Agy)]);
         assert_eq!((shown[0].at_secs, shown[0].part), (3.0, (2.0, 4.0)));
+        // The others stand on the note box, the one that leads first.
+        let on_box = |state: &AppState| -> Vec<String> {
+            let all = on_note_box(state);
+            all.into_iter().map(|worker| worker.id).collect()
+        };
+        assert_eq!(on_box(&state), ["b", "c"]);
+        state.crew[2].leads = true;
+        assert_eq!(on_box(&state), ["c", "b"]);
+        assert!(state.crew.iter().all(|agent| is_drawn(&state, agent)));
     }
 }

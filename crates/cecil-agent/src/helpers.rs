@@ -298,21 +298,22 @@ impl AgentService {
         }
     }
 
-    /// The helper that is `agent` and still works; `None` for any other agent.
-    pub fn helper_at_work(&self, agent: &str) -> Option<String> {
-        let id = self.crew().helper_of(agent)?;
+    /// The helper that is `agent` and still works, and the agent that started it; `None` for any
+    /// other agent.
+    pub fn helper_at_work(&self, agent: &str) -> Option<(String, Option<String>)> {
+        let (id, leader) = self.crew().helper_of(agent)?;
         let inner = self.helpers().inner();
         let at_work =
             |known: &&Known| known.helper.id == id && known.helper.state == HelperState::Working;
         inner.helpers.iter().find(at_work)?;
         drop(inner);
-        Some(id)
+        Some((id, leader))
     }
 
     /// Stops one helper for the person. An app that can hear it ends the helper; in every app its
     /// next call is refused. `false` when `agent` is no helper at work.
     pub fn stop_helper(&self, agent: &str) -> bool {
-        let Some(id) = self.helper_at_work(agent) else {
+        let Some((id, _)) = self.helper_at_work(agent) else {
             return false;
         };
         let Some(run) = self.helpers().stop(&id) else {

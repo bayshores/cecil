@@ -158,6 +158,8 @@ async fn a_helper_the_person_stopped_makes_no_more_calls_and_its_leader_goes_on(
         live().into_iter().find(is_helper).unwrap().agent_id,
         live().into_iter().find(|a| !is_helper(a)).unwrap().agent_id,
     );
+    let known = svc.helper_at_work(&helper).unwrap();
+    assert_eq!(known, ("h1".to_string(), Some(leader.clone())));
     assert!(!svc.stop_helper(&leader), "only a helper is stopped alone");
     assert!(svc.stop_helper(&helper));
     assert!(!svc.stop_helper(&helper), "it is stopped already");

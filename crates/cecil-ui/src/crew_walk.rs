@@ -142,10 +142,21 @@ pub(crate) struct Walks {
 impl Walks {
     /// Takes in who works where. With `still` everyone is at its place at once.
     pub(crate) fn follow(&mut self, workers: &[Worker], view: View, beat: u64, still: bool) {
-        let out = view.width + APART;
+        self.follow_to(places(workers, view), view.width + APART, beat, still);
+    }
+
+    /// The same for places that are known, from left to right. Everyone comes from `out`.
+    pub(crate) fn follow_to(
+        &mut self,
+        placed: Vec<(Worker, f32)>,
+        out: f32,
+        beat: u64,
+        still: bool,
+    ) {
+        let here: Vec<String> = placed.iter().map(|(one, _)| one.id.clone()).collect();
         let mut came = 0;
-        // From left to right: the one with the longest way goes in first.
-        for (worker, to) in places(workers, view) {
+        // The one with the longest way goes in first.
+        for (worker, to) in placed {
             let known = self.walks.contains_key(&worker.id);
             let new = || Walk {
                 worker: worker.clone(),
@@ -170,7 +181,7 @@ impl Walks {
             walk.worker = worker;
         }
         for (id, walk) in &mut self.walks {
-            if !walk.leaves && !workers.iter().any(|worker| worker.id == *id) {
+            if !walk.leaves && !here.contains(id) {
                 (walk.from, walk.to, walk.since) = (walk.x(beat), out, beat);
                 walk.leaves = true;
             }
