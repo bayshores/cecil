@@ -1,18 +1,27 @@
 //! The chat's feed: the messages, each with the steps taken after it.
 
+use cecil_agent::crew::CrewCall;
+
 use super::*;
 
-/// The project's finished calls after `after_ms` and up to `until_ms`, oldest first.
+/// The project's finished calls after `after_ms` and up to `until_ms`, oldest first. A refused edit
+/// saved nothing: once the same agent tried again, it is left out.
 pub(super) fn call_steps(
-    calls: &[cecil_agent::crew::CrewCall],
+    calls: &[CrewCall],
     project_id: &str,
     after_ms: Option<i64>,
     until_ms: Option<i64>,
 ) -> Vec<WorkStep> {
-    calls
-        .iter()
-        .filter(|c| c.project_id.as_deref() == Some(project_id))
-        .map(call_step)
+    let on_project = |c: &&CrewCall| c.project_id.as_deref() == Some(project_id);
+    let edits = |c: &&CrewCall| on_project(c) && c.verb == "edit";
+    let tried_again = |at: usize| {
+        let mut later = calls[at + 1..].iter().filter(edits);
+        later.any(|c| c.agent_id == calls[at].agent_id)
+    };
+    (calls.iter().enumerate())
+        .filter(|(_, c)| on_project(c))
+        .filter(|(at, c)| c.ok || c.verb != "edit" || !tried_again(*at))
+        .map(|(_, c)| call_step(c))
         .filter(|s| {
             let at = s.at_ms.unwrap_or(0);
             after_ms.is_none_or(|a| at >= a) && until_ms.is_none_or(|u| at <= u)
@@ -24,7 +33,7 @@ pub(super) fn call_steps(
 /// of every agent since the app started) is gone.
 fn forgotten_cecil_step(
     call: &cecil_agent::chat::ToolCallSummary,
-    calls: &[cecil_agent::crew::CrewCall],
+    calls: &[CrewCall],
 ) -> Option<WorkStep> {
     let verb = cecil_verb(&call.name)?;
     let at_ms = iso_ms(call.finished_at.as_deref()?)?;
@@ -45,7 +54,7 @@ fn forgotten_cecil_step(
 pub(super) fn project_chat_messages(
     thread: Option<&cecil_agent::chat::ChatThread>,
     agent_state: &AgentState,
-    calls: &[cecil_agent::crew::CrewCall],
+    calls: &[CrewCall],
     project_id: &str,
     can_change: bool,
 ) -> Vec<ChatMessage> {
