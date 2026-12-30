@@ -1246,3 +1246,74 @@ async fn a_short_request_from_home_is_asked_about_first() {
     let next = status.await.expect("an answer").next.unwrap_or_default();
     assert!(next.contains(r#""action":"ask","questions""#), "{next}");
 }
+
+/// The helper that has the shot gets the note, and the chat keeps the words. Once it is done the
+/// note waits like any other.
+#[tokio::test]
+async fn a_note_for_a_helper_goes_past_the_agent_that_leads() {
+    use cecil_agent::helpers::{HelperNews, HelperState};
+    let mut desk = Desk::new("helper-note").await;
+    let service = desk.service.clone();
+    let chat = service.chat();
+    let thread = chat
+        .create_thread(&service, ProviderKind::ClaudeCode, Some(&desk.project))
+        .await
+        .expect("a thread");
+    let id = || "h1".to_string();
+    let job = "Making the lamp warmer".to_string();
+    service.hear_helper(&thread.id, &HelperNews::Started { id: id(), job });
+    let calls = HelperNews::Calls {
+        call: "call-1".to_string(),
+        helper: Some(id()),
+    };
+    service.hear_helper(&thread.id, &calls);
+    let caller = cecil_agent::CallerContext {
+        session_id: Some("lead".to_string()),
+        call_id: Some("call-1".to_string()),
+        ..cecil_agent::CallerContext::for_channel("mcp")
+    };
+    let look = json!({ "action": "list", "project": desk.project });
+    let called = service.call(ToolVerb::Notes, look, caller).await;
+    called.expect("its first call");
+    let mut live = service.crew().snapshot().live.into_iter();
+    let helper = live.find(|agent| agent.role.is_some()).expect("the helper");
+    let tell = || {
+        UiCommand::TellHelper(HelperNote {
+            agent: helper.agent_id.clone(),
+            text: "Make the lamp blue".to_string(),
+            frame_time: Some(0.5),
+            range: None,
+            spot: Some((160, 90)),
+        })
+    };
+
+    let told = desk.run(tell()).await;
+    assert_eq!(error_of(&told), None);
+    let read = |thread: &str| chat.load_thread(thread).expect("read").expect("a thread");
+    let said = read(&thread.id)
+        .messages
+        .last()
+        .expect("the words")
+        .text
+        .clone();
+    assert!(said.ends_with("Make the lamp blue"), "{said}");
+    let state = service.agent_state().read(&desk.project).await.unwrap();
+    let words: Vec<String> = (state.inbox.iter())
+        .map(|line| event_words(line, "text"))
+        .collect();
+    let first = "N1: Make the lamp blue (at 0.5 s) (pinned at 160,90 on the frame). The person";
+    assert!(words[0].starts_with(first), "{words:?}");
+    assert!(words[1].contains("told your helper"), "{words:?}");
+    let waits = service.notes_on_the_way(&state);
+    assert_eq!(
+        waits.get(&helper.agent_id).map(String::as_str),
+        Some("Make the lamp blue")
+    );
+
+    let state = HelperState::Done;
+    service.hear_helper(&thread.id, &HelperNews::Ended { id: id(), state });
+    desk.run(tell()).await;
+    let state = service.agent_state().read(&desk.project).await.unwrap();
+    let last = state.inbox.last().expect("the note");
+    assert!(last["to"].is_null(), "{last}");
+}

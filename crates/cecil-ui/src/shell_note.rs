@@ -10,6 +10,8 @@ pub(super) struct Note {
     pub(super) range: Option<(f64, f64)>,
     /// The spot on the frame it is about, in the video's pixels.
     pub(super) spot: Option<(i64, i64)>,
+    /// The helper that works on what it is about; without one it is for the agent that leads.
+    pub(super) helper: Option<String>,
     /// The pause of the camera from before this moment ends once the agent has the words.
     pub(super) go_on: Option<Instant>,
 }
@@ -22,6 +24,7 @@ impl Note {
             frame_time,
             range: None,
             spot: None,
+            helper: None,
             go_on: None,
         }
     }

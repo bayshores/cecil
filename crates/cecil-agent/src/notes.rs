@@ -407,8 +407,15 @@ async fn action_add(
             }
             for one in &to {
                 let id = item["id"].as_str().unwrap_or_default();
-                let at = time.map(|t| format!(" (at {} s)", trim_secs(t)));
-                let words = format!("{id}: {text}{}", at.unwrap_or_default());
+                let at = match (range, time) {
+                    (Some((start, end)), _) => {
+                        format!(" (from {} to {} s)", trim_secs(start), trim_secs(end))
+                    }
+                    (None, Some(t)) => format!(" (at {} s)", trim_secs(t)),
+                    (None, None) => String::new(),
+                };
+                let spot = point.map(|[x, y]| format!(" (pinned at {x},{y} on the frame)"));
+                let words = format!("{id}: {text}{at}{}", spot.unwrap_or_default());
                 let mut line = inbox_entry("note", words);
                 line["noteId"] = json!(id);
                 line["to"] = json!(one);

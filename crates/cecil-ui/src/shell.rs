@@ -2870,6 +2870,9 @@ impl CecilWorkspaceView {
         // Timeline items selected via "Ask Agent" accompany the note so the agent knows which
         // clips/shots to edit, while the user's bubble stays concise.
         let pointed = std::mem::take(&mut self.state.pointed_items);
+        let part = crate::note_goes::part_of(&self.state, spot.is_some(), range, &pointed)
+            .filter(|_| drawing.is_none() && about_song.is_none());
+        let helper = part.and_then(|part| crate::note_goes::helper_on(&self.state, &part));
         let agent_text = if let Some(about) = &drawing {
             format!("{about}{text}")
         } else if let Some(about) = about_song {
@@ -2913,6 +2916,7 @@ impl CecilWorkspaceView {
             frame_time,
             range,
             spot: spot_px,
+            helper,
             go_on: None,
         };
         if self.write_to_question(&note) {
@@ -2924,7 +2928,7 @@ impl CecilWorkspaceView {
 
     /// Sends `note` to the agent: the one way a note goes, from any button or field. A team at
     /// work gets it at once (or the one member picked). While an agent works the note waits for
-    /// its turn, unless it steers. Without an engine to take it, cecil says so instead.
+    /// its turn, unless it steers. One about a part that a helper works on is for that helper. Without an engine to take it, cecil says so instead.
     fn send_note(&mut self, note: Note, intent: ChatSendIntent) {
         if self.engine_off() {
             return;
@@ -2935,8 +2939,20 @@ impl CecilWorkspaceView {
             frame_time,
             range,
             spot,
+            helper,
             go_on,
         } = note;
+        if let Some(agent) = helper {
+            self.show_as_said(shown, frame_time);
+            self.send_bridge_cmd(UiCommand::TellHelper(crate::live_bridge::HelperNote {
+                agent,
+                text,
+                frame_time,
+                range,
+                spot,
+            }));
+            return;
+        }
         if crate::swarm_sheet::active_swarm_count(&self.state) > 0 {
             let worker_id = self.state.swarm_steer_target.clone();
             let target_note = crate::swarm_sheet::active_steer_target_label(&self.state);

@@ -33,6 +33,9 @@ pub struct CrewMember {
     /// Another agent started it, and it still works: it can be stopped alone.
     #[serde(default)]
     pub helper: bool,
+    /// What the person wrote to it, until one of its calls brought it the words.
+    #[serde(default)]
+    pub note: Option<String>,
     /// It started helpers that still work.
     #[serde(default)]
     pub leads: bool,
