@@ -36,9 +36,17 @@ fn clean_words(raw: &str, max_len: usize) -> String {
 }
 
 /// An agent whose app does not know a field sends a list as text. It reads the same here, once for
-/// everything a round needs: its words and the clips that show its choices.
+/// everything a round needs: its words and the clips that show its choices. What the tool's form has
+/// no line for may come in `fields`.
 pub(crate) fn lists_from_text(input: &Value) -> Value {
     let mut input = input.clone();
+    if let Some(Value::Object(fields)) = input.get_mut("fields").map(Value::take) {
+        for (name, value) in fields {
+            if input[&name].is_null() {
+                input[&name] = value;
+            }
+        }
+    }
     let read = |field: &mut Value| {
         let list = field
             .as_str()

@@ -2230,11 +2230,10 @@ pub async fn handle_edit(
             fin_next.to_string()
         } else if new_blocking > 0 || after_errors > 0 {
             "check {\"fix\":\"auto\"}".to_string()
-        } else if (normalized_raw_ops.iter())
-            .all(|op| matches!(op["op"].as_str(), Some("make_sound" | "place_sounds")))
+        } else if let Some(call) =
+            crate::remix_op::next_call(&normalized_raw_ops, final_doc, &state)
         {
-            // Only sound changed: the picture of the sound shows where it fell.
-            "look {\"mode\":\"audio\"}".to_string()
+            call
         } else if let Some(moment) = (final_doc.scenes.iter())
             .find_map(|scene| crate::moment::plain_moment(final_doc, scene, &state, &new_codes))
         {

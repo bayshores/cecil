@@ -1261,6 +1261,14 @@ pub async fn handle_status(
         picture: &picture,
     };
     let (direction, mut step, call) = status_move(&state, &video, stop);
+    let pick = (crate::two_mixes::pick_due(&state, doc)).filter(|_| !hold.on && waiting.is_none());
+    let call = match pick {
+        Some((words, pick)) => {
+            step = words;
+            Some(pick)
+        }
+        None => call,
+    };
     // The cut is there and nothing else is wrong: the main moment gets a move of its own before the
     // stops that show the cut. The usual step stays in the line, so declining it is one read away.
     let shows_the_cut = call.as_ref().is_none_or(|call| {

@@ -64,7 +64,13 @@ What people heard as mistakes: two drum fills over each other; one voice used in
 short spoken line that was moved, cut or turned up (leave it as it is); a hole where the song has none.
 `fit_music` does not cut a remix: lay the pieces so it ends with the video. After it, `detect_beats`.
 
+How people liked it best: whole stretches with one short fill at a change, and most bars left as they
+are. The part everyone knows comes early and comes back at the end. A special voice is heard once.
+
 ## Let the person pick
+
+A song that is cut up is in the video already: `notes {action:"try", kind:"sound", detail:"..."}` without
+`ops` plays the recording and the remix over the same picture. For a smaller change send its `ops`:
 
 ```json
 {"tool":"notes","action":"try","kind":"sound","detail":"The drums wait until the door opens.","ops":[{"op":"mix_song","from":12,"to":16,"lanes":{"drums":0},"why":"Nobody is in the room yet"}]}
@@ -72,8 +78,9 @@ short spoken line that was moved, cut or turned up (leave it as it is); a hole w
 
 - cecil makes the clean version and plays both equally loud. `ops` may hold other sound ops too:
   `duck_audio`, a `make_sound` that takes over where a part stops, volume or filter moves.
+- A remix is heard whole (120 s at most), with the names of the song's parts over its wave.
 - `detail` is what the person reads: what they will hear, in one or two plain sentences.
-- Without `from` and `to` they hear 4 s before the first change to 4 s after the last (40 s at most).
+- Of a smaller change they hear 4 s before the first to 4 s after the last (40 s at most, or `from`, `to`).
 - The picked version is then in the video. "Original" means it: no remix later without a new ask.
 
 ## Not the same remix again

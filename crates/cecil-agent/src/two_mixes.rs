@@ -4,7 +4,7 @@
 //! when it is about to do the same again.
 
 use cecil_audio_plan::mix_song::{PartMix, song_mixes, song_of};
-use cecil_schema::{Document, LayerType, Scene, SongPart};
+use cecil_schema::{Document, Layer, LayerType, Scene, SongPart};
 use cecil_store::{AgentState, HouseMemoryRecord};
 use serde_json::{Value, json};
 
@@ -15,6 +15,10 @@ use crate::types::AgentError;
 const AROUND: f64 = 4.0;
 /// A longer stretch is cut here: the person hears it twice.
 const LONGEST: f64 = 40.0;
+/// A song that was cut up is heard whole, up to this long.
+const LONGEST_REMIX: f64 = 120.0;
+/// A stretch of a remix shorter than this many bars has no name over the wave.
+const NAMED_BARS: f64 = 2.0;
 /// Where a house record keeps the mixes of its video, and how many.
 pub(crate) const FIELD: &str = "songMixes";
 const MOST_KEPT: usize = 8;
@@ -24,6 +28,42 @@ const MOST_TOLD: usize = 3;
 /// Whether `scene` has a song to mix.
 fn has_song(scene: &Scene) -> bool {
     song_of(scene, &[]).is_some()
+}
+
+/// The song of `scene` that was cut up and laid in a new order.
+fn cut_up(scene: &Scene) -> Option<&Layer> {
+    scene.layers.iter().find(|layer| layer.remix.is_some())
+}
+
+/// Which section of the recording the longer stretches of a remix come from, each where it begins
+/// in the video.
+fn sections_heard(svc: &AgentService, layer: &Layer) -> Vec<Value> {
+    let Some(remix) = &layer.remix else {
+        return Vec::new();
+    };
+    let file = cecil_store::parse_media_source(&remix.song)
+        .map(|source| svc.media().media_path(&source.id));
+    let Some(map) = file.and_then(|file| crate::music_maps::saved_map(&file)) else {
+        return Vec::new();
+    };
+    let mut pieces: Vec<_> = (remix.pieces.iter())
+        .filter(|piece| piece.seconds >= remix.bar() * NAMED_BARS)
+        .filter_map(|piece| Some((piece.at, piece.from?)))
+        .collect();
+    pieces.sort_by(|a, b| a.0.total_cmp(&b.0));
+    let mut heard: Vec<Value> = Vec::new();
+    for (at, from) in pieces {
+        let Some(section) =
+            (map.sections.iter()).find(|s| s.from <= from + 0.1 && from + 0.1 < s.to)
+        else {
+            continue;
+        };
+        let at = layer.media_start + at - layer.media_offset;
+        if (heard.last()).is_none_or(|last| last["section"] != json!(section.kind)) && at >= 0.0 {
+            heard.push(json!({ "section": section.kind, "from": at }));
+        }
+    }
+    heard
 }
 
 /// The changes of the song in `scene`, one list for all its pieces: each piece holds them all.
@@ -144,6 +184,23 @@ fn example() -> Value {
         "why": "<what the picture does there>" }] })
 }
 
+/// The person has been asked about the song of this video.
+fn was_asked(state: &AgentState) -> bool {
+    let tries = state.extra.get("tries").and_then(Value::as_array);
+    (tries.into_iter().flatten()).any(|round| round["kind"] == "sound")
+}
+
+/// The step that lets the person pick by ear: a remix is done and nobody was asked about it.
+pub(crate) fn pick_due(state: &AgentState, doc: &Document) -> Option<(String, Value)> {
+    let done = doc.scenes.iter().any(crate::remix_op::is_done);
+    (done && !was_asked(state)).then(|| {
+        let call = json!({ "tool": "notes", "input": { "action": "try", "kind": "sound",
+            "detail": "<what the person hears in the remix, in plain words>" } });
+        let words = "let the person pick between the song as recorded and your remix of it";
+        (words.to_string(), call)
+    })
+}
+
 /// The next step of a cut whose song still plays as recorded and that nobody chose about: write
 /// the remix. `None` for a video with speech, which keeps its song clean.
 pub(crate) fn step(
@@ -152,9 +209,13 @@ pub(crate) fn step(
     has_speech: impl Fn(&Scene) -> bool,
 ) -> Option<(String, Value)> {
     let scene = doc.scenes.iter().find(|scene| !scene.is_component)?;
-    let tries = state.extra.get("tries").and_then(Value::as_array);
-    let asked = (tries.into_iter().flatten()).any(|round| round["kind"] == "sound");
-    if asked || !has_song(scene) || !mixes_of(scene).is_empty() || has_speech(scene) {
+    if was_asked(state) {
+        return None;
+    }
+    if cut_up(scene).is_some() {
+        return pick_due(state, doc);
+    }
+    if !has_song(scene) || !mixes_of(scene).is_empty() || has_speech(scene) {
         return None;
     }
     let call = json!({ "tool": "notes", "input": example() });
@@ -162,7 +223,8 @@ pub(crate) fn step(
     Some((words.to_string(), call))
 }
 
-/// The round of `notes {action:"try", kind:"sound", ops}`: the song as recorded, and the remix.
+/// The round of `notes {action:"try", kind:"sound", ops}`: the song as recorded, and the remix. A
+/// song that is cut up in the video already needs no `ops`.
 /// `note` in it is what the answer adds about the song's parts.
 pub(crate) async fn round(
     svc: &AgentService,
@@ -181,8 +243,9 @@ pub(crate) async fn round(
             "kind:\"sound\" compares two mixes of the video's song, and there is no song yet: add it and place it with fit_music first.".into(),
         ));
     }
+    let none = Vec::new();
     let ops = input["ops"].as_array().filter(|ops| !ops.is_empty());
-    let Some(ops) = ops else {
+    let Some(ops) = ops.or_else(|| cut_up(scene).map(|_| &none)) else {
         let plays = what_plays(svc, scene).await.map_or_else(
             || " What plays when is known in about a minute: send this again.".to_string(),
             |plays| format!(" In this video the song plays: {plays}."),
@@ -208,16 +271,19 @@ pub(crate) async fn round(
             .filter_map(|l| serde_json::to_value(l).ok())
             .collect()
     };
-    if sound(scene) == sound(remixed) {
+    if !ops.is_empty() && sound(scene) == sound(remixed) {
         return Err(refuse(
             "the remix sounds like the song does now: its ops change no sound.".into(),
         ));
     }
 
     let mixes = mixes_of(remixed);
-    let (from, to) = stretch(input, &mixes, remixed.duration);
+    let laid = cut_up(remixed);
+    let (from, to) = stretch(input, &mixes, laid, remixed.duration);
     // The song as recorded, also where an earlier mix of it is in the video.
-    let clean = if mixes_of(scene).is_empty() {
+    let clean = if let Some(song) = cut_up(scene) {
+        json!([{ "op": "remix_song", "layer": song.id, "original": true }])
+    } else if mixes_of(scene).is_empty() {
         json!([])
     } else {
         let all: serde_json::Map<String, Value> = (SongPart::ALL.into_iter())
@@ -227,16 +293,32 @@ pub(crate) async fn round(
             "why": "The song as recorded" }])
     };
     let mut reasons: Vec<&str> = mixes.iter().map(|mix| mix.why.as_str()).collect();
+    if let Some(remix) = laid
+        .and_then(|layer| layer.remix.as_ref())
+        .filter(|_| mixes.is_empty())
+    {
+        let mut pieces: Vec<_> = remix.pieces.iter().collect();
+        pieces.sort_by(|a, b| b.seconds.total_cmp(&a.seconds));
+        reasons = pieces
+            .iter()
+            .take(2)
+            .map(|piece| piece.why.as_str())
+            .collect();
+    }
     reasons.dedup();
     let words = (input["detail"].as_str().map(str::to_string))
         .unwrap_or_else(|| reasons.join(". ").replace("..", "."));
-    let marks: Vec<Value> = mixes
+    let mut marks: Vec<Value> = mixes
         .iter()
         .map(|mix| {
             json!({ "part": mix.part.name(), "how": change_of(mix), "why": mix.why,
                 "from": mix.from(), "to": mix.to() })
         })
         .collect();
+    marks.extend(
+        laid.into_iter()
+            .flat_map(|layer| sections_heard(svc, layer)),
+    );
     let mut round = json!({
         "kind": "sound",
         "question": input["question"].as_str().unwrap_or("Which one sounds better?"),
@@ -260,17 +342,27 @@ pub(crate) async fn round(
 }
 
 /// The seconds both are heard: what the agent asked for, else around all that changes.
-fn stretch(input: &Value, mixes: &[PartMix], seconds: f64) -> (f64, f64) {
+fn stretch(input: &Value, mixes: &[PartMix], laid: Option<&Layer>, seconds: f64) -> (f64, f64) {
     let first = mixes.iter().map(PartMix::from).fold(f64::MAX, f64::min);
     let last = mixes.iter().map(PartMix::to).fold(0.0, f64::max);
-    let (first, last) = if mixes.is_empty() {
+    let (first, last) = if let Some(song) = laid {
+        (
+            song.media_start,
+            (song.media_start + song.media_duration).min(seconds),
+        )
+    } else if mixes.is_empty() {
         (0.0, seconds)
     } else {
         ((first - AROUND).max(0.0), (last + AROUND).min(seconds))
     };
     let from = input["from"].as_f64().unwrap_or(first).clamp(0.0, seconds);
     let to = input["to"].as_f64().unwrap_or(last).clamp(from, seconds);
-    (from, to.min(from + LONGEST))
+    let longest = if laid.is_some() {
+        LONGEST_REMIX
+    } else {
+        LONGEST
+    };
+    (from, to.min(from + longest))
 }
 
 #[cfg(test)]
@@ -361,6 +453,20 @@ mod tests {
         let saved = saved.expect("read").expect("project");
         let mixes = mixes_of(&saved.document.scenes[0]);
         assert_eq!(mixes.len(), 3);
+
+        // A song that is cut up in the video is asked about as it is.
+        let pieces = json!([{ "from": 3, "bars": 2, "why": "The middle comes first" }]);
+        let cut = json!({ "ops": [{ "op": "remix_song", "pieces": pieces }] });
+        call(ToolVerb::Edit, cut).await.expect("a remix");
+        // The tool's form has no line for `kind`, so an agent may send it in `fields`.
+        let ask = json!({ "action": "try", "fields": { "kind": "sound" } });
+        let made = call(ToolVerb::Notes, ask).await.expect("a round");
+        let round = &made.data["round"];
+        assert_eq!(round["options"][0]["ops"][0]["original"], true);
+        assert_eq!(round["options"][1]["ops"], json!([]));
+        assert_eq!(round["options"][1]["detail"], "The middle comes first");
+        assert_eq!((&round["from"], &round["to"]), (&json!(0.0), &json!(4.0)));
+
         let mut extra = std::collections::BTreeMap::new();
         extra.insert(
             FIELD.to_string(),

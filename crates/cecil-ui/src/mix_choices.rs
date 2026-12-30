@@ -96,13 +96,22 @@ pub fn marks_of(round: &serde_json::Value) -> Vec<Vec<MixMark>> {
                     None => found.push((at, how.to_string(), vec![name])),
                 }
             }
+            // A song that was cut up: what plays, by the part of the song it comes from.
+            for mark in option["marks"].as_array().into_iter().flatten() {
+                if let (Some(kind), Some(at)) = (mark["section"].as_str(), mark["from"].as_f64()) {
+                    found.push((at, crate::state::song_stage::section_name(kind), Vec::new()));
+                }
+            }
             // What stops is said first: of two at one moment only the first may have room.
             let sounds = |how: &str| how != "off";
             found.sort_by(|a, b| a.0.total_cmp(&b.0).then(sounds(&a.1).cmp(&sounds(&b.1))));
             (found.into_iter())
                 .map(|(at, how, parts)| MixMark {
                     at: (at - from).max(0.0),
-                    words: format!("{} {how}", listed(&parts)),
+                    words: match parts.as_slice() {
+                        [] => how,
+                        parts => format!("{} {how}", listed(parts)),
+                    },
                 })
                 .collect()
         })
@@ -379,6 +388,15 @@ mod tests {
             mark(12.0, "Drums louder"),
         ];
         assert_eq!(marks_of(&round), [vec![], remix]);
+        let marks = [
+            json!({ "section": "build", "from": 8.0 }),
+            json!({ "section": "drop", "from": 20.0 }),
+        ];
+        let round = json!({ "kind": "sound", "from": 8.0, "options": [{ "marks": marks }] });
+        assert_eq!(
+            marks_of(&round),
+            [vec![mark(0.0, "Build-up"), mark(12.0, "Drop")]]
+        );
         assert!(marks_of(&json!({ "kind": "sketch", "options": [{}] })).is_empty());
     }
 }

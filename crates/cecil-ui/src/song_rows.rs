@@ -584,6 +584,7 @@ mod tests {
             duration: 20.0,
             seconds_per_peak: 0.01,
             peaks: vec![1.0; 2000],
+            largest: None,
         };
         for part in SongPart::ALL {
             let source = part_source("/api/media/song.mp3", part);

@@ -177,13 +177,28 @@ pub async fn song_part_peaks(svc: &AgentService, src: &str) -> Option<[AudioPeak
     peaks_of_parts(parts).await
 }
 
-/// The peaks of the parts of a song in `parts`, in the order of `SongPart::ALL`.
+/// The peaks of the parts of a song in `parts`, in the order of `SongPart::ALL`, on one scale: a
+/// part that is hardly there is as low as it sounds.
 pub(crate) async fn peaks_of_parts(
     parts: crate::song_parts::PartFiles,
 ) -> Option<[AudioPeaksSidecar; 4]> {
     tokio::task::spawn_blocking(move || {
         let ffmpeg = cecil_schema::tools::media_tool("ffmpeg");
-        cecil_schema::SongPart::ALL.map(|part| keep_peaks(&ffmpeg, &parts.of(part), true))
+        let mut all = cecil_schema::SongPart::ALL.map(|part| {
+            let file = parts.of(part);
+            let kept = keep_peaks(&ffmpeg, &file, true);
+            if !kept.available || kept.largest.is_some() {
+                return kept;
+            }
+            save(&file, extract(&ffmpeg, &file))
+        });
+        let largest = |peaks: &AudioPeaksSidecar| peaks.largest.unwrap_or(0.0);
+        let loudest = all.iter().map(largest).fold(0.0, f32::max);
+        for peaks in all.iter_mut().filter(|_| loudest > 0.0) {
+            let share = largest(peaks) / loudest;
+            peaks.peaks.iter_mut().for_each(|peak| *peak *= share);
+        }
+        all
     })
     .await
     .ok()
@@ -426,6 +441,7 @@ impl PeakAccumulator {
             duration: self.total_frames as f64 / rate,
             seconds_per_peak: self.frames_per_peak as f64 / rate,
             peaks: self.peaks,
+            largest: Some(largest),
         }
     }
 }

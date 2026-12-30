@@ -2201,6 +2201,8 @@ pub async fn handle_check(
         } else {
             r#"look {"mode":"sheet"}"#.to_string()
         }
+    } else if let Some((_, pick)) = crate::two_mixes::pick_due(&state, &doc) {
+        crate::brief_save::call_text(&pick)
     } else if total_warns > 0 && !auto_fix && auto_fixes > 0 {
         r#"check {"fix":"auto"}"#.to_string()
     } else if let Some(moment) = checked_scene(&doc, target_scene_id.as_deref())

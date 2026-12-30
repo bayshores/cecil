@@ -6967,6 +6967,7 @@ mod tests {
                 duration: 2.0,
                 seconds_per_peak: 0.01,
                 peaks: vec![0.1, 0.25, 0.5, 1.0, 0.4, 0.2],
+                largest: None,
             },
             retry_at: 0,
         };
