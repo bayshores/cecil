@@ -482,6 +482,28 @@ pub fn save_place(data_dir: &Path, video: Option<String>) -> Result<(), String> 
         .map_err(|e| format!("save ui-prefs failed: {e}"))
 }
 
+/// The version of each video the person had in front of them last.
+pub fn read_seen_versions(data_dir: &Path) -> crate::away::SeenVersions {
+    read_ui_prefs_file(data_dir)
+        .map(|prefs| prefs.seen_versions)
+        .unwrap_or_default()
+}
+
+/// Keeps `seen` of `video` in `<data_dir>/agent/ui-prefs.json`; the other preferences stay.
+pub fn save_seen_version(
+    data_dir: &Path,
+    video: String,
+    seen: crate::away::SeenVersion,
+) -> Result<(), String> {
+    let path = data_dir.join("agent").join("ui-prefs.json");
+    let mut prefs = read_ui_prefs_file(data_dir).unwrap_or_default();
+    crate::away::keep_seen(&mut prefs.seen_versions, video, seen);
+    let bytes = serde_json::to_vec(&prefs).map_err(|e| format!("encode ui-prefs failed: {e}"))?;
+    write_atomic_fast(&path, &bytes, FILE_MODE)
+        .map(|_| ())
+        .map_err(|e| format!("save ui-prefs failed: {e}"))
+}
+
 /// Reads saved macOS permissions onboarding preferences, if any.
 pub fn read_permissions_prefs(data_dir: &Path) -> PermissionsPrefs {
     read_ui_prefs_file(data_dir)
@@ -566,6 +588,7 @@ pub(super) fn write_persisted_ui_prefs(
         whats_new_seen: existing.whats_new_seen,
         panel_sizes: existing.panel_sizes,
         video_on_screen: existing.video_on_screen,
+        seen_versions: existing.seen_versions,
         permissions: existing.permissions,
         dismissed_needs: existing.dismissed_needs,
     };

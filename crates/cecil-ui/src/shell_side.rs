@@ -616,24 +616,27 @@ mod tests {
         save(&doc, made.revision + 1);
 
         for (after, before, seen) in [(1, 0, true), (2, 1, false)] {
-            bridge.request_change_pictures(ChangeAsk {
-                project_id: id.clone(),
-                before_rev: made.revision + before,
-                after_rev: made.revision + after,
-            });
-            let pair = engine.rt.block_on(async {
+            bridge.request_change_pictures(
+                ChangeAsk {
+                    project_id: id.clone(),
+                    before_rev: made.revision + before,
+                    after_rev: made.revision + after,
+                },
+                cecil_agent::change_pictures::ChangeShown::TheMost,
+            );
+            let pairs = engine.rt.block_on(async {
                 // The pictures are drawn at low priority: a busy machine takes its time.
                 for _ in 0..3600 {
                     tokio::time::sleep(std::time::Duration::from_millis(50)).await;
                     for event in bridge.drain_events() {
-                        if let LiveEvent::ChangePictures { pair, .. } = event {
-                            return pair;
+                        if let LiveEvent::ChangePictures { pairs, .. } = event {
+                            return pairs;
                         }
                     }
                 }
                 panic!("no pictures came");
             });
-            assert_eq!(pair.is_some(), seen, "{before} to {after}");
+            assert_eq!(!pairs.is_empty(), seen, "{before} to {after}");
         }
     }
 }

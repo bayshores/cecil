@@ -162,6 +162,7 @@ impl CecilWorkspaceView {
             frame_place: self.stage_frame_place.clone(),
             picture_away: self.stage_picture_away(),
             leaving: self.leaving_picture(),
+            away: self.away.pairs().to_vec(),
             beside: self.drawing_beside(),
             word: self.stage_word,
             on_event: Some(self.stage_event_handler()),

@@ -125,6 +125,7 @@ impl DesktopRuntime {
         // first launch with no videos marks today's as seen, so only later days show.
         let data_dir = &self.service.config().data_dir;
         state.panel_sizes = cecil_ui::read_panel_sizes(data_dir);
+        state.seen_versions = cecil_ui::read_seen_versions(data_dir);
         let perm_prefs = cecil_ui::read_permissions_prefs(data_dir);
         state.permissions_prompt_dismissed = perm_prefs.dismissed;
         state.permissions_folders_checked = perm_prefs

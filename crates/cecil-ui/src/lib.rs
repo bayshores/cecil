@@ -6,6 +6,7 @@
 mod agent_picker;
 mod app_icons;
 mod approval_words;
+pub mod away;
 mod change_view;
 mod chat_edits;
 mod chat_fold;
@@ -132,8 +133,8 @@ pub use input::{
 pub use live_bridge::{
     LiveDesktopBridge, LiveEvent, PermissionsPrefs, UiCommand, WorkspaceSyncPayload,
     build_clean_empty_state, build_workspace_snapshot, read_panel_sizes, read_permissions_prefs,
-    read_place, read_whats_new_seen, save_panel_sizes, save_permissions_prefs, save_place,
-    save_whats_new_seen,
+    read_place, read_seen_versions, read_whats_new_seen, save_panel_sizes, save_permissions_prefs,
+    save_place, save_whats_new_seen,
 };
 pub use new_video::{
     PromptFocusHandler, clear_stage_theme_asset_cache, load_stage_theme_assets_by_id,
