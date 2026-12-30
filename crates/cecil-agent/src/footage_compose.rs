@@ -1346,7 +1346,7 @@ pub(crate) fn load_cached_ref_dna(
     let cached_size = header.get("sourceSize").and_then(Value::as_u64)?;
     let cached_mtime = header.get("sourceMtime").and_then(Value::as_i64)?;
     // If the downloaded clip file is still on disk, verify its real (size, mtime) stamp.
-    let (size, mtime) = if let Some(vid) = ref_id.strip_prefix("yt:") {
+    let (size, mtime) = if let Some(vid) = crate::ref_fetch::video_key(ref_id) {
         let clip_dir = data_dir.join("inspire").join("clips");
         let clip_meta = ["mp4", "webm", "mkv", "mov"]
             .iter()
@@ -1444,7 +1444,7 @@ pub(crate) fn resolve_direction_dna(
             op.get("from")
                 .and_then(Value::as_str)
                 .map(str::trim)
-                .filter(|s| s.starts_with("yt:") || s.starts_with("file:"))
+                .filter(|s| crate::ref_fetch::from_web(s) || s.starts_with("file:"))
         });
     if let Some(ref_id) = explicit_ref {
         if let Some(ref_dna) = load_cached_ref_dna(svc, ref_id) {
@@ -1515,7 +1515,7 @@ pub(crate) fn resolve_grade_dna(
     active_dna: Option<&cecil_schema::DirectionDna>,
 ) -> Result<(cecil_schema::GradeDna, String), String> {
     let trimmed = to.trim();
-    if trimmed.starts_with("yt:") || trimmed.starts_with("file:") {
+    if crate::ref_fetch::from_web(trimmed) || trimmed.starts_with("file:") {
         if let Some(ref_dna) = load_cached_ref_dna(svc, trimmed) {
             return Ok((ref_dna.grade, trimmed.to_string()));
         }

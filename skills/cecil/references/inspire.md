@@ -1,6 +1,6 @@
 # Inspire (`RefDna` Extraction & Transfer)
 
-How cecil studies real edits and transfers their directing craft into your footage. cecil searches YouTube via `yt-dlp` (no account or cookies) or reads a local file (`name:"save /abs/path/edit.mp4"` -> `file:<hash>`), measures a 360p copy of the first 90 s in one low-priority pass, deletes the temp clip, and caches versioned `RefDna` in `<data>/inspire/dna/` (bounded LRU). Songs: `library {topic:"soundtrack"}`.
+How cecil studies real edits and transfers their directing craft into your footage. cecil searches YouTube via `yt-dlp` (no account or cookies), takes a YouTube, TikTok (`tt:<id>`) or Instagram link (`ig:<id>`), or reads a local file (`name:"save /abs/path/edit.mp4"` -> `file:<hash>`), measures a 360p copy of the first 90 s in one low-priority pass, deletes the temp clip, and caches versioned `RefDna` in `<data>/inspire/dna/` (bounded LRU). Songs: `library {topic:"soundtrack"}`.
 
 ## What `RefDna` extracts
 
@@ -32,6 +32,7 @@ Saving or measuring a reference runs a single <=640p 12 fps Vision pass plus an 
   - Typography layout (`anchor_zone`, `backdrop_style`, `lowercase_share`) plus up to 4 deduplicated OCR text beats (`@t "line"`).
   - Synthesized `steal:` / `caution:` craft diagnosis highlighting borrowable traits and warning against flat pacing, low camera variety, or low richness.
 - `look {mode:"reference", ref, t?}` shows 6-frame 240 px motion strips around cuts/peaks (up to 24 strips, `page` 1, 2, ...) alongside the DNA summary.
+- `look {mode:"reference", ref, from, to?, crop?}` shows that stretch large, read from the video: every frame of a short one, else 12, up to 8 s. For copying an effect ([copy-effect](copy-effect.md)).
 - `borrow_rhythm {ref, seed?, order?, fit?}` projects reference cut timing onto cue marks `rhythm-1`, ... (`at:"cue:rhythm-3"`) with anti-copy timing variation (`order:"exact"` keeps raw timing).
 
 ```json
@@ -49,7 +50,7 @@ Saving or measuring a reference runs a single <=640p 12 fps Vision pass plus an 
 - **Framing, graphics & typography layout**: your graphic ratio and full-bleed title cards vs corner-clustered captions compared with the reference's shot-scale mix, `TextCard` share, `anchor_zone`, `backdrop_style`, and optical transitions.
 - **Oklab palette, optics & sound lock**: polarity, `L`, chroma, contrast deltas (`dL`, `dC`, `dK`), halation/grain, reference BPM, beat-lock ratio, beat phase ms, J/L-cut lead/trail ms vs your J/L layer count, and accent count.
 - **New pictures a second**: how often the whole frame really changes (a cut, a place, a size, the light), per stretch, beside each reference saved for its pacing. A slow camera move over one picture counts as none. `next:` opens the stretch furthest under the reference.
-- `look {mode:"versus", from:6, to:12, ref:"<name>@20"}` runs both films in rows, 6 tiles a second, up to 8 s. Without `@`, theirs starts at its busiest stretch. Name what each new picture of theirs changes, then change that in yours.
+- `look {mode:"versus", from:6, to:12, ref:"<name>@20"}` runs both films in rows, 6 tiles a second, up to 8 s. Without `@`, theirs starts at its busiest stretch. Name what each new picture of theirs changes, then change that in yours. A stretch of 2 s or less is shown in larger tiles.
 - Every `look versus` reply ends with ready 1-call transfer ops tailored to the largest structural gaps.
 
 ## 1-call executable transfer ops
