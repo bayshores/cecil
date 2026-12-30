@@ -175,10 +175,8 @@ async fn a_helper_the_person_stopped_makes_no_more_calls_and_its_leader_goes_on(
 
 #[test]
 fn so_many_helpers_work_beside_the_agent_that_leads() {
-    let helpers = [1, 2, 5, 6].map(|most| beside_leader(ProviderKind::ClaudeCode, most));
+    let helpers = [1, 2, 5, 6].map(beside_leader);
     assert_eq!(helpers, [0, 1, 4, 4]);
-    assert_eq!(beside_leader(ProviderKind::Codex, 5), 4);
-    assert_eq!(beside_leader(ProviderKind::Agy, 5), 0);
 }
 
 #[test]
@@ -337,15 +335,15 @@ async fn a_codex_helper_is_known_by_its_own_conversation() {
     // Codex says that one ended. The logs say which.
     let ended = json!({ "type": "item.completed",
         "item": { "type": "sub_agent_activity", "kind": "completed" } });
-    assert_eq!(codex_news(&ended), [HelperNews::OneEnded]);
-    let gone = registry.which_ended("chat", &logs);
+    assert_eq!(codex_news(&ended), [HelperNews::SeeLogs { by: None }]);
+    let gone = registry.see_logs("chat", None, &logs);
     let done = HelperNews::Ended {
         id: one.into(),
         state: HelperState::Done,
     };
     assert_eq!(gone, [done]);
     registry.hear("chat", &gone[0]);
-    assert!(registry.which_ended("chat", &logs).is_empty());
+    assert!(registry.see_logs("chat", None, &logs).is_empty());
     // More work brings it back; Stop refuses its next call.
     calls(one, "s1").await.unwrap();
     assert_eq!(registry.stop(one).as_deref(), Some("chat"));
@@ -358,9 +356,73 @@ async fn a_codex_helper_is_known_by_its_own_conversation() {
 }
 
 #[test]
-fn codex_is_told_how_many_helpers_it_may_start() {
+fn every_app_is_told_how_many_helpers_it_may_start() {
     let rules = helper_rules(ProviderKind::Codex, 3);
     assert!(rules.contains("collaboration.spawn_agent") && rules.contains("at most 3 at once"));
+    assert!(helper_rules(ProviderKind::Agy, 3).contains("invoke_subagent"));
     assert!(helper_rules(ProviderKind::ClaudeCode, 3).contains("with the Agent tool"));
     assert_eq!(helper_rules(ProviderKind::Codex, 0), "");
+}
+
+#[tokio::test]
+async fn antigravity_helpers_are_found_in_its_files_and_one_too_many_is_turned_away() {
+    let ws = TempWorkspace::new("agy-helpers");
+    let logs = codex_logs(&ws, ["01a2c40d-1fb3-7740", "01a2c40d-3c31-7210"]);
+    let folder = |id: &str| ws.dir.join("brain").join(id).join(".system_generated");
+    let says = |id: &str, last: Value| {
+        let logs = folder(id).join("logs");
+        std::fs::create_dir_all(&logs).unwrap();
+        std::fs::write(logs.join("transcript.jsonl"), format!("{{}}\n{last}\n")).unwrap();
+    };
+    let works = json!({ "type": "PLANNER_RESPONSE", "status": "DONE", "tool_calls": [{}] });
+    let done = json!({ "type": "PLANNER_RESPONSE", "status": "DONE", "content": "Done." });
+    let (lead, one, two, old) = ("aaaaaaaa-1", "bbbbbbbb-1", "bbbbbbbb-2", "bbbbbbbb-0");
+    let started = folder(lead).join("subagents");
+    std::fs::create_dir_all(&started).unwrap();
+    for (id, role, last) in [
+        (old, "Last week", &done),
+        (one, "Making the letters brighter", &works),
+        (two, "Slowing the boat down", &works),
+    ] {
+        let file = json!({ "conversationId": id, "subagentDescriptor": { "role": role } });
+        std::fs::write(started.join(format!("{id}.json")), file.to_string()).unwrap();
+        says(id, last.clone());
+    }
+    let registry = HelperRegistry::default();
+    let look = || {
+        let news = registry.see_logs("chat", Some(lead), &logs);
+        for one in &news {
+            registry.hear("chat", one);
+            if let HelperNews::Started { id, .. } = one {
+                registry.turn_away_above(1, id);
+            }
+        }
+        news.len()
+    };
+    assert_eq!(look(), 2, "the one of an earlier turn is over");
+    assert_eq!(look(), 0);
+    let calls = |id: &str| {
+        let caller = CallerContext {
+            session_id: Some("s0".into()),
+            log: Some(crate::usage_logs::AgentLog {
+                app: UsageApp::Agy,
+                by: cecil_store::usage::StartedBy::Cecil,
+                session: Some(id.to_string()),
+            }),
+            ..CallerContext::for_channel("mcp")
+        };
+        registry.as_who_calls(caller, &logs)
+    };
+    let first = calls(one).await.unwrap();
+    assert_eq!(
+        first.agent_name.as_deref(),
+        Some("Making the letters brighter")
+    );
+    assert_eq!(first.leader.as_deref(), Some("s0"));
+    assert_eq!(calls(lead).await.unwrap().session_id.as_deref(), Some("s0"));
+    let refused = calls(two).await.unwrap_err();
+    assert!(refused.to_string().contains("enough others"), "{refused}");
+    says(one, done);
+    assert_eq!(look(), 1);
+    assert!(registry.job_of(&format!("s0/{one}")).is_none(), "it left");
 }

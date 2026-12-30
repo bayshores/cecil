@@ -25,6 +25,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 - The timeline writes a name on a shot only when it has one; "Scene 1" and "Shot 3" are gone and the picture stands alone (#499).
 - Coming back to a video that changed while the person was gone shows up to three parts before and after on the big picture (#520).
 - Codex that cecil started may start helpers, as many as Settings allows, and each one is seen at its part with its job (#523). With "Agents at once" at 1 it gets none; before, it could start some that nobody saw.
+- Antigravity that cecil started may start helpers too (#524). It has no limit of its own: cecil refuses the calls of a helper that is one too many. Before, it could start some that nobody saw.
 
 ### Removed
 - `/swarm` no longer starts three equal agents, and the pick of one member of a team is gone: one agent leads and starts its own helpers (#519).

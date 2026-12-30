@@ -1,13 +1,13 @@
-//! The helpers of Codex. Each one is a conversation of its own that starts its own cecil, so its
-//! calls name that conversation and not the agent that leads.
+//! The helpers of Codex and Antigravity. Each one is a conversation of its own: its calls name that
+//! conversation, and its log says what it is for and when it is done.
 
 use std::io::{BufRead, BufReader, Read, Seek, SeekFrom};
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 use cecil_store::usage::UsageApp;
 use serde_json::Value;
 
-use super::{HelperNews, HelperRegistry, HelperState, MAX_HELPERS, STOPPED};
+use super::{Helper, HelperNews, HelperRegistry, HelperState, MAX_HELPERS, STOPPED, TOO_MANY};
 use crate::types::{AgentError, CallerContext};
 use crate::usage_logs::LogHomes;
 
@@ -15,14 +15,6 @@ use crate::usage_logs::LogHomes;
 const END_OF_LOG: i64 = 64 * 1024;
 /// The first line holds the model's whole instructions.
 const MAX_FIRST_LINE: u64 = 1024 * 1024;
-
-/// How a Codex agent starts a helper. Its tool stands beside the ones it can list, and it gives up
-/// when it looks for it there.
-pub(super) const HOW: &str = "by calling your tool collaboration.spawn_agent directly (exec cannot \
-    reach it and ALL_TOOLS does not list it)";
-/// Which words of the start the person reads.
-pub(super) const JOB_WORDS: &str = "Its task_name";
-pub(super) const JOB_EXAMPLE: &str = "making_the_letters_brighter";
 
 /// The news in one line of `codex exec --json`.
 pub fn codex_news(message: &Value) -> Vec<HelperNews> {
@@ -44,7 +36,7 @@ pub fn codex_news(message: &Value) -> Vec<HelperNews> {
                 .collect()
         }
         (Some("sub_agent_activity"), _) if item["kind"] == "completed" => {
-            vec![HelperNews::OneEnded]
+            vec![HelperNews::SeeLogs { by: None }]
         }
         _ => Vec::new(),
     }
@@ -73,8 +65,32 @@ fn job_in(log: &Path) -> Option<String> {
     (!job.is_empty()).then_some(job)
 }
 
-/// True when the last thing in the log is the end of its work.
-fn has_ended(log: &Path) -> bool {
+/// The folder where Antigravity keeps what belongs to one conversation.
+fn agy_folder(logs: &LogHomes, id: &str) -> PathBuf {
+    let own = logs.agy.with_file_name("brain").join(id);
+    own.join(".system_generated")
+}
+
+/// The helpers that the Antigravity conversation `by` started: the id and the job of each.
+fn agy_helpers(logs: &LogHomes, by: &str) -> Vec<(String, String)> {
+    let files = std::fs::read_dir(agy_folder(logs, by).join("subagents"));
+    let mut files: Vec<PathBuf> = (files.into_iter().flatten().flatten())
+        .map(|file| file.path())
+        .collect();
+    files.sort();
+    let read = |file: PathBuf| {
+        let helper: Value = serde_json::from_slice(&std::fs::read(file).ok()?).ok()?;
+        let id = helper["conversationId"].as_str()?.to_string();
+        let job = helper["subagentDescriptor"]["role"].as_str();
+        Some((id, job.unwrap_or_default().trim().to_string()))
+    };
+    files.into_iter().filter_map(read).collect()
+}
+
+/// True when the last thing in a helper's log is the end of its work.
+fn has_ended(logs: &LogHomes, id: &str) -> bool {
+    let log = (logs.find(UsageApp::Codex, id))
+        .unwrap_or_else(|| agy_folder(logs, id).join("logs/transcript.jsonl"));
     let end = || -> std::io::Result<Vec<u8>> {
         let mut file = std::fs::File::open(log)?;
         let long = file.metadata()?.len();
@@ -87,33 +103,65 @@ fn has_ended(log: &Path) -> bool {
     let mut lines = end.rsplit(|byte| *byte == b'\n');
     let last = lines.find(|line| !line.is_empty());
     last.and_then(|line| serde_json::from_slice::<Value>(line).ok())
-        .is_some_and(|line| line["payload"]["type"] == "task_complete")
+        .is_some_and(|line| {
+            let codex = line["payload"]["type"] == "task_complete";
+            // An answer of the model that calls no tool.
+            let agy = line["type"] == "PLANNER_RESPONSE" && line["status"] == "DONE";
+            codex || (agy && line["tool_calls"].as_array().is_none_or(Vec::is_empty))
+        })
 }
 
 impl HelperRegistry {
-    /// One helper of `run` ended, and Codex does not say which: their logs do.
-    pub(super) fn which_ended(&self, run: &str, logs: &LogHomes) -> Vec<HelperNews> {
-        let inner = self.inner();
-        let own = inner.helpers.iter().filter(|known| known.run == run);
-        let at_work = own.filter(|known| known.helper.state.is_at_work());
-        let at_work: Vec<_> = at_work.map(|known| known.helper.clone()).collect();
-        drop(inner);
-        let ended = at_work.into_iter().filter(|helper| {
-            (logs.find(UsageApp::Codex, &helper.id)).is_some_and(|log| has_ended(&log))
-        });
-        ended
-            .map(|helper| HelperNews::Ended {
-                id: helper.id,
+    /// What the logs say about the helpers of `run` since the last look: first who ended, then who
+    /// the conversation `by` started.
+    pub(super) fn see_logs(&self, run: &str, by: Option<&str>, logs: &LogHomes) -> Vec<HelperNews> {
+        let known: Vec<(bool, Helper)> = {
+            let inner = self.inner();
+            let all = inner.helpers.iter();
+            all.map(|known| (known.run == run, known.helper.clone()))
+                .collect()
+        };
+        let at_work = |(own, helper): &&(bool, Helper)| *own && helper.state.is_at_work();
+        let mut news: Vec<HelperNews> = (known.iter().filter(at_work))
+            .filter(|(_, helper)| has_ended(logs, &helper.id))
+            .map(|(_, helper)| HelperNews::Ended {
+                id: helper.id.clone(),
                 state: match helper.state {
                     HelperState::Stopping => HelperState::Stopped,
                     _ => HelperState::Done,
                 },
             })
-            .collect()
+            .collect();
+        let Some(by) = by else {
+            return news;
+        };
+        // One that ended before cecil heard of it belongs to an earlier turn.
+        let started = (agy_helpers(logs, by).into_iter())
+            .filter(|(id, _)| !known.iter().any(|(_, helper)| helper.id == *id))
+            .filter(|(id, _)| !has_ended(logs, id));
+        news.extend(started.map(|(id, job)| HelperNews::Started {
+            id,
+            job,
+            by: Some(by.to_string()),
+        }));
+        news
     }
 
-    /// The caller for a call out of the Codex conversation `thread`.
-    pub(super) fn codex_caller(
+    /// Helper `id` just started. With more than `most` at work it gets nothing to do.
+    pub(super) fn turn_away_above(&self, most: u8, id: &str) {
+        let mut inner = self.inner();
+        let Some(at) = inner.helpers.iter().position(|known| known.helper.id == id) else {
+            return;
+        };
+        let run = &inner.helpers[at].run;
+        let own = inner.helpers.iter().filter(|known| known.run == *run);
+        if own.filter(|known| known.helper.state.is_at_work()).count() > usize::from(most) {
+            inner.helpers[at].helper.state = HelperState::TooMany;
+        }
+    }
+
+    /// The caller for a call out of the conversation `thread`.
+    pub(super) fn conversation_caller(
         &self,
         thread: &str,
         mut caller: CallerContext,
@@ -137,6 +185,7 @@ impl HelperRegistry {
             HelperState::Stopping | HelperState::Stopped => {
                 return Err(AgentError::Stopped(STOPPED.to_string()));
             }
+            HelperState::TooMany => return Err(AgentError::Stopped(TOO_MANY.to_string())),
             // The agent that leads gave it more to do.
             state => {
                 if state != HelperState::Working {
@@ -169,7 +218,7 @@ impl HelperRegistry {
 }
 
 impl super::Inner {
-    /// The cecil session that stands for the Codex conversation `thread`: the one it has when
+    /// The cecil session that stands for the conversation `thread`: the one it has when
     /// `keep`, else `new`.
     fn session_of(&mut self, thread: &str, new: String, keep: bool) -> String {
         if let Some(at) = self.threads.iter().position(|(known, _)| known == thread) {

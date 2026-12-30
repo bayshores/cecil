@@ -4,6 +4,7 @@
 
 #![recursion_limit = "256"]
 
+mod acp_words;
 mod agent_env;
 mod ahead;
 pub mod approval_mode;

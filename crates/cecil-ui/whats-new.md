@@ -33,6 +33,7 @@ You can now see how much AI each video took and how much of your plan is left.
 - After an update, cecil opens the video you were in.
 - You can see what your agent did while you were gone.
 - Codex can now get other AI agents to help it.
+- Antigravity can now get other AI agents to help it.
 - You can watch the storyboard while it is being made.
 - You can see every try of a drawing and compare two.
 - Click a spot in a drawing and say what to change.
