@@ -6811,6 +6811,7 @@ mod tests {
                 running: 1,
                 at: String::new(),
                 why: Some("see the cut".into()),
+                next: None,
                 model: None,
                 role: None,
             }],

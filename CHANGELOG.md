@@ -11,6 +11,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 - `remix_song` cuts a song of the video into pieces and lays them in a new order in its own tempo: any of its drums, bass, singing and the rest, chopped, backward, faster or with an echo. Without pieces it answers a map of the song. The timeline shows every cut as a box in the song's parts, and a click tells its reason (#478).
 - Settings has a Usage page: one large number for the last 7, 30 or 90 days, each agent with what is left of its plan, bars per day, and the videos the tokens went into. A click on a day, an agent or a video shows only that. `/usage` in a video opens the page of that video (#474).
 - The panel shows the work as it goes on: what the agent does now, in its own words and for how long, and over it the last three things it did. Every edit is a row of the chat where it was made, with its Undo; a click opens what it saved. The separate view behind the Edits button is gone (#472).
+- While an agent thinks between two calls, the panel says what it does next, in its own words: the `next` it gave with its last call (#487).
 
 ### Fixed
 - Building the shots of an approved storyboard asks nothing before the rough cut, where the person sees them. What is really new is asked by the name of its shot, and that question no longer holds up the rough cut (#475).

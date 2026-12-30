@@ -390,26 +390,9 @@ pub async fn dispatch(
         caller.client.as_deref(),
         project_id.as_deref(),
     );
-    let scene_hint = input
-        .get("scene")
-        .or_else(|| input.get("sceneId"))
-        .and_then(Value::as_str);
-    let layer_hint = input
-        .get("layer")
-        .or_else(|| input.get("layerId"))
-        .and_then(Value::as_str);
-    let time_hint = input.get("at").and_then(Value::as_f64);
-    let why_hint = input.get("why").and_then(Value::as_str);
-    svc.crew().presence_start(
-        svc,
-        &member,
-        project_id.as_deref(),
-        shown_name,
-        scene_hint,
-        layer_hint,
-        time_hint,
-        why_hint,
-    );
+    let hints = crate::crew::CallHints::of(&input);
+    svc.crew()
+        .presence_start(svc, &member, project_id.as_deref(), shown_name, hints);
 
     // 2. Enforce hold and checkpoint stop gates on mutating calls.
     if is_mutating_call(verb, &input) {
@@ -429,15 +412,8 @@ pub async fn dispatch(
             state_for_gate = settled;
         }
         if let Err(gate_err) = check_write_gate(&state_for_gate, &hold, &caller) {
-            svc.crew().presence_done(
-                svc,
-                &member,
-                project_id.as_deref(),
-                shown_name,
-                scene_hint,
-                layer_hint,
-                time_hint,
-            );
+            svc.crew()
+                .presence_done(svc, &member, project_id.as_deref(), shown_name, hints);
             return Err(gate_err);
         }
     }
@@ -445,21 +421,14 @@ pub async fn dispatch(
     // 3. Dispatch to the verb handler.
     let result = run_verb(svc, verb, &input, &caller).await;
 
-    svc.crew().presence_done(
-        svc,
-        &member,
-        project_id.as_deref(),
-        shown_name,
-        scene_hint,
-        layer_hint,
-        time_hint,
-    );
+    svc.crew()
+        .presence_done(svc, &member, project_id.as_deref(), shown_name, hints);
     if caller.channel != "desktop" {
         svc.crew().record_call(
             &member,
             project_id.as_deref(),
             shown_name,
-            why_hint,
+            hints.why,
             result.as_ref().is_ok_and(|r| r.ok),
             result
                 .as_ref()

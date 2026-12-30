@@ -90,7 +90,7 @@ where
     // The agent's own words for what it does now, and between two calls what the person sees next.
     let why = works.then(|| running_step(state)).flatten();
     let why = why.and_then(|step| crate::drawer::step_row_copy(step).1);
-    let next = why.or_else(|| state.next_to_see().filter(|_| works).map(str::to_string));
+    let next = why.or_else(|| state.next_to_see().filter(|_| works).map(Into::into));
     let next = div()
         .pl(px(BAR_ROOM))
         .child(render_words("panel-next-room", next, &theme));

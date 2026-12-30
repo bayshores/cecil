@@ -9,12 +9,12 @@ outline on layers you changed until a `look` covers them. From the command line 
 range, `status` says `pointing …`.
 
 Every tool also takes `why` (the reason for this call) and `next` (what you do after it), a few
-words each. The agent pane shows them under the call. With two or more agents at work it shows one
+words each. The agent pane shows `why` while the call runs. While you think it says `next` as "Next,
+I'll ...", so write it like "fix the title's contrast". With two or more agents at work it shows one
 card per agent (its `why` or your plan's step now when you set the plan, and the call running).
 While you `look`, the frames you get show under the video; a render shows its progress on the stage.
 A note the person writes to one agent comes only with that agent's next call (`[inbox] N3: ...`).
-`why` and `next` change nothing
-in the project:
+`why` and `next` change nothing in the project:
 
 ```json
 {"tool":"check","why":"see what blocks a final render","next":"fix the title's contrast"}
