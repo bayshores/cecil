@@ -1305,6 +1305,7 @@ fn step_group_label(summary: &str, count: usize) -> String {
         "Writing the plan" => format!("Updated plan ({count})"),
         "Inspecting layers" => format!("Inspected layers ({count})"),
         "Searching library" => format!("Searched library ({count})"),
+        "A helper is on it" => format!("{count} helpers got to work on it"),
         other => format!("{other} ({count})"),
     }
 }
@@ -1323,6 +1324,7 @@ fn step_group_running_label(summary: &str, count: usize) -> String {
         "Writing the plan" => format!("Updating plan ({count})"),
         "Inspecting layers" => format!("Inspecting layers ({count})"),
         "Searching library" => format!("Searching library ({count})"),
+        "A helper is on it" => format!("{count} helpers are on it"),
         other => format!("{other} ({count})"),
     }
 }

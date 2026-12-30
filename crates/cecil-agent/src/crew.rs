@@ -728,6 +728,8 @@ pub struct CallHints<'a> {
     pub time: Option<f64>,
     pub why: Option<&'a str>,
     pub next: Option<&'a str>,
+    /// What a helper is for, in its leader's words.
+    pub job: Option<&'a str>,
 }
 
 impl<'a> CallHints<'a> {
@@ -739,6 +741,7 @@ impl<'a> CallHints<'a> {
             time: input.get("at").and_then(Value::as_f64),
             why: text("why"),
             next: text("next"),
+            job: None,
         }
     }
 }
@@ -1110,7 +1113,7 @@ impl CrewRegistry {
                 why: clean_why(hints.why),
                 next: clean_why(hints.next),
                 model: env_presence_field("CECIL_AGENT_MODEL"),
-                role: env_presence_field("CECIL_AGENT_ROLE"),
+                role: clean_why(hints.job).or_else(|| env_presence_field("CECIL_AGENT_ROLE")),
             };
             guard.live.insert(member.id.clone(), p.clone());
             if guard.live.len() > MAX_PRESENCE_KEPT
@@ -1178,7 +1181,10 @@ impl CrewRegistry {
                 model,
                 role,
             };
-            guard.live.insert(member.id.clone(), p.clone());
+            // One that left while this call ran does not come back.
+            if let Some(live) = guard.live.get_mut(&member.id) {
+                *live = p.clone();
+            }
             p
         };
         svc.emit_event(json!({
@@ -1187,6 +1193,23 @@ impl CrewRegistry {
             "presence": presence,
         }));
         presence
+    }
+
+    /// A helper is done: it is on no video anymore, unlike an agent that thinks between two calls.
+    pub fn helper_left(&self, svc: &AgentService, helper: &str) {
+        let gone = {
+            let mut guard = self.inner.write().expect("crew lock poisoned");
+            let mut sessions = guard.session_map.iter();
+            let own = |(session, _): &(&String, &String)| {
+                (session.rsplit_once('/')).is_some_and(|(_, id)| id == helper)
+            };
+            let member = sessions.find(own).map(|(_, member)| member.clone());
+            member.and_then(|member| guard.live.remove(&member))
+        };
+        if let Some(gone) = gone {
+            let on = gone.project_id.as_deref();
+            svc.emit_event(json!({ "type": "presence", "projectId": on, "left": gone.agent_id }));
+        }
     }
 
     /// Keep one finished call for the app's crew view: at most `MAX_RECENT_CALLS` across all

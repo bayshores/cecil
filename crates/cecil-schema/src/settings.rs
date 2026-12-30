@@ -235,8 +235,9 @@ impl Default for ExportSettings {
     }
 }
 
+/// The agent the person talks with, and four helpers.
 fn default_max_helper_agents() -> u8 {
-    2
+    5
 }
 
 /// Render and preview cache compute settings (`settings.compute`).

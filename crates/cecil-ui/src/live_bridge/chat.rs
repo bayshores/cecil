@@ -663,6 +663,10 @@ pub(super) fn start_agent_run<'a>(
             stream: true,
             watches_video,
             side_chat,
+            helpers: match side_chat {
+                true => 0,
+                false => cecil_agent::helpers::beside_leader(settings.compute.max_helper_agents),
+            },
             env_overrides: agent_process_env(&service.config().data_dir, &agent_env),
         };
 
@@ -692,6 +696,7 @@ pub(super) fn start_agent_run<'a>(
                 &mut notes,
             )
             .await;
+            svc_bg.helpers_ended(&thread_id);
             match outcome {
                 Ok(result) => {
                     // Guard against providers that exit cleanly without emitting an End event.

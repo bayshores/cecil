@@ -3773,7 +3773,7 @@ fn known_tool_words(name: &str) -> Option<&'static str> {
             "Searching the web"
         }
         "ToolSearch" => "Loading tools",
-        "invoke_subagent" => "Running helper",
+        "Agent" | "invoke_subagent" => "A helper is on it",
         _ => return None,
     })
 }

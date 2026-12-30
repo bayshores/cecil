@@ -21,6 +21,7 @@ use tokio::sync::{mpsc, watch};
 use cecil_store::usage::{PlanLimit, UsageApp};
 
 pub use crate::agent_env::{PARENT_SESSION_ENV_VARS, apply_env_flag, sanitized_agent_env};
+use crate::helpers::{HelperNews, TurnHelpers};
 use crate::types::AgentError;
 use crate::usage_told::claude_limits;
 
@@ -207,6 +208,9 @@ pub struct ProviderConfig {
     /// The turn answers in a side chat: it may look and never change (`side_call`).
     #[serde(default)]
     pub side_chat: bool,
+    /// How many helper agents it may have at work at once; 0: it works alone.
+    #[serde(default)]
+    pub helpers: u8,
     #[serde(default)]
     pub env_overrides: BTreeMap<String, String>,
 }
@@ -244,6 +248,8 @@ pub enum ChatStreamEvent {
     Problem {
         text: String,
     },
+    /// A helper started or ended, or a tool call is known to be a helper's.
+    Helper(HelperNews),
     /// How much of the person's plan is used.
     Limits {
         limits: Vec<PlanLimit>,
@@ -263,7 +269,7 @@ pub enum ChatStreamEvent {
 }
 
 /// Final summary of a completed provider turn.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ProviderTurnResult {
     pub ok: bool,
@@ -272,6 +278,27 @@ pub struct ProviderTurnResult {
     pub session: Option<String>,
     pub signed_out: bool,
     pub cancelled: bool,
+}
+
+impl ProviderTurnResult {
+    /// Keeps what an event says about the end of the turn.
+    fn hear(&mut self, event: &ChatStreamEvent) {
+        match event {
+            ChatStreamEvent::Session { id } => self.session = Some(id.clone()),
+            ChatStreamEvent::End {
+                ok,
+                text,
+                error,
+                signed_out,
+            } => {
+                self.ok = *ok;
+                self.text = text.clone();
+                self.error = error.clone();
+                self.signed_out = *signed_out;
+            }
+            _ => {}
+        }
+    }
 }
 
 /// Return true when command output indicates an app is signed out or missing credentials.
@@ -388,19 +415,16 @@ pub fn build_claude_args(config: &ProviderConfig, prompt: &str) -> Vec<String> {
     );
     args.push("--strict-mcp-config".to_string());
     args.push("--tools".to_string());
-    args.push(if read_mode {
-        CLAUDE_READ_TOOLS.join(",")
-    } else {
-        String::new()
-    });
+    let read = CLAUDE_READ_TOOLS.iter().filter(|_| read_mode);
+    let own: Vec<&str> = (read.copied())
+        .chain((config.helpers > 0).then_some("Agent"))
+        .collect();
+    args.push(own.join(","));
     args.push("--allowedTools".to_string());
-    let mut allowed = vec!["mcp__cecil".to_string()];
-    if read_mode {
-        allowed.extend(CLAUDE_READ_TOOLS.iter().map(|tool| (*tool).to_string()));
-    }
-    args.push(allowed.join(","));
+    args.push([&["mcp__cecil"], &own[..]].concat().join(","));
     args.push("--append-system-prompt".to_string());
-    args.push(rules_of(config).to_string());
+    let about_helpers = crate::helpers::helper_rules(config.helpers);
+    args.push(format!("{}{about_helpers}", rules_of(config)));
     if let Some(model) = &config.model {
         args.push("--model".to_string());
         args.push(model.clone());
@@ -438,6 +462,16 @@ pub fn parse_claude_stream_line(line: &str) -> Vec<ChatStreamEvent> {
     let Ok(parsed) = serde_json::from_str::<Value>(line.trim()) else {
         return Vec::new();
     };
+    let news = crate::helpers::claude_news(&parsed);
+    let mut events: Vec<_> = news.into_iter().map(ChatStreamEvent::Helper).collect();
+    // A helper's own words are for its leader, not for the person.
+    if !crate::helpers::is_from_helper(&parsed) {
+        events.extend(claude_events(&parsed));
+    }
+    events
+}
+
+fn claude_events(parsed: &Value) -> Vec<ChatStreamEvent> {
     let kind = parsed.get("type").and_then(Value::as_str).unwrap_or("");
     match kind {
         "system" => {
@@ -1737,6 +1771,10 @@ where
     ] {
         apply_env_flag(&mut child_env, &mut effective_config.mcp.env, key, on);
     }
+    if config.helpers > 0 {
+        let most = config.helpers.to_string();
+        child_env.insert("CLAUDE_CODE_MAX_CONCURRENT_SUBAGENTS".to_string(), most);
+    }
     let config = &effective_config;
     // Claude Code takes the chat's rules as a system prompt (`build_claude_args`).
     let ruled = (config.kind != ProviderKind::ClaudeCode)
@@ -1842,12 +1880,13 @@ where
     let mut unread: Vec<String> = Vec::new();
     let mut notes_open = talks;
     let mut cancel_open = true;
-    let mut session = config.session.clone();
-    let mut final_text = String::new();
-    let mut final_error: Option<String> = None;
-    let mut final_ok = false;
-    let mut signed_out = false;
+    let mut helpers = TurnHelpers::default();
+    let mut last_answer: Option<String> = None;
     let mut cancelled = false;
+    let mut result = ProviderTurnResult {
+        session: config.session.clone(),
+        ..Default::default()
+    };
 
     loop {
         tokio::select! {
@@ -1884,29 +1923,31 @@ where
                                 unread.retain(|id| message["uuid"] != json!(id));
                             }
                             if message["type"] == json!("result") {
-                                // A note that missed this answer gets its own: keep listening.
-                                if message["is_error"] != json!(true) && !unread.is_empty() {
+                                // A note that missed this answer gets its own, and helpers at
+                                // work are not done: keep listening.
+                                let waits = !unread.is_empty() || helpers.at_work();
+                                if message["is_error"] != json!(true) && waits {
                                     continue;
                                 }
                                 stdin = None;
                             }
                         }
+                        // What a helper found can still be on its way to the agent: after helpers
+                        // the last answer counts, not the first.
+                        if helpers.any() && crate::helpers::is_answer(&text) {
+                            last_answer = Some(text);
+                            continue;
+                        }
                         for event in parser.push(&text) {
-                            match &event {
-                                ChatStreamEvent::Session { id } => session = Some(id.clone()),
-                                ChatStreamEvent::End { ok, text, error, signed_out: so } => {
-                                    final_ok = *ok;
-                                    final_text = text.clone();
-                                    final_error = error.clone();
-                                    signed_out = *so;
-                                }
-                                _ => {}
+                            if let ChatStreamEvent::Helper(news) = &event {
+                                helpers.hear(news);
                             }
+                            result.hear(&event);
                             on_event(event);
                         }
                     }
                     Err(e) => {
-                        final_error = Some(e.to_string());
+                        result.error = Some(e.to_string());
                         break;
                     }
                 }
@@ -1918,35 +1959,19 @@ where
     let exit_code = status.and_then(|s| s.code());
     let stderr_text = stderr_task.await.unwrap_or_default();
 
-    for event in parser.finish(exit_code, &stderr_text) {
-        if let ChatStreamEvent::End {
-            ok,
-            text,
-            error,
-            signed_out: so,
-        } = &event
-        {
-            final_ok = *ok;
-            final_text = text.clone();
-            final_error = error.clone();
-            signed_out = *so;
-        }
+    let mut rest = parser.push(&last_answer.unwrap_or_default());
+    rest.extend(parser.finish(exit_code, &stderr_text));
+    for event in rest {
+        result.hear(&event);
         on_event(event);
     }
 
     if cancelled {
-        final_ok = false;
-        final_error = Some(format!("{} stopped.", config.kind.label()));
+        result.ok = false;
+        result.cancelled = true;
+        result.error = Some(format!("{} stopped.", config.kind.label()));
     }
-
-    Ok(ProviderTurnResult {
-        ok: final_ok,
-        text: final_text,
-        error: final_error,
-        session,
-        signed_out,
-        cancelled,
-    })
+    Ok(result)
 }
 
 /// The id of the opened ACP session's thinking-level option, when it lists `effort`.
@@ -1997,6 +2022,7 @@ mod tests {
             stream: true,
             watches_video: false,
             side_chat: false,
+            helpers: 0,
             env_overrides: BTreeMap::new(),
         }
     }
@@ -2657,6 +2683,55 @@ cat > /dev/null
         let result = result.expect("the turn ended").expect("stub turn");
         assert_eq!((result.ok, result.text.as_str()), (true, "Two"));
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// The first answers come while a helper works, and right after it ended but before the agent
+    /// heard from it. Only the last one ends the turn.
+    #[tokio::test]
+    async fn a_turn_goes_on_until_its_helpers_are_done() {
+        let dir = std::env::temp_dir().join(format!("cecil-helpers-{}", uuid::Uuid::new_v4()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let mut cfg = test_config(ProviderKind::ClaudeCode, &dir);
+        cfg.program = dir.join("claude-stub");
+        cfg.helpers = 4;
+        cecil_platform::shell::write_script(
+            &cfg.program,
+            r#"#!/bin/sh
+read -r first
+printf '%s' "$CLAUDE_CODE_MAX_CONCURRENT_SUBAGENTS" > "$(dirname "$0")/limit"
+echo '{"type":"system","subtype":"task_started","task_type":"local_agent","task_id":"h1","description":"Making the letters brighter"}'
+echo '{"type":"result","subtype":"success","is_error":false,"result":"One is at work"}'
+echo '{"type":"system","subtype":"task_notification","task_id":"h1","status":"completed"}'
+echo '{"type":"result","subtype":"success","is_error":false,"result":"Still waiting"}'
+cat > /dev/null
+echo '{"type":"result","subtype":"success","is_error":false,"result":"All done"}'
+"#,
+        )
+        .unwrap();
+        let (_tx, rx) = watch::channel(false);
+        let mut ends = Vec::new();
+        let mut none = mpsc::unbounded_channel().1;
+        let hear = |event| {
+            if let ChatStreamEvent::End { text, .. } = event {
+                ends.push(text);
+            }
+        };
+        let turn = run_provider_turn(&cfg, "Hit harder", hear, rx, &mut none);
+        let result = tokio::time::timeout(Duration::from_secs(5), turn).await;
+        let result = result.expect("the turn ended").expect("stub turn");
+        assert_eq!((result.ok, result.text.as_str()), (true, "All done"));
+        assert_eq!(ends, ["All done"]);
+        assert_eq!(std::fs::read_to_string(dir.join("limit")).unwrap(), "4");
+        let _ = std::fs::remove_dir_all(&dir);
+
+        let args = |helpers: u8| {
+            cfg.helpers = helpers;
+            build_claude_args(&cfg, "Hit harder").join(" ")
+        };
+        let mut args = args;
+        let (on, off) = (args(2), args(0));
+        assert!(on.contains("--allowedTools mcp__cecil,Agent") && on.contains("at most 2 at once"));
+        assert!(!off.contains("Agent tool") && !off.contains("mcp__cecil,Agent"));
     }
 
     #[tokio::test]

@@ -137,12 +137,12 @@ pub enum PerfPreset {
 impl PerfPreset {
     pub const ALL: [Self; 3] = [Self::Quiet, Self::Balanced, Self::Max];
 
-    /// Frames rendered at once (0 = cecil picks), percent of memory kept free, helper agents.
+    /// Frames rendered at once (0 = cecil picks), percent of memory kept free, agents at once.
     pub fn values(self) -> (u8, u8, u8) {
         match self {
             Self::Quiet => (2, 35, 1),
-            Self::Balanced => (0, 20, 2),
-            Self::Max => (8, 10, 4),
+            Self::Balanced => (0, 20, 5),
+            Self::Max => (8, 10, 5),
         }
     }
 

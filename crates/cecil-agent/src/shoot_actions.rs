@@ -66,8 +66,7 @@ impl Call {
         // With a team at work, another agent's call may have taken the line already.
         let spoke = self.svc.shoots().spoke.load(Ordering::Relaxed);
         // What the person writes to another agent does not end this one's film.
-        let session = self.caller.session_id.as_deref();
-        let to_me = |line: &&Value| crate::note::is_for(line, session);
+        let to_me = |line: &&Value| crate::note::is_for(line, &self.caller);
         let wrote = spoke
             || state
                 .inbox

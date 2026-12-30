@@ -147,6 +147,12 @@ pub struct CallerContext {
     /// The call comes from a side chat: it may look and never change (`side_call`).
     #[serde(default)]
     pub side_chat: bool,
+    /// The app's own id for this tool call: says which helper makes it (`helpers`).
+    #[serde(default)]
+    pub call_id: Option<String>,
+    /// The session of the agent that started this one, for a helper. Never read from the wire.
+    #[serde(skip)]
+    pub leader: Option<String>,
     pub meter_file: Option<PathBuf>,
     /// The agent's own log, where cecil reads how many tokens it used.
     #[serde(default)]
@@ -171,6 +177,8 @@ impl Default for CallerContext {
             force_stop: false,
             watches_video: false,
             side_chat: false,
+            call_id: None,
+            leader: None,
             meter_file: None,
             log: None,
             approved: None,

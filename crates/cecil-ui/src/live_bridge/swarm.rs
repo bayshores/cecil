@@ -178,6 +178,8 @@ pub(super) async fn launch_swarm_on_project(
             stream: true,
             watches_video,
             side_chat: false,
+            // A team is the helpers already.
+            helpers: 0,
             env_overrides,
         };
         service.swarm().update_worker_status(
