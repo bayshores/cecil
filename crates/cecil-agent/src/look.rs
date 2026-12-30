@@ -689,6 +689,18 @@ pub(crate) fn draw_small(
 /// High enough that small text stays readable; keeps sheets of footage from growing like PNG.
 const LOOK_JPEG_QUALITY: u8 = 85;
 
+/// Keeps the pictures of `look` under the limit the person set, once after a call.
+pub(crate) fn prune_pictures(svc: &AgentService) {
+    let limit = svc
+        .dashboard_state()
+        .settings()
+        .compute
+        .frame_cache_megabytes;
+    let limit = limit * cecil_store::MEGABYTE;
+    let now = Utc::now().timestamp_millis().max(0) as u64;
+    let _ = CachePruner::new(&svc.config().data_dir).prune_look(Some(limit), None, now);
+}
+
 pub(crate) fn cache_picture(
     data_dir: &Path,
     project_id: &str,
@@ -701,7 +713,6 @@ pub(crate) fn cache_picture(
     let stamp = Utc::now().timestamp_millis();
     let path = dir.join(format!("{mode}-r{rev}-{stamp}.jpg"));
     write_still_image(frame, &path, Some(LOOK_JPEG_QUALITY))?;
-    let _ = pruner.prune_look(None, None, stamp.max(0) as u64);
     Ok(path)
 }
 
@@ -909,9 +920,6 @@ async fn ensure_watch_video(
             )));
         }
         cecil_store::atomic::move_into_place(&tmp, &out_bg)?;
-        let pruner = CachePruner::new(&data_dir_bg);
-        let now_ms = Utc::now().timestamp_millis().max(0) as u64;
-        let _ = pruner.prune_look(None, None, now_ms);
         Ok::<_, AgentError>(probe_watch_video(&out_bg, duration, fallback_w, fallback_h))
     })
     .await
@@ -2495,6 +2503,31 @@ mod tests {
         let look_dir = CachePruner::new(&root).look_dir();
         assert_eq!(dir.parent(), Some(look_dir.as_path()));
         assert_eq!(dir.file_name().and_then(|s| s.to_str()), Some("watch"));
+    }
+
+    /// The limit in Settings > Storage is the one that counts.
+    #[tokio::test]
+    async fn the_pictures_keep_to_the_limit_the_person_set() {
+        let root = std::env::temp_dir().join(format!("cecil-pictures-{}", uuid::Uuid::new_v4()));
+        let store = Arc::new(cecil_store::ProjectStore::open(&root).unwrap());
+        let svc = AgentService::new(store, ServiceConfig::new(root.clone())).unwrap();
+        let dir = CachePruner::new(&root).look_dir().join("spot");
+        fs::create_dir_all(&dir).unwrap();
+        let hour_ago = std::time::SystemTime::now() - std::time::Duration::from_secs(3600);
+        for name in ["a.jpg", "b.jpg"] {
+            let file = fs::File::create(dir.join(name)).unwrap();
+            file.set_len(40_000_000).unwrap();
+            file.set_modified(hour_ago).unwrap();
+        }
+        let left = || fs::read_dir(&dir).unwrap().count();
+        prune_pictures(&svc);
+        assert_eq!(left(), 2, "80 MB is under the usual limit");
+        let mut settings = svc.dashboard_state().settings();
+        settings.compute.frame_cache_megabytes = 64;
+        (svc.dashboard_state().replace_settings(settings).await).unwrap();
+        prune_pictures(&svc);
+        assert_eq!(left(), 1);
+        let _ = fs::remove_dir_all(&root);
     }
 
     #[test]

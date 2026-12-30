@@ -28,6 +28,8 @@ the screen is not clear yet.
 | C11 No accidents | An answer, a stop or a delete needs a click, or a key with Cmd | A single letter that approves |
 | C12 Plain words | "I made a rough version of your video." | Codes, file paths, "checkpoint", "rev 12" |
 | C13 The smallest window | Stop, Send and every answer in view, or one scroll away | A note box below the edge |
+| C14 Three levels | One very large number, word or picture leads; then the parts, each with its own picture or number; then plain rows | A list where every line has the same size and weight |
+| C15 Only what is true | A number is what the button beside it really changes; a setting is read by the code it names | A size counted in another folder, a choice nobody reads |
 
 Power stays: a rule may move something one click away, never take it out. The keyboard, VoiceOver and
 the commands (`Cmd+K`) still reach it.

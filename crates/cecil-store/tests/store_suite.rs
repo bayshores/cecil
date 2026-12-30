@@ -1198,6 +1198,11 @@ fn pruners_cover_all_five_bounded_disk_caches() {
     write_sized_file_with_age(&final_render, 1000, 400);
     write_sized_file_with_age(&custom_out, 1000, 500);
 
+    // What emptying the renders frees is only the old draft and its captions; the finished video
+    // and the newest draft of each video stay.
+    let sizes = pruner.sizes();
+    assert_eq!((sizes.drafts, sizes.kept_videos), (600, 2000));
+
     let mut busy = HashSet::new();
     busy.insert("R2".to_string());
     let opts = DraftRenderPruneOptions {

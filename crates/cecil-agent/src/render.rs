@@ -15,14 +15,14 @@ use cecil_render_gpu::export::{
     ExportProgressTracker, ExportRuntime, PlaybackDirection, RenderQualityTier, run_export_job,
 };
 use cecil_render_gpu::ffmpeg_pipe::{
-    AudioMuxInput, FinishedJobSample, FrameRenderer, RgbaFrameBuffer, SegmentCache, estimate_words,
+    AudioMuxInput, FinishedJobSample, FrameRenderer, RgbaFrameBuffer, estimate_words,
     render_estimate, sidecar_path,
 };
 use cecil_render_gpu::{
     CompositorFrameRenderer, FfmpegPipeConfig, RenderError, RenderFrameOptions,
 };
 use cecil_schema::{Document, LayerType, Scene, VideoEncoder, VideoQuality};
-use cecil_store::{CachePruner, DraftRenderPruneOptions};
+use cecil_store::{CachePruner, DraftRenderPruneOptions, MEGABYTE};
 use cecil_text::FontRegistry;
 use chrono::Utc;
 use serde_json::{Value, json};
@@ -2110,8 +2110,8 @@ async fn plan_render(
         preview_fast,
         scene.shutter_angle.or(doc.shutter_angle),
     )?;
-    let seg_cache_dir = svc.config().data_dir.join("cache").join("segments");
-    let _ = SegmentCache::new(&seg_cache_dir, 512 * 1024 * 1024);
+    let compute = svc.dashboard_state().settings().compute;
+    let previews = CachePruner::new(&svc.config().data_dir).segments_dir();
 
     let mut options = ExportOptions::mp4(output_path.clone());
     options.format = format;
@@ -2212,7 +2212,8 @@ async fn plan_render(
     };
     options.project_name = Some(doc.name.clone());
     options.revision = Some(rev);
-    options.segment_cache_dir = Some(seg_cache_dir);
+    options.segment_cache_dir = compute.preview_cache.then_some(previews);
+    options.segment_cache_max_bytes = compute.preview_cache_megabytes * MEGABYTE;
     (
         options.video_quality,
         options.video_mbps,
@@ -2675,8 +2676,9 @@ async fn draw(svc: &AgentService, plan: Plan) {
             })
             .await;
             let pruner = CachePruner::new(&svc.config().data_dir);
+            let limit = (svc.dashboard_state().settings().compute).render_cache_megabytes;
             let _ =
-                pruner.prune_renders_throttled(&DraftRenderPruneOptions::default(), finished_ms);
+                pruner.prune_renders_throttled(&DraftRenderPruneOptions::keep(limit), finished_ms);
             svc.emit_event(json!({
                 "type": "render_completed",
                 "jobId": job_id,

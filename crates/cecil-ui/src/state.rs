@@ -1512,6 +1512,9 @@ pub struct SettingsState {
     pub storage_used_label: String,
     pub render_cache_mb: u32,
     pub render_cache_used_bytes: u64,
+    /// Finished videos in cecil's own folder: clearing keeps them.
+    #[serde(default)]
+    pub kept_videos_bytes: u64,
     pub preview_cache_enabled: bool,
     pub preview_cache_mb: u32,
     pub preview_cache_used_bytes: u64,
@@ -1621,6 +1624,7 @@ impl Default for SettingsState {
             storage_used_label: "420 MB".to_string(),
             render_cache_mb: 2048,
             render_cache_used_bytes: 0,
+            kept_videos_bytes: 0,
             preview_cache_enabled: true,
             preview_cache_mb: 1024,
             preview_cache_used_bytes: 0,

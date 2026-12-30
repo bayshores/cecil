@@ -421,7 +421,7 @@ fn performance_face(rect: Rect, state: &AppState, theme: &CecilTheme) -> TileFac
 }
 
 /// "18 GB", "850 MB", "1.4 GB".
-fn round_size(bytes: u64) -> String {
+pub(crate) fn round_size(bytes: u64) -> String {
     let (value, unit) = if bytes >= 1_000_000_000 {
         (bytes as f64 / 1e9, "GB")
     } else {

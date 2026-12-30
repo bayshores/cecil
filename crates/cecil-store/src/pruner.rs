@@ -115,6 +115,16 @@ pub struct DraftRenderPruneOptions {
     pub busy_jobs: HashSet<String>,
 }
 
+impl DraftRenderPruneOptions {
+    /// Keeps up to `megabytes` of drafts.
+    pub fn keep(megabytes: u64) -> Self {
+        Self {
+            limit_bytes: megabytes * MEGABYTE,
+            ..Self::default()
+        }
+    }
+}
+
 impl Default for DraftRenderPruneOptions {
     fn default() -> Self {
         Self {
@@ -144,8 +154,46 @@ struct RenderGroup {
 /// - Any `.tmp` file currently being written or unrecognized filename
 /// - Any render saved to a custom `out` folder outside `root`
 pub fn prune_draft_renders(root: &Path, opts: &DraftRenderPruneOptions) -> PruneReport {
+    let drafts = old_drafts(render_groups(root, opts));
+    let mut total: u64 = drafts.iter().map(|(group, _)| group.bytes).sum();
+    let mut report = PruneReport::default();
+    for (group, newest) in &drafts {
+        if total <= opts.limit_bytes {
+            break;
+        }
+        if *newest || opts.busy_jobs.contains(&group.job_id) {
+            continue;
+        }
+        for file in &group.files {
+            let _ = fs::remove_file(file);
+        }
+        total = total.saturating_sub(group.bytes);
+        report.bytes = report.bytes.saturating_add(group.bytes);
+        report.count += 1;
+    }
+    report
+}
+
+/// The draft renders, oldest first, each with whether it is the newest one of its project.
+fn old_drafts(groups: Vec<RenderGroup>) -> Vec<(RenderGroup, bool)> {
+    let mut drafts: Vec<RenderGroup> = groups;
+    drafts.retain(|group| group.quality == "draft");
+    drafts.sort_by_key(|group| group.mtime);
+    let mut seen = HashSet::new();
+    let mut drafts: Vec<(RenderGroup, bool)> = (drafts.into_iter().rev())
+        .map(|group| {
+            let newest = seen.insert(group.folder.clone());
+            (group, newest)
+        })
+        .collect();
+    drafts.reverse();
+    drafts
+}
+
+/// Every render in the folder that has a name cecil gives.
+fn render_groups(root: &Path, opts: &DraftRenderPruneOptions) -> Vec<RenderGroup> {
     let Ok(folders) = fs::read_dir(root) else {
-        return PruneReport::default();
+        return Vec::new();
     };
 
     // Renders lie in the folder itself; older ones in a folder for each project.
@@ -182,46 +230,7 @@ pub fn prune_draft_renders(root: &Path, opts: &DraftRenderPruneOptions) -> Prune
         group.mtime = group.mtime.max(mtime_ms(&meta));
     }
 
-    let mut drafts: Vec<RenderGroup> = groups
-        .into_values()
-        .filter(|g| g.quality == "draft")
-        .collect();
-    let mut total: u64 = drafts.iter().map(|g| g.bytes).sum();
-    if total <= opts.limit_bytes {
-        return PruneReport::default();
-    }
-
-    // Track the newest draft per project folder (index in `drafts` after sorting by mtime).
-    drafts.sort_by_key(|g| g.mtime);
-    let mut newest_index_by_folder: HashMap<&str, usize> = HashMap::new();
-    for (idx, group) in drafts.iter().enumerate() {
-        match newest_index_by_folder.get(group.folder.as_str()) {
-            Some(&prev_idx) if drafts[prev_idx].mtime >= group.mtime => {}
-            _ => {
-                newest_index_by_folder.insert(group.folder.as_str(), idx);
-            }
-        }
-    }
-
-    let mut report = PruneReport::default();
-    for (idx, group) in drafts.iter().enumerate() {
-        if total <= opts.limit_bytes {
-            break;
-        }
-        if newest_index_by_folder.get(group.folder.as_str()) == Some(&idx) {
-            continue;
-        }
-        if opts.busy_jobs.contains(&group.job_id) {
-            continue;
-        }
-        for file in &group.files {
-            let _ = fs::remove_file(file);
-        }
-        total = total.saturating_sub(group.bytes);
-        report.bytes = report.bytes.saturating_add(group.bytes);
-        report.count += 1;
-    }
-    report
+    groups.into_values().collect()
 }
 
 /// Throttle guard ensuring draft render pruning runs at most once per minute (never on launch).
@@ -380,6 +389,39 @@ pub fn trim_lru_cache_dir(dir: &Path, opts: &LruTrimOptions) -> StoreResult<Prun
     Ok(report)
 }
 
+/// The unit of the limits a person sets, as Finder counts it.
+pub const MEGABYTE: u64 = 1_000_000;
+
+/// How large the caches are, in bytes.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct CacheSizes {
+    /// Draft videos that emptying the renders deletes.
+    pub drafts: u64,
+    /// Finished videos in cecil's own folder and the newest draft of each video: never deleted.
+    pub kept_videos: u64,
+    pub frames: u64,
+    pub previews: u64,
+}
+
+/// The files that end in `end`, in a folder and the folders right in it.
+fn files_size(dir: &Path, end: &str) -> u64 {
+    let list = |dir: &Path| fs::read_dir(dir).into_iter().flatten().flatten();
+    let size = |entry: &fs::DirEntry| {
+        let named = entry.file_name().to_string_lossy().ends_with(end);
+        let meta = entry.metadata().ok().filter(|_| named);
+        meta.filter(fs::Metadata::is_file)
+            .map_or(0, |meta| meta.len())
+    };
+    list(dir)
+        .map(
+            |entry| match entry.file_type().is_ok_and(|kind| kind.is_dir()) {
+                true => list(&entry.path()).map(|inside| size(&inside)).sum(),
+                false => size(&entry),
+            },
+        )
+        .sum()
+}
+
 /// Unified facade managing all 9 bounded disk caches under a cecil `data_root`.
 #[derive(Debug, Clone)]
 pub struct CachePruner {
@@ -397,6 +439,10 @@ impl CachePruner {
 
     pub fn renders_dir(&self) -> PathBuf {
         self.data_root.join("agent").join("renders")
+    }
+
+    pub fn segments_dir(&self) -> PathBuf {
+        self.data_root.join("cache").join("segments")
     }
 
     pub fn flow_dir(&self) -> PathBuf {
@@ -439,6 +485,28 @@ impl CachePruner {
     ) -> Option<PruneReport> {
         self.render_throttle
             .maybe_prune(&self.renders_dir(), opts, now_ms)
+    }
+
+    /// What emptying each cache frees, and the finished videos that stay.
+    pub fn sizes(&self) -> CacheSizes {
+        let renders = render_groups(&self.renders_dir(), &DraftRenderPruneOptions::default());
+        let all: u64 = renders.iter().map(|group| group.bytes).sum();
+        let drafts = old_drafts(renders);
+        let old = drafts.iter().filter(|(_, newest)| !newest);
+        let drafts = old.map(|(group, _)| group.bytes).sum();
+        let frames = [
+            (self.flow_dir(), ".mkv"),
+            (self.check_proxy_dir(), ".mp4"),
+            (self.look_dir(), ""),
+            (self.posters_dir(), ".jpg"),
+            (self.shot_pictures_dir(), ".jpg"),
+        ];
+        CacheSizes {
+            drafts,
+            kept_videos: all.saturating_sub(drafts),
+            frames: frames.iter().map(|(dir, end)| files_size(dir, end)).sum(),
+            previews: files_size(&self.segments_dir(), ""),
+        }
     }
 
     /// Unconditionally prune `agent/renders` (2 GB cap).

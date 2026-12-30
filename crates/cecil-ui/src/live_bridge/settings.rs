@@ -281,9 +281,10 @@ pub(super) fn build_synced_settings(
 
     s.storage_path = data_dir.display().to_string();
     s.storage_used_label = format_bytes(storage.storage_bytes);
-    s.preview_cache_used_bytes = storage.preview_cache_used_bytes;
-    s.frame_cache_used_bytes = storage.frame_cache_used_bytes;
-    s.render_cache_used_bytes = storage.render_cache_used_bytes;
+    s.preview_cache_used_bytes = storage.caches.previews;
+    s.frame_cache_used_bytes = storage.caches.frames;
+    s.render_cache_used_bytes = storage.caches.drafts;
+    s.kept_videos_bytes = storage.caches.kept_videos;
     s.share_links = share_links.to_vec();
     s
 }
@@ -733,9 +734,7 @@ mod tests {
         let storage = CachedStorageSnapshot {
             measured_at: Instant::now(),
             storage_bytes: 0,
-            preview_cache_used_bytes: 0,
-            frame_cache_used_bytes: 0,
-            render_cache_used_bytes: 0,
+            caches: Default::default(),
             installed_stage_packs: Vec::new(),
             ffmpeg_ok: true,
             ffprobe_ok: true,

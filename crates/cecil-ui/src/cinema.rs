@@ -942,6 +942,12 @@ impl ChoiceRow {
         self
     }
 
+    /// 40 px high with full-size words, for a row of many.
+    pub fn slim(mut self) -> Self {
+        self.height = 40.0;
+        self
+    }
+
     /// The color of the light under the pointer.
     pub fn glow(mut self, color: Hsla) -> Self {
         self.glow = color;

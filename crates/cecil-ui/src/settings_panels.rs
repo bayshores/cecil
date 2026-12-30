@@ -11,7 +11,7 @@ use crate::components::{control_wash, optical_glass_slider_interactive};
 use crate::export_menu::{FORMATS, format_words};
 use crate::motion::{MotionSpec, lerp};
 use crate::new_video::load_stage_theme_assets_by_id;
-use crate::settings::{PerfPreset, SettingsEvent, copy_path_words, format_bytes, note_path_copied};
+use crate::settings::{PerfPreset, SettingsEvent, format_bytes};
 use crate::state::{AppState, STAGE_THEMES, SettingsSection, StageBackgroundMode, StageMotionMode};
 use crate::theme::{BundledFonts, CecilTheme, ThemePreference, hex, hexa};
 use crate::tool_browser::check_mark;
@@ -76,11 +76,15 @@ where
         }
         SettingsSection::Video => video_panel(state, theme, on_event),
         SettingsSection::AskFirst => {
-            crate::settings_rules::stops_panel(state, theme, fonts, on_event)
+            crate::settings_rules::stops_panel(state, panel_w, theme, fonts, on_event)
         }
-        SettingsSection::Alerts => alerts_panel(state, theme, on_event),
+        SettingsSection::Alerts => {
+            crate::settings_alerts::alerts_panel(state, panel_w, theme, on_event)
+        }
         SettingsSection::Performance => performance_panel(state, theme, on_event),
-        SettingsSection::Storage => storage_panel(state, theme, on_event),
+        SettingsSection::Storage => {
+            crate::settings_storage::storage_panel(state, panel_w, theme, fonts, on_event)
+        }
         SettingsSection::Icon => icon_panel(state, panel_w, theme, on_event),
         SettingsSection::Updates => updates_panel(state, panel_w, theme, fonts, on_event),
     };
@@ -260,6 +264,21 @@ pub(crate) fn stepper<F>(
 where
     F: Fn(SettingsEvent, &mut Window, &mut App) + Clone + 'static,
 {
+    wide_stepper(key, (value, 104.0), dec, inc, theme, on_event)
+}
+
+/// `stepper` whose words get `value_w`.
+pub(crate) fn wide_stepper<F>(
+    key: &str,
+    (value, value_w): (String, f32),
+    dec: SettingsEvent,
+    inc: SettingsEvent,
+    theme: &CecilTheme,
+    on_event: &F,
+) -> Div
+where
+    F: Fn(SettingsEvent, &mut Window, &mut App) + Clone + 'static,
+{
     let nudge = |part: &str, label: &'static str, spoken: &'static str, event| {
         button(format!("{key}-{part}"), label, event, theme, on_event)
             .size(ButtonSize::Small)
@@ -276,7 +295,7 @@ where
         .child(nudge("dec", "-", "Less", dec))
         .child(
             div()
-                .w(px(104.0))
+                .w(px(value_w))
                 .flex()
                 .items_center()
                 .justify_center()
@@ -1162,110 +1181,6 @@ where
 }
 
 // ============================================================================
-// Alerts
-// ============================================================================
-
-fn alerts_panel<F>(state: &AppState, theme: &CecilTheme, on_event: &F) -> Div
-where
-    F: Fn(SettingsEvent, &mut Window, &mut App) + Clone + 'static,
-{
-    use crate::state::NotifyState;
-    let s = &state.settings;
-    let permission: AnyElement = match s.notify_permission {
-        NotifyState::Allowed => word("Allowed").into_any_element(),
-        NotifyState::Unavailable => word("Installed app only").into_any_element(),
-        NotifyState::Ask => button(
-            "notify-allow",
-            "Allow",
-            SettingsEvent::RequestNotifyPermission,
-            theme,
-            on_event,
-        )
-        .into_any_element(),
-        NotifyState::Denied => button(
-            "notify-allow",
-            "Open System Settings",
-            SettingsEvent::OpenExternalInstall(
-                "x-apple.systempreferences:com.apple.Notifications-Settings.extension".to_string(),
-            ),
-            theme,
-            on_event,
-        )
-        .into_any_element(),
-    };
-    let mut list = rows()
-        .child(setting_row(
-            "Questions and finished films",
-            Some("When cecil needs you, saves a film or fails, and you are in another app.".into()),
-            switch(
-                "notify-needs-you",
-                "Questions and finished films",
-                s.notify_needs_you,
-                SettingsEvent::ToggleNotifyNeedsYou,
-                theme,
-                on_event,
-            ),
-        ))
-        .child(setting_row(
-            "Agent stopped",
-            Some("When an agent finishes its turn, and you are in another app.".into()),
-            switch(
-                "notify-quiet",
-                "Agent stopped",
-                s.notify_quiet,
-                SettingsEvent::ToggleNotifyQuiet,
-                theme,
-                on_event,
-            ),
-        ))
-        .child(setting_row("Notifications from macOS", None, permission))
-        .child(setting_row(
-            "Trackpad taps",
-            Some("A small tap under your finger when you pick or drop something.".into()),
-            switch(
-                "trackpad-taps",
-                "Trackpad taps",
-                s.trackpad_taps,
-                SettingsEvent::ToggleTaps,
-                theme,
-                on_event,
-            ),
-        ));
-
-    if cfg!(target_os = "macos") {
-        let total = state.permissions.core_total_count();
-        let allowed = state.permissions.core_allowed_count();
-        let ready = state.permissions.all_core_ready();
-        let summary = if total == 0 {
-            "Screen Recording, Input Monitoring, Accessibility, Microphone, and folders."
-                .to_string()
-        } else if ready {
-            "All core permissions are enabled.".to_string()
-        } else {
-            format!("{allowed} of {total} core permissions enabled.")
-        };
-        let label = if ready || total == 0 {
-            "Manage"
-        } else {
-            "Set up"
-        };
-        list = list.child(setting_row(
-            "Mac permissions",
-            Some(summary.into()),
-            button(
-                "alerts-open-permissions",
-                label,
-                SettingsEvent::OpenPermissions,
-                theme,
-                on_event,
-            ),
-        ));
-    }
-
-    list
-}
-
-// ============================================================================
 // Performance
 // ============================================================================
 
@@ -1362,128 +1277,6 @@ where
                 "render-sys-screenrec",
                 "Check",
                 SettingsEvent::OpenPermissions,
-                theme,
-                on_event,
-            ),
-        ))
-}
-
-// ============================================================================
-// Storage
-// ============================================================================
-
-fn storage_panel<F>(state: &AppState, theme: &CecilTheme, on_event: &F) -> Div
-where
-    F: Fn(SettingsEvent, &mut Window, &mut App) + Clone + 'static,
-{
-    let s = &state.settings;
-    let cache_row = |kind: &'static str,
-                     key: &str,
-                     title: &'static str,
-                     used: u64,
-                     limit_mb: u32,
-                     step_mb: i32,
-                     extra: AnyElement| {
-        setting_row(
-            title,
-            Some(format!("{} used", format_bytes(used)).into()),
-            side_by_side()
-                .child(stepper(
-                    key,
-                    format!("{limit_mb} MB"),
-                    SettingsEvent::StepCacheLimitMb {
-                        kind: kind.to_string(),
-                        delta: -step_mb,
-                    },
-                    SettingsEvent::StepCacheLimitMb {
-                        kind: kind.to_string(),
-                        delta: step_mb,
-                    },
-                    theme,
-                    on_event,
-                ))
-                .child(extra),
-        )
-    };
-    let on_copy = on_event.clone();
-    rows()
-        .child(setting_row(
-            "Data folder",
-            Some(s.storage_path.clone().into()),
-            side_by_side()
-                .child(
-                    cinema::button("storage-copy-path", copy_path_words(), theme)
-                        .size(ButtonSize::Medium)
-                        .width(110.0)
-                        .on_click(move |_, window, cx| {
-                            note_path_copied(window, cx);
-                            on_copy(SettingsEvent::CopyStoragePath, window, cx);
-                        }),
-                )
-                .child(button(
-                    "storage-reveal",
-                    "Show in Finder",
-                    SettingsEvent::OpenStorageFolder,
-                    theme,
-                    on_event,
-                )),
-        ))
-        .child(cache_row(
-            "renders",
-            "cache-r",
-            "Render cache",
-            s.render_cache_used_bytes,
-            s.render_cache_mb,
-            256,
-            button(
-                "cache-r-clear",
-                "Clear",
-                SettingsEvent::ClearCache("renders".into()),
-                theme,
-                on_event,
-            )
-            .into_any_element(),
-        ))
-        .child(cache_row(
-            "preview",
-            "cache-p",
-            "Preview cache",
-            s.preview_cache_used_bytes,
-            s.preview_cache_mb,
-            256,
-            switch(
-                "cache-p-toggle",
-                "Data folder",
-                s.preview_cache_enabled,
-                SettingsEvent::TogglePreviewCache,
-                theme,
-                on_event,
-            )
-            .into_any_element(),
-        ))
-        .child(cache_row(
-            "frames",
-            "cache-f",
-            "Frame cache",
-            s.frame_cache_used_bytes,
-            s.frame_cache_mb,
-            128,
-            button(
-                "cache-f-clear",
-                "Clear",
-                SettingsEvent::ClearCache("frames".into()),
-                theme,
-                on_event,
-            )
-            .into_any_element(),
-        ))
-        .child(setting_row(
-            "Everything cecil can make again",
-            Some("Renders, previews and frames. Your videos stay.".into()),
-            button(
-                "cache-clear-all",
-                "Clear all",
-                SettingsEvent::ClearCache("all".into()),
                 theme,
                 on_event,
             ),
