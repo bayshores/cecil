@@ -102,6 +102,13 @@ pub struct OpenVideo {
     /// The newest version follow mode already moved to.
     #[serde(default)]
     pub followed_rev: u64,
+    /// The look the big picture already went to.
+    #[serde(default)]
+    pub followed_look: Option<crate::stage_follow::LookedAt>,
+    /// The person moved or played the video while an agent works: the big picture stays theirs
+    /// until that work is done or they write to it.
+    #[serde(default)]
+    pub own_look: bool,
     /// Times in the shown scene the agent rendered to look at (reviewed or newest turn).
     #[serde(default)]
     pub looked_times: Vec<f64>,
@@ -214,6 +221,8 @@ impl OpenVideo {
             seen_rev: 0,
             reviewed_turn: None,
             followed_rev: 0,
+            followed_look: None,
+            own_look: false,
             looked_times: Vec::new(),
             pointed_items: Vec::new(),
             pointed_range: None,

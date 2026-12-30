@@ -104,6 +104,12 @@ pub(super) fn crew_on(
             next: (presence.next.clone())
                 .filter(|_| !busy)
                 .unwrap_or_default(),
+            looks_at: (presence.time_seconds)
+                .filter(|_| presence.active_tool.as_deref() == Some("look"))
+                .map(|time_secs| crate::stage_follow::LookedAt {
+                    scene: presence.focused_scene.clone(),
+                    time_secs,
+                }),
             app: agent_app_label(&presence.kind).to_string(),
             model: presence.model.clone().unwrap_or_default(),
             role: presence.role.clone().unwrap_or_default(),

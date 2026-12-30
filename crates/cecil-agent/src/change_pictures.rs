@@ -35,7 +35,7 @@ pub struct ChangePictures {
 
 /// The moments that look different now, at the middle of each layer that changed. Nothing is
 /// drawn for it. A scene that was empty or not there has no "before" to show.
-fn changed_moments(before: &Document, after: &Document) -> Vec<(usize, ChangedMoment)> {
+pub fn changed_moments(before: &Document, after: &Document) -> Vec<(usize, ChangedMoment)> {
     let mut found: Vec<(usize, ChangedMoment)> = Vec::new();
     for (scene_index, scene) in after.scenes.iter().enumerate() {
         let Some(was_index) = before.scenes.iter().position(|was| was.id == scene.id) else {
