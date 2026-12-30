@@ -144,8 +144,12 @@ fn only_painted(op: &Value) -> bool {
 /// The layers a call or an op names.
 fn layers_of(value: &Value) -> impl Iterator<Item = &str> {
     let one = word(value, &["layer", "layerId", "target"]);
+    // A new layer is named by its own name.
+    let new = (word(value, &["op"]) == Some("add_layer")).then(|| word(value, &["name"]));
     let list = value["layers"].as_array().into_iter().flatten();
-    one.into_iter().chain(list.filter_map(Value::as_str))
+    one.into_iter()
+        .chain(new.flatten())
+        .chain(list.filter_map(Value::as_str))
 }
 
 impl CallWork {
@@ -252,6 +256,8 @@ mod tests {
         ]));
         assert_eq!(work.layers, ["L3", "Title"]);
         assert_eq!((work.scene.as_deref(), work.time), (Some("s2"), Some(4.5)));
+        let new = edit(json!([{ "op": "add_layer", "type": "text", "name": "Title" }]));
+        assert_eq!(new.layers, ["Title"]);
         let nowhere = edit(json!([{ "op": "rename_project", "name": "Boats" }]));
         assert_eq!(
             (nowhere.layers.len(), nowhere.scene, nowhere.time),

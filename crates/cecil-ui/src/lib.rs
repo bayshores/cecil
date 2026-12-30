@@ -12,6 +12,8 @@ mod chat_fold;
 mod choice_clips;
 mod cinema;
 mod components;
+mod crew_pictures;
+mod crew_says;
 mod crew_walk;
 mod decision;
 pub mod desk;

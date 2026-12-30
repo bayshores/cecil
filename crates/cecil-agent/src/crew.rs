@@ -1,6 +1,9 @@
 //! Multi-agent crew registry, soft & exclusive scene/layer locks with stale TTL expiry,
 //! live presence snapshots (using cecil's 10 non-purple palette colors), and resume state recovery.
 
+mod calls;
+pub use calls::{CrewCall, call_result_line};
+
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::sync::RwLock;
@@ -29,13 +32,14 @@ const MAX_PRESENCE_KEPT: usize = 64;
 /// Maximum number of building marks retained per project.
 const MAX_BUILDING_MARKS: usize = 200;
 
+/// Helpers kept after they are done, for the app to show their last change.
+const MAX_LEFT: usize = 8;
+
 /// Recent calls kept in memory for the app's crew view, across all agents (oldest dropped first).
 const MAX_RECENT_CALLS: usize = 48;
 
 /// Longest `why` kept for a call, in letters.
 const WHY_LIMIT: usize = 80;
-/// Longest result line kept for a finished call, in letters.
-const RESULT_LIMIT: usize = 40;
 
 /// cecil's 10 non-purple palette colors.
 pub const CREW_PALETTE: [&str; 10] = [
@@ -752,81 +756,6 @@ impl<'a> CallHints<'a> {
     }
 }
 
-/// One finished call, kept in memory so the app can show each agent's recent calls.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub struct CrewCall {
-    pub agent_id: String,
-    pub verb: String,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub why: Option<String>,
-    pub ok: bool,
-    pub project_id: Option<String>,
-    pub at: String,
-    /// What the call did, in a few plain words ("4 layers changed"); `None` when it says nothing new.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub result: Option<String>,
-}
-
-/// What a finished call did, in a few plain words for the app's step list, read from fields its
-/// answer already has. `None` for calls that only read or whose answer says nothing short.
-pub fn call_result_line(verb: &str, data: &Value) -> Option<String> {
-    let count = |v: &Value| v.as_u64().or_else(|| v.as_array().map(|a| a.len() as u64));
-    let plural = |n: u64, one: &str, many: &str| format!("{n} {}", if n == 1 { one } else { many });
-    let line = match verb {
-        "edit" => {
-            let ops = data.get("opsApplied").and_then(count).unwrap_or(0);
-            let made = data.get("created").and_then(count).unwrap_or(0);
-            match (ops, made) {
-                (0, 0) => return None,
-                (_, 0) => plural(ops, "change", "changes"),
-                _ => format!("{}, {} new", plural(ops, "change", "changes"), made),
-            }
-        }
-        "check" => {
-            let counts = data.get("counts")?;
-            let errors = counts.get("error").and_then(Value::as_u64).unwrap_or(0);
-            let warns = counts.get("warn").and_then(Value::as_u64).unwrap_or(0);
-            match (errors, warns) {
-                (0, 0) => "all clear".to_string(),
-                (0, w) => plural(w, "warning", "warnings"),
-                (e, 0) => plural(e, "error", "errors"),
-                (e, w) => format!(
-                    "{}, {}",
-                    plural(e, "error", "errors"),
-                    plural(w, "warning", "warnings")
-                ),
-            }
-        }
-        "project" => data
-            .get("media")
-            .and_then(|m| m.get("name").or_else(|| m.get("fileName")))
-            .and_then(Value::as_str)?
-            .to_string(),
-        "render" => {
-            let job = data.get("job").unwrap_or(data);
-            let format = job.get("format").and_then(Value::as_str)?;
-            format!("{format} queued")
-        }
-        _ => return None,
-    };
-    clean_result(&line)
-}
-
-/// A result line on one line, at most `RESULT_LIMIT` letters; `None` when empty.
-fn clean_result(raw: &str) -> Option<String> {
-    let flat = raw.split_whitespace().collect::<Vec<_>>().join(" ");
-    if flat.is_empty() {
-        return None;
-    }
-    Some(if flat.chars().count() > RESULT_LIMIT {
-        let head: String = flat.chars().take(RESULT_LIMIT - 3).collect();
-        format!("{}...", head.trim_end())
-    } else {
-        flat
-    })
-}
-
 /// Read an optional trimmed env var for agent presence metadata, capped to 80 chars.
 fn env_presence_field(name: &str) -> Option<String> {
     let raw = std::env::var(name).ok()?;
@@ -927,6 +856,9 @@ pub struct CrewSnapshot {
     /// Recent finished calls of every agent, oldest first (in memory only).
     #[serde(default)]
     pub calls: Vec<CrewCall>,
+    /// Helpers that are done, oldest first; `at` is when they left.
+    #[serde(default)]
+    pub left: Vec<LivePresence>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -954,6 +886,8 @@ struct CrewInner {
     building: HashMap<String, Vec<BuildingMark>>,
     resume_runs: HashMap<String, ResumeRun>,
     recent: std::collections::VecDeque<CrewCall>,
+    /// Helpers that are done, oldest first, with the time they left as `at`.
+    left: std::collections::VecDeque<LivePresence>,
 }
 
 /// Thread-safe multi-agent crew registry, lock manager, live presence tracker, and resume store.
@@ -997,6 +931,7 @@ impl CrewRegistry {
                 building: HashMap::new(),
                 resume_runs: HashMap::new(),
                 recent: std::collections::VecDeque::new(),
+                left: std::collections::VecDeque::new(),
             }),
         }
     }
@@ -1218,7 +1153,15 @@ impl CrewRegistry {
                 (session.rsplit_once('/')).is_some_and(|(_, id)| id == helper)
             };
             let member = sessions.find(own).map(|(_, member)| member.clone());
-            member.and_then(|member| guard.live.remove(&member))
+            let gone = member.and_then(|member| guard.live.remove(&member));
+            if let Some(gone) = &gone {
+                let at = Utc::now().to_rfc3339();
+                guard.left.push_back(LivePresence { at, ..gone.clone() });
+                if guard.left.len() > MAX_LEFT {
+                    guard.left.pop_front();
+                }
+            }
+            gone
         };
         if let Some(gone) = gone {
             let on = gone.project_id.as_deref();
@@ -1235,8 +1178,9 @@ impl CrewRegistry {
         verb: &str,
         why: Option<&str>,
         ok: bool,
-        result: Option<String>,
+        answer: Option<&Value>,
     ) {
+        let edited = answer.filter(|_| ok && verb == "edit");
         let mut guard = self.inner.write().expect("crew lock poisoned");
         guard.recent.push_back(CrewCall {
             agent_id: member.id.clone(),
@@ -1245,7 +1189,8 @@ impl CrewRegistry {
             ok,
             project_id: project_id.map(ToOwned::to_owned),
             at: Utc::now().to_rfc3339(),
-            result: result.as_deref().and_then(clean_result),
+            result: answer.and_then(|data| call_result_line(verb, data)),
+            rev: edited.and_then(|data| data.get("rev")?.as_u64()),
         });
         while guard.recent.len() > MAX_RECENT_CALLS {
             guard.recent.pop_front();
@@ -1367,6 +1312,7 @@ impl CrewRegistry {
             live,
             activity: guard.activity.clone(),
             calls: guard.recent.iter().cloned().collect(),
+            left: guard.left.iter().cloned().collect(),
         }
     }
 
@@ -1643,15 +1589,8 @@ mod tests {
                 None,
             );
         }
-        let edit_data = json!({ "opsApplied": 4, "created": ["L1", "L2"] });
-        crew.record_call(
-            &m2,
-            Some("p1"),
-            "edit",
-            None,
-            false,
-            call_result_line("edit", &edit_data),
-        );
+        let edit_data = json!({ "rev": 7, "opsApplied": 4, "created": ["L1", "L2"] });
+        crew.record_call(&m2, Some("p1"), "edit", None, true, Some(&edit_data));
         let snap = crew.snapshot();
         assert_eq!(snap.calls.len(), MAX_RECENT_CALLS);
         let last = snap.calls.last().expect("a call");
@@ -1659,7 +1598,8 @@ mod tests {
             (last.agent_id.as_str(), last.verb.as_str()),
             (m2.id.as_str(), "edit")
         );
-        assert!(!last.ok && last.why.is_none());
+        assert!(last.ok && last.why.is_none());
+        assert_eq!(last.rev, Some(7));
         assert_eq!(last.result.as_deref(), Some("4 changes, 2 new"));
         let check_data = json!({ "counts": { "error": 1, "warn": 2 } });
         assert_eq!(

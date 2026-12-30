@@ -40,6 +40,7 @@ You can now see how much AI each video took and how much of your plan is left.
 - Claude can bring in helpers. You see what each does.
 - The video jumps to whatever your agent is changing.
 - You can see which part each agent is working on.
+- Each agent tells you what it is working on.
 
 ## 2026-12-28
 

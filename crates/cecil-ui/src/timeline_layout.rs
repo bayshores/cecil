@@ -37,8 +37,8 @@ pub(super) enum RowGroup {
     Film,
     Lanes(usize),
     Sounds(usize),
-    /// The agents at work, as characters.
-    Crew,
+    /// The agents at work, as characters, and over them what they say.
+    Crew(f32),
 }
 
 impl RowPlan {
@@ -54,7 +54,7 @@ impl RowPlan {
             RowGroup::Film => self.film_h,
             RowGroup::Lanes(n) => stack(n, self.lane_h),
             RowGroup::Sounds(n) => stack(n, self.sound_h),
-            RowGroup::Crew => crew::CREW_H,
+            RowGroup::Crew(h) => h,
         }
     }
 
@@ -114,21 +114,24 @@ pub(super) fn pack_lanes(spans: &[(f64, f64)]) -> Vec<Vec<usize>> {
 /// The timeline's height with room for the shots, the agents under them and the song.
 pub(crate) fn crew_room(song: bool) -> f32 {
     let (_, _, sound, gap, _) = DENSITY[4];
-    RULER_H + CREW_ROOM + if song { gap + sound } else { 0.0 } + FOOT_H
+    let song = if song { gap + sound } else { 0.0 };
+    RULER_H + CREW_ROOM + crew::SAYS_H + song + FOOT_H
 }
 
-/// The rows while agents work: the shots, the agents, and the song under them where it fits.
+/// The rows while agents work: the shots, the agents, and the song under them. In a low window
+/// the song goes first, then what the agents say.
 fn plan_crew(rows_h: f32, music: usize) -> (RowPlan, Vec<RowGroup>) {
-    let mut groups = vec![RowGroup::Film, RowGroup::Crew];
-    if music > 0 {
-        groups.push(RowGroup::Sounds(music));
-        let plan = plan_rows(rows_h, &groups, DENSITY);
-        if plan.total(&groups) <= rows_h {
-            return (plan, groups);
-        }
-        groups.pop();
-    }
-    (plan_rows(rows_h, &groups, DENSITY), groups)
+    let says = crew::CREW_H + crew::SAYS_H;
+    let least = [RowGroup::Film, RowGroup::Crew(crew::CREW_H)];
+    [(says, music), (says, 0), (crew::CREW_H, music)]
+        .into_iter()
+        .map(|(crew_h, music)| {
+            let mut groups = vec![RowGroup::Film, RowGroup::Crew(crew_h)];
+            groups.extend((music > 0).then_some(RowGroup::Sounds(music)));
+            (plan_rows(rows_h, &groups, DENSITY), groups)
+        })
+        .find(|(plan, groups)| plan.total(groups) <= rows_h)
+        .unwrap_or_else(|| (plan_rows(rows_h, &least, DENSITY), least.to_vec()))
 }
 
 /// What the open timeline shows and how high each row is.
@@ -143,6 +146,8 @@ pub(super) struct Layout {
     /// How far what stands under the shots is in view.
     pub half: f32,
     pub bars: bool,
+    /// How high the row of the agents is.
+    pub crew_h: f32,
     pub visual: Vec<Vec<TimelineLayer>>,
     pub music: Vec<Vec<TimelineLayer>>,
     pub sound: Vec<Vec<TimelineLayer>>,
@@ -209,7 +214,7 @@ pub(super) fn lay_out(frame: TimelineFrame<'_>, now: Instant) -> Layout {
     .filter(|group| match group {
         RowGroup::Film => !state.storyboard.is_empty(),
         RowGroup::Lanes(n) | RowGroup::Sounds(n) => *n > 0,
-        RowGroup::Crew => true,
+        RowGroup::Crew(_) => true,
     });
     let of_bars: Vec<RowGroup> = all_groups.collect();
     let density = match (on_board, in_parts) {
@@ -229,6 +234,10 @@ pub(super) fn lay_out(frame: TimelineFrame<'_>, now: Instant) -> Layout {
         0 => 0.0,
         n => bars_plan.group_h(RowGroup::Lanes(n)) + bars_plan.group_gap,
     };
+    let crew_h = match of_crew[1] {
+        RowGroup::Crew(h) => h,
+        _ => 0.0,
+    };
     if crew_works {
         visual.clear();
         sound.clear();
@@ -244,6 +253,7 @@ pub(super) fn lay_out(frame: TimelineFrame<'_>, now: Instant) -> Layout {
         turn,
         half,
         bars,
+        crew_h,
         visual,
         music,
         sound,
@@ -256,10 +266,15 @@ mod tests {
 
     #[test]
     fn the_song_stays_under_the_agents_while_there_is_room() {
-        let (plan, groups) = plan_crew(200.0, 1);
+        let all = crew_room(true) - RULER_H - FOOT_H;
+        let (plan, groups) = plan_crew(all, 1);
         assert_eq!(groups.last(), Some(&RowGroup::Sounds(1)));
-        assert!(plan.total(&groups) <= 200.0 && plan.film_h >= 40.0);
-        assert_eq!(plan_crew(CREW_ROOM, 1).1, [RowGroup::Film, RowGroup::Crew]);
+        assert!(plan.total(&groups) <= all && plan.film_h >= 40.0);
+        // Lower: the song goes, then the bubbles.
+        let bare = RowGroup::Crew(crew::CREW_H);
+        let says = RowGroup::Crew(crew::CREW_H + crew::SAYS_H);
+        assert_eq!(plan_crew(all - 10.0, 1).1, [RowGroup::Film, says]);
+        assert_eq!(plan_crew(CREW_ROOM, 1).1, [RowGroup::Film, bare]);
     }
 
     #[test]
