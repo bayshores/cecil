@@ -132,6 +132,35 @@ async fn a_helper_calls_as_itself_and_leaves_its_leaders_notes() {
     assert!(jobs().is_empty());
     let snap = svc.crew().snapshot();
     assert_eq!((snap.live.len(), snap.left.len()), (before - 1, 1));
+    assert!(!snap.left[0].cut_off);
+}
+
+#[tokio::test]
+async fn a_helper_that_breaks_off_does_not_leave_as_one_that_is_done() {
+    let ws = TempWorkspace::new("helper-breaks-off");
+    let svc = ws.service();
+    let pid = create_sample_project(&svc, "Helper Breaks Off").await;
+    let news = news();
+    let caller = || CallerContext {
+        session_id: Some("lead".into()),
+        call_id: Some("call-2".into()),
+        ..CallerContext::for_channel("mcp")
+    };
+    let failed = json!({
+        "type": "system", "subtype": "task_notification", "task_id": "h1", "status": "failed"
+    });
+    // Its app says that it failed, or the whole run ends while it works.
+    for run_ends in [false, true] {
+        (news[..4].iter()).for_each(|one| svc.hear_helper("chat", one));
+        let list = json!({ "action": "list", "project": pid });
+        svc.call(ToolVerb::Notes, list, caller()).await.unwrap();
+        match run_ends {
+            true => svc.helpers_ended("chat"),
+            false => (claude_news(&failed).iter()).for_each(|one| svc.hear_helper("chat", one)),
+        }
+        let left = svc.crew().snapshot().left;
+        assert!(left.last().unwrap().cut_off, "run ends: {run_ends}");
+    }
 }
 
 #[tokio::test]

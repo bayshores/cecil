@@ -2382,6 +2382,7 @@ impl AppState {
         }];
         state.crew = vec![
             CrewMember {
+                cut_off: false,
                 helper: false,
                 note: None,
                 leads: false,
@@ -2413,6 +2414,7 @@ impl AppState {
                     .collect(),
             },
             CrewMember {
+                cut_off: false,
                 helper: false,
                 note: None,
                 leads: false,

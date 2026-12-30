@@ -33,6 +33,8 @@ pub(crate) struct Helping {
     pub since_ms: i64,
     /// When it was done; `None` while it works, and then it can be stopped.
     pub left_ms: Option<i64>,
+    /// It ended before its job was done.
+    pub cut_off: bool,
 }
 
 /// An agent the timeline has a place for.

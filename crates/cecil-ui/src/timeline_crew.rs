@@ -131,7 +131,8 @@ fn who(agent: &CrewMember) -> Option<Who> {
 fn worker(state: &AppState, agent: &CrewMember, At { tool, part }: At) -> Option<Worker> {
     let now = now_ms();
     let leaving = is_leaving(state, &agent.id);
-    let lately = agent.since_ms.is_some() || now - agent.last_call_ms < STILL_BUSY_MS;
+    let lately =
+        !agent.cut_off && (agent.since_ms.is_some() || now - agent.last_call_ms < STILL_BUSY_MS);
     Some(Worker {
         words: words(agent, tool, lately),
         did: words(agent, tool, true),
@@ -140,6 +141,7 @@ fn worker(state: &AppState, agent: &CrewMember, At { tool, part }: At) -> Option
         helper: (agent.helper || leaving).then(|| Helping {
             since_ms: agent.came_ms,
             left_ms: leaving.then_some(agent.last_call_ms),
+            cut_off: agent.cut_off,
         }),
         note: agent.note.clone(),
         id: agent.id.clone(),

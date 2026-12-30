@@ -28,6 +28,9 @@ const SIDE: f32 = 16.0;
 
 /// The words of one agent now. `lately`: its call runs, or ended a moment ago.
 pub(crate) fn words(agent: &CrewMember, tool: Tool, lately: bool) -> String {
+    if agent.cut_off {
+        return "I had to stop before this was done".to_string();
+    }
     let own = |text: &str| Some(text.trim().to_string()).filter(|text| !text.is_empty());
     let (first, second) = match lately {
         true => (&agent.why, &agent.next),
@@ -369,6 +372,12 @@ mod tests {
         let waits = "Waiting for the others to finish";
         assert_eq!(words(&agent, Tool::Magnifier, false), waits);
         assert_eq!(words(&agent, Tool::Magnifier, true), "Read the layers");
+        // One that broke off says that, not what it was about to do.
+        agent.cut_off = true;
+        for lately in [true, false] {
+            let said = words(&agent, Tool::Brush, lately);
+            assert_eq!(said, "I had to stop before this was done");
+        }
     }
 
     #[test]

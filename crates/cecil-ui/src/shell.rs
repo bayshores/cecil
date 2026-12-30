@@ -5389,6 +5389,7 @@ impl CecilWorkspaceView {
 
     /// Stops everyone at work on the video: what every Stop button and key does.
     fn stop_active_agent(&mut self) {
+        self.words_said.stopped(crate::motion::now());
         self.stop_agent_turn();
         for member in &mut self.state.crew {
             member.working = false;

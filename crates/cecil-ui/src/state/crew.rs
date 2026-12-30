@@ -33,6 +33,9 @@ pub struct CrewMember {
     /// Another agent started it, and it still works: it can be stopped alone.
     #[serde(default)]
     pub helper: bool,
+    /// A helper that ended before its job was done.
+    #[serde(default)]
+    pub cut_off: bool,
     /// What the person wrote to it, until one of its calls brought it the words.
     #[serde(default)]
     pub note: Option<String>,

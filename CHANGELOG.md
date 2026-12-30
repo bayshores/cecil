@@ -35,6 +35,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 - Settings > Performance, whose settings were saved and never read: the Quiet, Balanced and Full presets, frames at once, memory kept free, and graphics card or processor. Preview width is now in Settings > Video, and "Agents at once" in Settings > Agents (#494).
 
 ### Fixed
+- A helper that broke off, or was at work when everything was stopped, says so instead of "Done", and Stop no longer ends with "Watch this" over the video (#537).
 - A note written while helpers work no longer adds an agent that is not there, and stopping one helper leaves the others at work in Codex (#533).
 - Escape lets go of what is picked before it stops an agent (#531).
 - A step the person allowed is no longer called "stopped" while it still runs, when another cecil starts at that moment (#529). The model that listens for an agent no longer starts a cecil that sees the videos.

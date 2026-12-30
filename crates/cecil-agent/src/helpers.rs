@@ -13,6 +13,7 @@ use serde_json::Value;
 use tokio::sync::Notify;
 
 use crate::AgentService;
+use crate::crew::Leaves;
 use crate::providers::ProviderKind;
 use crate::types::{AgentError, CallerContext};
 use crate::usage_logs::LogHomes;
@@ -346,8 +347,12 @@ impl AgentService {
         }
         self.helpers().hear(run, news);
         if let HelperNews::Ended { id, state } = news {
-            let shows_last = *state != HelperState::Stopped;
-            self.crew().helper_left(self, id, shows_last);
+            let how = match state {
+                HelperState::Done => Leaves::Done,
+                HelperState::Failed => Leaves::CutOff,
+                _ => Leaves::AtOnce,
+            };
+            self.crew().helper_left(self, id, how);
         }
     }
 
@@ -373,14 +378,14 @@ impl AgentService {
             return false;
         };
         self.chat().stop_running_helper(&run, &id);
-        self.crew().helper_left(self, &id, false);
+        self.crew().helper_left(self, &id, Leaves::AtOnce);
         true
     }
 
     /// A run is over, and with it every helper it still had.
     pub fn helpers_ended(&self, run: &str) {
         for id in self.helpers().run_ended(run) {
-            self.crew().helper_left(self, &id, true);
+            self.crew().helper_left(self, &id, Leaves::CutOff);
         }
     }
 }

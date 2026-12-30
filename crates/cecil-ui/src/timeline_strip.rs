@@ -188,6 +188,7 @@ mod tests {
         let helping = |left_ms| Helping {
             since_ms: 0,
             left_ms,
+            cut_off: false,
         };
         (worker.helper, worker.note) = (Some(helping(None)), Some("make  the\nlamp blue".into()));
         let view = View {
