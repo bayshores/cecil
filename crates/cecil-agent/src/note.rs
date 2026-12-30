@@ -50,6 +50,9 @@ pub struct Note {
     pub author: Option<String>,
     #[serde(default)]
     pub text: String,
+    /// The session of the one agent it is for. None: it is for whoever works on the video.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub to: Option<String>,
     /// Everything else: the time, area, replies, pins, and what other versions of cecil saved.
     #[serde(flatten)]
     pub extra: Map<String, Value>,
@@ -93,8 +96,16 @@ pub fn is_unread(saved: &Value) -> bool {
 }
 
 /// True for a saved note the person wrote and no agent has read: what an agent is told about.
+/// A note for one agent is left out: only that agent's next call brings it.
 pub fn waits_for_the_agent(saved: &Value) -> bool {
-    Note::read(saved).is_some_and(|note| note.is_unread() && note.is_from_person())
+    Note::read(saved)
+        .is_some_and(|note| note.is_unread() && note.is_from_person() && note.to.is_none())
+}
+
+/// Whether the agent of `session` may read a saved note or inbox line: it is for everyone, or
+/// for this agent.
+pub fn is_for(saved: &Value, session: Option<&str>) -> bool {
+    saved["to"].as_str().is_none_or(|to| session == Some(to))
 }
 
 /// The new note of the person an event brings, or None. The app's notes arrive as `note_added`,

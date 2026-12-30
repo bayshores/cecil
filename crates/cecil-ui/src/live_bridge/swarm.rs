@@ -35,20 +35,23 @@ pub(super) async fn steer(
     if clean.is_empty() {
         return;
     }
-    let sent = ask_engine(
-        ctx.service,
-        ToolVerb::Notes,
-        json!({
-            "action": "add",
-            "project": pid,
-            "text": format!("Swarm steer: {clean}"),
-        }),
-        Some(pid.clone()),
-    )
-    .await;
+    let Some(session) = ctx.service.swarm().active_session(&pid) else {
+        ctx.fail("Nobody on the team is working anymore.".to_string());
+        return;
+    };
+    let wanted = |id: &str| worker_id.as_deref().is_none_or(|one| one == id);
+    let to: Vec<String> = (session.workers.iter())
+        .filter(|worker| worker.status.is_active() && wanted(&worker.spec.id))
+        .map(|worker| session.call_session(&worker.spec.id))
+        .collect();
+    if to.is_empty() {
+        ctx.fail("That agent has finished, so nobody got your note.".to_string());
+        return;
+    }
+    let note = json!({ "action": "add", "project": pid, "text": clean, "to": to });
+    let sent = ask_engine(ctx.service, ToolVerb::Notes, note, Some(pid.clone())).await;
     if let Err(why) = sent {
-        let text = format!("Could not send that to the swarm: {why}");
-        ctx.fail(text);
+        ctx.fail(format!("Could not send that to the team: {why}"));
         return;
     }
     if worker_id.is_none() {
@@ -59,16 +62,6 @@ pub(super) async fn steer(
         && let Err(error) = ctx.service.go_on_after(&pid, sent).await
     {
         ctx.fail(error.to_string());
-    }
-    if let Some(wid) = worker_id {
-        ctx.service.swarm().update_worker_status(
-            &pid,
-            &wid,
-            cecil_agent::swarm::SwarmWorkerStatus::Running,
-            Some(clean),
-            None,
-            None,
-        );
     }
     ctx.sync().await;
     ctx.say("Sent steer note to swarm.".to_string());
@@ -155,7 +148,8 @@ pub(super) async fn launch_swarm_on_project(
             .join(format!("{}-{}", session.id, worker.spec.id));
         let _ = std::fs::create_dir_all(&worker_dir);
         let mut env_overrides = agent_process_env(&service.config().data_dir, &agent_env);
-        env_overrides.insert("CECIL_AGENT_NAME".to_string(), worker.agent_name.clone());
+        let call_session = session.call_session(&worker.spec.id);
+        env_overrides.insert("CECIL_AGENT_SESSION".to_string(), call_session.clone());
         env_overrides.insert(
             "CECIL_AGENT_APP".to_string(),
             worker.spec.provider.label().to_string(),
@@ -265,6 +259,9 @@ pub(super) async fn launch_swarm_on_project(
                         Some(&err.to_string()),
                     );
                 }
+            }
+            if let Err(why) = svc_bg.free_notes_for(&pid_bg, &call_session).await {
+                eprintln!("cecil: a note for an agent that finished did not move on: {why}");
             }
             svc_bg.emit_event(json!({ "type": "swarm", "project": pid_bg }));
         });

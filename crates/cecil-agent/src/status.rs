@@ -1053,6 +1053,7 @@ pub async fn handle_status(
         .notes
         .iter()
         .filter(|n| crate::note::is_unread(n))
+        .filter(|n| crate::note::is_for(n, caller.session_id.as_deref()))
         .count();
 
     let hold = svc.dashboard_state().hold();

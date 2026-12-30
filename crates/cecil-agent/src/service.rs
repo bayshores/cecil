@@ -580,22 +580,7 @@ pub async fn dispatch(
                 if !drains_inbox {
                     return Vec::new();
                 }
-                // A note the agent now reads is being worked on (shown as "working" in the app).
-                let read_notes: Vec<String> = draft
-                    .inbox
-                    .iter()
-                    .filter_map(|item| item.get("noteId").and_then(Value::as_str))
-                    .map(ToString::to_string)
-                    .collect();
-                for note in draft.notes.iter_mut() {
-                    let id = note.get("id").and_then(Value::as_str).unwrap_or("");
-                    if crate::note::is_unread(note)
-                        && read_notes.iter().any(|n| n.eq_ignore_ascii_case(id))
-                    {
-                        note["status"] = json!(crate::note::NoteStatus::Seen);
-                    }
-                }
-                std::mem::take(&mut draft.inbox)
+                crate::notes::read_inbox(draft, &caller)
             })
             .await
         {

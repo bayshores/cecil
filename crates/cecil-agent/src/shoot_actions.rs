@@ -65,7 +65,15 @@ impl Call {
             |line: &Value| (line["kind"].as_str()).is_some_and(|kind| CECIL_SAYS.contains(&kind));
         // With a team at work, another agent's call may have taken the line already.
         let spoke = self.svc.shoots().spoke.load(Ordering::Relaxed);
-        let wrote = spoke || state.inbox.iter().any(|line| !from_cecil(line));
+        // What the person writes to another agent does not end this one's film.
+        let session = self.caller.session_id.as_deref();
+        let to_me = |line: &&Value| crate::note::is_for(line, session);
+        let wrote = spoke
+            || state
+                .inbox
+                .iter()
+                .filter(to_me)
+                .any(|line| !from_cecil(line));
         Ok(wrote.then_some(Pause::Words))
     }
 

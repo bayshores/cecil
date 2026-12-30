@@ -163,6 +163,15 @@ pub struct SwarmSession {
     pub workers: Vec<SwarmWorkerState>,
 }
 
+impl SwarmSession {
+    /// The name worker `id` calls cecil under (`CECIL_AGENT_SESSION`), so a note finds it.
+    pub fn call_session(&self, id: &str) -> String {
+        let clean = |c: char| if c.is_ascii_alphanumeric() { c } else { '-' };
+        let id: String = id.chars().take(16).map(clean).collect();
+        format!("{}-{id}", self.id)
+    }
+}
+
 fn sanitize_no_em_dash(text: &str) -> String {
     text.replace('\u{2014}', ", ")
 }
