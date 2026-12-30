@@ -1072,6 +1072,7 @@ async fn dashboard_forgiving_load_crash_recovery_share_redaction_and_runtime_fil
         cecil_store::random_token_secret_43()
     );
     let url_clone = secret_url.clone();
+    let second_dir = agent_dir.clone();
     let answered = dash
         .answer_approval(
             &q_id,
@@ -1082,7 +1083,11 @@ async fn dashboard_forgiving_load_crash_recovery_share_redaction_and_runtime_fil
                 via: "dashboard".to_string(),
                 words: String::new(),
             },
-            |_approval| async move {
+            |approval| async move {
+                // A second cecil that starts while this runs leaves the step alone (#529).
+                let second = DashboardStateStore::open(second_dir).expect("open again");
+                assert_eq!(second.recovered_approval_count(), 0);
+                assert!(second.get_approval(&approval.id).unwrap().result.is_none());
                 ApprovedRunReply {
                     text: format!("Created {url_clone}"),
                     is_error: false,

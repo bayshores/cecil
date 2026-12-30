@@ -17,3 +17,4 @@ subtle = { workspace = true }
 zip = { workspace = true }
 chrono = { workspace = true }
 thiserror = { workspace = true }
+libc = { workspace = true }
