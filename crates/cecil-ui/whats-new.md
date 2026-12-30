@@ -43,6 +43,7 @@ You can now see how much AI each video took and how much of your plan is left.
 - You can see the whole button for new changes now.
 - Each agent tells you what it is working on.
 - You can stop one helper while the others keep going.
+- Draw scribbles around a person that move with them.
 - Copy an effect from a TikTok, Reel or YouTube link.
 - You can see what the lead agent is doing.
 - Text and people you add match the clip's lighting.

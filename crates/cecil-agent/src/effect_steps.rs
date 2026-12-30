@@ -13,6 +13,8 @@ use cecil_store::{SavePieceInput, StoredPiece};
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value, json};
 
+use unicode_segmentation::UnicodeSegmentation;
+
 use crate::AgentService;
 use crate::refs::{RefKind, RefResolver, closest};
 use crate::types::AgentError;
@@ -29,11 +31,19 @@ const CLIP_BLANKS: &[&str] = &[
     "clip.width",
     "clip.height",
     "clip.rotation",
+    "clip.scale_x",
+    "clip.scale_y",
     "clip.start",
     "clip.length",
+    "clip.kind",
+    "clip.src",
+    "clip.offset",
+    "clip.short",
 ];
 /// The fields of a step that name layers.
-const LAYER_FIELDS: &[&str] = &["layer", "layers", "above", "below", "behind", "parent"];
+const LAYER_FIELDS: &[&str] = &[
+    "layer", "layers", "above", "below", "behind", "parent", "target", "targets",
+];
 
 /// What a setting takes.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -46,6 +56,20 @@ enum Kind {
     Words,
     /// Seconds into the clip, or a share of its length such as "35%".
     Moment,
+    /// One place in the picture, [x%, y%]. `$name.x` and `$name.y` are its two numbers.
+    Spot,
+}
+
+impl Kind {
+    /// The parts of a value a step can ask for after a dot.
+    fn parts(self) -> &'static [&'static str] {
+        match self {
+            // All letters but the last, and the last one.
+            Kind::Words => &["start", "last"],
+            Kind::Spot => &["x", "y"],
+            _ => &[],
+        }
+    }
 }
 
 /// One thing a person may choose.
@@ -101,6 +125,18 @@ const PROGRAMS: &[(&str, &str)] = &[
         "file:turn-to-dust.wgsl",
         include_str!("effect_steps/turn-to-dust.wgsl"),
     ),
+    (
+        "file:scribbles.wgsl",
+        include_str!("effect_steps/scribbles.wgsl"),
+    ),
+    (
+        "file:finish-the-word.wgsl",
+        include_str!("effect_steps/finish-the-word.wgsl"),
+    ),
+    (
+        "file:pop-before-the-cut.wgsl",
+        include_str!("effect_steps/pop-before-the-cut.wgsl"),
+    ),
 ];
 
 static READY: LazyLock<Vec<Ready>> = LazyLock::new(|| {
@@ -138,7 +174,7 @@ pub(crate) fn ready_with(search: &str) -> String {
         return String::new();
     }
     format!(
-        ". Made for people in footage (use_piece): {}",
+        ". Ready effects for footage (use_piece): {}",
         names.join(", ")
     )
 }
@@ -174,6 +210,13 @@ fn find(svc: &AgentService, name: &str) -> Option<(String, Look)> {
 }
 
 impl Look {
+    /// Whether a setting fills the blank `name`, itself or with one of its parts.
+    fn gives(&self, name: &str) -> bool {
+        let (whole, part) = name.split_once('.').unwrap_or((name, ""));
+        let parts = self.setting(whole).map(|setting| setting.kind.parts());
+        parts.is_some_and(|parts| part.is_empty() || parts.contains(&part))
+    }
+
     fn setting(&self, name: &str) -> Option<&Setting> {
         self.settings.iter().find(|setting| setting.name == name)
     }
@@ -236,7 +279,7 @@ impl Look {
             return Err("No step says $clip, so the effect would go on nothing. Write \"$clip\" where the steps name the clip.".into());
         }
         for name in &used {
-            if !CLIP_BLANKS.contains(&name.as_str()) && self.setting(name).is_none() {
+            if !CLIP_BLANKS.contains(&name.as_str()) && !self.gives(name) {
                 return Err(format!(
                     "A step uses ${name}, but no setting has that name. Settings: {}. The clip gives ${}.",
                     self.names().join(", "),
@@ -252,7 +295,8 @@ impl Look {
                     "A setting's name is lowercase letters, digits and _, not \"{name}\"."
                 ));
             }
-            if !used.contains(name) {
+            let part = format!("{name}.");
+            if !used.iter().any(|one| one == name || one.starts_with(&part)) {
                 return Err(format!(
                     "No step uses ${name}, so changing it does nothing."
                 ));
@@ -290,6 +334,17 @@ impl Setting {
             Kind::Words => (value.as_str().filter(|words| !words.trim().is_empty()))
                 .map(|words| json!(words))
                 .ok_or_else(|| format!("{name} takes words, not {value}.")),
+            Kind::Spot => (value.as_array())
+                .filter(|spot| {
+                    let on = |n: &Value| n.as_f64().is_some_and(|n| (0.0..=100.0).contains(&n));
+                    spot.len() == 2 && spot.iter().all(on)
+                })
+                .map(|_| value.clone())
+                .ok_or_else(|| {
+                    format!(
+                        "{name} is a place in the picture, [x%, y%] such as [50, 20], not {value}."
+                    )
+                }),
             Kind::Number => {
                 let (min, max) = (
                     self.min.unwrap_or(f64::NEG_INFINITY),
@@ -349,7 +404,40 @@ fn blanks(value: &Value, found: &mut HashSet<String>) {
     }
 }
 
-/// `value` with its blanks filled in. A text that is one blank becomes the value itself, and
+/// The parts of a value, by the names steps ask for them.
+fn parts_of(kind: Kind, value: &Value) -> Vec<Value> {
+    match kind {
+        Kind::Spot => value.as_array().cloned().unwrap_or_default(),
+        Kind::Words => {
+            let words = value.as_str().unwrap_or_default().trim();
+            // A letter with its accents and signs is one letter.
+            let last = words.graphemes(true).next_back().unwrap_or_default();
+            // A text layer can not be empty: a word of one letter starts with a space.
+            let start = words.strip_suffix(last).filter(|start| !start.is_empty());
+            vec![json!(start.unwrap_or(" ")), json!(last)]
+        }
+        _ => Vec::new(),
+    }
+}
+
+/// A sum such as "1.3 - 0.36 * 2", worked out from left to right. `None` when it is not one.
+fn sum(text: &str) -> Option<f64> {
+    let mut words = text.split_whitespace();
+    let mut total: f64 = words.next()?.parse().ok()?;
+    while let Some(sign) = words.next() {
+        let next: f64 = words.next()?.parse().ok()?;
+        total = match sign {
+            "+" => total + next,
+            "-" => total - next,
+            "*" => total * next,
+            "/" if next != 0.0 => total / next,
+            _ => return None,
+        };
+    }
+    Some(round(total))
+}
+
+/// `value` with its blanks filled in. A text that starts with "= " is a sum: its result is used. A text that is one blank becomes the value itself, and
 /// `None` when that has none: its field is then left out.
 fn filled(value: &Value, values: &BTreeMap<String, Value>) -> Option<Value> {
     Some(match value {
@@ -371,7 +459,10 @@ fn filled(value: &Value, values: &BTreeMap<String, Value>) -> Option<Value> {
                 rest = &rest[name.len() + 1..];
             }
             out.push_str(rest);
-            json!(out)
+            match out.strip_prefix("= ").and_then(sum) {
+                Some(total) => json!(total),
+                None => json!(out),
+            }
         }
         Value::Array(items) => {
             Value::Array(items.iter().filter_map(|v| filled(v, values)).collect())
@@ -384,6 +475,21 @@ fn filled(value: &Value, values: &BTreeMap<String, Value>) -> Option<Value> {
         }
         other => other.clone(),
     })
+}
+
+/// The boxes [x, y, width, height] among a cut-out's spots become its `keep`: thin things a person
+/// holds, such as a pole, are often missed.
+fn keep_boxes(cut_out: &mut serde_json::Map<String, Value>) {
+    let is_box = |v: &Value| v.get("box").is_some() || v.as_array().is_some_and(|b| b.len() == 4);
+    let Some(Value::Array(marks)) = cut_out.remove("points") else {
+        return;
+    };
+    let (boxes, spots): (Vec<Value>, Vec<Value>) = marks.into_iter().partition(is_box);
+    for (field, marks) in [("keep", boxes), ("points", spots)] {
+        if !marks.is_empty() {
+            cut_out.insert(field.into(), json!(marks));
+        }
+    }
 }
 
 /// Puts the effect's own name before the layers its steps make, wherever a step names them, so
@@ -558,12 +664,30 @@ fn write_out(
         ("clip.width".to_string(), json!(layer.width)),
         ("clip.height".to_string(), json!(layer.height)),
         ("clip.rotation".to_string(), json!(layer.rotation)),
+        ("clip.scale_x".to_string(), json!(layer.scale_x)),
+        ("clip.scale_y".to_string(), json!(layer.scale_y)),
         ("clip.start".to_string(), json!(round(from))),
         ("clip.length".to_string(), json!(length)),
+        ("clip.kind".to_string(), json!(layer.layer_type)),
+        ("clip.offset".to_string(), json!(layer.media_offset)),
+        ("clip.src".to_string(), json!(layer.src)),
+        (
+            "clip.short".to_string(),
+            json!(layer.width.min(layer.height)),
+        ),
     ]);
     for setting in &look.settings {
         if let Some(value) = chosen.get(&setting.name).or(setting.default.as_ref()) {
-            values.insert(setting.name.clone(), setting.read(value, length)?);
+            let value = setting.read(value, length)?;
+            for (part, one) in setting
+                .kind
+                .parts()
+                .iter()
+                .zip(parts_of(setting.kind, &value))
+            {
+                values.insert(format!("{}.{part}", setting.name), one);
+            }
+            values.insert(setting.name.clone(), value);
         }
     }
 
@@ -582,6 +706,23 @@ fn write_out(
         let mut step = filled(&step, &values).unwrap_or_default();
         if let Some(fields) = step.as_object_mut() {
             fields.entry("scene").or_insert_with(|| json!(scene.id));
+            keep_boxes(fields);
+            // The second a spot is on belongs to a spot: whoever is found needs none.
+            if fields.get("op").is_some_and(|op| op == "cut_out") && !fields.contains_key("points")
+            {
+                fields.remove("time");
+            }
+            if let Some(early) = fields
+                .get("start")
+                .and_then(Value::as_f64)
+                .filter(|s| *s < 0.0)
+            {
+                return Err(format!(
+                    "\"{name}\" starts before \"{}\" does, so that clip needs another shot before it, {} s or longer. Move it later, or name the second clip.",
+                    layer.name,
+                    round(from - early)
+                ));
+            }
         }
         steps.push(step);
     }
@@ -779,7 +920,7 @@ pub(crate) fn save(
         serde_json::from_value(json!({ "steps": options["steps"], "settings": settings }))
             .map_err(|e| {
                 bad(format!(
-                    "steps is a list of edit ops, and settings a list of {{name, kind:\"person\"|\"color\"|\"number\"|\"words\"|\"moment\", say, default, min?, max?}}: {e}."
+                    "steps is a list of edit ops, and settings a list of {{name, kind:\"person\"|\"color\"|\"number\"|\"words\"|\"moment\"|\"spot\", say, default, min?, max?}}: {e}."
                 ))
             })?;
     look.check().map_err(bad)?;
