@@ -881,6 +881,9 @@ pub struct MixerTrack {
     pub fade_in_seconds: f64,
     /// Optional clip equal-power fade-out duration in seconds.
     pub fade_out_seconds: f64,
+    /// Another track plays the same file up to where this one begins, and on from where it ends:
+    /// the sound goes on there, so nothing is eased.
+    goes_on: [bool; 2],
     /// Static low-pass cutoff in Hz (`0.0` = open/off). Used when `layer` is `None`.
     pub lowpass_hz: f64,
     /// Static high-pass cutoff in Hz (`0.0` = open/off). Used when `layer` is `None`.
@@ -941,6 +944,7 @@ impl MixerTrack {
             pan: 0.0,
             fade_in_seconds: 0.0,
             fade_out_seconds: 0.0,
+            goes_on: [false; 2],
             lowpass_hz: 0.0,
             highpass_hz: 0.0,
             level_db: 0.0,
@@ -1069,6 +1073,7 @@ impl MixerTrack {
             pan,
             fade_in_seconds,
             fade_out_seconds,
+            goes_on: [false; 2],
             lowpass_hz,
             highpass_hz,
             level_db,
@@ -1607,12 +1612,12 @@ impl MixerTrack {
             // 4. Zipper-free ramped gain + automatic 15 ms equal-power micro-fades on raw cut
             //    boundaries (applied pre-delay/reverb so tails ring naturally past clip end).
             let max_micro = (self.duration_seconds * 0.5).min(CUT_MICRO_FADE_SECONDS);
-            let micro_in = if self.fade_in_seconds == 0.0 {
+            let micro_in = if self.fade_in_seconds == 0.0 && !self.goes_on[0] {
                 max_micro
             } else {
                 0.0
             };
-            let micro_out = if self.fade_out_seconds == 0.0 {
+            let micro_out = if self.fade_out_seconds == 0.0 && !self.goes_on[1] {
                 max_micro
             } else {
                 0.0
@@ -1866,7 +1871,38 @@ impl AudioMixer {
             }
         }
 
+        mixer.join_tracks();
+
         SceneMix { mixer, problems }
+    }
+
+    /// Finds the tracks that go on in one another: a clip that was only cut in two sounds as before.
+    fn join_tracks(&mut self) {
+        let goes_on = |a: &MixerTrack, b: &MixerTrack| {
+            const NEAR: f64 = 0.0005;
+            let same = |of: fn(&MixerTrack) -> f64| (of(a) - of(b)).abs() < 1e-6;
+            let file = |track: &MixerTrack| track.layer.as_ref().map(|layer| layer.src.clone());
+            let plain = |track: &MixerTrack| {
+                !track.reverse && track.voice_chain.is_none() && track.fx_rack.is_none()
+            };
+            (a.end_seconds() - b.start_seconds).abs() < NEAR
+                && plain(a)
+                && plain(b)
+                && same(|track| track.speed)
+                && same(|track| track.volume)
+                && same(|track| track.lowpass_hz)
+                && same(|track| track.highpass_hz)
+                && (a.offset_seconds + a.duration_seconds * a.speed - b.offset_seconds).abs() < NEAR
+                && file(a) == file(b)
+        };
+        for a in 0..self.tracks.len() {
+            for b in 0..self.tracks.len() {
+                if a != b && goes_on(&self.tracks[a], &self.tracks[b]) {
+                    self.tracks[a].goes_on[1] = true;
+                    self.tracks[b].goes_on[0] = true;
+                }
+            }
+        }
     }
 
     /// Adds a track to the mixer.

@@ -1,4 +1,4 @@
-//! `cecil-quality`: 170-rule quality engine, parallel `CheckView`, pixel analyzers,
+//! `cecil-quality`: 171-rule quality engine, parallel `CheckView`, pixel analyzers,
 //! house-memory signatures, technique detection, waivers, and auto-fix generators.
 
 pub mod auto_fix;

@@ -16,7 +16,7 @@ use crate::icon_button::icon_button;
 use crate::icons::Icon;
 use crate::reach::Reach;
 use crate::stage::{StageEvent, StageEventHandler};
-use crate::state::song_stage::{Ribbon, SongStage, SplitSoFar, Wave, section_name};
+use crate::state::song_stage::{Ribbon, SongStage, SplitSoFar, Wave, fault_words, section_name};
 use crate::theme::{CecilTheme, hexa};
 use crate::timeline::song_rows::part_name;
 use crate::timeline_paint::{Mark, Place};
@@ -41,6 +41,10 @@ pub enum SongStageEvent {
     Pointed,
     LetGo,
     HearOriginal,
+    /// The picked piece as the remix was before the last note.
+    HearBefore,
+    /// A fault, by its place in the list.
+    HearFault(usize),
 }
 
 /// The view at one moment.
@@ -475,10 +479,15 @@ fn remix_view(
             .child(crate::reach::says(words));
         all.push(words.into_any_element());
     }
+    // The reason of a picked piece stands where the words of a fault would.
+    let words = parts.picked.is_none();
+    all.extend(faults(stage, words, (&places, theme), on_event));
     if let Some((ribbon, shape)) =
         (parts.picked).and_then(|index| Some((stage.ribbons.get(index)?, shapes.get(index)?)))
     {
-        all.push(reason(ribbon, shape, &places, theme, on_event));
+        let index = parts.picked.unwrap_or_default();
+        let changed = stage.changed.contains(&index);
+        all.push(reason(ribbon, shape, (&places, theme), changed, on_event));
     }
     all
 }
@@ -636,30 +645,120 @@ fn original_catcher(places: &Places, whole: f64, on_event: &StageEventHandler) -
         .into_any_element()
 }
 
-/// Over a picked ribbon: why it is there, and the recording at that place.
-fn reason(
-    ribbon: &Ribbon,
-    shape: &Shape,
-    places: &Places,
-    theme: &CecilTheme,
-    on_event: &StageEventHandler,
-) -> AnyElement {
-    const LETTER: f32 = 6.0;
-    const BUTTON: f32 = 112.0;
-    let room = places.x + places.width;
-    let words = ribbon.why.chars().count() as f32 * LETTER + 28.0;
-    let width = (words + BUTTON).min(room);
-    let middle = (shape.foot.0 + shape.foot.1) * 0.5;
-    let left = (middle - width * 0.5).clamp(0.0, (room - width).max(0.0));
-    let on_hear = on_event.clone();
-    over(left, places.ribbons.1 - 48.0, width, 40.0)
-        .id("song-reason")
+/// A dark or light plate over the ribbons, right above the remix.
+fn chip((x, y, width): (f32, f32, f32), theme: &CecilTheme) -> Div {
+    over(x, y, width, 40.0)
         .rounded(px(10.0))
         .bg(if theme.mode.is_dark() {
             hexa(0x000000dd)
         } else {
             hexa(0xfffffff2)
         })
+}
+
+/// Where the remix sounds wrong: a frame around the place, and over it what is wrong. A press plays
+/// it. Words that would run into the ones before are left to the frame.
+fn faults(
+    stage: &SongStage,
+    with_words: bool,
+    (places, theme): (&Places, &CecilTheme),
+    on_event: &StageEventHandler,
+) -> Vec<AnyElement> {
+    const LETTER: f32 = 6.7;
+    const LEAST: f32 = 14.0;
+    const ROW: f32 = 46.0;
+    let (y, height) = places.remix;
+    let (whole, room) = (stage.seconds(), places.x + places.width);
+    // Where the next words may begin, in the row right over the remix and in the one above it.
+    let rows = if places.ribbons.1 - places.ribbons.0 > 2.0 * ROW + 20.0 {
+        2
+    } else {
+        1
+    };
+    let mut free = [0.0_f32; 2];
+    let mut all = Vec::new();
+    for (index, fault) in stage.faults.iter().enumerate() {
+        let (from, to) = (
+            places.at(fault.at, whole),
+            places.at(fault.at + fault.seconds, whole),
+        );
+        let middle = (from + to) * 0.5;
+        let half = ((to - from) * 0.5).max(LEAST * 0.5);
+        let words = fault_words(fault);
+        let press = |on_event: &StageEventHandler| {
+            let on_event = on_event.clone();
+            move |_: &gpui::MouseDownEvent, _: &mut Window, cx: &mut App| {
+                send(&on_event, SongStageEvent::HearFault(index));
+                cx.stop_propagation();
+            }
+        };
+        let on_key = on_event.clone();
+        let at = stage.in_scene(fault.at);
+        let spoken = format!(
+            "{words}, at {}. Play it.",
+            crate::timeline::range_label(at, at + fault.seconds)
+        );
+        all.push(
+            over(middle - half, y, half * 2.0, height)
+                .id(SharedString::from(format!("song-fault-{index}")))
+                .debug_selector(move || format!("song-fault-{index}"))
+                .rounded(px(5.0))
+                .border_2()
+                .border_color(theme.err)
+                .cursor_pointer()
+                .control(gpui::Role::Button, spoken, theme)
+                .also_by_key(move |_, _| send(&on_key, SongStageEvent::HearFault(index)))
+                .on_mouse_down(MouseButton::Left, press(on_event))
+                .into_any_element(),
+        );
+        let width = words.chars().count() as f32 * LETTER + 28.0;
+        let left = (middle - width * 0.5).clamp(0.0, (room - width).max(0.0));
+        // They may stand a little to the right, as long as they are over their place.
+        let row = (0..rows).find(|row| free[*row] < middle - 12.0 && free[*row] + width <= room);
+        let Some(row) = row.filter(|_| with_words) else {
+            continue;
+        };
+        let left = left.max(free[row]);
+        free[row] = left + width + 8.0;
+        all.push(
+            chip(
+                (left, places.ribbons.1 - 48.0 - row as f32 * ROW, width),
+                theme,
+            )
+            .id(SharedString::from(format!("song-fault-words-{index}")))
+            // reach: allow (the frame under it is the button)
+            .cursor_pointer()
+            .flex()
+            .items_center()
+            .justify_center()
+            .text_size(px(14.0))
+            .font_weight(FontWeight::MEDIUM)
+            .on_mouse_down(MouseButton::Left, press(on_event))
+            .child(crate::reach::says(words))
+            .into_any_element(),
+        );
+    }
+    all
+}
+
+/// Over a picked ribbon: why it is there, and the recording at that place.
+fn reason(
+    ribbon: &Ribbon,
+    shape: &Shape,
+    (places, theme): (&Places, &CecilTheme),
+    changed: bool,
+    on_event: &StageEventHandler,
+) -> AnyElement {
+    const LETTER: f32 = 6.0;
+    let buttons = if changed { 254.0 } else { 112.0 };
+    let room = places.x + places.width;
+    let words = ribbon.why.chars().count() as f32 * LETTER + 28.0;
+    let width = (words + buttons).min(room);
+    let middle = (shape.foot.0 + shape.foot.1) * 0.5;
+    let left = (middle - width * 0.5).clamp(0.0, (room - width).max(0.0));
+    let (on_hear, on_before) = (on_event.clone(), on_event.clone());
+    chip((left, places.ribbons.1 - 48.0, width), theme)
+        .id("song-reason")
         .pl(px(14.0))
         .pr(px(5.0))
         .flex()
@@ -674,6 +773,11 @@ fn reason(
                 .text_size(px(14.0))
                 .child(crate::reach::words("song-why", ribbon.why.clone())),
         )
+        .children(changed.then(|| {
+            button("song-hear-before", "Hear last version", theme)
+                .size(ButtonSize::Small)
+                .on_click(move |_, _, _| send(&on_before, SongStageEvent::HearBefore))
+        }))
         .child(
             button("song-hear-original", "Hear original", theme)
                 .size(ButtonSize::Small)

@@ -40,7 +40,7 @@ fn bundled_font_registry() -> FontRegistry {
 }
 
 /// Rules newer than the frozen fixture. A new rule is named here, so none arrives unseen.
-const ADDED_RULES: [&str; 15] = [
+const ADDED_RULES: [&str; 16] = [
     "fake_ui_mockup",
     "mid_vocal_chop",
     "missing_glyphs",
@@ -52,6 +52,7 @@ const ADDED_RULES: [&str; 15] = [
     "program_error",
     "program_no_effect",
     "program_slow",
+    "remix_fault",
     "repetitive_motion",
     "song_join_defect",
     "uncredited_synth_sfx",
@@ -97,7 +98,7 @@ fn quality_rule_catalog_keeps_every_frozen_rule_and_names_the_added_ones() {
         rust_silenced.insert(code, sorted);
     }
 
-    assert_eq!(RULES.len(), 170, "the docs state this count");
+    assert_eq!(RULES.len(), 171, "the docs state this count");
     let rust_out = json!({
         "count": rust_rules.len(),
         "rules": rust_rules,

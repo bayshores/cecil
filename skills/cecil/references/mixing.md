@@ -51,6 +51,12 @@ bars. Its tempo and key stay, so it is still that song.
 6. The person watches the pieces land on the big picture: lay two to four per call, in the order they
    play, each `why` in words a listener understands. When the song has no steady beat, ask what to do.
 
+7. The answer names what sounds wrong: `fix at 45.6 s (bar 24.75, 0.46 s): nearly silent`. Fix each
+   before you show it: a hole the song does not have, a sung word cut off, a place louder than the song
+   ever gets. The person sees a red frame there, and `check` holds the final (`remix_fault`; waive it
+   only for a stop the person wants). It cannot hear if the remix is good, and misses some cut words.
+8. It also counts the singing and the lines heard twice. That is taste: a special voice is best rare.
+
 A message that starts with `[Piece p3 of the remix]` is about that piece: change it by its id.
 `[The original song, 20.0 to 40.0 s]` points at the recording, in its own seconds and not the video's.
 

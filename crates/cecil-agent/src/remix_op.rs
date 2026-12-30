@@ -8,11 +8,14 @@
 use std::fmt::Write as _;
 use std::path::{Path, PathBuf};
 
+use cecil_audio::remix_faults::Sung;
 use cecil_audio_plan::common::{is_effect, round3};
 use cecil_audio_plan::mix_song::{song_of, without_mixes};
 use cecil_audio_plan::remix_song::{SaidPiece, SongBars, even_bars, lay};
-use cecil_audio_plan::{SongPart, is_move_layer};
-use cecil_schema::{Document, Layer, LayerType, MediaFreeze, Scene, SongRemix};
+use cecil_audio_plan::{SongPart, TranscriptWord, is_move_layer};
+use cecil_schema::{
+    Document, Layer, LayerType, MediaFreeze, RemixFault, RemixFaultKind, Scene, SongRemix,
+};
 use serde::Deserialize;
 use serde_json::{Map, Value, json};
 
@@ -96,13 +99,22 @@ pub(crate) async fn apply(
             .ok_or(said("start is a second of the scene."))?,
     };
     let (parts, rough) = crate::song_parts::get(svc, &bed.file, None).await?;
-    let made_sound = {
-        let remix = remix.clone();
-        let work = move || crate::song_parts::remixed(&parts, &remix);
+    let (made_sound, faults, sung) = {
+        let (remix, words) = (
+            remix.clone(),
+            sung_words(doc, &parts.of(SongPart::Vocals), &remix.song),
+        );
+        let work = move || crate::song_parts::remixed(&parts, &remix, &words);
         tokio::task::spawn_blocking(work)
             .await
             .map_err(|e| said(&format!("stopped: {e}")))??
     };
+    remix.faults = faults;
+    if rough.is_some() {
+        // Other parts still sound in the singing, so where a word ends is not known.
+        let known = |fault: &RemixFault| fault.kind != RemixFaultKind::CutWord;
+        remix.faults.retain(known);
+    }
     let seconds = round3(made_sound[0].duration_seconds());
     let src = if svc.is_dry_run() {
         song.src.clone()
@@ -125,7 +137,8 @@ pub(crate) async fn apply(
         without_mixes(&mut layer);
         remix.before = bed.layers.clone();
     }
-    let note = receipt(&layer, &remix, &made, scene.duration - start, rough);
+    let mut note = receipt(&layer, &remix, &made, scene.duration - start, rough);
+    note.push_str(&faults_told(&remix, sung));
     layer.remix = Some(Box::new(remix));
     let old: Vec<String> = bed.layers.iter().map(|layer| layer.id.clone()).collect();
     let old = if song.remix.is_some() {
@@ -271,6 +284,40 @@ fn receipt(
     note
 }
 
+/// What is wrong with the sound of a remix and where, and how much of it is singing.
+fn faults_told(remix: &SongRemix, sung: Sung) -> String {
+    /// More of them are told by `check`.
+    const MOST: usize = 6;
+    let mut told = String::new();
+    let place = |time: f64| num(round(time / remix.bar() + 1.0, 2));
+    for fault in remix.faults.iter().take(MOST) {
+        let what = match fault.kind {
+            RemixFaultKind::Hole => "nearly silent, and the song is not: lay a part there",
+            RemixFaultKind::CutWord => "a word is cut off: move the edge of that piece",
+            RemixFaultKind::TooLoud => "louder than the song ever gets: lower gain",
+        };
+        let (at, seconds) = (num(fault.at), num(fault.seconds));
+        let _ = write!(
+            told,
+            "\nfix at {at} s (bar {}, {seconds} s): {what}",
+            place(fault.at)
+        );
+    }
+    if remix.faults.len() > MOST {
+        let _ = write!(told, "\nand {} more: check", remix.faults.len() - MOST);
+    }
+    if sung.again >= 1.0 {
+        let _ = write!(
+            told,
+            "\nsinging is heard for {} of {} s, {} s of it a line that was heard before",
+            num(sung.seconds.round()),
+            num(remix.seconds().round()),
+            num(sung.again.round()),
+        );
+    }
+    told
+}
+
 /// The song in words: what an agent needs to know to cut it.
 async fn map_of(
     svc: &AgentService,
@@ -366,9 +413,24 @@ async fn map_of(
 async fn words_of(doc: &Document, singing: &Path, src: &str) -> Result<Vec<(f64, String)>, String> {
     let heard = Box::pin(crate::transcripts::get(singing, doc, None, src)).await?;
     let words = heard.words.into_iter();
-    let sung = |text: &str| text.chars().any(char::is_alphabetic) && !text.starts_with('[');
-    let clear = words.filter(|word| !word.unclear && sung(&word.text));
-    Ok(clear.map(|word| (word.start, word.text)).collect())
+    Ok(words
+        .filter(is_sung)
+        .map(|word| (word.start, word.text))
+        .collect())
+}
+
+fn is_sung(word: &TranscriptWord) -> bool {
+    let text = &word.text;
+    !word.unclear && text.chars().any(char::is_alphabetic) && !text.starts_with('[')
+}
+
+/// From and to of each sung word, when the song was heard before (its map listens to it).
+fn sung_words(doc: &Document, singing: &Path, src: &str) -> Vec<[f64; 2]> {
+    let heard = crate::transcripts::saved(singing, doc, None, src, true);
+    let words = heard.into_iter().flat_map(|heard| heard.words);
+    (words.filter(is_sung))
+        .map(|word| [word.start, word.end])
+        .collect()
 }
 
 /// Bars as "1-4, 9, 13-20".
@@ -477,10 +539,33 @@ mod tests {
 
         let (fit, _) = edit(json!({ "op": "fit_music", "layer": "Song" })).await;
         assert!(!fit.ok && fit.text.contains("is a remix"), "{}", fit.text);
+        // A hole is told with its second, and gone once it is filled.
+        assert!(!laid.text.contains("fix at"), "{}", laid.text);
+        let stop = json!([{ "at": "1:9", "steps": 4, "off": true, "why": "A stop" }]);
+        let (holed, scene) =
+            edit(json!({ "op": "remix_song", "layer": "Song", "drop": ["p3"], "pieces": stop }))
+                .await;
+        assert!(holed.text.contains("fix at 1 s (bar 1.5"), "{}", holed.text);
+        assert_eq!(scene.layers[0].remix.as_ref().unwrap().faults.len(), 1);
+        assert!(low(&scene, 2.6) > on * 0.9);
         let (less, scene) =
             edit(json!({ "op": "remix_song", "layer": "Song", "drop": ["p3"] })).await;
         assert!(less.ok && less.text.contains("2 pieces"), "{}", less.text);
-        assert!(low(&scene, 2.6) > on * 0.9);
+        assert!(scene.layers[0].remix.as_ref().unwrap().faults.is_empty());
+        // What was measured of the song is still newer than its parts, so it is not made again.
+        let parts = cecil_store::CachePruner::new(&ws.dir).stems_dir();
+        let mut kept = 0;
+        for folder in std::fs::read_dir(parts).unwrap().flatten() {
+            let changed = |name: &str| {
+                let file = std::fs::metadata(folder.path().join(name));
+                file.and_then(|file| file.modified()).ok()
+            };
+            if let Some(peaks) = changed("vocals.wav.peaks") {
+                assert!(changed("vocals.wav").unwrap() <= peaks);
+                kept += 1;
+            }
+        }
+        assert!(kept > 0);
         let (back, scene) =
             edit(json!({ "op": "remix_song", "layer": "Song", "original": true })).await;
         assert!(back.ok, "{}", back.text);

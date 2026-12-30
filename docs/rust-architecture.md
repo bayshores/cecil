@@ -44,7 +44,7 @@ JavaScript reference lives at git tag `archive/js-reference`).
   copy/paste) through strict validation rules.
 - **`cecil-blocks`**: Expands high-level creative building blocks (recipes, looks, moves, card
   decks, and footage assembly) into standard edits.
-- **`cecil-quality`**: Runs all 170 quality rules (31 errors, 93 warnings, 46 info), parallel
+- **`cecil-quality`**: Runs all 171 quality rules (31 errors, 94 warnings, 46 info), parallel
   scene checks, waivers, and automatic fixes.
 
 ### Layer 2: Storage and parity (2 crates)

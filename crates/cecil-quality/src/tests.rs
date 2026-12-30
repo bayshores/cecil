@@ -196,8 +196,8 @@ fn a_styled_range_counts_in_the_ink_box() {
 }
 
 #[test]
-fn catalog_matches_exact_170_rule_counts_and_flags() {
-    assert_eq!(RULES.len(), 170, "must register all 170 quality rules");
+fn catalog_matches_exact_171_rule_counts_and_flags() {
+    assert_eq!(RULES.len(), 171, "must register all 171 quality rules");
 
     let mut seen = HashSet::new();
     let mut errors = 0usize;
@@ -239,7 +239,7 @@ fn catalog_matches_exact_170_rule_counts_and_flags() {
     }
 
     assert_eq!(errors, 31, "exact error gate count");
-    assert_eq!(warns, 93, "exact warn rule count");
+    assert_eq!(warns, 94, "exact warn rule count");
     assert_eq!(infos, 46, "exact info rule count");
     assert_eq!(pixels, 20, "exact pixel and deep rule count");
     assert_eq!(finals, 1, "exact final_only gate count");
@@ -5978,6 +5978,41 @@ fn one_place_after_another_is_no_flash_and_its_wall_no_sliver() {
     let stands = slivers(false);
     assert!(stands.is_empty(), "{stands:?}");
     assert_eq!(slivers(true).len(), 1);
+}
+
+/// A fault of a remix is a finding at its second of the video, as long as the video plays it.
+#[test]
+fn a_fault_of_a_remix_is_found_at_its_second_of_the_video() {
+    let mut doc = cecil_schema::create_document();
+    let mut scene = doc.scenes[0].clone();
+    scene.duration = 20.0;
+    let mut song = cecil_schema::create_layer_with_id(cecil_schema::LayerType::Audio, "song");
+    (song.media_start, song.media_offset, song.media_duration) = (2.0, 4.0, 18.0);
+    let fault = |kind, at| cecil_schema::RemixFault {
+        kind,
+        at,
+        seconds: 0.5,
+    };
+    song.remix = Some(Box::new(cecil_schema::SongRemix {
+        beat: 0.5,
+        faults: vec![
+            fault(cecil_schema::RemixFaultKind::TooLoud, 1.0),
+            fault(cecil_schema::RemixFaultKind::Hole, 9.0),
+        ],
+        ..Default::default()
+    }));
+    scene.layers = vec![song];
+    doc.scenes = vec![scene.clone()];
+    let options = CheckOptions {
+        codes: Some(vec!["remix_fault".into()]),
+        ..CheckOptions::data_only()
+    };
+    let found = check_scene(&doc, &scene, &options, &CheckContext::new()).unwrap();
+    let [hole] = &found.findings[..] else {
+        panic!("{:?}", found.findings);
+    };
+    assert_eq!((hole.at, hole.until), (Some(7.0), Some(7.5)));
+    assert!(hole.message.contains("bar 5.5"), "{}", hole.message);
 }
 
 /// A bad song join, a volume cut inside a sung line and a stack of effects with no source: each

@@ -53,6 +53,8 @@ pub struct SongView {
     pub alone: Option<SongPart>,
     /// The song plays as recorded until this second.
     pub original_until: Option<f64>,
+    /// Until then it plays this file instead: the remix as it was before the last note.
+    pub before: Option<String>,
     /// What the pointed range is about, when it was pointed at on the big picture.
     #[serde(default)]
     pub about: Option<SongAbout>,

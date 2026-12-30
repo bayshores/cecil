@@ -78,7 +78,7 @@ pub use paint::{
 };
 pub use piece::{Piece, PieceCanvas, PieceKind, PieceMedia, parse_piece_value};
 pub use recording::{ClickButton, ClickSource, LayerRecording, validate_recording_value};
-pub use remix::{RemixHit, RemixPiece, SongRemix};
+pub use remix::{RemixFault, RemixFaultKind, RemixHit, RemixPiece, SongRemix};
 pub use settings::{
     ALWAYS_ASK_KINDS, AUTO_KINDS, AgentTools, AgentsSettings, AppIcon, AppearanceSettings,
     ApprovalMode, ApprovalPolicy, ComputeSettings, DashboardSettings, ExportFormat, ExportSettings,
