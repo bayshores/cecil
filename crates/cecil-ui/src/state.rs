@@ -9,6 +9,7 @@ mod board_view;
 mod edits;
 mod film_stage;
 mod on_stage;
+pub mod song_stage;
 pub mod tries;
 
 pub use board_view::{BoardMoment, BoardVersion, BoardView, OpenVersions};

@@ -58,6 +58,8 @@ pub(crate) async fn apply(
         return Ok(reached(next, note));
     }
 
+    let recording = song.remix.as_ref().map_or(&song.src, |remix| &remix.song);
+    let working = crate::song_work::begins(svc, &doc.id, recording, !only_asks(op));
     let bed = Bed::of(svc, scene, song).await?;
     let pieces: Vec<SaidPiece> = match given("pieces") {
         None => Vec::new(),
@@ -73,6 +75,7 @@ pub(crate) async fn apply(
     };
     if only_asks(op) {
         let map = map_of(svc, doc, &song.name, &bed).await?;
+        working.done();
         return Ok(reached(doc.clone(), map));
     }
 
@@ -131,6 +134,7 @@ pub(crate) async fn apply(
         old
     };
     swap(&mut next, scene_id, &old, vec![layer]);
+    working.done();
     Ok(reached(next, note))
 }
 

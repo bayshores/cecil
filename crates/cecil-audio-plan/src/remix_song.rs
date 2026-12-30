@@ -39,7 +39,11 @@ pub struct SongBars {
 
 /// The even bars that fit the beats of a song best. An error says that it has no steady beat.
 pub fn even_bars(analysis: &BeatAnalysis) -> Result<SongBars, AudioPlanError> {
-    let unsteady = || refuse("this song has no steady beat, so its pieces would not fit together");
+    let unsteady = || {
+        refuse(
+            "this song has no steady beat, so its pieces would not fit together. Ask the person with notes {action:\"ask\"}: \"Pick another song\" or \"Leave it as it is\"",
+        )
+    };
     let grid = crate::beats::bar_grid(analysis, &[]).ok_or_else(unsteady)?;
     let beats = &analysis.beats;
     // Each beat's number on the grid, so a beat that was missed does not bend it.

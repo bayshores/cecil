@@ -24,6 +24,7 @@ use crate::audio_measure::MAX_SECONDS;
 use crate::core_model::{Halves, Model};
 use crate::file_cache::{cache_key, file_stamp};
 use crate::local_models::{LocalModel, NotYet, here, ready};
+use crate::song_work::Splitting;
 
 /// SCNet in its large form (110 MB, MIT; docs/bundled-tools.md).
 pub(crate) const SONG_PARTS: LocalModel = LocalModel {
@@ -101,14 +102,30 @@ impl Splitter {
         Some(Self { helper, package })
     }
 
-    fn split(&self, song: &Stereo) -> Result<SongParts, String> {
+    fn split(&self, song: &Stereo, told: &Splitting) -> Result<SongParts, String> {
         let mut model = Model::open(&self.helper, &self.package)?;
-        split_song(song, |piece| Ok(model.read(&Halves::of(piece))?.floats()))
+        split_song(
+            song,
+            |piece| Ok(model.read(&Halves::of(piece))?.floats()),
+            |step| told.step(step),
+        )
     }
 }
 
 fn helper() -> Option<PathBuf> {
     HelperDiscovery::for_current_process(None).resolve(HelperKind::Cutout)
+}
+
+/// The size in MB of the model that splits songs, while it is on its way.
+pub(crate) fn fetches() -> Option<u64> {
+    let bytes = || {
+        SONG_PARTS
+            .files
+            .iter()
+            .map(|(_, spec)| spec.bytes)
+            .sum::<u64>()
+    };
+    crate::local_models::coming(&SONG_PARTS).then(|| bytes().div_ceil(1_000_000))
 }
 
 /// Makes the good way ready.
@@ -199,7 +216,7 @@ pub(crate) fn split(
     }
     let sound = sound_of(song, stretch)?;
     let parts = match &splitter {
-        Some(splitter) => splitter.split(&sound)?,
+        Some(splitter) => splitter.split(&sound, &Splitting::of(song))?,
         None => split_song_roughly(&sound),
     };
     drop(sound);
@@ -310,7 +327,7 @@ pub(crate) async fn keep_remix(
     let file = folder.join("remix.flac");
     let to = file.clone();
     let made = tokio::task::spawn_blocking(move || {
-        write_flac(&to, &cecil_audio::remix::together(&parts)).map(|()| parts)
+        write_flac(&to, &cecil_audio::remix::for_a_file(&parts)).map(|()| parts)
     });
     let made = made.await.map_err(|e| e.to_string()).and_then(|made| made);
     let imported = match made {

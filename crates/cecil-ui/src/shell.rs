@@ -64,7 +64,7 @@ use crate::swarm_sheet::team_for;
 use crate::theme::{Breakpoint, BundledFonts, CecilTheme, Geometry, ThemeMode, ThemePreference};
 use crate::timeline::{
     ClipDragKind, TimelineClipDrag, TimelineContextMenu, TimelineEvent, TimelineMarqueeDrag,
-    TimelineMarqueeRect, song_rows, timeline_items_in_marquee,
+    TimelineMarqueeRect, timeline_items_in_marquee,
 };
 use crate::tool_browser::{
     ToolClip, browser_columns, matching_tools, message_with_tools, move_cursor,
@@ -109,6 +109,8 @@ mod side_chat;
 mod slash;
 #[path = "shell_song.rs"]
 mod song;
+#[path = "shell_song_stage.rs"]
+mod song_stage;
 #[path = "shell_timeline.rs"]
 mod timeline;
 #[path = "shell_tools.rs"]
@@ -119,6 +121,8 @@ mod undo;
 mod usage;
 #[path = "shell_waiting.rs"]
 mod waiting;
+#[path = "shell_waves.rs"]
+mod waves;
 
 use note::Note;
 
@@ -415,8 +419,6 @@ pub struct CecilWorkspaceView {
     poster_job_running: bool,
     /// The waveform peaks of the timeline's sound clips' files (32 files, oldest out).
     sound_peaks: crate::sound_waves::PeaksCache,
-    /// Counts the peaks answers, so the clips' waves are made again when one lands.
-    sound_peaks_answers: u64,
     /// One file's peaks are being read or made (one at a time).
     sound_peaks_job: bool,
     /// The document, scene and answers count the waves were made for.
@@ -478,6 +480,7 @@ pub struct CecilWorkspaceView {
     /// The versions the agent asks the person to pick from (see `shell_choices.rs`).
     choices: choices::ChoiceView,
     making: making::MakingView,
+    song_stage: song_stage::SongStageView,
     /// cecil films a page or an app for this video (see `shell_shoot.rs`).
     shoot: shoot::ShootView,
     /// How much of the page is there: it leaves while the recorder's page stands in its place.
@@ -661,6 +664,7 @@ impl CecilWorkspaceView {
             window_active: true,
             choices,
             making: making::MakingView::new(),
+            song_stage: song_stage::SongStageView::new(),
             shoot,
             live_ambient_enabled: false,
             ambient_player: None,
@@ -668,7 +672,6 @@ impl CecilWorkspaceView {
             playback_task: None,
             poster_job_running: false,
             sound_peaks: Default::default(),
-            sound_peaks_answers: 0,
             sound_peaks_job: false,
             sound_waves_key: (0, 0, 0),
             ambient_task: None,
@@ -1522,7 +1525,10 @@ impl CecilWorkspaceView {
                 LiveEvent::SoundPeaks { src, peaks, beats } => {
                     self.sound_peaks_job = false;
                     self.sound_peaks.put(src, peaks, beats, self.document_count);
-                    self.sound_peaks_answers += 1;
+                }
+                LiveEvent::SongWork { project_id, now } => self.take_song_work(&project_id, now),
+                LiveEvent::SongSections { src, sections } => {
+                    self.take_song_sections(&src, sections);
                 }
                 LiveEvent::ListPoster {
                     project_id,
@@ -1716,6 +1722,9 @@ impl CecilWorkspaceView {
         {
             self.sound_document = self.document_count;
             sound.set_document(&heard, self.state.active_scene_index);
+        }
+        if self.song_covers() {
+            return;
         }
         let Some(painter) = &self.painter else {
             return;
@@ -2849,12 +2858,14 @@ impl CecilWorkspaceView {
         self.state.chat_tools.clear();
         self.close_tools(true);
         // A pointed range makes the note about that stretch ("from 2.1 to 3.4 s").
-        let range = self
+        let mut range = self
             .comment_on_frame
             .then(|| self.state.pointed_range.take())
             .flatten();
+        let about_song = self.about_song(&mut range);
         let frame_time = match range {
             Some((start, _)) => Some(start),
+            None if about_song.is_some() => None,
             None => self.comment_on_frame.then_some(self.state.playhead_secs),
         };
         // Over a drawing the note is about that drawing, whatever the video shows behind it.
@@ -2869,12 +2880,10 @@ impl CecilWorkspaceView {
         // Timeline items selected via "Ask Agent" accompany the note so the agent knows which
         // clips/shots to edit, while the user's bubble stays concise.
         let pointed = std::mem::take(&mut self.state.pointed_items);
-        let part = self.state.song.pointed.take().filter(|_| range.is_some());
         let agent_text = if let Some(about) = &drawing {
             format!("{about}{text}")
-        } else if let Some(part) = part {
-            // The part's name in `mix_song`.
-            format!("[Only the {} of the song]\n{text}", part.name())
+        } else if let Some(about) = about_song {
+            format!("{about}{text}")
         } else if pointed.is_empty() {
             text.clone()
         } else {
@@ -4279,7 +4288,7 @@ impl CecilWorkspaceView {
                 crate::turn_review::mark_seen(&mut self.state);
             }
             TimelineEvent::PointRange(start, end) => {
-                self.state.song.pointed = None;
+                (self.state.song.pointed, self.state.song.about) = (None, None);
                 self.state.pointed_range = Some((start, end));
             }
             TimelineEvent::ClearRange => {
@@ -4293,10 +4302,11 @@ impl CecilWorkspaceView {
             // Only a storyboard has versions (`board_timeline_event`).
             TimelineEvent::WatchVersion(_) => {}
             TimelineEvent::NoteRange => {
-                // The note box opens on the pointed range, as a note on a frame does.
+                // The note box opens on the pointed range, as a note on a frame does. About the
+                // song the person talks with the agent, so the chat stays.
                 self.state.drawer_open = true;
                 self.state.drawer_tab = DrawerTab::Chat;
-                self.state.chat_notes_only = true;
+                self.state.chat_notes_only = self.state.song.about_name().is_none();
                 self.comment_on_frame = true;
                 self.active_field = ActiveTextField::ChatComposer;
                 self.pending_focus_window = true;
@@ -4684,6 +4694,7 @@ impl CecilWorkspaceView {
             StageEvent::UseAnswers => self.use_answers(),
             StageEvent::Film(event) => self.handle_film_event(event, cx),
             StageEvent::Drawings(event) => self.handle_drawings_event(event),
+            StageEvent::Song(event) => self.handle_song_stage(event, cx),
             StageEvent::PickDecisionOption(0)
                 if self.state.stage_mode == StageMode::Decision(DecisionKind::Material) =>
             {
@@ -6720,75 +6731,6 @@ impl CecilWorkspaceView {
         }
     }
 
-    /// Asks for the waveform peaks of the first sound clip the open timeline shows (nearest the
-    /// playhead first) whose file has none here yet. One file at a time, and only while the
-    /// window is in front with the timeline open; the answer redraws the clips
-    /// (`LiveEvent::SoundPeaks`).
-    fn request_sound_peaks(&mut self) {
-        if self.sound_peaks_job || !self.window_active {
-            return;
-        }
-        // A song on the stage's desk first: the desk shows it while there is no picture yet.
-        // Skip songs whose peaks were already populated (for example from soundtrack measure.energy).
-        let desk_song = self.state.desk.iter().find_map(|entry| match &entry.item {
-            crate::desk::DeskItem::Sound { src, peaks, .. }
-                if peaks.is_empty()
-                    && !src.starts_with("soundtrack:")
-                    && !self.sound_peaks.has(src) =>
-            {
-                Some(src.clone())
-            }
-            _ => None,
-        });
-        if let (Some(src), Some(bridge)) = (desk_song, &self.live_bridge) {
-            bridge.request_sound_peaks(src);
-            self.sound_peaks_job = true;
-            return;
-        }
-        if !self.state.timeline_open || !self.state.timeline_ready() || !self.video_on_screen() {
-            return;
-        }
-        let (Some(bridge), Some(doc)) = (&self.live_bridge, &self.shown.document) else {
-            return;
-        };
-        let Some(scene) = doc.scenes.get(self.state.active_scene_index) else {
-            return;
-        };
-        let view = self.timeline_glide.view(
-            self.state.project.duration_secs,
-            self.timeline_zoom,
-            crate::motion::now(),
-        );
-        // No more files than are kept, so a scene with many never asks for the same ones again.
-        let wanted = crate::sound_waves::shown_sources(
-            scene,
-            &self.state.lanes.voice_ids,
-            self.state.playhead_secs,
-            view,
-        )
-        .into_iter()
-        .take(crate::sound_waves::KEPT_FILES)
-        .find(|src| !self.sound_peaks.has(src))
-        // A song's beats may be measured after its wave was read: one more look per revision.
-        .or_else(|| {
-            let music = &self.state.lanes.music_ids;
-            scene
-                .layers
-                .iter()
-                .filter(|layer| music.contains(&layer.id))
-                .map(|layer| &layer.src)
-                .find(|src| self.sound_peaks.lacks_beats(src, self.document_count))
-                .cloned()
-        });
-        if let Some(src) = wanted {
-            bridge.request_sound_peaks(src);
-            self.sound_peaks_job = true;
-        } else if let Some(src) = self.wanted_song_parts(scene) {
-            bridge.request_song_parts(src);
-            self.sound_peaks_job = true;
-        }
-    }
-
     /// Keeps the small pictures of the open video's shots (`shot_pictures`) up to date. They are
     /// made in the background only while the window is in front, playback stands still and the
     /// stage has drawn its own first frame.
@@ -6826,50 +6768,6 @@ impl CecilWorkspaceView {
         if self.state.pointed_spot.take().is_some() {
             self.comment_on_frame = false;
         }
-    }
-
-    /// Gives each song on the stage's desk its wave from the kept peaks (the bridge sends them
-    /// without, so this runs again after each sync; at most `DESK_MAX` songs).
-    fn refresh_desk_sounds(&mut self) {
-        for entry in &mut self.state.desk {
-            if let crate::desk::DeskItem::Sound { src, peaks, .. } = &mut entry.item
-                && peaks.is_empty()
-                && let Some(kept) = self.sound_peaks.peaks(src)
-            {
-                *peaks = crate::desk::wave_bars(&kept.peaks, crate::desk::WAVE_BARS);
-            }
-        }
-    }
-
-    /// Makes the shown scene's sound clip waves from the kept peaks when the document, the scene
-    /// or the peaks changed, or the lanes were built again without them.
-    fn refresh_sound_waves(&mut self) {
-        if !self.state.timeline_open || !self.state.timeline_ready() {
-            return;
-        }
-        let key = (
-            self.document_count,
-            self.state.active_scene_index,
-            self.sound_peaks_answers,
-        );
-        if key == self.sound_waves_key && !self.state.lanes.waves.is_empty() {
-            return;
-        }
-        let Some(doc) = self.shown.document.clone() else {
-            return;
-        };
-        let Some(scene) = doc.scenes.get(self.state.active_scene_index) else {
-            return;
-        };
-        self.state.lanes.waves =
-            crate::sound_waves::waves_for(scene, &self.state.lanes.voice_ids, &self.sound_peaks);
-        self.state.lanes.beats =
-            crate::sound_waves::beats_for(scene, &self.state.lanes.music_ids, &self.sound_peaks);
-        let music = &self.state.lanes.music_ids;
-        let parts = song_rows::waves_for(scene, music, &self.sound_peaks);
-        self.state.song.marks = song_rows::marks_for(scene, music);
-        self.state.lanes.waves.extend(parts);
-        self.sound_waves_key = key;
     }
 
     /// The agent's answer, from the moment it is done until its next turn. An old answer in a
@@ -7046,6 +6944,7 @@ impl Render for CecilWorkspaceView {
         self.aim_choices(window, reduce_motion, cx);
         self.keep_place();
         self.aim_making(window, reduce_motion, cx);
+        self.aim_song_stage(window, reduce_motion, cx);
         self.aim_board();
         self.aim_shoot(window, reduce_motion, cx);
         self.aim_film(window, reduce_motion, cx);

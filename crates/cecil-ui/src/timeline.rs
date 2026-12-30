@@ -925,7 +925,7 @@ where
         && edit.marquee.is_none()
         && edit.context_menu.is_none())
     .then(|| render_selection_bar(state, 0.0, width, theme, on_event.clone()));
-    let on_ruler = state.song.pointed.is_none();
+    let on_ruler = state.song.about_name().is_none();
     let pointed = state.pointed_range.filter(|_| on_ruler).map(|(from, to)| {
         render_pointed_range(from, to, start, seconds, width, theme, on_event.clone())
     });

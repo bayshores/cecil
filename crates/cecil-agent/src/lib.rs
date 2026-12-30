@@ -223,6 +223,7 @@ mod skeleton;
 mod snap;
 mod song_cut_fit;
 pub mod song_parts;
+pub mod song_work;
 mod sound_code;
 mod sound_heard;
 mod sound_library;

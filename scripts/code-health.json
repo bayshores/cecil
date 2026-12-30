@@ -298,7 +298,7 @@
   "crates/cecil-ui/src/new_video.rs": 1600,
   "crates/cecil-ui/src/overlays.rs": 1700,
   "crates/cecil-ui/src/settings_panels.rs": 1600,
-  "crates/cecil-ui/src/shell.rs": 7800,
+  "crates/cecil-ui/src/shell.rs": 7700,
   "crates/cecil-ui/src/stage.rs": 1400,
   "crates/cecil-ui/src/state.rs": 2700,
   "crates/cecil-ui/src/timeline.rs": 2400

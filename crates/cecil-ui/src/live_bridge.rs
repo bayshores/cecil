@@ -86,6 +86,7 @@ mod settings;
 mod shares;
 mod shoot;
 mod side_chat;
+mod song;
 mod stage_packs;
 mod stop_words;
 mod storage;
@@ -840,6 +841,16 @@ pub enum LiveEvent {
         peaks: Option<Arc<cecil_audio::AudioPeaksSidecar>>,
         /// The song's measured beats, in seconds into the file.
         beats: Vec<f64>,
+    },
+    /// What cecil does with the song an agent asked for in this video.
+    SongWork {
+        project_id: String,
+        now: cecil_agent::song_work::SongNow,
+    },
+    /// Where the sections of the song `src` begin (in its seconds), and their kinds.
+    SongSections {
+        src: String,
+        sections: Vec<(f64, String)>,
     },
     /// The picture for a video in the videos list is ready (`path` is `None` when it has no
     /// picture: every sampled frame was blank, or it could not be made).
@@ -1822,6 +1833,7 @@ impl LiveDesktopBridge {
                         // Drain self-emitted service events already accounted for by
                         // handle_ui_command's sync while forwarding any render updates.
                         while let Ok(ev) = agent_events.try_recv() {
+                            song::tell_work(&ev, &queue_bg, &notify_bg);
                             forward_render_event(&ev, svc_bg.render_jobs(), &queue_bg, &notify_bg).await;
                             tell_export(&svc_bg, &mut bridge_state, &ev).await;
                         }
@@ -1832,11 +1844,14 @@ impl LiveDesktopBridge {
                     }
                     event_res = agent_events.recv() => {
                         match event_res {
+                            // It comes several times a second and changes nothing that is saved.
+                            Ok(event) if song::tell_work(&event, &queue_bg, &notify_bg) => {}
                             Ok(event) => {
                                 forward_render_event(&event, svc_bg.render_jobs(), &queue_bg, &notify_bg).await;
                                 tell_export(&svc_bg, &mut bridge_state, &event).await;
                                 // Coalesce bursts of simultaneous service events into one sync.
                                 while let Ok(extra) = agent_events.try_recv() {
+                                    song::tell_work(&extra, &queue_bg, &notify_bg);
                                     forward_render_event(&extra, svc_bg.render_jobs(), &queue_bg, &notify_bg).await;
                                     tell_export(&svc_bg, &mut bridge_state, &extra).await;
                                 }
@@ -1955,40 +1970,6 @@ impl LiveDesktopBridge {
                     path,
                 },
             );
-        });
-    }
-
-    /// The waveform peaks of the library file a timeline sound clip plays: the kept ones, else
-    /// made once on a blocking thread (one decode at a time, low priority). The answer is
-    /// `LiveEvent::SoundPeaks`.
-    pub fn request_sound_peaks(&self, src: String) {
-        let service = Arc::clone(&self.service);
-        let queue = Arc::clone(&self.event_rx);
-        let notify = self.notify_tx.clone();
-        self.rt.spawn(async move {
-            let (peaks, beats) =
-                cecil_agent::audio_peaks::sound_peaks_and_beats(&service, &src).await;
-            let peaks = peaks.map(Arc::new);
-            push_event(&queue, &notify, LiveEvent::SoundPeaks { src, peaks, beats });
-        });
-    }
-
-    /// The peaks of each part of a song, one `LiveEvent::SoundPeaks` a part.
-    pub fn request_song_parts(&self, src: String) {
-        let service = Arc::clone(&self.service);
-        let queue = Arc::clone(&self.event_rx);
-        let notify = self.notify_tx.clone();
-        self.rt.spawn(async move {
-            let parts = cecil_agent::audio_peaks::song_part_peaks(&service, &src).await;
-            for (index, part) in cecil_schema::SongPart::ALL.into_iter().enumerate() {
-                let peaks = (parts.as_ref())
-                    .map(|parts| parts[index].clone())
-                    .filter(|peaks| peaks.available)
-                    .map(Arc::new);
-                let src = crate::timeline::song_rows::part_source(&src, part);
-                let beats = Vec::new();
-                push_event(&queue, &notify, LiveEvent::SoundPeaks { src, peaks, beats });
-            }
         });
     }
 

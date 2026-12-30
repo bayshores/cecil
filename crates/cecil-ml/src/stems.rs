@@ -7,7 +7,7 @@ mod rough;
 mod stft;
 
 pub use clean::clean_voice;
-pub use model::split as split_song;
+pub use model::{LEVELS_A_SECOND, SplitStep, split as split_song};
 pub use rough::split as split_song_roughly;
 
 /// Samples a second of a song to split and of its parts: what the model was trained at.

@@ -12,7 +12,7 @@ use gpui::{
     img, prelude::*, px,
 };
 
-use crate::cinema::ButtonSize;
+use crate::cinema::{ButtonSize, button};
 use crate::components::{
     OpticalMaterial, liquid_glass_sheet, optical_surface_backdrop, voice_banner,
 };
@@ -23,6 +23,7 @@ use crate::reach::Reach;
 use crate::reference::render_reference;
 use crate::stage_board::{BoardEvent, board_buttons};
 use crate::stage_drawings::{Beside, DrawingsEvent, compare_over, drawings_buttons, drawings_name};
+use crate::stage_song::{SongStageEvent, song_buttons, song_switch};
 use crate::state::{AppState, NewVideoPopover, StageMode, TogglePlay, UndoTurn, format_moment};
 use crate::theme::{BundledFonts, CecilTheme, Geometry, ThemeMode, hex, hexa};
 use crate::timeline::song_rows;
@@ -114,6 +115,7 @@ pub enum StageEvent {
     /// A button of the filming screen.
     Film(FilmEvent),
     Drawings(DrawingsEvent),
+    Song(SongStageEvent),
     ApproveDecision {
         with_note: bool,
     },
@@ -522,12 +524,9 @@ pub fn transport_row(
     if row_shown <= 0.004 {
         return None;
     }
-    let redo_t = if options.redo_popover_t > 0.0 {
-        options.redo_popover_t
-    } else if state.redo_popover_open {
-        1.0
-    } else {
-        0.0
+    let redo_t = match options.redo_popover_t.max(0.0) {
+        0.0 if state.redo_popover_open => 1.0,
+        t => t,
     };
     let row_w = (room_w - 2.0 * FILM_SIDE).max(200.0);
     let mut row = div()
@@ -1123,6 +1122,8 @@ enum RowShows {
     Answered,
     /// The agent's drawings.
     Drawings,
+    /// How the song was cut.
+    Song,
 }
 
 /// The row under the film: Play, the time, and what the person does about the shot at the
@@ -1146,17 +1147,17 @@ fn render_transport_row(
     // Beside the open panel of a small window the buttons are small, the lock goes without its
     // drawing, and at the narrowest only the F key fills the window.
     let bare = width < 480.0;
-    let pill = |id: &'static str, label: &'static str| {
-        crate::cinema::button(id, label, theme).size(if bare {
-            crate::cinema::ButtonSize::Small
-        } else {
-            crate::cinema::ButtonSize::Medium
-        })
+    let size = match bare {
+        true => ButtonSize::Small,
+        false => ButtonSize::Medium,
     };
+    let pill = |id: &'static str, label: &'static str| button(id, label, theme).size(size);
     let asked = state.voice.inline_confirm_prompt.clone();
     let drawings = state.drawings_on_stage().filter(|_| asked.is_none());
+    let song = state.song_on_stage().is_some();
     let shows = match (&asked, &state.board) {
         _ if drawings.is_some() => RowShows::Drawings,
+        (None, _) if song => RowShows::Song,
         (Some(_), _) => RowShows::UndoQuestion,
         (_, Some(board)) if board.open.is_some() => RowShows::Versions,
         (_, Some(_)) if state.asks_about_board() => RowShows::Storyboard,
@@ -1165,11 +1166,7 @@ fn render_transport_row(
     };
     let asks = asked.is_some();
     let round = |id: &'static str, mark: Icon, word: &'static str| {
-        icon_button(id, mark, word, theme).size(if bare {
-            ButtonSize::Small
-        } else {
-            ButtonSize::Medium
-        })
+        icon_button(id, mark, word, theme).size(size)
     };
     let full_screen = || {
         round("stage-full-screen", Icon::FullScreen, "Full screen")
@@ -1179,6 +1176,9 @@ fn render_transport_row(
         crate::undo_ask::undo_row(question, state, width < 800.0, theme, on_event)
     } else if let Some(shows) = drawings {
         drawings_buttons(state, shows, (tight, bare), theme, on_event)
+            .children((width >= 420.0).then(full_screen))
+    } else if song {
+        song_buttons(state.voice.can_undo, size, theme, on_event)
             .children((width >= 420.0).then(full_screen))
     } else if let Some(board) = &state.board {
         let board = state.asks_about_board().then_some(board);
@@ -1221,16 +1221,8 @@ fn render_transport_row(
             "Lock this shot, so agents leave it alone"
         })
         .on_click(send(StageEvent::ToggleLockBeat));
-        let lock = if bare {
-            lock
-        } else {
-            lock.mark(crate::components::lock_clamp_mark_glide(
-                "lock-mark",
-                ink,
-                theme.ok,
-                locked,
-            ))
-        };
+        let mark = || crate::components::lock_clamp_mark_glide("lock-mark", ink, theme.ok, locked);
+        let lock = if bare { lock } else { lock.mark(mark()) };
         let redo = pill("stage-redo-beat", if tight { "Redo" } else { "Redo shot" })
             .spoken("Ask for this shot again")
             .on_click(send(StageEvent::ToggleRedoPopover));
@@ -1277,6 +1269,10 @@ fn render_transport_row(
                     .lit(if song_rows::shown(state) { 0.55 } else { 0.0 })
                     .on_click(send(StageEvent::ToggleSongParts))
             }),
+        )
+        .children(
+            ((song || state.offers_song()) && drawings.is_none() && !asks && !film_alone)
+                .then(|| song_switch(song, (width < 960.0, size), theme, on_event)),
         )
         .children(drawings.map(|shows| drawings_name(state, shows, theme)))
         .child(div().flex_1())

@@ -48,6 +48,12 @@ bars. Its tempo and key stay, so it is still that song.
    in the song's tempo, `speed` 0.5 to 2 bends the pitch too, `reverse` pulls into the next bar,
    `clean:true` takes out the drums that leaked into a voice that will stand alone.
 
+6. The person watches the pieces land on the big picture: lay two to four per call, in the order they
+   play, each `why` in words a listener understands. When the song has no steady beat, ask what to do.
+
+A message that starts with `[Piece p3 of the remix]` is about that piece: change it by its id.
+`[The original song, 20.0 to 40.0 s]` points at the recording, in its own seconds and not the video's.
+
 What people heard as mistakes: two drum fills over each other; one voice used in too many places; a
 short spoken line that was moved, cut or turned up (leave it as it is); a hole where the song has none.
 `fit_music` does not cut a remix: lay the pieces so it ends with the video. After it, `detect_beats`.

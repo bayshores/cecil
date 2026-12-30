@@ -42,6 +42,9 @@ pub const DESIGN_FIXTURES: &[&str] = &[
     "note-files",
     "note-menu",
     "song-parts",
+    "song-split",
+    "song-pieces",
+    "song-picked",
     "song-point",
     "song-pick",
     "home-projects",
@@ -155,6 +158,9 @@ pub fn fixture(name: &str) -> Result<AppState, String> {
             s
         }
         "song-parts" => song::parts(None),
+        "song-split" => song::split(),
+        "song-pieces" => song::pieces(false),
+        "song-picked" => song::pieces(true),
         "song-point" => song::parts(Some((24.0, 28.0))),
         "song-pick" => song::pick(),
         "note-menu" => AppState {

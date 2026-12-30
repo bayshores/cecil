@@ -31,10 +31,14 @@ pub(super) fn density() -> [(f32, f32, f32, f32, f32); 5] {
     steps
 }
 
-/// The timeline's height with room for the shots and all four parts.
-pub fn room_needed() -> f32 {
-    let (film, _, part, group, between) = density()[4];
-    super::RULER_H + film + group + 4.0 * part + 3.0 * between + super::FOOT_H
+/// The timeline's height with room for the shots, all four parts and the agents at work.
+pub fn room_needed(agents: usize) -> f32 {
+    let (film, lane, part, group, between) = density()[4];
+    let agents = match agents {
+        0 => 0.0,
+        n => n as f32 * (lane + between) - between + group,
+    };
+    super::RULER_H + agents + film + group + 4.0 * part + 3.0 * between + super::FOOT_H
 }
 
 /// What the open video's song shows in the timeline.
@@ -49,6 +53,45 @@ pub struct SongView {
     pub alone: Option<SongPart>,
     /// The song plays as recorded until this second.
     pub original_until: Option<f64>,
+    /// What the pointed range is about, when it was pointed at on the big picture.
+    #[serde(default)]
+    pub about: Option<SongAbout>,
+    /// The song while the agent cuts it up, or the person looks at how it was cut.
+    #[serde(default)]
+    pub stage: Option<crate::state::song_stage::SongStage>,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub enum SongAbout {
+    /// These pieces of the remix.
+    Pieces {
+        ids: Vec<String>,
+        parts: Vec<SongPart>,
+    },
+    /// The range is in seconds of the recording, not of the video.
+    Original,
+}
+
+impl SongView {
+    /// The part, or the song, a note on the pointed range is about.
+    pub fn about_name(&self) -> Option<&'static str> {
+        match (&self.about, self.pointed) {
+            (Some(SongAbout::Original), _) => Some("Original"),
+            (Some(SongAbout::Pieces { parts, .. }), _) => Some(match parts[..] {
+                [part] => part_name(part),
+                _ => "Song",
+            }),
+            (None, part) => part.map(part_name),
+        }
+    }
+
+    fn points_at(&self, part: SongPart) -> bool {
+        match &self.about {
+            Some(SongAbout::Pieces { parts, .. }) => parts.contains(&part),
+            Some(SongAbout::Original) => false,
+            None => self.pointed == Some(part),
+        }
+    }
 }
 
 /// A stretch where the agent changed one part, and its reason.
@@ -282,7 +325,7 @@ where
             );
         }
 
-        if let (true, Some((from, to))) = (state.song.pointed == Some(part), state.pointed_range)
+        if let (true, Some((from, to))) = (state.song.points_at(part), state.pointed_range)
             && let Some((x, w)) = track.span(from, to)
         {
             let start = x.max(left);
@@ -293,7 +336,10 @@ where
             let mixed = here.clone().find(|m| m.piece.is_none());
             // A stretch the person drew over several pieces has no one reason.
             let piece = here.find(|m| m.piece == Some((from, to)));
-            actions = (mixed.or(piece)).map(|mark| (x + w * 0.5, y, *mark));
+            // The big picture tells the reason of what was picked there.
+            if state.song.about.is_none() {
+                actions = (mixed.or(piece)).map(|mark| (x + w * 0.5, y, *mark));
+            }
         }
 
         let on_name = on_event.clone();
