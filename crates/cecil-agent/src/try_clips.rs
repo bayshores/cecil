@@ -309,6 +309,7 @@ pub(crate) fn mark_rendering(round: &mut Value, prepared: &PreparedRound) {
     round["from"] = json!(prepared.from);
     round["to"] = json!(prepared.to);
     round["status"] = json!("rendering");
+    round["maker"] = json!(std::process::id());
     if prepared.sound {
         round["sketch"] = json!(true);
     }

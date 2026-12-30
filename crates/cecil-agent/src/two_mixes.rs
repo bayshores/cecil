@@ -46,13 +46,20 @@ fn sections_heard(svc: &AgentService, layer: &Layer) -> Vec<Value> {
     let Some(map) = file.and_then(|file| crate::music_maps::saved_map(&file)) else {
         return Vec::new();
     };
+    // Of the pieces that begin together, the drums say what is heard, then the bass. Chops do not.
     let mut pieces: Vec<_> = (remix.pieces.iter())
-        .filter(|piece| piece.seconds >= remix.bar() * NAMED_BARS)
-        .filter_map(|piece| Some((piece.at, piece.from?)))
+        .filter(|piece| piece.seconds >= remix.bar() * NAMED_BARS && piece.hits.is_empty())
+        .filter_map(|piece| {
+            let leads = SongPart::ALL
+                .iter()
+                .position(|part| piece.parts.contains(part))?;
+            Some((piece.at, leads, piece.from?))
+        })
         .collect();
-    pieces.sort_by(|a, b| a.0.total_cmp(&b.0));
+    pieces.sort_by(|a, b| a.0.total_cmp(&b.0).then(a.1.cmp(&b.1)));
+    pieces.dedup_by(|next, first| (next.0 - first.0).abs() < 0.01);
     let mut heard: Vec<Value> = Vec::new();
-    for (at, from) in pieces {
+    for (at, _, from) in pieces {
         let Some(section) =
             (map.sections.iter()).find(|s| s.from <= from + 0.1 && from + 0.1 < s.to)
         else {
@@ -346,10 +353,10 @@ fn stretch(input: &Value, mixes: &[PartMix], laid: Option<&Layer>, seconds: f64)
     let first = mixes.iter().map(PartMix::from).fold(f64::MAX, f64::min);
     let last = mixes.iter().map(PartMix::to).fold(0.0, f64::max);
     let (first, last) = if let Some(song) = laid {
-        (
-            song.media_start,
-            (song.media_start + song.media_duration).min(seconds),
-        )
+        // One that fills the video but for a moment is heard with the whole video.
+        let end = (song.media_start + song.media_duration).min(seconds);
+        let whole = |at: f64, edge: f64| if (at - edge).abs() < 0.5 { edge } else { at };
+        (whole(song.media_start, 0.0), whole(end, seconds))
     } else if mixes.is_empty() {
         (0.0, seconds)
     } else {
@@ -445,6 +452,25 @@ mod tests {
         assert!(in_silence < 0.6, "the low tone stops: {in_silence}");
         let loud = [&original, &remixed].map(|c| crate::ref_heard::file_lufs(c).expect("sound"));
         assert!((loud[0] - loud[1]).abs() < 0.6, "equally loud: {loud:?}");
+
+        // cecil closed while they rendered: the next one that shows the project makes them.
+        let leave = |state: &mut AgentState| {
+            let round = &mut state.extra.get_mut("tries").expect("rounds")[0];
+            round["status"] = json!("rendering");
+            round["maker"] = json!(0);
+        };
+        svc.agent_state().update(&pid, leave).await.expect("left");
+        std::fs::remove_file(&remixed).expect("a clip");
+        let state = svc.agent_state().read(&pid).await.expect("state");
+        crate::left_tries::finish(&svc, &pid, &state).await;
+        for _ in 0..1_200 {
+            let state = svc.agent_state().read(&pid).await.expect("state");
+            if state.extra["tries"][0]["status"] == "waiting" {
+                break;
+            }
+            tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+        }
+        assert!(remixed.is_file(), "made again");
 
         // Whoever picks it has it in the video, and the next video's agent hears of it.
         let pick = json!({ "action": "pick", "pick": "B" });

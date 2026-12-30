@@ -3692,6 +3692,7 @@ dependencies = [
  "cecil-anim",
  "cecil-audio-plan",
  "cecil-schema",
+ "realfft",
  "rubato",
  "serde",
  "serde_json",

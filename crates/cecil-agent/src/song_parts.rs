@@ -9,6 +9,7 @@ use std::sync::Mutex;
 use std::thread::JoinHandle;
 use std::time::Duration;
 
+use cecil_audio::remix_chords::Clash;
 use cecil_audio::remix_faults::Sung;
 use cecil_audio::song_mix::ExternalStemBuffers;
 use cecil_audio::{DecodedClipCache, StereoAudio, WavSampleFormat};
@@ -282,16 +283,24 @@ fn kept_remix(file: &Path) -> Option<SongRemix> {
 fn laid_again(data_dir: &Path, file: &Path, remix: &SongRemix) -> Result<[StereoAudio; 4], String> {
     let song = parse_media_source(&remix.song).ok_or("no song")?;
     let song = file.with_file_name(song.id);
-    Ok(remixed(&split(data_dir, &song, None)?, remix, &[])?.0)
+    Ok(remixed(&split(data_dir, &song, None)?, remix, &[])?.made)
 }
 
-/// The four parts of a remix from the parts of its song, and what is wrong with them. `words`: when
-/// the song's words are sung. Blocking.
+/// The sound of a remix, and what was measured of it.
+pub(crate) struct Remixed {
+    pub made: [StereoAudio; 4],
+    pub faults: Vec<RemixFault>,
+    pub clashes: Vec<Clash>,
+    pub sung: Sung,
+}
+
+/// The four parts of a remix from the parts of its song. `words`: when the song's words are sung.
+/// Blocking.
 pub(crate) fn remixed(
     parts: &PartFiles,
     remix: &SongRemix,
     words: &[[f64; 2]],
-) -> Result<([StereoAudio; 4], Vec<RemixFault>, Sung), String> {
+) -> Result<Remixed, String> {
     let read = |part| {
         cecil_audio::decode_file(&parts.of(part), Some(SONG_RATE)).map_err(|e| e.to_string())
     };
@@ -302,7 +311,12 @@ pub(crate) fn remixed(
     let made = cecil_audio::remix::remixed_parts(remix, song.each_ref(), clean.as_ref())
         .map_err(|e| e.to_string())?;
     let (faults, sung) = cecil_audio::remix_faults::faults(remix, song.each_ref(), &made, words);
-    Ok((made, faults, sung))
+    Ok(Remixed {
+        clashes: cecil_audio::remix_chords::clashes(remix, song.each_ref()),
+        made,
+        faults,
+        sung,
+    })
 }
 
 /// The singing, cleaned where a piece of `remix` asks for it. `None` when none does.
