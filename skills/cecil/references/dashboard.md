@@ -119,9 +119,8 @@ one button. You reach the same list with
 
 ## The crew
 
-cecil can start Claude Code or Codex agents itself, within the person's start rules (the crew
-screen, F2). Each one gets its own name, a task, what it may do (`all`, or
-`look`: look and search only) and a budget of calls and minutes.
+cecil can start Claude Code, Codex and Antigravity itself. The person sees each agent at work and
+can stop it.
 
 - Claude Code (its Agent tool), Codex (`collaboration.spawn_agent`, called directly) and Antigravity
   (`invoke_subagent`, never its own swarm) may start helpers when cecil started them, as many as
@@ -130,19 +129,11 @@ screen, F2). Each one gets its own name, a task, what it may do (`all`, or
   cannot: the person starts them.
 - A message with `/swarm` in front asks you to share the work with helpers; start them if you can,
   else do it alone and say so.
-- When you edit a layer or group, you hold that top-level part (sound layers are `music`, a
-  render is `render`) until you make no call for 90 s. Another agent's edit of it answers
-  `{crew:"waiting", waiting:"<part>", holder}` and saves nothing: work on another part or try
-  later. `notes {action:"release"}` frees what you hold in this project at once. The person's
-  own changes never wait.
-- `{crew:"denied"}`: you may only look and search. `{crew:"held"}`: the person held you;
-  reads still work. `{crew:"budget"}`: your budget is spent and the person was asked; calls
-  wait for the answer. `{crew:"stopped"}`: end your turn now.
-
-```json
-{"tool":"notes","action":"release"}
-```
-
+- Two agents may change the same part at the same time: nobody waits, and cecil keeps both changes.
+  When both set the same value, the one saved later stays. So give helpers parts that do not
+  overlap, and run `status` again before you change a part another agent works on.
+- An answer that starts with `stopped:` and says the person stopped you: make no more calls and
+  end your turn.
 - `notes {action:"judge"}` starts a blind round for this revision (up to 10 pairs: your frame vs a
   saved reference's at the same point and size, random sides). It answers at once; the result
   arrives in your inbox as `judged rev 147: references 7 · same 2 · yours 1` and the times where a

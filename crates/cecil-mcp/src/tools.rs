@@ -25,7 +25,7 @@ pub const RELOADED_LINE: &str =
 /// Notice appended when `x-cecil-tools` detects an update that could not be fetched.
 pub const RECONNECT_LINE: &str = "cecil was updated; reconnect the cecil MCP server (/mcp in Claude Code) to get the new tools. Until then the cecil command takes the same call (cecil look mode=critique).";
 
-/// The 24 `notes` actions an agent may send.
+/// The 23 `notes` actions an agent may send.
 pub const NOTES_ACTIONS: &[&str] = &[
     "list",
     "set_plan",
@@ -38,7 +38,6 @@ pub const NOTES_ACTIONS: &[&str] = &[
     "checkpoint",
     "answer",
     "wait",
-    "release",
     "judge",
     "try",
     "tries",
@@ -969,7 +968,7 @@ pub fn default_agent_tools() -> Vec<JsonNode> {
             (
                 "description",
                 JsonNode::s(
-                    "brief {ask|fields?}; try {auto:true (3 rendered sketches) | kind:\"sound\", ops (song clean or remixed)}; set_plan {steps|done}; add/reply/resolve/keep; deck {reroll|swap}; checkpoint {id}; answer {id, rev, words, read_as}; ask {question, options}; release; judge; intents; viewer/critique; verdict; needs; publish; making {text, fields:{folder}}.",
+                    "brief {ask|fields?}; try {auto:true (3 rendered sketches) | kind:\"sound\", ops (song clean or remixed)}; set_plan {steps|done}; add/reply/resolve/keep; deck {reroll|swap}; checkpoint {id}; answer {id, rev, words, read_as}; ask {question, options}; judge; intents; viewer/critique; verdict; needs; publish; making {text, fields:{folder}}.",
                 ),
             ),
             (
@@ -1485,15 +1484,15 @@ mod tests {
             INSTRUCTIONS_CHAR_LIMIT
         );
         // Catalog hash for the ten cecil tools.
-        assert_eq!(tools_hash(&tools), "12572a4a1c7d0b40");
+        assert_eq!(tools_hash(&tools), "7b45511a4f943497");
         assert!(
             report.definition_tokens <= 5_400,
             "tool list is {} tokens ({} chars), over 5,400 target",
             report.definition_tokens,
             report.definition_chars
         );
-        assert_eq!(report.definition_chars, 10_889);
-        assert_eq!(report.definition_tokens, 5_186);
+        assert_eq!(report.definition_chars, 10_870);
+        assert_eq!(report.definition_tokens, 5_177);
 
         // No em dashes (U+2014) anywhere in instructions or tool definitions.
         assert!(!AGENT_INSTRUCTIONS.contains('\u{2014}'));

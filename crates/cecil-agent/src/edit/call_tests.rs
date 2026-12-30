@@ -426,3 +426,41 @@ async fn edit_idempotent_receipt_and_three_way_merge() {
     assert!(ids.contains(&"box-a"));
     assert!(ids.contains(&"box-b"));
 }
+
+/// Two agents that read the same revision change one layer: nobody is refused, both changes stay,
+/// and of a value both set the later one stays. The skill (`dashboard.md`) tells agents so.
+#[tokio::test]
+async fn two_agents_change_one_layer_and_nobody_waits() {
+    let ws = TempWorkspace::new("one-layer");
+    let svc = ws.service();
+    let pid = create_sample_project(&svc, "One Layer").await;
+    let edit = |name: &str, op: serde_json::Value| {
+        let mut caller = CallerContext::for_channel("test");
+        caller.agent_name = Some(name.to_string());
+        let input = json!({ "project": pid, "baseRev": 2, "ops": [op] });
+        svc.call(ToolVerb::Edit, input, caller)
+    };
+    let made = json!({ "project": pid, "baseRev": 1,
+        "ops": [{ "op": "add_rect", "id": "box", "name": "Box", "width": 100, "height": 100 }] });
+    svc.call(ToolVerb::Edit, made, CallerContext::for_channel("test"))
+        .await
+        .expect("a box");
+
+    let first = json!({ "op": "update_layer", "layer": "box", "width": 200, "opacity": 0.5 });
+    let second = json!({ "op": "update_layer", "layer": "box", "height": 300, "opacity": 0.8 });
+    assert!(edit("Claude", first).await.expect("first").ok);
+    assert!(edit("Codex", second).await.expect("second").ok);
+
+    let saved = svc.store().get_project_readonly(&pid).await;
+    let saved = serde_json::to_value(&saved.unwrap().unwrap().document).unwrap();
+    let layers = saved["scenes"][0]["layers"].as_array().unwrap();
+    let layer = layers.iter().find(|l| l["id"] == "box").expect("the box");
+    let numbers = ["width", "height", "opacity"].map(|field| layer[field].as_f64().unwrap());
+    assert_eq!(numbers, [200.0, 300.0, 0.8]);
+    let touched = svc.crew().snapshot().touched;
+    assert!(
+        touched
+            .iter()
+            .any(|p| p.key.ends_with("/box") && p.agent == "Codex")
+    );
+}

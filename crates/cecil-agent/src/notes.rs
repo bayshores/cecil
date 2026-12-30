@@ -20,7 +20,7 @@ mod place;
 use place::{area_words, note_area, note_point, note_range, trim_secs};
 
 /// All 34 canonical `notes` actions.
-pub const NOTES_ACTIONS: [&str; 36] = [
+pub const NOTES_ACTIONS: [&str; 35] = [
     "list",
     "add",
     "reply",
@@ -53,7 +53,6 @@ pub const NOTES_ACTIONS: [&str; 36] = [
     "withdraw",
     "plan_done",
     "helper",
-    "release",
     "publish",
     "making",
     "deck",
@@ -180,7 +179,7 @@ pub async fn handle_notes(
         }
         "wait" => crate::stop_wait::notes_wait(svc, &project_id, input).await,
         "withdraw" => action_withdraw(svc, &project_id, input).await,
-        "helper" | "release" => action_crew(svc, &project_id, input, caller, &raw_action),
+        "helper" => action_helper(caller),
         "publish" => crate::publish::notes_publish(svc, &project_id, input).await,
         "making" => crate::making::notes_making(svc, &project_id, input).await,
         "deck" => Box::pin(crate::deck_notes::notes_deck(svc, &project_id, input)).await,
@@ -2624,46 +2623,17 @@ async fn action_withdraw(
     .with_events(vec![event]))
 }
 
-/// `helper` and `release` (the original's notesCrew). This app starts no helper agents, so a
-/// helper is refused as the original refuses without a crew; release frees the parts of this
-/// project the caller holds.
-fn action_crew(
-    svc: &AgentService,
-    project_id: &str,
-    _input: &Value,
-    caller: &CallerContext,
-    action: &str,
-) -> Result<ToolResponse, AgentError> {
-    let helper = action == "helper";
+/// `helper` is refused: agents start their helpers in their own app, not through cecil.
+fn action_helper(caller: &CallerContext) -> Result<ToolResponse, AgentError> {
     if by_person(caller) {
         return Err(AgentError::InvalidInput(
-            if helper {
-                "You start agents on the dashboard's crew screen."
-            } else {
-                "You free a held part on the dashboard's crew screen."
-            }
-            .to_string(),
+            "You start agents on the dashboard's crew screen.".to_string(),
         ));
     }
-    if helper {
-        return Ok(ToolResponse::error(
-            "unavailable",
-            "This cecil has no crew: agents cannot be started from here.",
-        ));
-    }
-    // The holder an edit claims parts as (edit.rs).
-    let holder = caller
-        .agent_name
-        .as_deref()
-        .or(caller.agent_id.as_deref())
-        .unwrap_or("Agent");
-    let freed = svc.crew().release_locks(holder, Some(project_id));
-    let text = if freed.is_empty() {
-        "You hold no part of this project.".to_string()
-    } else {
-        format!("released {}", freed.join(", "))
-    };
-    Ok(ToolResponse::ok(json!({ "released": freed }), text))
+    Ok(ToolResponse::error(
+        "unavailable",
+        "This cecil has no crew: agents cannot be started from here.",
+    ))
 }
 
 #[cfg(test)]

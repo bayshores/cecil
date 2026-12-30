@@ -28,7 +28,7 @@ pub struct SpokenLine {
     pub block: LaneBlock,
 }
 
-/// A part of the video an agent holds now: its name and the lock's key (`scene:<id>`,
+/// A part of the video an agent changed lately: its name and the part's key (`scene:<id>`,
 /// `layer:<scene>/<layer>`, `music`).
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 pub struct HeldPart {
@@ -36,7 +36,7 @@ pub struct HeldPart {
     pub key: String,
 }
 
-/// An agent's pinned lane: its name and the stretches it holds.
+/// An agent's pinned lane: its name and the stretches it changed.
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 pub struct AgentLane {
     pub name: String,

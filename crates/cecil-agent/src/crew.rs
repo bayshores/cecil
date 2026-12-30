@@ -1,4 +1,4 @@
-//! Multi-agent crew registry, soft & exclusive scene/layer locks with stale TTL expiry,
+//! Multi-agent crew registry, the parts of a video each agent changed lately,
 //! live presence snapshots (using cecil's 10 non-purple palette colors), and resume state recovery.
 
 mod calls;
@@ -9,7 +9,7 @@ use std::path::{Path, PathBuf};
 use std::sync::RwLock;
 
 use cecil_store::{ensure_private_dir, write_atomic};
-use chrono::{DateTime, Utc};
+use chrono::Utc;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
@@ -17,11 +17,11 @@ use crate::AgentService;
 use crate::call_work::CallWork;
 use crate::types::AgentError;
 
-/// Default quiet window (ms) after which an inactive agent's locks automatically expire.
-pub const LOCK_QUIET_MS: i64 = 90_000;
+/// How long (ms) after its agent's last call a changed part stays marked with that agent.
+const PART_QUIET_MS: i64 = 90_000;
 
-/// Maximum number of active locks kept in memory.
-const MAX_HELD_LOCKS: usize = 500;
+/// Maximum number of marked parts, and of agents with a last call, kept in memory.
+const MAX_TOUCHED_PARTS: usize = 500;
 
 /// Maximum number of crew activity log entries kept.
 const MAX_ACTIVITY_KEPT: usize = 400;
@@ -62,67 +62,6 @@ pub const fn palette_color(color_index: usize) -> &'static str {
     CREW_PALETTE[color_index % CREW_PALETTE.len()]
 }
 
-/// Lock strength for a claimed scene or layer part.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
-pub enum LockMode {
-    /// Advisory lock: warns other callers without blocking soft readers, blocks exclusive writers.
-    Soft,
-    /// Exclusive lock: blocks any other agent attempting to save the same part.
-    #[default]
-    Exclusive,
-}
-
-/// One top-level part of a project that can be held (`"music"`, `"render"`, `"scene:<id>"`, `"layer:<scene>/<top>"`).
-#[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub struct LockPart {
-    pub key: String,
-    pub label: String,
-}
-
-impl LockPart {
-    pub fn music() -> Self {
-        Self {
-            key: "music".to_string(),
-            label: "music".to_string(),
-        }
-    }
-
-    pub fn render() -> Self {
-        Self {
-            key: "render".to_string(),
-            label: "render".to_string(),
-        }
-    }
-
-    pub fn scene(scene_id: &str, scene_name: Option<&str>) -> Self {
-        let name = scene_name
-            .filter(|s| !s.trim().is_empty())
-            .unwrap_or(scene_id);
-        let label = if name.to_ascii_lowercase().starts_with("scene") {
-            name.to_string()
-        } else {
-            format!("scene {name}")
-        };
-        Self {
-            key: format!("scene:{scene_id}"),
-            label,
-        }
-    }
-
-    pub fn layer(scene_id: &str, top_layer_id: &str, layer_name: Option<&str>) -> Self {
-        let label = layer_name
-            .filter(|s| !s.trim().is_empty())
-            .unwrap_or(top_layer_id)
-            .to_string();
-        Self {
-            key: format!("layer:{scene_id}/{top_layer_id}"),
-            label,
-        }
-    }
-}
-
 fn scene_without_layers(scene: &Value) -> String {
     let Some(obj) = scene.as_object() else {
         return String::new();
@@ -155,12 +94,13 @@ fn is_audio_layer(layer: Option<&Value>) -> bool {
     layer.and_then(|l| l.get("type")).and_then(Value::as_str) == Some("audio")
 }
 
-/// Compute the top-level lock parts changed between two JSON document snapshots.
-pub fn changed_parts(before: &Value, after: &Value) -> Vec<LockPart> {
+/// The top-level parts that differ between two JSON document snapshots, as keys: `music`,
+/// `scene:<id>` or `layer:<scene>/<top layer>`.
+pub fn changed_parts(before: &Value, after: &Value) -> Vec<String> {
     let mut seen = HashSet::new();
     let mut parts = Vec::new();
-    let mut push_unique = |part: LockPart| {
-        if seen.insert(part.key.clone()) {
+    let mut push_unique = |part: String| {
+        if seen.insert(part.clone()) {
             parts.push(part);
         }
     };
@@ -193,16 +133,11 @@ pub fn changed_parts(before: &Value, after: &Value) -> Vec<LockPart> {
     for scene_id in all_scene_ids {
         let old_scene = old_scenes.get(scene_id).copied();
         let new_scene = new_scenes.get(scene_id).copied();
-        let scene_name = new_scene
-            .or(old_scene)
-            .and_then(|s| s.get("name"))
-            .and_then(Value::as_str);
-
         if old_scene.is_none()
             || new_scene.is_none()
             || old_scene.map(scene_without_layers) != new_scene.map(scene_without_layers)
         {
-            push_unique(LockPart::scene(scene_id, scene_name));
+            push_unique(format!("scene:{scene_id}"));
         }
 
         let (Some(old_scene), Some(new_scene)) = (old_scene, new_scene) else {
@@ -247,14 +182,13 @@ pub fn changed_parts(before: &Value, after: &Value) -> Vec<LockPart> {
             };
             let top = top_layer(layer_id, tree);
             if is_audio_layer(a) || is_audio_layer(b) || is_audio_layer(top) {
-                push_unique(LockPart::music());
+                push_unique("music".to_string());
             } else if let Some(top_val) = top {
                 let top_id = top_val
                     .get("id")
                     .and_then(Value::as_str)
                     .unwrap_or(layer_id);
-                let top_name = top_val.get("name").and_then(Value::as_str);
-                push_unique(LockPart::layer(scene_id, top_id, top_name));
+                push_unique(format!("layer:{scene_id}/{top_id}"));
             }
         }
     }
@@ -266,325 +200,82 @@ pub fn changed_parts(before: &Value, after: &Value) -> Vec<LockPart> {
 pub fn changed_parts_documents(
     before: &cecil_schema::Document,
     after: &cecil_schema::Document,
-) -> Vec<LockPart> {
+) -> Vec<String> {
     let a = serde_json::to_value(before).unwrap_or(Value::Null);
     let b = serde_json::to_value(after).unwrap_or(Value::Null);
     changed_parts(&a, &b)
 }
 
+/// A part of a video and the agent that changed it last. It keeps nobody else out: two agents may
+/// change the same part, and saving merges what both did.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
-pub struct WaitingAgent {
-    pub agent_id: String,
-    pub since: String,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub struct HeldLock {
+pub struct TouchedPart {
     pub project_id: String,
     pub key: String,
-    pub label: String,
-    pub holder: String,
-    pub mode: LockMode,
-    pub since: String,
-    pub until: String,
-    pub waiting: Vec<WaitingAgent>,
+    pub agent: String,
+    pub since_ms: i64,
+    pub touched_ms: i64,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub struct LockConflict {
-    pub key: String,
-    pub label: String,
-    pub holder: String,
-    pub mode: LockMode,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub enum ClaimResult {
-    Claimed {
-        taken: Vec<String>,
-    },
-    Waiting {
-        conflicts: Vec<LockConflict>,
-        message: String,
-    },
-}
-
-#[derive(Debug, Clone)]
-struct LockEntry {
-    project_id: String,
-    key: String,
-    label: String,
-    holder: String,
-    mode: LockMode,
-    since_ms: i64,
-    touched_ms: i64,
-    waiting: BTreeMap<String, i64>,
-}
-
-/// In-memory per-scene and per-layer lock table with stale TTL expiry.
-#[derive(Debug)]
-pub struct CrewLocks {
-    quiet_ms: i64,
-    held: BTreeMap<String, LockEntry>,
+/// The parts agents changed lately, by project and key (in memory only).
+#[derive(Debug, Default)]
+struct TouchedParts {
+    parts: BTreeMap<(String, String), TouchedPart>,
     last_call_ms: HashMap<String, i64>,
 }
 
-impl Default for CrewLocks {
-    fn default() -> Self {
-        Self::new(LOCK_QUIET_MS)
-    }
-}
-
-impl CrewLocks {
-    pub fn new(quiet_ms: i64) -> Self {
-        Self {
-            quiet_ms: quiet_ms.max(1_000),
-            held: BTreeMap::new(),
-            last_call_ms: HashMap::new(),
+impl TouchedParts {
+    /// Mark `keys` as changed by `agent` at `now_ms`.
+    fn mark(&mut self, project_id: &str, agent: &str, keys: &[String], now_ms: i64) {
+        for key in keys {
+            let id = (project_id.to_string(), key.clone());
+            let since_ms = (self.parts.get(&id))
+                .filter(|part| part.agent == agent)
+                .map_or(now_ms, |part| part.since_ms);
+            let part = TouchedPart {
+                project_id: project_id.to_string(),
+                key: key.clone(),
+                agent: agent.to_string(),
+                since_ms,
+                touched_ms: now_ms,
+            };
+            self.parts.insert(id, part);
         }
-    }
-
-    fn composite_key(project_id: &str, key: &str) -> String {
-        format!("{project_id}\n{key}")
-    }
-
-    fn iso_from_ms(ms: i64) -> String {
-        DateTime::<Utc>::from_timestamp_millis(ms)
-            .unwrap_or_else(Utc::now)
-            .to_rfc3339()
-    }
-
-    /// Format a clear, plain-English conflict message for blocked edits.
-    pub fn conflict_message(conflicts: &[LockConflict]) -> String {
-        if conflicts.is_empty() {
-            return String::new();
-        }
-        if conflicts.len() == 1 {
-            let c = &conflicts[0];
-            return format!(
-                "{} is currently held by {} ({} lock). Wait for them to finish or release the part before editing.",
-                c.label,
-                c.holder,
-                match c.mode {
-                    LockMode::Soft => "soft",
-                    LockMode::Exclusive => "exclusive",
-                }
-            );
-        }
-        let summary: Vec<String> = conflicts
-            .iter()
-            .map(|c| format!("{} (held by {})", c.label, c.holder))
-            .collect();
-        format!(
-            "Cannot save because another agent holds {}. Wait for them to finish or release those parts.",
-            summary.join(", ")
-        )
-    }
-
-    /// Expire locks and waiters whose holder has been quiet for `quiet_ms` or longer.
-    pub fn expire_at(&mut self, now_ms: i64) -> bool {
-        let mut changed = false;
-        let quiet = self.quiet_ms;
-        let last_call = &self.last_call_ms;
-        self.held.retain(|_, entry| {
-            let last = entry
-                .touched_ms
-                .max(*last_call.get(&entry.holder).unwrap_or(&0));
-            if now_ms.saturating_sub(last) >= quiet {
-                changed = true;
-                return false;
-            }
-            entry.waiting.retain(|waiter, since| {
-                let w_last = (*since).max(*last_call.get(waiter).unwrap_or(&0));
-                now_ms.saturating_sub(w_last) < quiet
-            });
-            true
-        });
-        changed
-    }
-
-    /// Attempt to claim `parts` for `holder` at `now_ms`.
-    pub fn claim_at(
-        &mut self,
-        project_id: &str,
-        holder: &str,
-        parts: &[LockPart],
-        mode: LockMode,
-        now_ms: i64,
-    ) -> ClaimResult {
-        self.expire_at(now_ms);
-        let mut conflicts = Vec::new();
-        for part in parts {
-            let id = Self::composite_key(project_id, &part.key);
-            if let Some(entry) = self.held.get(&id)
-                && entry.holder != holder
-            {
-                let blocks = entry.mode == LockMode::Exclusive || mode == LockMode::Exclusive;
-                if blocks {
-                    conflicts.push(LockConflict {
-                        key: entry.key.clone(),
-                        label: entry.label.clone(),
-                        holder: entry.holder.clone(),
-                        mode: entry.mode,
-                    });
-                }
-            }
-        }
-        if !conflicts.is_empty() {
-            for conflict in &conflicts {
-                let id = Self::composite_key(project_id, &conflict.key);
-                if let Some(entry) = self.held.get_mut(&id) {
-                    entry.waiting.entry(holder.to_string()).or_insert(now_ms);
-                }
-            }
-            let message = Self::conflict_message(&conflicts);
-            return ClaimResult::Waiting { conflicts, message };
-        }
-
-        let mut taken = Vec::new();
-        for part in parts {
-            let id = Self::composite_key(project_id, &part.key);
-            if let Some(entry) = self.held.get_mut(&id)
-                && entry.holder == holder
-            {
-                entry.touched_ms = now_ms;
-                entry.label = part.label.clone();
-                if mode == LockMode::Exclusive {
-                    entry.mode = LockMode::Exclusive;
-                }
-                continue;
-            }
-            self.held.insert(
-                id,
-                LockEntry {
-                    project_id: project_id.to_string(),
-                    key: part.key.clone(),
-                    label: part.label.clone(),
-                    holder: holder.to_string(),
-                    mode,
-                    since_ms: now_ms,
-                    touched_ms: now_ms,
-                    waiting: BTreeMap::new(),
-                },
-            );
-            taken.push(part.key.clone());
-        }
-        for entry in self.held.values_mut() {
-            entry.waiting.remove(holder);
-        }
-        while self.held.len() > MAX_HELD_LOCKS {
-            if let Some(oldest_key) = self
-                .held
-                .iter()
-                .min_by_key(|(_, e)| e.since_ms)
-                .map(|(k, _)| k.clone())
-            {
-                self.held.remove(&oldest_key);
-            } else {
+        while self.parts.len() > MAX_TOUCHED_PARTS {
+            let oldest = self.parts.iter().min_by_key(|(_, part)| part.since_ms);
+            let Some(id) = oldest.map(|(id, _)| id.clone()) else {
                 break;
-            }
+            };
+            self.parts.remove(&id);
         }
-        ClaimResult::Claimed { taken }
     }
 
-    pub fn claim(
-        &mut self,
-        project_id: &str,
-        holder: &str,
-        parts: &[LockPart],
-        mode: LockMode,
-    ) -> ClaimResult {
-        self.claim_at(
-            project_id,
-            holder,
-            parts,
-            mode,
-            Utc::now().timestamp_millis(),
-        )
-    }
-
-    /// Renew `holder`'s active lease timestamp.
-    pub fn touch_at(&mut self, holder: &str, now_ms: i64) {
-        self.last_call_ms.insert(holder.to_string(), now_ms);
-        if self.last_call_ms.len() > MAX_HELD_LOCKS
+    /// `agent` made a call: its parts stay marked.
+    fn heard(&mut self, agent: &str, now_ms: i64) {
+        self.last_call_ms.insert(agent.to_string(), now_ms);
+        if self.last_call_ms.len() > MAX_TOUCHED_PARTS
             && let Some(oldest) = self
                 .last_call_ms
                 .iter()
-                .min_by_key(|(_, ts)| **ts)
-                .map(|(k, _)| k.clone())
+                .min_by_key(|(_, at)| **at)
+                .map(|(agent, _)| agent.clone())
         {
             self.last_call_ms.remove(&oldest);
         }
     }
 
-    pub fn touch(&mut self, holder: &str) {
-        self.touch_at(holder, Utc::now().timestamp_millis());
-    }
-
-    /// Release all locks held by `holder` (optionally scoped to `project_id`).
-    pub fn release(&mut self, holder: &str, project_id: Option<&str>) -> Vec<String> {
-        let mut freed = Vec::new();
-        self.held.retain(|_, entry| {
-            let matches =
-                entry.holder == holder && project_id.is_none_or(|pid| entry.project_id == pid);
-            if matches {
-                freed.push(entry.label.clone());
-                false
-            } else {
-                true
-            }
+    /// The marked parts, oldest first, without those of agents that went quiet.
+    fn list(&mut self, now_ms: i64) -> Vec<TouchedPart> {
+        let last_call = &self.last_call_ms;
+        self.parts.retain(|_, part| {
+            let last =
+                (last_call.get(&part.agent)).map_or(part.touched_ms, |at| part.touched_ms.max(*at));
+            now_ms.saturating_sub(last) < PART_QUIET_MS
         });
-        for entry in self.held.values_mut() {
-            entry.waiting.remove(holder);
-        }
-        if project_id.is_none() {
-            self.last_call_ms.remove(holder);
-        }
-        freed
-    }
-
-    /// Force-free one specific lock part (for example from the dashboard).
-    pub fn free(&mut self, project_id: &str, key: &str) -> Option<HeldLock> {
-        let id = Self::composite_key(project_id, key);
-        self.held.remove(&id).map(|entry| self.to_held_lock(&entry))
-    }
-
-    /// List all currently active locks, oldest first.
-    pub fn list_at(&mut self, now_ms: i64) -> Vec<HeldLock> {
-        self.expire_at(now_ms);
-        let mut entries: Vec<&LockEntry> = self.held.values().collect();
-        entries.sort_by_key(|e| e.since_ms);
-        entries.into_iter().map(|e| self.to_held_lock(e)).collect()
-    }
-
-    pub fn list(&mut self) -> Vec<HeldLock> {
-        self.list_at(Utc::now().timestamp_millis())
-    }
-
-    fn to_held_lock(&self, entry: &LockEntry) -> HeldLock {
-        let last = entry
-            .touched_ms
-            .max(*self.last_call_ms.get(&entry.holder).unwrap_or(&0));
-        HeldLock {
-            project_id: entry.project_id.clone(),
-            key: entry.key.clone(),
-            label: entry.label.clone(),
-            holder: entry.holder.clone(),
-            mode: entry.mode,
-            since: Self::iso_from_ms(entry.since_ms),
-            until: Self::iso_from_ms(last + self.quiet_ms),
-            waiting: entry
-                .waiting
-                .iter()
-                .map(|(agent_id, since)| WaitingAgent {
-                    agent_id: agent_id.clone(),
-                    since: Self::iso_from_ms(*since),
-                })
-                .collect(),
-        }
+        let mut parts: Vec<TouchedPart> = self.parts.values().cloned().collect();
+        parts.sort_by_key(|part| part.since_ms);
+        parts
     }
 }
 
@@ -864,7 +555,7 @@ pub struct ResumeView {
 pub struct CrewSnapshot {
     pub rules: CrewRules,
     pub members: Vec<CrewMember>,
-    pub locks: Vec<HeldLock>,
+    pub touched: Vec<TouchedPart>,
     pub live: Vec<LivePresence>,
     pub activity: Vec<CrewActivity>,
     /// Recent finished calls of every agent, oldest first (in memory only).
@@ -894,7 +585,7 @@ struct CrewInner {
     members: Vec<CrewMember>,
     session_map: HashMap<String, String>,
     activity: Vec<CrewActivity>,
-    locks: CrewLocks,
+    touched: TouchedParts,
     live: HashMap<String, LivePresence>,
     running_calls: HashMap<String, usize>,
     building: HashMap<String, Vec<BuildingMark>>,
@@ -904,7 +595,7 @@ struct CrewInner {
     left: std::collections::VecDeque<LivePresence>,
 }
 
-/// Thread-safe multi-agent crew registry, lock manager, live presence tracker, and resume store.
+/// Thread-safe multi-agent crew registry, live presence tracker, and resume store.
 pub struct CrewRegistry {
     inner: RwLock<CrewInner>,
 }
@@ -939,7 +630,7 @@ impl CrewRegistry {
                 members,
                 session_map: HashMap::new(),
                 activity,
-                locks: CrewLocks::default(),
+                touched: TouchedParts::default(),
                 live: HashMap::new(),
                 running_calls: HashMap::new(),
                 building: HashMap::new(),
@@ -988,7 +679,9 @@ impl CrewRegistry {
                 member.project_id = Some(pid.to_string());
             }
             let cloned = member.clone();
-            guard.locks.touch(&cloned.id);
+            guard
+                .touched
+                .heard(&cloned.id, Utc::now().timestamp_millis());
             return cloned;
         }
 
@@ -1023,7 +716,7 @@ impl CrewRegistry {
         if let Some(sess) = session_id {
             guard.session_map.insert(sess.to_string(), id.clone());
         }
-        guard.locks.touch(&id);
+        guard.touched.heard(&id, Utc::now().timestamp_millis());
         guard.members.push(member.clone());
         Self::push_activity(
             &mut guard,
@@ -1050,7 +743,9 @@ impl CrewRegistry {
                 *count += 1;
                 *count
             };
-            guard.locks.touch(&member.id);
+            guard
+                .touched
+                .heard(&member.id, Utc::now().timestamp_millis());
             // A call that is no job (reading the outline) leaves the agent at its last one.
             let last = guard.live.get(&member.id);
             let last = last.filter(|live| live.project_id.as_deref() == project_id);
@@ -1317,28 +1012,11 @@ impl CrewRegistry {
         guard.building.get(project_id).cloned().unwrap_or_default()
     }
 
-    /// Claim scene/layer locks on behalf of an agent.
-    pub fn claim_locks(
-        &self,
-        project_id: &str,
-        holder: &str,
-        parts: &[LockPart],
-        mode: LockMode,
-    ) -> ClaimResult {
+    /// Remember that `agent` changed these parts, for the timeline.
+    pub fn mark_changed(&self, project_id: &str, agent: &str, keys: &[String]) {
         let mut guard = self.inner.write().expect("crew lock poisoned");
-        guard.locks.claim(project_id, holder, parts, mode)
-    }
-
-    /// Release all locks held by `holder`.
-    pub fn release_locks(&self, holder: &str, project_id: Option<&str>) -> Vec<String> {
-        let mut guard = self.inner.write().expect("crew lock poisoned");
-        guard.locks.release(holder, project_id)
-    }
-
-    /// Free one lock part explicitly.
-    pub fn free_lock(&self, project_id: &str, key: &str) -> Option<HeldLock> {
-        let mut guard = self.inner.write().expect("crew lock poisoned");
-        guard.locks.free(project_id, key)
+        let now_ms = Utc::now().timestamp_millis();
+        guard.touched.mark(project_id, agent, keys, now_ms);
     }
 
     /// Update crew start/budget rules and persist `crew.json`.
@@ -1350,16 +1028,16 @@ impl CrewRegistry {
         self.save()
     }
 
-    /// Return a full crew snapshot (rules, members, locks, live presence, recent activity).
+    /// Return a full crew snapshot (rules, members, changed parts, live presence, recent activity).
     pub fn snapshot(&self) -> CrewSnapshot {
         let mut guard = self.inner.write().expect("crew lock poisoned");
-        let locks = guard.locks.list();
+        let touched = guard.touched.list(Utc::now().timestamp_millis());
         let mut live: Vec<LivePresence> = guard.live.values().cloned().collect();
         live.sort_by(|a, b| b.at.cmp(&a.at));
         CrewSnapshot {
             rules: guard.rules.clone(),
             members: guard.members.clone(),
-            locks,
+            touched,
             live,
             activity: guard.activity.clone(),
             calls: guard.recent.iter().cloned().collect(),
@@ -1533,66 +1211,22 @@ mod tests {
             }]
         });
         let parts = changed_parts(&before, &after);
-        assert!(
-            parts
-                .iter()
-                .any(|p| p.key == "layer:s1/grp1" && p.label == "Hero Card")
-        );
-        assert!(parts.iter().any(|p| p.key == "music"));
+        assert_eq!(parts, ["music", "layer:s1/grp1"]);
     }
 
     #[test]
-    fn crew_locks_exclusive_soft_and_ttl_expiry() {
-        let mut locks = CrewLocks::new(10_000);
-        let part = LockPart::layer("s1", "L1", Some("Headline"));
+    fn a_part_is_marked_with_who_changed_it_last_until_that_agent_is_quiet() {
+        let mut touched = TouchedParts::default();
+        let title = ["layer:s1/title".to_string()];
+        touched.mark("p1", "Agent", &title, 1_000);
+        touched.mark("p1", "Agent 1", &title, 2_000);
+        let now = touched.list(3_000);
+        assert_eq!(now.len(), 1);
+        assert_eq!(now[0].agent, "Agent 1");
 
-        // Exclusive lock blocks second agent
-        let c1 = locks.claim_at(
-            "p1",
-            "Agent",
-            std::slice::from_ref(&part),
-            LockMode::Exclusive,
-            1_000,
-        );
-        assert!(matches!(c1, ClaimResult::Claimed { .. }));
-
-        let c2 = locks.claim_at(
-            "p1",
-            "Agent 1",
-            std::slice::from_ref(&part),
-            LockMode::Exclusive,
-            2_000,
-        );
-        match c2 {
-            ClaimResult::Waiting { conflicts, message } => {
-                assert_eq!(conflicts.len(), 1);
-                assert!(message.contains("Headline"));
-                assert!(message.contains("Agent"));
-            }
-            ClaimResult::Claimed { .. } => panic!("expected lock conflict"),
-        }
-
-        // After quiet_ms (10s), stale lock expires and Agent 1 can claim
-        let c3 = locks.claim_at(
-            "p1",
-            "Agent 1",
-            std::slice::from_ref(&part),
-            LockMode::Soft,
-            12_000,
-        );
-        assert!(matches!(c3, ClaimResult::Claimed { .. }));
-
-        // Soft lock allows another soft claim, but blocks an exclusive claim
-        let c4 = locks.claim_at(
-            "p1",
-            "Agent 2",
-            std::slice::from_ref(&part),
-            LockMode::Soft,
-            13_000,
-        );
-        assert!(matches!(c4, ClaimResult::Claimed { .. }));
-        let c5 = locks.claim_at("p1", "Agent", &[part], LockMode::Exclusive, 14_000);
-        assert!(matches!(c5, ClaimResult::Waiting { .. }));
+        touched.heard("Agent 1", 50_000);
+        assert_eq!(touched.list(50_000 + PART_QUIET_MS - 1).len(), 1);
+        assert!(touched.list(50_000 + PART_QUIET_MS).is_empty());
     }
 
     #[tokio::test]

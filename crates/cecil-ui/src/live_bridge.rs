@@ -3342,19 +3342,19 @@ async fn build_workspace_snapshot_inner(
         agent.note = notes_on_the_way.remove(&agent.id);
     }
 
-    // The parts of the open video each agent holds, and the first scene's lanes.
+    // The parts of the open video each agent changed lately, and the first scene's lanes.
     let held_parts: Vec<HeldPart> = crew_snap
-        .locks
+        .touched
         .iter()
-        .filter(|lock| active_pid_ref == Some(lock.project_id.as_str()))
-        .map(|lock| HeldPart {
+        .filter(|part| active_pid_ref == Some(part.project_id.as_str()))
+        .map(|part| HeldPart {
             holder: crew_snap
                 .live
                 .iter()
-                .find(|p| p.agent_id == lock.holder)
+                .find(|p| p.agent_id == part.agent)
                 .map(|p| p.name.clone())
-                .unwrap_or_else(|| lock.holder.clone()),
-            key: lock.key.clone(),
+                .unwrap_or_else(|| part.agent.clone()),
+            key: part.key.clone(),
         })
         .collect();
     let lanes = active_doc
@@ -6797,7 +6797,7 @@ mod tests {
             left: Vec::new(),
             rules: Default::default(),
             members: Vec::new(),
-            locks: Vec::new(),
+            touched: Vec::new(),
             live: vec![LivePresence {
                 cut_off: false,
                 agent_id: "a1".into(),
@@ -6919,7 +6919,7 @@ mod tests {
             rules: Default::default(),
             members: Vec::new(),
             live: Vec::new(),
-            locks: Vec::new(),
+            touched: Vec::new(),
             activity: Vec::new(),
             calls: Vec::new(),
         };
@@ -7131,7 +7131,7 @@ mod tests {
             rules: Default::default(),
             members: Vec::new(),
             live: Vec::new(),
-            locks: Vec::new(),
+            touched: Vec::new(),
             activity: Vec::new(),
             calls: Vec::new(),
         };

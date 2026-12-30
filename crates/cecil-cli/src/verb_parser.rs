@@ -256,7 +256,6 @@ const NOTES_ACTIONS_ALL: &[&str] = &[
     "answer",
     "wait",
     "helper",
-    "release",
     "judge",
     "try",
     "ask",

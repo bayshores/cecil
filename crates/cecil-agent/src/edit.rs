@@ -19,7 +19,7 @@ use crate::blocks_bridge::expand_block_op;
 use crate::board::settle_board;
 use crate::brief::load_brief;
 use crate::call_target::{need_project, worked_on_scene};
-use crate::crew::{ClaimResult, LockMode, changed_parts_documents};
+use crate::crew::changed_parts_documents;
 use crate::doc_ops::expand_doc_op;
 use crate::op_list::{Runner, runner};
 use crate::refs::{RefKind, RefResolver, assign_codes, code_of};
@@ -2042,20 +2042,14 @@ pub async fn handle_edit(
         ));
     }
 
-    // 4. Enforce crew locks on changed parts (exclusive lock conflict check).
-    let holder = caller
+    // 4. Which parts this edit changes, for the timeline. Other agents may change them too: the
+    // save below merges.
+    let agent = caller
         .agent_name
         .as_deref()
         .or(caller.agent_id.as_deref())
         .unwrap_or("Agent");
     let touched_parts = changed_parts_documents(&entry.document, &working_doc);
-    if !touched_parts.is_empty()
-        && let ClaimResult::Waiting { message, .. } =
-            svc.crew()
-                .claim_locks(&project_id, holder, &touched_parts, LockMode::Soft)
-    {
-        return Err(AgentError::Locked(message));
-    }
 
     // 5. Commit atomically to `store.json` with 3-way merge + optional idempotent receiptId.
     let mut update_opts = UpdateProjectOptions::with_ops_merge();
@@ -2073,6 +2067,7 @@ pub async fn handle_edit(
         .store()
         .update_project(&project_id, working_doc, expected_rev, update_opts)
         .await?;
+    svc.crew().mark_changed(&project_id, agent, &touched_parts);
 
     let final_doc = &updated.entry.document;
     let new_rev = updated.entry.revision;
