@@ -391,6 +391,68 @@ async fn footage_a_camera_move_and_a_shots_own_ring_are_approved_and_another_rin
     assert_eq!(doc(&film).await.scenes, new.scenes);
 }
 
+/// The final take in a shot's place is that shot: the person sees it in the rough cut, so nothing is
+/// asked. A light they never approved is, by the name of its shot, and it does not hold up the rough
+/// cut: that shows it too, and their yes to it is a yes to the light.
+#[tokio::test]
+async fn a_shots_final_take_asks_nothing_and_the_rough_cut_never_waits() {
+    let film = Film::briefed("look-takes", 54.0, json!({})).await;
+    idea_picked(&film.svc, &film.id).await;
+    let (Some(draft), Some(take)) = (clip(&film, "0x406080").await, clip(&film, "0x804020").await)
+    else {
+        println!("skipped: ffmpeg is not on this computer");
+        return;
+    };
+    let shots = json!([
+        { "name": "The bell", "cue": 0, "dur": 5, "pacing": "free", "media": draft["name"], "in": 0,
+            "crop": "whole", "subject": "none", "follow": "steady", "sound": "none", "text": "none",
+            "why": "the bell", "move": "push" },
+        { "name": "The door", "cue": 5, "dur": 49, "text": title("Dawn"), "sound": "none",
+            "why": "it opens", "move": { "none": "one long quiet hold" } }]);
+    let board = json!([{ "op": "board", "music": "none", "shots": shots }]);
+    let saved = film.edit(board).await;
+    assert!(saved.ok, "{}", saved.text);
+    let asked = film.ask("board").await;
+    let yes = json!({ "action": "approve", "id": asked.data["id"] });
+    assert!(film.person(ToolVerb::Notes, yes).await.ok);
+    build(&film).await;
+
+    let built = doc(&film).await;
+    let mut layers = built.scenes[0].layers.iter();
+    let shot = layers.find(|layer| layer.layer_type == cecil_schema::LayerType::Video);
+    let shot = shot.expect("the clip").id.clone();
+    let swap =
+        json!([{ "op": "update_layer", "layer": shot, "properties": { "src": take["src"] } }]);
+    let swapped = film.edit(swap).await;
+    assert!(
+        swapped.ok && swapped.data.get("look").is_none(),
+        "{}",
+        swapped.text
+    );
+
+    let lit = film.edit(ring()).await;
+    let ask = lit.data["look"]["ask"].as_str().expect(&lit.text);
+    assert!(
+        ask.contains("a light that spreads out at 0:24 in \"The door\""),
+        "{ask}"
+    );
+    let rough = film.ask("rough").await;
+    assert_eq!(rough.data["kind"], "rough", "{}", rough.text);
+    assert!(waiting(&film.state().await).is_none());
+    let yes = json!({ "action": "approve", "id": rough.data["id"] });
+    let yes = film.person(ToolVerb::Notes, yes).await;
+    assert!(yes.ok, "{}", yes.text);
+    let words = text_layer(&doc(&film).await, "Dawn");
+    let nudge =
+        json!([{ "op": "update_layer", "layer": words.id, "properties": { "y": words.y + 9.0 } }]);
+    let nudged = film.edit(nudge).await;
+    assert!(
+        nudged.ok && nudged.data.get("look").is_none(),
+        "{}",
+        nudged.text
+    );
+}
+
 /// A five-second clip in the film's media: a plain color. `None` without ffmpeg.
 async fn clip(film: &Film, color: &str) -> Option<Value> {
     let file = std::env::temp_dir().join(format!("look-{}-{color}.mp4", film.id));

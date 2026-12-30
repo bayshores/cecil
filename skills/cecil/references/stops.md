@@ -109,7 +109,10 @@ with only "your call": fix what a viewer finds (cut a repeat), never waive it.
 not have is saved, and cecil asks them about it: any shape, picture or clip, a program or effect,
 another kind of text animation or shot change, a font, a text color, new words. The receipt says
 `C4 waits for the person in cecil: ...` (`data.look`). Never asked: timing, small moves, trims,
-sound, grading and what `check {fix}` does.
+sound, grading, what `check {fix}` does, and, while the rough cut is still to come, the final picture,
+clip or drawing in the place of a shot's own one.
+- It never holds up the rough cut: ask that (`checkpoint`) and the question is over, as they see all
+  of it there.
 - Leave out what the storyboard has no need of: no box behind each text. A look you do need goes in
   the storyboard before they approve it.
 - Name a layer or effect in words a stranger understands ("a light that spreads out"): the question

@@ -13,6 +13,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 - The panel shows the work as it goes on: what the agent does now, in its own words and for how long, and over it the last three things it did. Every edit is a row of the chat where it was made, with its Undo; a click opens what it saved. The separate view behind the Edits button is gone (#472).
 
 ### Fixed
+- Building the shots of an approved storyboard asks nothing before the rough cut, where the person sees them. What is really new is asked by the name of its shot, and that question no longer holds up the rough cut (#475).
 - Antigravity is counted from the database it keeps for each conversation, in a terminal too. The numbers cecil took from its own runs before missed part of the input and named no model (#474).
 - Helpers that Claude Code starts in a workflow are counted too (#474).
 - A pick on a question that an agent in a terminal asked no longer starts the app's own agent next to it (#472).

@@ -27,6 +27,7 @@ You can now see how much AI each video took and how much of your plan is left.
 ![usage 162 52 1114](whats-new/2026-12-29-usage.jpg)
 
 - Your agent can chop up a song and remix it.
+- Your agent asks you less before it shows the video.
 - After an update, cecil opens the video you were in.
 - You can watch the storyboard while it is being made.
 - You can see every try of a drawing and compare two.
