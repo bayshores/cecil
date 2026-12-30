@@ -2662,7 +2662,9 @@ fn composer_hint(state: &AppState, on_frame: bool, steered: Option<&str>) -> Str
     if state.pointed_spot.is_some() {
         return "What should I change right here?".to_string();
     }
-    if on_frame && state.drawings_on_stage().is_none() {
+    // A stretch stands over the field with its own seconds.
+    let elsewhere = state.drawings_on_stage().is_some() || state.pointed_range.is_some();
+    if on_frame && !elsewhere {
         return format!(
             "What should change at {}?",
             format_moment(state.playhead_secs)
@@ -2733,12 +2735,8 @@ where
 
     // The moment the note is about: a stretch, a spot on the picture, or the frame shown.
     let moment = match state.pointed_range {
-        Some((start, end)) => match state.song.pointed {
-            Some(part) => format!(
-                "{}, {}",
-                crate::timeline::song_rows::part_name(part),
-                crate::timeline::range_label(start, end)
-            ),
+        Some((start, end)) => match state.song.about_name() {
+            Some(name) => format!("{name}, {}", crate::timeline::range_label(start, end)),
             None => crate::timeline::range_label(start, end),
         },
         None => format_moment(state.playhead_secs),

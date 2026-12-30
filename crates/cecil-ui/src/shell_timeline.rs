@@ -47,7 +47,8 @@ impl CecilWorkspaceView {
         if !crate::timeline::song_rows::shown(&self.state) {
             return open_h;
         }
-        open_h.max(crate::timeline::song_rows::room_needed().min(max_h))
+        open_h
+            .max(crate::timeline::song_rows::room_needed(self.state.lanes.agents.len()).min(max_h))
     }
 
     /// Whether the edge over the timeline can be dragged: only while the timeline itself is there.

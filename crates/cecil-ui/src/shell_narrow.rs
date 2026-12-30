@@ -9,7 +9,7 @@ use super::{CecilWorkspaceView, PanelGlide, PanelResizeKind};
 use crate::drawer::{COMPOSER_INSET, NOTE_AREA_PLACE};
 use crate::motion::place_on_screen;
 use crate::stage::{
-    FILM_SIDE, FILM_TOP, StageOptions, TRANSPORT_BELOW_H, render_stage_with_options,
+    FILM_SIDE, FILM_TOP, StageOptions, TRANSPORT_BELOW_H, render_stage_with_options, transport_row,
 };
 use crate::state::{DecisionKind, OverlayState, PLAN_STEPS_ID};
 use crate::theme::{CecilTheme, Geometry};
@@ -383,6 +383,21 @@ impl CecilWorkspaceView {
 
         self.toast_stage_box = Some((0.0, 0.0, 84.0));
         let picture = self.stage_picture();
+        // The song covers the picture, and the row under it stays.
+        let row_apart = self.song_shown() > 0.0;
+        let options = StageOptions {
+            compact_under_stage: true,
+            row_apart,
+            show_voice_caption: !self.state.drawer_open
+                && keep > 0.5
+                && (self.state.voice.working || self.state.held),
+            film_alone: self.state.decision.is_some() && to.timeline <= 0.0,
+            desk_top: FILM_TOP,
+            ..self.stage_options(viewport_w, redo_popover_t)
+        };
+        let row = row_apart
+            .then(|| transport_row(&self.state, theme, viewport_w, &options))
+            .flatten();
         let stage_el = render_stage_with_options(
             &self.state,
             theme,
@@ -390,22 +405,17 @@ impl CecilWorkspaceView {
             viewport_w,
             stage_h,
             picture,
-            StageOptions {
-                compact_under_stage: true,
-                show_voice_caption: !self.state.drawer_open
-                    && keep > 0.5
-                    && (self.state.voice.working || self.state.held),
-                film_alone: self.state.decision.is_some() && to.timeline <= 0.0,
-                desk_top: FILM_TOP,
-                ..self.stage_options(viewport_w, redo_popover_t)
-            },
+            options,
         );
         let column = div()
             .size_full()
             .flex()
             .flex_col()
             .overflow_hidden()
-            .child(self.stage_or_page(theme, (viewport_w, stage_h), stage_el))
+            .child(
+                self.stage_or_page(theme, (viewport_w, stage_h), stage_el)
+                    .children(row),
+            )
             .children(self.question_under_film(theme, (wants.question_h, viewport_h), shown))
             .children(self.narrow_timeline(theme, viewport_w, (now, to), keep, window, cx))
             .children(self.narrow_panel(

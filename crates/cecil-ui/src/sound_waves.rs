@@ -21,6 +21,7 @@ const MAX_WAVE: usize = 2000;
 #[derive(Default)]
 pub struct PeaksCache {
     files: VecDeque<KeptSound>,
+    answers: u64,
 }
 
 struct KeptSound {
@@ -36,6 +37,11 @@ impl PeaksCache {
     /// Whether an answer for `src` is kept (with or without sound).
     pub fn has(&self, src: &str) -> bool {
         self.kept(src).is_some()
+    }
+
+    /// How many answers came so far: what is drawn from them is made again when it changes.
+    pub fn answers(&self) -> u64 {
+        self.answers
     }
 
     fn kept(&self, src: &str) -> Option<&KeptSound> {
@@ -62,6 +68,7 @@ impl PeaksCache {
         beats: Vec<f64>,
         read_at: u64,
     ) {
+        self.answers += 1;
         self.files.retain(|kept| kept.src != src);
         self.files.push_back(KeptSound {
             src,

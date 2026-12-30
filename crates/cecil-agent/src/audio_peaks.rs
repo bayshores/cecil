@@ -151,6 +151,23 @@ pub async fn sound_peaks_and_beats(
         .unwrap_or_default()
 }
 
+/// Where the sections of the song `src` begin (in its seconds) and their kinds, for the app. Never
+/// measures anything: empty for a song that was not measured yet.
+pub async fn song_sections(svc: &AgentService, src: &str) -> Vec<(f64, String)> {
+    let Some((_, song)) = library_file(svc.media(), src) else {
+        return Vec::new();
+    };
+    tokio::task::spawn_blocking(move || {
+        let map = crate::music_maps::saved_map(&song)?;
+        let sections = map.sections.iter();
+        Some(sections.map(|s| (s.from, s.kind.clone())).collect())
+    })
+    .await
+    .ok()
+    .flatten()
+    .unwrap_or_default()
+}
+
 /// The peaks of each part of the song `src` plays, in the order of `SongPart::ALL`, for the app's
 /// timeline. The song is split first when it is not yet, which takes a while. `None` when it
 /// cannot be split now.

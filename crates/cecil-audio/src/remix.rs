@@ -8,7 +8,7 @@ use cecil_schema::{SongPart, SongRemix};
 
 use crate::AudioError;
 use crate::decode::StereoAudio;
-use crate::dsp::{BiquadCoeffs, BiquadMode, StereoBiquad};
+use crate::dsp::{BiquadCoeffs, BiquadMode, StereoBiquad, TruePeakLimiter};
 
 /// How early a cut starts, and how long it takes to give way to the next one.
 const EARLY: f64 = 0.004;
@@ -65,6 +65,26 @@ pub fn together(parts: &[StereoAudio; 4]) -> StereoAudio {
             (&mut whole.right, &part.right),
         ] {
             sum.iter_mut().zip(add).for_each(|(sum, add)| *sum += add);
+        }
+    }
+    whole
+}
+
+/// The whole remix for a file of whole numbers, which holds nothing over 1: its loudest moments
+/// are turned down as the mixer does it.
+pub fn for_a_file(parts: &[StereoAudio; 4]) -> StereoAudio {
+    let mut whole = together(parts);
+    let over = |side: &[f32]| side.iter().any(|sample| sample.abs() > 1.0);
+    if !over(&whole.left) && !over(&whole.right) {
+        return whole;
+    }
+    let mut limiter = TruePeakLimiter::standard(whole.sample_rate);
+    let (late, count) = (limiter.latency_frames(), whole.left.len());
+    for at in 0..count + late {
+        let side = |side: &[f32]| f64::from(side.get(at).copied().unwrap_or(0.0));
+        let (left, right) = limiter.process_sample(side(&whole.left), side(&whole.right));
+        if let Some(to) = at.checked_sub(late) {
+            (whole.left[to], whole.right[to]) = (left as f32, right as f32);
         }
     }
     whole
@@ -276,6 +296,22 @@ mod tests {
                 .fold(1.0_f32, f32::min);
             assert!(quiet > 0.08, "{quiet}");
         }
+    }
+
+    #[test]
+    fn a_loud_remix_is_not_cut_off_in_its_file() {
+        let quiet = remix(json!([{ "from": 1, "bars": 1, "why": "One" }]));
+        assert_eq!(for_a_file(&quiet), together(&quiet));
+        let mut loud = quiet;
+        for part in &mut loud {
+            for side in [&mut part.left, &mut part.right] {
+                side.iter_mut().for_each(|sample| *sample *= 4.0);
+            }
+        }
+        let (whole, file) = (together(&loud), for_a_file(&loud));
+        let peak = |sound: &StereoAudio| sound.left.iter().fold(0.0_f32, |a, b| a.max(b.abs()));
+        assert!(peak(&whole) > 1.0 && peak(&file) < 0.95, "{}", peak(&file));
+        assert_eq!(file.len(), whole.len());
     }
 
     #[test]

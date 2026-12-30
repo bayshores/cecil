@@ -8,7 +8,8 @@ use cecil_schema::{Document, LayerType, SongPart, StemMixSpec};
 
 use super::CecilWorkspaceView;
 use crate::live_bridge::UiCommand;
-use crate::timeline::{TimelineEvent, song_rows};
+use crate::timeline::TimelineEvent;
+use crate::timeline::song_rows::{self, SongAbout};
 
 /// As low as a part goes: nothing of it is heard.
 const OFF_DB: f64 = -60.0;
@@ -19,6 +20,7 @@ impl CecilWorkspaceView {
             TimelineEvent::PointPart { part, start, end } => {
                 self.state.pointed_range = Some((start, end));
                 self.state.song.pointed = Some(part);
+                self.state.song.about = None;
             }
             TimelineEvent::HearAlone(part) => {
                 let song = &mut self.state.song;
@@ -63,9 +65,33 @@ impl CecilWorkspaceView {
 
     /// The note is about something else now.
     pub(super) fn forget_song_range(&mut self) {
+        self.forget_song_about();
         if self.state.song.pointed.take().is_some() {
             self.state.pointed_range = None;
             self.comment_on_frame = false;
+        }
+    }
+
+    /// What goes in front of a note about the song, so the agent knows which part or pieces of it
+    /// are meant. `range` is what the note points at; seconds of the recording are not the
+    /// video's, so they leave it.
+    pub(super) fn about_song(&mut self, range: &mut Option<(f64, f64)>) -> Option<String> {
+        let song = &mut self.state.song;
+        let (part, about) = (song.pointed.take(), song.about.take());
+        let (from, to) = (*range)?;
+        match about {
+            // Ids and parts as `remix_song` names them.
+            Some(SongAbout::Pieces { ids, .. }) => {
+                let pieces = if ids.len() == 1 { "Piece" } else { "Pieces" };
+                Some(format!("[{pieces} {} of the remix]\n", ids.join(", ")))
+            }
+            Some(SongAbout::Original) => {
+                *range = None;
+                let seconds = crate::timeline::range_label(from, to);
+                Some(format!("[The original song, {seconds}]\n"))
+            }
+            // The part's name in `mix_song`.
+            None => part.map(|part| format!("[Only the {} of the song]\n", part.name())),
         }
     }
 
@@ -120,12 +146,44 @@ impl CecilWorkspaceView {
                     layer.volume = 0.0;
                     layer.animations.clear();
                 }
-                None if music => cecil_audio_plan::mix_song::without_mixes(layer),
+                None if music => match self.state.pointed_range {
+                    Some((from, _)) if layer.remix.is_some() => recorded(layer, from),
+                    _ => cecil_audio_plan::mix_song::without_mixes(layer),
+                },
                 _ => {}
             }
         }
         Arc::new(heard)
     }
+}
+
+/// `layer` plays the recording from the second `from` of the scene on: what its remix has there, as
+/// it was before it was cut.
+pub(super) fn recorded(layer: &mut cecil_schema::Layer, from: f64) {
+    let Some(remix) = layer.remix.take() else {
+        return;
+    };
+    let second = from - layer.media_start + layer.media_offset;
+    let covers = |piece: &&cecil_schema::RemixPiece| {
+        piece.at < second + 0.05 && piece.at + piece.seconds > second + 0.05
+    };
+    // The piece laid last is the one that is heard.
+    let here = remix
+        .pieces
+        .iter()
+        .filter(covers)
+        .rfind(|p| p.from.is_some());
+    let Some(piece) = here else {
+        layer.volume = 0.0;
+        return;
+    };
+    let in_song = piece.from.unwrap_or(0.0) + second - piece.at;
+    layer.media_offset = in_song.max(0.0);
+    layer.media_start = from;
+    layer.media_source_duration = remix.song_seconds;
+    layer.media_duration = remix.song_seconds - layer.media_offset;
+    layer.src = remix.song;
+    cecil_audio_plan::mix_song::without_mixes(layer);
 }
 
 #[cfg(test)]

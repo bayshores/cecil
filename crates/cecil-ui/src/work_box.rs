@@ -90,6 +90,11 @@ where
     // The agent's own words for what it does now, and between two calls what the person sees next.
     let why = works.then(|| running_step(state)).flatten();
     let why = why.and_then(|step| crate::drawer::step_row_copy(step).1);
+    let song = state.song.stage.as_ref().filter(|_| works);
+    let splits = song.and_then(|song| song.splits.as_ref());
+    let why = splits
+        .map(|_| "into drums, bass and singing".into())
+        .or(why);
     let next = why.or_else(|| state.next_to_see().filter(|_| works).map(Into::into));
     let next = div()
         .pl(px(BAR_ROOM))
@@ -189,6 +194,14 @@ pub(crate) fn did_words(done: usize) -> String {
 /// What the agent does now: the step that runs in its own words, else the phase it is in.
 pub(crate) fn work_title(state: &AppState) -> String {
     let phase = state.voice.work_phase.trim();
+    if let Some(doing) = state
+        .song
+        .stage
+        .as_ref()
+        .and_then(|song| song.doing.clone())
+    {
+        return doing;
+    }
     match running_step(state).map(|step| crate::drawer::step_row_copy(step).0) {
         // The plan's step names the work better than one call of it.
         _ if plan_place(state).is_some() && !phase.is_empty() => phase.to_string(),
@@ -605,5 +618,10 @@ mod tests {
             ..WorkStep::default()
         });
         assert_eq!(work_title(&state), "Looking for your song");
+        state.song.stage = Some(crate::state::song_stage::SongStage {
+            doing: Some("Remixing".into()),
+            ..Default::default()
+        });
+        assert_eq!(work_title(&state), "Remixing");
     }
 }
