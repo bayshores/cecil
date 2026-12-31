@@ -2060,7 +2060,7 @@ where
         .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
         .child(div().whitespace_nowrap().mr(px(2.0)).child(label))
         .child(
-            action("timeline-range-note", "Note").on_click(move |_, window, cx| {
+            action("timeline-range-note", "Write").on_click(move |_, window, cx| {
                 on_note(TimelineEvent::NoteRange, window, cx);
             }),
         )

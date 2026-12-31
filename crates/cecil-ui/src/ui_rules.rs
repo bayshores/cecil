@@ -39,7 +39,7 @@ impl ControlRole {
             Self::SettingsAccess => "Settings button",
             Self::ExportVideo => "Export button",
             Self::ToggleTimeline => "timeline toggle",
-            Self::ToggleNotes => "notes toggle",
+            Self::ToggleNotes => "chat toggle",
             Self::PauseAgent => "pause/resume agent button",
             Self::FollowAgent => "follow edits button",
             Self::StageBackdrop => "Home background switcher",
@@ -603,6 +603,32 @@ mod tests {
         block(lines, i, 25)
             .iter()
             .any(|l| !is_comment(l) && l.contains("linear_gradient("))
+    }
+
+    /// It is a chat: what the person writes there is a message, never a "note".
+    #[test]
+    fn the_chat_says_message_and_not_note() {
+        let mut bad = Vec::new();
+        for source in &sources() {
+            for (i, line) in source.lines.iter().enumerate() {
+                // Not on screen, or the Mac's own Notes app.
+                let other = ["eprintln!", ".expect(", "assert", "the Notes window"];
+                if is_comment(line) || other.iter().any(|part| line.contains(part)) {
+                    continue;
+                }
+                let texts = line.split('"').skip(1).step_by(2);
+                let says_note = |text: &str| {
+                    text.contains(' ')
+                        && text
+                            .split(|c: char| !c.is_alphanumeric() && c != '{' && c != '}')
+                            .any(|word| matches!(word.to_lowercase().as_str(), "note" | "notes"))
+                };
+                if texts.into_iter().any(says_note) {
+                    bad.push(format!("  {}:{}: {}", source.file, i + 1, line.trim()));
+                }
+            }
+        }
+        assert_none("A chat message is called a message on screen.", bad);
     }
 
     #[test]

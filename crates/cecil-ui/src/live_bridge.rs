@@ -472,8 +472,8 @@ impl NoteActionKind {
     /// The short line flashed after it is saved.
     fn done_words(&self) -> String {
         match self {
-            Self::Resolve { .. } => "Marked note done.".to_string(),
-            Self::Reopen { .. } => "Reopened note.".to_string(),
+            Self::Resolve { .. } => "Marked done.".to_string(),
+            Self::Reopen { .. } => "Reopened.".to_string(),
             Self::Always { on, .. } => if *on {
                 "Rule pinned for future edits."
             } else {
@@ -3617,7 +3617,7 @@ fn project_open_decision(
             span_end_secs: None,
             note_text: String::new(),
             primary_label: "Approve".to_string(),
-            secondary_label: Some("Approve with note".to_string()),
+            secondary_label: Some("Approve and send".to_string()),
             reject_label: Some("Redo".to_string()),
             film: None,
             quick: Default::default(),
@@ -3641,7 +3641,7 @@ fn project_open_decision(
             span_end_secs: None,
             note_text: String::new(),
             primary_label: "Approve".to_string(),
-            secondary_label: Some("Approve with note".to_string()),
+            secondary_label: Some("Approve and send".to_string()),
             reject_label: Some("Redo".to_string()),
             film: None,
             quick: Default::default(),
@@ -3778,7 +3778,7 @@ fn known_tool_words(name: &str) -> Option<&'static str> {
         "inspect" => "Inspecting layers",
         "history" => "Checking history",
         // `notes` does many jobs: `cecil_agent` names each call by its action.
-        "notes" => "Checking the notes",
+        "notes" => "Checking the chat",
         "notes-plan" => "Writing the plan",
         "notes-brief" => "Writing down your video request",
         "notes-wait" => "Waiting for you",
@@ -5692,7 +5692,7 @@ mod tests {
         assert_eq!(tool_words("notes-plan"), "Writing the plan");
         assert_eq!(tool_words("notes-wait"), "Waiting for you");
         assert_eq!(tool_words("notes-show"), "Showing you its work");
-        assert_eq!(tool_words("mcp__cecil__notes"), "Checking the notes");
+        assert_eq!(tool_words("mcp__cecil__notes"), "Checking the chat");
         // Agent apps that name every cecil call alike say nothing; cecil.<verb> names still read.
         assert_eq!(known_tool_words("call_mcp_tool"), None);
         assert_eq!(tool_words("cecil.edit"), "Editing");

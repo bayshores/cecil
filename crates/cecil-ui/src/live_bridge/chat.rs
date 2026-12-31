@@ -417,7 +417,7 @@ pub(super) async fn send_chat_message_live(
         }
         let added = ask_engine(service, ToolVerb::Notes, note, Some(project_id.to_string()))
             .await
-            .map_err(|e| format!("Could not save frame note: {e}"))?;
+            .map_err(|e| format!("Could not save your message: {e}"))?;
         note_id = added
             .data
             .get("note")
@@ -513,7 +513,7 @@ pub(super) async fn send_chat_message_live(
 
     if heard {
         let label = app.label();
-        let flash = format!("{label} has your note and keeps working.");
+        let flash = format!("{label} has your message and is still working.");
         return Ok((flash, AgentStart::Started(label.to_string())));
     }
 
@@ -539,8 +539,8 @@ pub(super) async fn send_chat_message_live(
         (AgentStart::Started(label), _, false) => format!("Sent to {label}."),
         (AgentStart::Outside(label), _, _) => outside::gets_it(label),
         (AgentStart::Missing(label), _, _) => format!("{label} is not set up on this Mac."),
-        (AgentStart::Off, _, true) => "Steer note saved for Agent.".to_string(),
-        (AgentStart::Off, Some(t), false) => format!("Pinned note at {}.", format_moment(t)),
+        (AgentStart::Off, _, true) => "Message saved for Agent.".to_string(),
+        (AgentStart::Off, Some(t), false) => format!("Message saved at {}.", format_moment(t)),
         (AgentStart::Off, None, false) => "Message saved for Agent.".to_string(),
     };
     Ok((flash, start))
@@ -867,11 +867,11 @@ pub(super) async fn rewind(
         }
     };
     let Some(target_msg) = thread.messages.iter().find(|m| m.id == message_id).cloned() else {
-        ctx.fail("That note is no longer in this chat.".to_string());
+        ctx.fail("That message isn't in this chat anymore.".to_string());
         return;
     };
     if target_msg.role != ChatRole::User || target_msg.terminal.is_some() {
-        ctx.fail("Can only rewind to one of your own notes.".to_string());
+        ctx.fail("You can only go back to a message you wrote.".to_string());
         return;
     }
 
@@ -882,7 +882,7 @@ pub(super) async fn rewind(
 
     if restore_video {
         let Some(target_rev) = target_msg.project_rev else {
-            ctx.fail("No video snapshot is saved for that older note.".to_string());
+            ctx.fail("No version of the video is saved for that older message.".to_string());
             return;
         };
         let current_rev = ctx

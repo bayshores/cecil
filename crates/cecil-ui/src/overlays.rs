@@ -63,9 +63,9 @@ pub fn palette_commands(state: &AppState) -> Vec<PaletteCommand> {
         },
         SIDE_CHAT,
         PaletteCommand {
-            id: "notes",
-            words: "notes",
-            hint: "Frame-pinned notes and share-link comments",
+            id: "moments",
+            words: "moments",
+            hint: "Show messages about one part of the video",
             keys: None,
         },
         PaletteCommand {
@@ -109,7 +109,7 @@ pub fn palette_commands(state: &AppState) -> Vec<PaletteCommand> {
         PaletteCommand {
             id: "tools",
             words: "tools",
-            hint: "Add a tool to your note",
+            hint: "Add a tool to your message",
             keys: Some("F4"),
         },
         PaletteCommand {
@@ -244,7 +244,7 @@ pub fn palette_commands(state: &AppState) -> Vec<PaletteCommand> {
         PaletteCommand {
             id: "rewind",
             words: "rewind",
-            hint: "Roll back chat and video to an earlier note",
+            hint: "Go back to an earlier message",
             keys: Some("Esc Esc"),
         },
     ]
@@ -345,26 +345,26 @@ pub fn rewind_options_for(msg: &ChatMessage, current_rev: u64) -> Vec<RewindOpti
         let mut options = vec![RewindOption {
             scope: RewindScope::VideoAndChat,
             label: "Restore video and chat",
-            detail: "Undo video edits after this note and edit it.",
+            detail: "Go back to how the video looked here, and rewrite this message.",
         }];
         if msg.project_rev != Some(current_rev) {
             options.push(RewindOption {
                 scope: RewindScope::VideoOnly,
                 label: "Restore video only",
-                detail: "Undo video edits after this note, keep the chat.",
+                detail: "Take the video back to this point, and keep the chat.",
             });
         }
         options.push(RewindOption {
             scope: RewindScope::ChatOnly,
             label: "Rewind chat only",
-            detail: "Keep the video as it is and edit this note.",
+            detail: "Keep the video as it is, and go back to rewrite this message.",
         });
         options
     } else {
         vec![RewindOption {
             scope: RewindScope::ChatOnly,
             label: "Rewind chat only",
-            detail: "No video snapshot for this older note.",
+            detail: "No version of the video is saved for this older message.",
         }]
     }
 }
@@ -855,7 +855,7 @@ where
             "Panels",
             &[
                 ("Focus stage", "1"),
-                ("Show or hide notes", "2"),
+                ("Show or hide chat", "2"),
                 ("Focus timeline", "3"),
                 ("Raw tool calls", "t"),
                 ("Mark changes as seen", "l"),
@@ -879,7 +879,7 @@ where
             &[
                 ("Undo last edit", "Cmd+Z / u"),
                 ("Stop agent", "Esc"),
-                ("Rewind to an earlier note", "Esc Esc"),
+                ("Go back to an earlier message", "Esc Esc"),
                 ("Close overlay", "Esc"),
                 ("Toggle shortcuts", "?"),
             ],

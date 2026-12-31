@@ -376,7 +376,7 @@ fn did(summary: &str) -> &str {
         "Searching library" => "Searched the library",
         "Inspecting layers" => "Looked at layers",
         "Checking history" => "Checked the history",
-        "Checking the notes" => "Checked the notes",
+        "Checking the chat" => "Checked the chat",
         "Writing the plan" => "Wrote the plan",
         "Writing down your video request" => "Wrote down your request",
         "Waiting for you" => "Waited for you",

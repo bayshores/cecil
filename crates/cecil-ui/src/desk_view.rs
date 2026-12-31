@@ -314,7 +314,7 @@ const NOTHING_YET: &str = "Nothing to see yet. I'm working on it.";
 
 /// What the empty stage says while no agent is at work this moment.
 fn quiet_words(state: &AppState) -> &'static str {
-    const START: &str = "Send a note to start";
+    const START: &str = "What do you want to make?";
     if state.question_waits() {
         // The question says what to do.
         return "";
@@ -1280,7 +1280,7 @@ mod tests {
             _ => panic!("nobody works"),
         };
         let mut state = AppState::demo_empty_1s();
-        assert_eq!(quiet(&state), "Send a note to start");
+        assert_eq!(quiet(&state), "What do you want to make?");
         state.agent_next = Some(AgentNext::StartsOver);
         assert_eq!(quiet(&state), "The agent is starting over.");
         // The same words are not there twice while the answer is told.
@@ -1288,7 +1288,7 @@ mod tests {
         assert_eq!(quiet(&state), "");
         // An agent app that was not found does nothing.
         state.agent_missing = Some("an app".into());
-        assert_eq!(quiet(&state), "Send a note to start");
+        assert_eq!(quiet(&state), "What do you want to make?");
         (state.agent_next, state.agent_missing) = (None, None);
         state.just_worked = true;
         assert_eq!(quiet(&state), "The agent is making your video now.");

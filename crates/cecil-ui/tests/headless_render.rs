@@ -1115,7 +1115,7 @@ fn main() {
                     span_end_secs: Some(18.0),
                     note_text: String::new(),
                     primary_label: "Approve".to_string(),
-                    secondary_label: Some("Approve with note".to_string()),
+                    secondary_label: Some("Approve and send".to_string()),
                     reject_label: Some("Redo".to_string()),
                     film: None,
                     quick: Default::default(),

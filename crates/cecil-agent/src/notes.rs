@@ -2671,7 +2671,7 @@ mod tests {
         let clear = json!({ "project": "p1", "action": "clear_stop", "id": "C1" });
         let refused = handle_notes(&svc, &clear, &agent).await.expect_err("waits");
         assert!(
-            refused.to_string().contains("Approve with note or Redo"),
+            refused.to_string().contains("Approve and send or Redo"),
             "{refused}"
         );
         // With no id it still closes the stop an older cecil left, and the waiting one stays.

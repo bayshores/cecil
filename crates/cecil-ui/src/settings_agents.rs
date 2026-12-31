@@ -298,7 +298,7 @@ where
         ))
         .child(setting_row(
             "Claude dev channels",
-            Some("Your notes reach a running Claude session right away.".into()),
+            Some("Claude sees your new messages right away, even while it's in the middle of something.".into()),
             switch(
                 "settings-channels",
                 "Claude dev channels",
