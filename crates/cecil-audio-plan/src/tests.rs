@@ -2748,3 +2748,25 @@ fn turning_peaks_down_never_churns_the_song() {
     assert_eq!(all.trimmed.len(), 4, "{all:?}");
     assert!(!format!("{:?}{:?}", all.fixed, all.trimmed).contains("Night Walk"));
 }
+
+#[test]
+fn a_quiet_end_is_told_and_a_normal_fade_is_not() {
+    use crate::mix::quiet_end_text;
+    // Ten seconds, a level every 0.1 s: -14 dB until `until`, then -45 dB.
+    let levels = |until: f64| -> Vec<(f64, f64)> {
+        (1..=100)
+            .map(|i| f64::from(i) / 10.0)
+            .map(|t| (t, if t <= until { -14.0 } else { -45.0 }))
+            .collect()
+    };
+    let said = quiet_end_text(&levels(7.5), 10.0).expect("told");
+    assert!(
+        said.contains("last heard at 7.5 s, then the picture runs 2.5 s"),
+        "{said}"
+    );
+    assert_eq!(quiet_end_text(&levels(9.2), 10.0), None);
+    // A quiet film stays quiet to its end: nothing is gone.
+    let hush: Vec<(f64, f64)> = levels(10.0).iter().map(|(t, _)| (*t, -48.0)).collect();
+    assert_eq!(quiet_end_text(&hush, 10.0), None);
+    assert_eq!(quiet_end_text(&[], 10.0), None);
+}

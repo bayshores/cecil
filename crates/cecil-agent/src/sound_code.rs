@@ -940,9 +940,29 @@ async fn heard(svc: &AgentService, file: PathBuf, at: f64, dur: f64, first: bool
         _ => None,
     };
     let mut parts = vec![format!("{} s at {} s", round(dur), round(at))];
-    let stretches: Vec<&Value> = (labels.as_ref().and_then(Value::as_array).into_iter())
-        .flatten()
-        .collect();
+    let clap = nearest_text(labels.as_ref(), at, dur);
+    let unnamed = clap.is_none();
+    parts.extend(clap);
+    match ear {
+        Ok(()) if unnamed => parts.push(
+            "no nearest sounds: the sound model could not hear this one".into(),
+        ),
+        Err(NotYet::Fetching(mb)) => parts.push(format!(
+            "nearest sounds: fetching the sound model ({mb} MB, once); look {{\"mode\":\"audio\"}} names them when it is here"
+        )),
+        Err(NotYet::Off(why)) if first => parts.push(format!("no nearest sounds: {why}")),
+        Err(NotYet::Failed(why)) => parts.push(format!("no nearest sounds: {why}")),
+        _ => {}
+    }
+    if let Ok(Some(course)) = measured.await {
+        parts.push(course);
+    }
+    parts.join(" | ")
+}
+
+/// "nearest sounds: ..." of a sound that starts at `at`, stretch by stretch when it is long.
+fn nearest_text(labels: Option<&Value>, at: f64, dur: f64) -> Option<String> {
+    let stretches = labels?.as_array()?;
     let clap: Vec<String> = (stretches.iter())
         .map(|one| {
             let near = names_of(&one[2]);
@@ -953,24 +973,35 @@ async fn heard(svc: &AgentService, file: PathBuf, at: f64, dur: f64, first: bool
             format!("{}-{} s {near}", time(&one[0]), time(&one[1]))
         })
         .collect();
-    if !clap.is_empty() {
-        parts.push(format!("nearest sounds: {}", clap.join("; ")));
+    (!clap.is_empty()).then(|| format!("nearest sounds: {}", clap.join("; ")))
+}
+
+/// What the written sounds among `layers` are like, a line each, when the ear model is here: the
+/// first receipt of a project comes before the model does.
+pub(crate) async fn names_of_made(svc: &AgentService, layers: &[&Layer]) -> Vec<String> {
+    const MOST_NAMED: usize = 4;
+    let made: Vec<&&Layer> = layers.iter().filter(|l| is_made(l)).collect();
+    let config = svc.config();
+    if made.is_empty()
+        || crate::local_models::ready(&crate::sound_heard::EAR, config)
+            .await
+            .is_err()
+    {
+        return Vec::new();
     }
-    match ear {
-        Ok(()) if clap.is_empty() => parts.push(
-            "no nearest sounds: the sound model could not hear this one".into(),
-        ),
-        Err(NotYet::Fetching(mb)) => parts.push(format!(
-            "nearest sounds: fetching the sound model ({mb} MB, once). Send this same make_sound again in a minute and this line names them"
-        )),
-        Err(NotYet::Off(why)) if first => parts.push(format!("no nearest sounds: {why}")),
-        Err(NotYet::Failed(why)) => parts.push(format!("no nearest sounds: {why}")),
-        _ => {}
+    let mut lines = Vec::new();
+    for layer in made.into_iter().take(MOST_NAMED) {
+        let Some(id) = cecil_store::parse_media_source(&layer.src).map(|source| source.id) else {
+            continue;
+        };
+        let file = svc.media().media_path(&id);
+        let labels = crate::sound_heard::nearest_sounds(&config.data_dir, &file).await;
+        let (at, dur) = (layer.media_start, layer.media_duration);
+        if let Some(near) = nearest_text(labels.as_ref(), at, dur) {
+            lines.push(format!("\"{}\" {near}", layer.name));
+        }
     }
-    if let Ok(Some(course)) = measured.await {
-        parts.push(course);
-    }
-    parts.join(" | ")
+    lines
 }
 
 /// The names a sound is nearest to, with how near (1 is the same); under `NAME_LEAST` a name is a
@@ -1388,12 +1419,22 @@ mod tests {
         assert!(drawn.text.contains("1 sharp starts: 0.5"), "{}", drawn.text);
         assert!(drawn.data["images"][0]["data"].is_string());
 
+        // Also when the edit changed the picture too: a new sound is what nobody has heard yet.
+        let mixed = json!([
+            { "op": "add_layer", "layerType": "text", "name": "title", "properties": { "text": "Hello" } },
+            { "op": "make_sound", "name": "ping" },
+        ]);
+        let input = json!({ "project": project, "ops": mixed });
+        let caller = CallerContext::for_channel("test");
+        let both = (svc.call(ToolVerb::Edit, input, caller).await).expect("edit");
+        assert_eq!(both.next.as_deref(), Some("look {\"mode\":\"audio\"}"));
+
         // The code and the place stay; the file is a new one.
         let (_, layers) =
             edit(json!({ "op": "make_sound", "name": "ping", "params": { "high": 880 } })).await;
-        assert_eq!((layers.len(), &layers[0].id), (1, &first.id));
-        assert_eq!(layers[0].media_start, 0.5);
-        assert_ne!(layers[0].src, first.src);
+        let ping = (layers.iter().find(|l| l.id == first.id)).expect("the same layer");
+        assert_eq!((layers.len(), ping.media_start), (2, 0.5));
+        assert_ne!(ping.src, first.src);
         // A volume move written for the sound before it stays, and the answer says so.
         let dip = json!({ "name": "Peak down", "kind": "custom", "start": 0.6, "duration": 0.1,
             "from": { "volume": 1 }, "to": { "volume": 0.5 } });

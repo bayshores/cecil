@@ -2166,6 +2166,12 @@ pub async fn handle_check(
         let readout = crate::mix_readout::mix_readout_for(svc, &doc, scene, &mix);
         lines.push(mix_line(svc, &doc, &state, scene, &mix) + &readout.quiet);
         lines.extend(readout.lines);
+        let heard = (mix.heard.as_ref()).map_or(&mix.windows, |heard| &heard.windows);
+        let levels: Vec<(f64, f64)> = heard.iter().map(|w| (w.t, w.m)).collect();
+        lines.extend(cecil_audio_plan::mix::quiet_end_text(
+            &levels,
+            scene.duration,
+        ));
     }
     if !compact_output || rules_asked {
         let mut notes: Vec<&String> = Vec::new();

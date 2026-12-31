@@ -8,7 +8,7 @@ use cecil_audio::DecodedClipCache;
 use cecil_audio_plan::beats::fft;
 use cecil_render_gpu::ffmpeg_pipe::RgbaFrameBuffer;
 use cecil_render_gpu::look::LookCanvas;
-use cecil_schema::{Document, Scene};
+use cecil_schema::{Document, Layer, Scene};
 use cecil_store::{AgentCodes, MediaLibrary};
 use serde_json::{Value, json};
 
@@ -205,6 +205,18 @@ fn quiet(samples: &[f32], rate: f64, from: f64) -> Vec<String> {
     out
 }
 
+/// The mix's level over 0.4 s, every 0.1 s: (second of the scene, dB).
+fn levels(sheet: &Sheet) -> Vec<(f64, f64)> {
+    let step = (sheet.rate / 10.0) as usize;
+    (0..sheet.mix.len() / step.max(1))
+        .map(|i| {
+            let to = (i + 1) * step;
+            let part = &sheet.mix[to.saturating_sub(4 * step)..to];
+            (sheet.span.0 + (i + 1) as f64 / 10.0, db(part))
+        })
+        .collect()
+}
+
 /// How loud the lows, the middle and the highs are (dB), by the power in each.
 fn weight(samples: &[f32], rate: f64) -> [f64; 3] {
     let mut power = [0.0_f64; 3];
@@ -376,6 +388,10 @@ pub(crate) async fn look_audio(
     let cuts: Vec<f64> = (crate::sound_map::shot_changes(svc, doc, scene).into_iter())
         .filter(|at| *at > span.0 && *at < span.1)
         .collect();
+    let made: Vec<&Layer> = (scene.layers.iter())
+        .filter(|l| l.visible && sounding(&l.id))
+        .collect();
+    let named = crate::sound_code::names_of_made(svc, &made).await;
     let media = StageMedia::new(svc.media());
     let library = svc.media().as_ref().clone();
     let (doc, copy) = (doc.clone(), scene.clone());
@@ -460,7 +476,10 @@ pub(crate) async fn look_audio(
     let dir = &svc.config().data_dir;
     let path = crate::look::cache_picture(dir, project_id, "audio", rev, &image)?;
     let mut text = format!("{head}\n{}", words(&sheet));
-    for line in left_out {
+    let to_the_end = span.1 >= scene.duration - 0.05 && input["layer"].is_null();
+    let ending = (to_the_end.then(|| levels(&sheet)))
+        .and_then(|levels| cecil_audio_plan::mix::quiet_end_text(&levels, scene.duration));
+    for line in ending.into_iter().chain(named).chain(left_out) {
         text.push('\n');
         text.push_str(&line);
     }
