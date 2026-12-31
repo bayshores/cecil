@@ -50,7 +50,7 @@ pub enum TopbarEvent {
 pub enum PanelIs {
     /// Right under it.
     Here,
-    /// Under it, in a window so low that it is little more than its note box.
+    /// Under it, in a window so low that it is little more than its message box.
     Low,
     Shut,
 }

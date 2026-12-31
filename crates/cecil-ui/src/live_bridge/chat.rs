@@ -168,7 +168,7 @@ pub(super) async fn queue(ctx: &mut CommandCtx<'_>, message: Outgoing<'_>) {
     }
 }
 
-/// Starts the agent app again on the open video's last note, after it was not found.
+/// Starts the agent app again on the open video's last message, after it was not found.
 pub(super) async fn retry_agent(ctx: &mut CommandCtx<'_>) {
     let Some(pid) = ctx.service.current_project().read() else {
         return;
@@ -180,14 +180,14 @@ pub(super) async fn retry_agent(ctx: &mut CommandCtx<'_>) {
         .await
         .ok()
         .flatten();
-    let last_note = thread.as_ref().and_then(|t| {
+    let last_message = thread.as_ref().and_then(|t| {
         t.messages
             .iter()
             .rev()
             .find(|m| m.role == ChatRole::User && m.terminal.is_none())
             .map(|m| m.text.clone())
     });
-    let (Some(thread), Some(note)) = (thread, last_note) else {
+    let (Some(thread), Some(note)) = (thread, last_message) else {
         ctx.state.agent_missing.remove(&pid);
         ctx.sync().await;
         return;
@@ -238,7 +238,7 @@ pub(super) async fn tell_answer(
     if heard || super::decisions::asked_from_outside(ctx.service, &thread, question).await {
         return Ok(());
     }
-    let words = cecil_agent::turn_words::answered_note(said);
+    let words = cecil_agent::turn_words::answered_message(said);
     if thread.state.is_alive() || chat.is_running(&thread.id) {
         // It may be writing its last words: what it does not hear any more starts its next turn.
         chat.tell_running_agent(&thread.id, &words);
@@ -276,7 +276,8 @@ async fn give_words(
             .map_err(failed)?;
     }
     let state = service.agent_state().read(project).await;
-    let words = cecil_agent::stop_wait::wrote_note(&state.map_err(|e| failed(e.into()))?, id, said);
+    let words =
+        cecil_agent::stop_wait::wrote_message(&state.map_err(|e| failed(e.into()))?, id, said);
     let mut waits_in_call = super::decisions::agent_hears(service, project);
     if let Some(thread) = &thread {
         waits_in_call |= super::decisions::asked_from_outside(service, thread, question).await;
@@ -326,7 +327,7 @@ pub(super) struct Outgoing<'a> {
     pub(super) spot: Option<(i64, i64)>,
     /// For the turn that runs now, not after it.
     pub(super) steer: bool,
-    /// The pause of the camera from before this moment ends once the note is saved.
+    /// The pause of the camera from before this moment ends once the message is saved.
     pub(super) go_on: Option<Instant>,
     /// The right to send it, when it waited in the chat's queue. It leaves the queue only once it
     /// is saved in the chat, so a message that could not be sent still waits there. The right ends
@@ -393,9 +394,9 @@ pub(super) async fn send_chat_message_live(
         go_on,
         claim,
     } = message;
-    // A pointed range starts where the note's time is.
+    // A pointed range starts where the message's time is.
     let frame_time = range.map(|(start, _)| start).or(frame_time);
-    // A spot clicked on the frame: the note points at that 1x1 area of the scene.
+    // A spot clicked on the frame: the message points at that 1x1 area of the scene.
     let area = spot.map(|(x, y)| json!({ "x": x, "y": y, "width": 1, "height": 1 }));
     // 1. If pinned to a frame timestamp, persist as a real frame-pinned note + store comment.
     let mut note_id: Option<String> = None;
@@ -443,8 +444,8 @@ pub(super) async fn send_chat_message_live(
     let app = thread.routing.target_provider.unwrap_or(provider);
     let for_agent = helpers::told_agent(&display_text, helpers_beside(&settings));
 
-    // Steering hands the note to the working agent, which keeps its place. An app that cannot
-    // listen mid-turn is stopped, and its chat starts again with the note.
+    // Steering hands the message to the working agent, which keeps its place. An app that cannot
+    // listen mid-turn is stopped, and its chat starts again with the message.
     let heard = steer && service.chat().tell_running_agent(&thread.id, &for_agent);
     let mut stopped = false;
     if steer && !heard {
@@ -481,7 +482,7 @@ pub(super) async fn send_chat_message_live(
         .update(project_id, |st| {
             cecil_agent::nobody::person_is_here(st);
             let id = format!("M{}", st.inbox.len() + 1);
-            // noteId lets the agent's next call mark the note as being worked on.
+            // noteId lets the agent's next call mark the message as being worked on.
             let mut entry = json!({
                 "id": id,
                 "from": "You",
@@ -503,7 +504,7 @@ pub(super) async fn send_chat_message_live(
     if steer {
         service.person_spoke(project_id);
     }
-    // The note ends the paused take. A camera that went on before it would film more of what the
+    // The message ends the paused take. A camera that went on before it would film more of what the
     // person does not want.
     if let Some(sent) = go_on.filter(|_| told.is_ok())
         && let Err(error) = service.go_on_after(project_id, sent).await
@@ -517,9 +518,9 @@ pub(super) async fn send_chat_message_live(
         return Ok((flash, AgentStart::Started(label.to_string())));
     }
 
-    // 4. Start the agent app's turn on this note, when it can run here.
+    // 4. Start the agent app's turn on this message, when it can run here.
     let prompt = if stopped {
-        cecil_agent::turn_words::restart_note(&for_agent)
+        cecil_agent::turn_words::restart_message(&for_agent)
     } else {
         for_agent
     };
@@ -591,16 +592,16 @@ async fn queue_chat_message_live(
     ))
 }
 
-/// What happened to the agent app when a note was sent.
+/// What happened to the agent app when a message was sent.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(super) enum AgentStart {
     /// A turn runs in the agent app (its name).
     Started(String),
-    /// The agent app (its name) was not found on this Mac, so nothing works on the note yet.
+    /// The agent app (its name) was not found on this Mac, so nothing works on the message yet.
     Missing(String),
-    /// An agent outside the app (its name) works on the video, and gets the note with its next call.
+    /// An agent outside the app (its name) works on the video, and gets the message with its next call.
     Outside(String),
-    /// Outside agents are switched off: an agent connected to cecil reads the note itself.
+    /// Outside agents are switched off: an agent connected to cecil reads the message itself.
     Off,
 }
 
@@ -662,7 +663,7 @@ pub(super) fn start_agent_run<'a>(
         let (run_id, cancel_rx) = chats
             .start_run_tracked(service, &thread.id)
             .map_err(|e| format!("Could not start agent turn: {e}"))?;
-        let mut notes = chats.open_notes(&thread.id, run_id, target_provider);
+        let mut messages = chats.open_messages(&thread.id, run_id, target_provider);
 
         let chat_dir = chats.thread_folder(&thread.id);
         let work_dir = chat_dir.join("work");
@@ -726,10 +727,16 @@ pub(super) fn start_agent_run<'a>(
                     {
                         ended_cleanly = true;
                     }
-                    helper_note::after(&ev, &rt_bg, &svc_bg, usage_project.as_deref(), &thread_id);
+                    helper_message::after(
+                        &ev,
+                        &rt_bg,
+                        &svc_bg,
+                        usage_project.as_deref(),
+                        &thread_id,
+                    );
                 },
                 cancel_rx,
-                &mut notes,
+                &mut messages,
             )
             .await;
             svc_bg.helpers_ended(&thread_id);
@@ -767,14 +774,10 @@ pub(super) fn start_agent_run<'a>(
                     );
                 }
             }
-            // A note that arrived just as the turn ended was not read: it gets the next turn.
-            notes.close();
-            let mut missed = Vec::new();
-            while let Ok(word) = notes.try_recv() {
-                missed.extend(word.note());
-            }
+            // A message that arrived just as the turn ended was not read: it gets the next turn.
+            let mut missed = cecil_agent::live_words::missed(&mut messages);
             if ended_cleanly && !chats.is_running(&thread_id) {
-                match helper_note::left(&svc_bg, usage_project.as_deref()).await {
+                match helper_message::left(&svc_bg, usage_project.as_deref()).await {
                     Ok(unread) => missed.extend(unread),
                     Err(why) => {
                         push_event(
@@ -1213,14 +1216,14 @@ mod tests {
         let (snap_after_remove, _) = build_workspace_snapshot(&service).await;
         assert_eq!(snap_after_remove.queued_messages.len(), 1);
 
-        // An agent that can listen mid-turn gets the note and keeps running.
+        // An agent that can listen mid-turn gets the message and keeps running.
         let (run_live, mut cancel_live) = service
             .chat()
             .start_run_tracked(&service, &thread.id)
             .expect("start live run");
         let mut notes = service
             .chat()
-            .open_notes(&thread.id, run_live, ProviderKind::Agy);
+            .open_messages(&thread.id, run_live, ProviderKind::Agy);
         handle_ui_command(
             &service,
             &rt,
@@ -1240,13 +1243,13 @@ mod tests {
             notes
                 .try_recv()
                 .ok()
-                .and_then(|word| word.note())
+                .and_then(|word| word.message())
                 .as_deref(),
             Some("warmer light")
         );
         assert!(!*cancel_live.borrow_and_update());
         assert!(service.chat().is_active_run(&thread.id, run_live));
-        // A note for another app is not handed to this one.
+        // A message for another app is not handed to this one.
         assert!(
             !service
                 .chat()

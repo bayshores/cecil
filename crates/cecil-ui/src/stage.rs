@@ -76,7 +76,7 @@ pub enum StageEvent {
     /// Not the last edit but an older moment: the rewind picker.
     GoBackFurther,
     CancelRender,
-    AddFrameNote,
+    WriteAboutFrame,
     MarkGoodFrame,
     MarkBadFrame,
     /// Play the part that changed.
@@ -121,14 +121,14 @@ pub enum StageEvent {
     Drawings(DrawingsEvent),
     Song(SongStageEvent),
     ApproveDecision {
-        with_note: bool,
+        with_message: bool,
     },
     AlwaysAllowDecision,
     RejectDecision,
     JudgeBothBad,
     SkipDecision,
     DecisionYourCall,
-    FocusDecisionNote,
+    FocusDecisionMessage,
     ComparePick(u8),
     CompareSame,
     CompareSoloAudio(u8),
@@ -973,7 +973,7 @@ fn render_pinned_notes_overlay(
     frame_h: f32,
 ) -> Div {
     let mut container = div().absolute().inset_0();
-    // Every note stays in the tree so it can fade in and out as the playhead passes; the first
+    // Every message stays in the tree so it can fade in and out as the playhead passes; the first
     // six near the playhead are shown, numbered in order.
     let mut shown_count = 0usize;
     for (note_idx, note) in state.stage_notes.iter().enumerate() {
@@ -982,7 +982,7 @@ fn render_pinned_notes_overlay(
             shown_count += 1;
             (shown_count - 1, note.text.clone())
         });
-        // The note's spot is in the picture, which may sit letterboxed inside the frame. A
+        // The message's spot is in the picture, which may sit letterboxed inside the frame. A
         // chip on the right half ends at its spot so it stays inside the picture.
         let (pic_x, pic_y, pic_w, pic_h) =
             picture_rect(frame_w, frame_h, state.project.width, state.project.height);
@@ -1030,7 +1030,7 @@ fn render_pinned_notes_overlay(
     container
 }
 
-/// A click on the picture that stands still picks the spot a note is about, and
+/// A click on the picture that stands still picks the spot a message is about, and
 /// the chosen spot shows as a ring that eases in and out.
 /// `project_w` and `project_h` are the shape of the picture that stands in the frame.
 fn render_pin_spot_overlay(
@@ -1088,7 +1088,7 @@ fn render_pin_spot_overlay(
         "stage-pin-spot",
         ring_at,
         move |(left, top), t| {
-            crate::spot_note::ring(left, top, 44.0).when(t < 1.0, |el| el.opacity(t))
+            crate::spot_message::ring(left, top, 44.0).when(t < 1.0, |el| el.opacity(t))
         },
     ))
 }

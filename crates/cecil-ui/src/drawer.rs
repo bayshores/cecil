@@ -17,7 +17,7 @@ use crate::live_bridge::{NoteActionKind, without_addresses};
 use crate::motion::presence_keep_h;
 use crate::reach::Reach;
 use crate::situation::{Mood, just_saved, shown_mood};
-use crate::slash_menu::{NOTE_BOX_PLACE, SlashEvent, SlashView, render_slash_menu};
+use crate::slash_menu::{MESSAGE_BOX_PLACE, SlashEvent, SlashView, render_slash_menu};
 use crate::state::{
     AppState, ChatMessage, DecisionKind, DrawerTab, FoundRef, NeedsItem, NoteRow, NoteStatus,
     OverlayState, StoppedEdit, StudyingView, WorkStep, format_moment,
@@ -32,8 +32,8 @@ pub struct DrawerInputState<'a> {
     pub composer_text: &'a str,
     pub composer_focused: bool,
     pub comment_on_frame: bool,
-    /// The spot of the picture the note is about.
-    pub spot: Option<&'a crate::spot_note::Spot>,
+    /// The spot of the picture the message is about.
+    pub spot: Option<&'a crate::spot_message::Spot>,
     /// The tool browser over the chat box. `None` shows it at rest, as the state says.
     pub tools: Option<&'a BrowserView>,
     /// The open list of commands behind "/".
@@ -159,7 +159,7 @@ fn follow_chat_feed(state: &AppState) -> gpui::ScrollHandle {
 #[derive(Clone, Debug, PartialEq)]
 pub enum DrawerEvent {
     SelectTab(DrawerTab),
-    SetChatNotesOnly(bool),
+    SetChatAboutFramesOnly(bool),
     /// Opens a step list in full, or folds it again (a message id, or the live list's id).
     ToggleWorkSteps(String),
     FocusComposer,
@@ -172,7 +172,7 @@ pub enum DrawerEvent {
     SendQueuedNow(String),
     /// Remove a waiting prompt from the queue.
     RemoveQueued(String),
-    /// Put a waiting prompt in the note box to change its words.
+    /// Put a waiting prompt in the message box to change its words.
     EditQueued(String),
     /// Leave the prompt being edited as it was.
     CancelEditQueued,
@@ -184,14 +184,14 @@ pub enum DrawerEvent {
     ToggleCommentOnFrame,
     /// Clears timeline items attached for `Ask Agent`.
     ClearPointedItems,
-    /// Takes a pasted file off the note. It stays in the video's media.
-    RemoveNoteFile(usize),
+    /// Takes a pasted file off the message. It stays in the video's media.
+    RemoveMessageFile(usize),
     /// Asks the agent to fix what the check found.
     FixChecks,
-    /// The "+" of the note box: opens or closes the list behind it.
-    ToggleNoteMenu,
-    CloseNoteMenu,
-    /// Asks for files that go with the note.
+    /// The "+" of the message box: opens or closes the list behind it.
+    ToggleMessageMenu,
+    CloseMessageMenu,
+    /// Asks for files that go with the message.
     AddFile,
     /// Opens or closes the tool browser.
     ToggleTools,
@@ -201,27 +201,27 @@ pub enum DrawerEvent {
     /// Whether the agent shows its ideas, the storyboard and the rough cut first.
     SwitchThreeStops(cecil_schema::ThreeStops),
     FocusToolSearch,
-    /// Adds a tool to the note, or takes it off.
+    /// Adds a tool to the message, or takes it off.
     ToggleTool(&'static str),
     /// The pointer came over a tool's card (true) or left it.
     HoverTool(&'static str, bool),
     OpenNeedsItem(String),
     DismissNeedsItem(crate::state::DecisionTarget),
-    /// The person's answer on a note, a stopped edit or a material need.
+    /// The person's answer on a message, a stopped edit or a material need.
     NoteAnswer(crate::live_bridge::NoteActionKind),
     /// Approves the drafted plan so the agent may tick steps done and start building.
     ApprovePlan,
-    /// Start the agent app again on the last note (it was not found before).
+    /// Start the agent app again on the last message (it was not found before).
     RetryAgent,
     /// Open Settings > Agents to set up the agent app.
     OpenAgentSettings,
     /// Open the rewind steps directly on a user note.
     OpenRewind(String),
-    /// Rewind, step 1: the note picked to roll back to.
+    /// Rewind, step 1: the message picked to roll back to.
     RewindPick(String),
     /// Rewind, step 2: back to the list of notes.
     RewindBack,
-    /// Rewind, step 2: roll back to the note, as `scope` says.
+    /// Rewind, step 2: roll back to the message, as `scope` says.
     RewindConfirm {
         message_id: String,
         scope: crate::state::RewindScope,
@@ -232,7 +232,7 @@ pub enum DrawerEvent {
     ChangeAnswer(String),
     /// Copy a message (or the words selected in it).
     CopyMessage(String),
-    /// Quote a message (or the words selected in it) in the note being written.
+    /// Quote a message (or the words selected in it) in the message being written.
     ReplyTo(String),
     /// A Markdown link inside a chat message was clicked.
     OpenLink(String),
@@ -285,10 +285,10 @@ pub enum PanelEvent {
 /// What the panel puts around the conversation.
 #[derive(Default)]
 pub struct PanelParts {
-    /// Between the conversation and the note box: the team, or an open question.
-    pub over_note: Option<AnyElement>,
-    /// Right over the note box: what the agent does now (`work_box::render_work_head`).
-    pub note_head: Option<AnyElement>,
+    /// Between the conversation and the message box: the team, or an open question.
+    pub over_message: Option<AnyElement>,
+    /// Right over the message box: what the agent does now (`work_box::render_work_head`).
+    pub message_head: Option<AnyElement>,
     /// The panel is low: only what belongs to this video stands in it.
     pub low: bool,
 }
@@ -524,7 +524,7 @@ where
     })
 }
 
-/// The agents of a team, over the note box. `team_h` is the most they take (0 hides them).
+/// The agents of a team, over the message box. `team_h` is the most they take (0 hides them).
 pub fn render_panel_team<F>(state: &AppState, theme: &CecilTheme, team_h: f32, on_event: F) -> Div
 where
     F: Fn(PanelEvent, &mut Window, &mut App) + Clone + 'static,
@@ -603,19 +603,23 @@ where
 
     // Frame notes: in sight while the pointer is over the panel or it is on.
     let on_notes = on_event.clone();
-    let notes_only = state.chat_notes_only;
+    let about_frames_only = state.chat_about_frames_only;
     // The filter is offered only when there is a frame note to filter to.
-    let show_filter = notes_only || state.chat_messages.iter().any(|m| m.is_frame_note);
+    let show_filter = about_frames_only || state.chat_messages.iter().any(|m| m.is_about_frame);
     let chip_r = 10.0;
-    let filter_chip = note_chip(if notes_only { 1 } else { 0 }, theme, fonts)
-        .id("chat-filter-notes")
+    let filter_chip = note_chip(if about_frames_only { 1 } else { 0 }, theme, fonts)
+        .id("chat-filter-about-frames")
         .role(gpui::Role::Button)
         .aria_label("Show messages about one part of the video")
         .tab_index(0)
         .cursor_pointer()
         .child(crate::components::control_wash(chip_r, false, theme))
         .on_click(move |_, window, cx| {
-            on_notes(DrawerEvent::SetChatNotesOnly(!notes_only), window, cx);
+            on_notes(
+                DrawerEvent::SetChatAboutFramesOnly(!about_frames_only),
+                window,
+                cx,
+            );
         })
         .child("With a time");
     // It fades in while the pointer is in the panel, while it is on, and when Tab reaches it.
@@ -625,7 +629,7 @@ where
     let chips = show_filter.then(|| {
         crate::motion::hover_tween("chat-chips", move |over| {
             let seen = move |chip: Stateful<Div>| {
-                chip.when(!notes_only, |d| {
+                chip.when(!about_frames_only, |d| {
                     d.opacity(over)
                         .focus_visible(|s| s.opacity(1.0).underline())
                 })
@@ -719,7 +723,7 @@ where
         }
 
         // References and sounds the agent is currently studying fold smoothly into the stream.
-        let studying = (!state.studying.is_empty() && !state.chat_notes_only)
+        let studying = (!state.studying.is_empty() && !state.chat_about_frames_only)
             .then(|| render_studying(&state.studying, theme, fonts, on_event.clone()));
         list = list.child(crate::motion::presence_h(
             "activity-studying",
@@ -739,7 +743,7 @@ where
                     .child(copy),
             );
         } else if !visible.is_empty() {
-            // While rewinding, the note it would roll back to is marked and every message from it on
+            // While rewinding, the message it would roll back to is marked and every message from it on
             // (which the rewind takes away) fades.
             let rewind_from = rewind_mark(state);
             let mut fading = false;
@@ -777,7 +781,7 @@ where
                             .children(place)
                             .child(render_chat_message(
                                 msg,
-                                state.notes_view.note_for(&msg.id),
+                                state.notes_view.message_for(&msg.id),
                                 &state.open_steps,
                                 &state.studying.saved,
                                 marked,
@@ -810,7 +814,7 @@ where
 
         // Live work block: expandable animated Plan card + real-time tool steps.
         // The live phase word and animated meter live once in the drawer header.
-        if !state.chat_notes_only {
+        if !state.chat_about_frames_only {
             if let Some(plan) = state.plan_progress.as_ref().filter(|p| p.total > 0)
                 && (plan.awaiting_approval
                     || state.open_steps.contains(crate::state::PLAN_STEPS_ID))
@@ -903,7 +907,7 @@ where
         .child(filter_slot)
         .child(list)
         .children(chips)
-        .children(parts.over_note);
+        .children(parts.over_message);
     root.child(
         if let OverlayState::Rewind {
             target_message_id,
@@ -915,7 +919,7 @@ where
                 .w_full()
                 .children(
                     parts
-                        .note_head
+                        .message_head
                         .map(|head| div().px(px(COMPOSER_INSET)).child(head)),
                 )
                 .child(crate::rewind_inline::render(
@@ -928,7 +932,7 @@ where
                     on_event,
                 ))
         } else {
-            let head = parts.note_head;
+            let head = parts.message_head;
             render_chat_composer(state, theme, fonts, width, input, head, on_event)
         },
     )
@@ -1217,7 +1221,7 @@ where
     card
 }
 
-/// The note a rewind in progress would roll back to: the one picked, or the highlighted one.
+/// The message a rewind in progress would roll back to: the one picked, or the highlighted one.
 fn rewind_mark(state: &AppState) -> Option<&str> {
     let OverlayState::Rewind {
         target_message_id,
@@ -2164,7 +2168,7 @@ where
     // The moment the message is about; a click goes there.
     let left_meta = msg.frame_time_secs.map(|secs| {
         let on_seek = on_event.clone();
-        let tone = if msg.is_frame_note { 1 } else { 0 };
+        let tone = if msg.is_about_frame { 1 } else { 0 };
         note_chip(tone, theme, fonts)
             .id(SharedString::from(format!("chat-time-{}", msg.id)))
             .control(
@@ -2310,7 +2314,7 @@ where
         .gap(px(2.0));
     if msg.is_user {
         // Yours stand in a bubble at the right; the agent's words stand plain on the light.
-        // While rewinding, the note it rolls back to is brighter.
+        // While rewinding, the message it rolls back to is brighter.
         let bubble = crate::cinema::bubble(inner, theme)
             .when(rewind_marked, |d| d.bg(theme.fg0.opacity(0.32)));
         column
@@ -2679,24 +2683,24 @@ fn composer_hint(state: &AppState, on_frame: bool) -> String {
 /// How long Send takes to leave the line of the words, and to come back.
 const COMPOSER_SWAP: std::time::Duration = std::time::Duration::from_millis(480);
 
-/// A cross, for what a click takes off the note.
+/// A cross, for what a click takes off the message.
 const REMOVE_MARK: &str =
     "M6.4 5L5 6.4L10.6 12L5 17.6L6.4 19L12 13.4L17.6 19L19 17.6L13.4 12L19 6.4L17.6 5L12 10.6Z";
 
-/// Between the edge of the note box and its row of buttons.
+/// Between the edge of the message box and its row of buttons.
 const COMPOSER_ROW_PAD: f32 = 8.0;
 
 /// The buttons on a line of their own under the words, when Send alone does not do.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum SendWays {
-    /// An agent works: the note waits for it, or goes at once.
+    /// An agent works: the message waits for it, or goes at once.
     WaitOrNow,
     /// A waiting message is being changed.
     SaveOrCancel,
 }
 
-/// The note box: one line with "+", the words and Send, which grows with the words. What is
-/// attached to the note stands over it, and what the agent does now (`head`) over the box.
+/// The message box: one line with "+", the words and Send, which grows with the words. What is
+/// attached to the message stands over it, and what the agent does now (`head`) over the box.
 fn render_chat_composer<F>(
     state: &AppState,
     theme: &CecilTheme,
@@ -2721,7 +2725,7 @@ where
         .cloned()
         .unwrap_or_else(|| BrowserView::at_rest(state));
     let any_working = state.voice.working || state.crew.iter().any(|c| c.working);
-    // Under a question the note goes to it at once, and so does a command: there is one way.
+    // Under a question the message goes to it at once, and so does a command: there is one way.
     let answers = state.words_go_to_question();
     let edits = state.editing_queued.is_some();
     let ways = if edits {
@@ -2736,7 +2740,7 @@ where
         None
     };
 
-    // The moment the note is about: a stretch, a spot on the picture, or the frame shown.
+    // The moment the message is about: a stretch, a spot on the picture, or the frame shown.
     let moment = match state.pointed_range {
         Some((start, end)) => match state.song.about_name() {
             Some(name) => format!("{name}, {}", crate::timeline::range_label(start, end)),
@@ -2754,7 +2758,7 @@ where
                 .on_click(move |_, window, cx| on_send(event.clone(), window, cx))
         }
     };
-    let empty = input.composer_text.trim().is_empty() && state.note_files.is_empty();
+    let empty = input.composer_text.trim().is_empty() && state.message_files.is_empty();
     let send_one =
         send("chat-send", "Send", "Send", DrawerEvent::SendChat).lit(if empty { 0.0 } else { 0.7 });
     let beside = crate::motion::tween_on("chat-send-room", ways.is_none(), move |t| {
@@ -2814,7 +2818,7 @@ where
             .child(then.lit(0.7))
     });
 
-    // What is attached to the note: who it is for, the picked clips, the tools.
+    // What is attached to the message: who it is for, the picked clips, the tools.
     let removable = |id: SharedString, label: String, spoken: String, event: DrawerEvent| {
         let on_remove = on_event.clone();
         let place = id.to_string();
@@ -2836,7 +2840,7 @@ where
             .child(div().min_w(px(0.0)).truncate().child(label))
             .child(crate::path_marks::path_mark(REMOVE_MARK, 16.0, ink))
     };
-    // Over a drawing the note is about that drawing, not about a moment of the video.
+    // Over a drawing the message is about that drawing, not about a moment of the video.
     let moment = match state.drawings_on_stage() {
         Some(shows) => format!("Drawing {}", shows.shown.number),
         None => moment,
@@ -2865,7 +2869,7 @@ where
     let tool_chips = (!state.chat_tools.is_empty())
         .then(|| render_tool_chips(&state.chat_tools, theme, fonts, on_event.clone()));
     let file_chips: Vec<_> = state
-        .note_files
+        .message_files
         .iter()
         .enumerate()
         .map(|(index, file)| {
@@ -2873,7 +2877,7 @@ where
                 SharedString::from(format!("chat-file-{index}")),
                 file.name.clone(),
                 format!("Take {} off the message", file.name),
-                DrawerEvent::RemoveNoteFile(index),
+                DrawerEvent::RemoveMessageFile(index),
             )
         })
         .collect();
@@ -2927,8 +2931,8 @@ where
             theme,
         ));
 
-    let menu = crate::note_menu::render_note_menu(state, &moment, theme, on_event.clone());
-    let plus = crate::note_menu::render_plus(state.note_menu_open, theme, on_event.clone());
+    let menu = crate::message_menu::render_message_menu(state, &moment, theme, on_event.clone());
+    let plus = crate::message_menu::render_plus(state.message_menu_open, theme, on_event.clone());
     div()
         .relative()
         .w_full()
@@ -2951,7 +2955,7 @@ where
                 .w_full()
                 .flex()
                 .flex_col()
-                .child(crate::motion::remember_place(NOTE_AREA_PLACE))
+                .child(crate::motion::remember_place(MESSAGE_AREA_PLACE))
                 .children(head.filter(|_| !answers))
                 // What opens from the box hangs over it, from where it starts.
                 .child(
@@ -2970,7 +2974,7 @@ where
                         .child(menu)
                         .child(render_slash_menu(
                             input.slash.cloned(),
-                            NOTE_BOX_PLACE,
+                            MESSAGE_BOX_PLACE,
                             width - 2.0 * COMPOSER_INSET,
                             theme,
                             move |event, window, cx| {
@@ -2981,8 +2985,8 @@ where
                 .child(
                     crate::cinema::slab(crate::cinema::SlabTone::Shade, theme)
                         .relative()
-                        .debug_selector(|| "note-box".into())
-                        .child(crate::motion::remember_place(NOTE_BOX_PLACE))
+                        .debug_selector(|| "message-box".into())
+                        .child(crate::motion::remember_place(MESSAGE_BOX_PLACE))
                         .w_full()
                         .rounded(px(26.0))
                         .flex()
@@ -2992,7 +2996,7 @@ where
                             div()
                                 .px(px(COMPOSER_ROW_PAD))
                                 .pt(px(COMPOSER_ROW_PAD))
-                                .child(crate::spot_note::render_spot(spot.clone()))
+                                .child(crate::spot_message::render_spot(spot.clone()))
                         }))
                         .child(
                             div()
@@ -3010,8 +3014,8 @@ where
         )
 }
 
-/// Where the note box and what the agent does over it were drawn, for `place_on_screen`.
-pub(crate) const NOTE_AREA_PLACE: &str = "chat-note-area";
+/// Where the message box and what the agent does over it were drawn, for `place_on_screen`.
+pub(crate) const MESSAGE_AREA_PLACE: &str = "chat-message-area";
 
 /// Space at each side of the chat box.
 pub(crate) const COMPOSER_INSET: f32 = Geometry::PANEL_PAD;
@@ -3285,9 +3289,9 @@ where
 
 /// Turns the filter to the frame notes on or off; on, it closes what the person looks at in the
 /// edits.
-pub(crate) fn set_chat_notes_only(state: &mut AppState, notes_only: bool) {
-    state.chat_notes_only = notes_only;
-    if notes_only {
+pub(crate) fn set_chat_about_frames_only(state: &mut AppState, about_frames_only: bool) {
+    state.chat_about_frames_only = about_frames_only;
+    if about_frames_only {
         crate::chat_edits::close_edits(state);
     }
 }
@@ -3308,8 +3312,8 @@ mod status_and_edits_tests {
         let mut state = AppState::demo_populated();
         state.reviewed_turn = Some("turn-3".to_string());
         state.activity_filter = "cut".to_string();
-        set_chat_notes_only(&mut state, true);
-        assert!(state.chat_notes_only && !crate::chat_edits::looks_at_edits(&state));
+        set_chat_about_frames_only(&mut state, true);
+        assert!(state.chat_about_frames_only && !crate::chat_edits::looks_at_edits(&state));
     }
 
     #[test]

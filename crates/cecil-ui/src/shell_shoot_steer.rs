@@ -243,7 +243,7 @@ impl CecilWorkspaceView {
     }
 
     /// The clip on the stage has to be filmed again. While the camera runs the engine keeps that
-    /// for the agent, because a note would end the running take.
+    /// for the agent, because a message would end the running take.
     fn film_watched_again(&mut self) {
         let Some(name) = self.state.film_desk.watched.take() else {
             return;
@@ -301,11 +301,11 @@ impl CecilWorkspaceView {
         if let Some(screen) = &mut self.state.filming {
             (screen.wish, screen.nobody_waits) = (None, false);
         }
-        let note = super::Note {
+        let note = super::ToSend {
             go_on: Some(Instant::now()),
-            ..super::Note::new(words, None)
+            ..super::ToSend::new(words, None)
         };
-        self.send_note(note, ChatSendIntent::Steer);
+        self.send_to_agent(note, ChatSendIntent::Steer);
     }
 
     /// Go on and Done reach the step that waits for them. The agent's turn can be over by then:
@@ -347,7 +347,7 @@ impl CecilWorkspaceView {
     }
 
     fn tell_agent(&mut self, words: String) {
-        self.send_note(super::Note::new(words, None), ChatSendIntent::Steer);
+        self.send_to_agent(super::ToSend::new(words, None), ChatSendIntent::Steer);
     }
 
     /// An allowed place leaves the stage when its page is open, when the agent stops working, or

@@ -1,4 +1,4 @@
-//! Who a note goes to: the helper at work on the part it is about, else the agent that leads.
+//! Who a message goes to: the helper at work on the part it is about, else the agent that leads.
 
 use crate::state::{AppState, PointedTimelineItem, WorkPlace};
 
@@ -9,7 +9,7 @@ const AROUND: f64 = 0.5;
 pub(crate) type Part = (String, f64, f64);
 
 /// The part in the shown scene that a spot, a stretch or picked clips are about. The moment under
-/// the playhead alone says nothing: every note has one.
+/// the playhead alone says nothing: every message has one.
 pub(crate) fn part_of(
     state: &AppState,
     spot: bool,
@@ -70,7 +70,7 @@ mod tests {
     use crate::state::{CrewMember, SceneSummary};
 
     #[test]
-    fn a_note_about_a_shot_goes_to_its_helper_and_any_other_to_the_leader() {
+    fn a_message_about_a_shot_goes_to_its_helper_and_any_other_to_the_leader() {
         let agent = |id: &str, helper: bool, part: Option<(f64, f64)>| CrewMember {
             id: id.into(),
             helper,

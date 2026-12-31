@@ -18,7 +18,7 @@ use crate::theme::CecilTheme;
 pub trait Reach: StatefulInteractiveElement + Styled {
     /// Says what the control is and what it does, and lets Tab stop on it, with a line inside its
     /// edge while the keyboard is on it. A mouse click leaves the keyboard where it was, so the
-    /// next Enter goes to the note being typed and does not press this again.
+    /// next Enter goes to the message being typed and does not press this again.
     fn control(self, role: Role, name: impl Into<SharedString>, theme: &CecilTheme) -> Self {
         let ring = ring(theme);
         self.role(role)

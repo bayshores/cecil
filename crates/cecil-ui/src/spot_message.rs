@@ -1,4 +1,4 @@
-//! A note about one spot of the picture: a click on the paused video picks it, and the note box
+//! A message about one spot of the picture: a click on the paused video picks it, and the message box
 //! shows that part of the picture beside the words.
 
 use std::sync::Arc;

@@ -426,7 +426,7 @@ mod tests {
                     "{id} in {w} by {h}"
                 );
             }
-            let main = cx.debug_bounds("note-box");
+            let main = cx.debug_bounds("message-box");
             if w >= Geometry::BREAKPOINT_WIDE {
                 let main = main.expect("the main chat");
                 assert!(side.right() < main.left(), "{side:?} {main:?}");

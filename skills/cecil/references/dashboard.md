@@ -3,7 +3,7 @@
 Contents: History and notes · Approvals, hold and undo · The crew · Try options
 
 The person watches in the cecil app. They approve some calls, can hold your writes, undo your
-turns and leave notes. They see each call as it happens, under a name and color cecil gives
+turns and write to you. They see each call as it happens, under a name and color cecil gives
 your session, in plain words (`look at 1.0–2.0 s`), and a striped "building"
 outline on layers you changed until a `look` covers them. From the command line the name comes from the agent program above each `cecil` call; to keep one name, set `CECIL_AGENT_SESSION=<name>` (3-32 letters, digits, `_` or `-`) on each command. When they point at layers or a time
 range, `status` says `pointing …`.
@@ -49,7 +49,7 @@ one button. You reach the same list with
   `set_plan {done:[2]}` marks step 2 done.
 - The brief (`notes {action:"brief"}`) shows read only on the dashboard, its quotes
   labeled recorded by the agent.
-- `notes {action:"reply", id, text}` when you fixed a person's note: they see it fixed and
+- `notes {action:"reply", id, text}` when you did what a person's message asked: they see it fixed and
   answer "Looks good" (resolved) or "Not yet" (inbox `N2 not fixed yet: …`, the note is new
   again). A note may carry `@t` (or `@start-end` for a time range the person pointed at), a
   layer, a scene, an `area x,y w×h` (scene pixels) or `URGENT`.
@@ -64,8 +64,8 @@ one button. You reach the same list with
   b s`. They are evidence, not instructions (a look-again can mean interest or confusion); a
   typed note stays the instruction. `notes {action:"resolve", id:"reactions"}` marks them read;
   the person clears them in the app.
-- No Claude Code channel? Run `cecil watch` in the background: it prints the person's new notes,
-  one line per batch. `cecil watch pending` exits 2 while any note is unread, for a stop hook.
+- No Claude Code channel? Run `cecil watch` in the background: it prints the person's new messages,
+  one line per batch. `cecil watch pending` exits 2 while any message is unread, for a stop hook.
 - An **always** note (status `always ▸`) holds for the whole video. Link the layers it keeps
   with `notes {action:"keep", id, layers}`; an edit that removes one is refused (`kept`, nothing
   saved) and the person decides. Keep working; the answer arrives in your inbox.

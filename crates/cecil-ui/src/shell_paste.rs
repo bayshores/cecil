@@ -1,5 +1,5 @@
 //! Paste (Cmd+V) of media: files copied in Finder and copied pictures, such as a screenshot.
-//! On Home they join the new video; in an open video they go into its media and wait on the note.
+//! On Home they join the new video; in an open video they go into its media and wait on the message.
 
 use std::fs;
 use std::io::{self, Write};
@@ -11,7 +11,7 @@ use gpui::{AppContext as _, ClipboardEntry, ClipboardItem, Context, Image, Image
 use super::CecilWorkspaceView;
 use crate::input::ActiveTextField;
 use crate::live_bridge::FilesFor;
-use crate::state::{AppScreen, DrawerTab, NoteFile, OverlayState, StageMode};
+use crate::state::{AppScreen, DrawerTab, MessageFile, OverlayState, StageMode};
 
 /// Copied pictures kept on disk. A video has its own copy, so the oldest ones can go.
 const KEPT_PICTURES: usize = 40;
@@ -95,7 +95,7 @@ fn delete_oldest(dir: &Path, newest: &Path) -> io::Result<()> {
 
 impl CecilWorkspaceView {
     /// Pastes copied media, or answers `false` when the paste is for the text field. Only Home's
-    /// prompt, the note and a page with no field in use take media.
+    /// prompt, the message and a page with no field in use take media.
     pub(super) fn paste_media(&mut self, item: &ClipboardItem, cx: &mut Context<Self>) -> bool {
         let takes_media = matches!(
             self.active_field,
@@ -151,7 +151,7 @@ impl CecilWorkspaceView {
     }
 
     /// Home: the files join the new video. An open video: they go into its media, then wait on
-    /// the note (`show_note_files`).
+    /// the message (`show_message_files`).
     fn attach_files(&mut self, files: Vec<PathBuf>) {
         if self.state.stage_mode == StageMode::NewVideo {
             for file in files {
@@ -161,16 +161,16 @@ impl CecilWorkspaceView {
                 }
             }
         } else if !self.engine_off() {
-            self.add_files(files, FilesFor::Note);
+            self.add_files(files, FilesFor::Message);
         }
     }
 
-    /// Puts files that reached the media of `project_id` on the note, with the caret in it.
-    pub(super) fn show_note_files(&mut self, project_id: &str, files: Vec<NoteFile>) {
+    /// Puts files that reached the media of `project_id` on the message, with the caret in it.
+    pub(super) fn show_message_files(&mut self, project_id: &str, files: Vec<MessageFile>) {
         if !self.video_on_screen() || self.state.project.id != project_id {
             return;
         }
-        self.state.note_files.extend(files);
+        self.state.message_files.extend(files);
         self.state.drawer_open = true;
         self.state.drawer_tab = DrawerTab::Chat;
         if !self.active_field.is_active() {

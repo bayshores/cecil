@@ -125,7 +125,7 @@ impl CecilWorkspaceView {
             // The button that was pressed goes away with its row: the keys stay with the window.
             window.focus(&self.focus_handle, cx);
             if grown {
-                // So does the note field: its words are kept, and the keys drive the film.
+                // So does the message field: its words are kept, and the keys drive the film.
                 self.active_field = crate::input::ActiveTextField::None;
             }
         }

@@ -303,7 +303,7 @@ pub fn switch_context_for(state: &AppState, target: &PendingModelSwitch) -> Mode
     }
 }
 
-/// The chat's agent picker, over the note box. A press beside it closes it.
+/// The chat's agent picker, over the message box. A press beside it closes it.
 pub fn render_model_popover<F>(
     state: &AppState,
     theme: &CecilTheme,
@@ -333,13 +333,13 @@ where
         .id("ms-popover")
         .absolute()
         .left_0()
-        // Over the note box, however many lines the note has.
-        .bottom(px(crate::note_menu::OVER_BOX))
+        // Over the message box, however many lines the message has.
+        .bottom(px(crate::message_menu::OVER_BOX))
         .font_family(fonts.ui_sans.clone())
         .occlude()
         .on_mouse_down_out(move |press, window, cx| {
-            // The note box has the button that opened it: its own click closes it again.
-            let on_box = crate::motion::place_on_screen(crate::slash_menu::NOTE_BOX_PLACE)
+            // The message box has the button that opened it: its own click closes it again.
+            let on_box = crate::motion::place_on_screen(crate::slash_menu::MESSAGE_BOX_PLACE)
                 .is_some_and(|place| place.contains(&press.position));
             if !on_box {
                 on_close(ModelSwitchEvent::ClosePopover, window, cx);
@@ -356,7 +356,7 @@ const ANSWERS_H: f32 = 130.0;
 /// What the switch costs, a line each. In a low window they scroll, so the buttons under them
 /// stay in it.
 fn question_reasons(warnings: &[String], ink: gpui::Hsla) -> gpui::Stateful<gpui::Div> {
-    let room = crate::motion::place_on_screen(crate::slash_menu::NOTE_BOX_PLACE)
+    let room = crate::motion::place_on_screen(crate::slash_menu::MESSAGE_BOX_PLACE)
         .map(|place| f32::from(place.origin.y) - crate::agent_picker::PICKER_H - ANSWERS_H);
     let mut reasons = div()
         .id("ms-reasons")

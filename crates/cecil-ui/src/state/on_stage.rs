@@ -94,7 +94,7 @@ impl AppState {
         self.has_pick() && shoot.is_none_or(|screen| screen.now == ShootNow::GettingReady)
     }
 
-    /// True while a question with answers to tap waits: it stands over the note box.
+    /// True while a question with answers to tap waits: it stands over the message box.
     pub fn asks_quick(&self) -> bool {
         self.decision.is_some()
             && matches!(self.stage_mode, StageMode::Decision(kind) if kind.taps_answers())
@@ -189,7 +189,7 @@ impl AppState {
         })
     }
 
-    /// True while the switch "Show me first" belongs over the note box: the video is new and has a
+    /// True while the switch "Show me first" belongs over the message box: the video is new and has a
     /// stop left. A question has that place for its answers. Settings always has the switch.
     pub fn offers_show_first(&self) -> bool {
         !self.question_waits() && (self.stops_left || self.stage_awaiting_visuals())
@@ -197,7 +197,7 @@ impl AppState {
 
     /// What a chat without a message says.
     pub fn empty_chat_words(&self) -> Option<&'static str> {
-        match self.chat_notes_only {
+        match self.chat_about_frames_only {
             true => Some("There aren't any messages with a time yet."),
             // The question says what to do now, or the agent does what it was told.
             false if self.question_waits() || self.agent_next.is_some() => None,
@@ -247,8 +247,8 @@ impl AppState {
     }
 
     /// True while the open question is about the storyboard: it is asked where the talk ends, over
-    /// the note box, because the note box is one of its answers.
-    pub fn asks_over_note_box(&self) -> bool {
+    /// the message box, because the message box is one of its answers.
+    pub fn asks_over_message_box(&self) -> bool {
         matches!(
             self.stage_mode,
             StageMode::Decision(
@@ -257,12 +257,12 @@ impl AppState {
         )
     }
 
-    /// What the empty note box offers while something waits for the person's answer.
+    /// What the empty message box offers while something waits for the person's answer.
     pub fn other_answer_words(&self) -> Option<&'static str> {
         let wrote = (self.decision.as_ref()).is_some_and(|open| open.quick.wrote.is_some());
-        if wrote && self.asks_over_note_box() {
+        if wrote && self.asks_over_message_box() {
             None
-        } else if self.asks_over_note_box() {
+        } else if self.asks_over_message_box() {
             Some("Or tell me what to change")
         } else if self.picks_on_film() {
             let by_ear = (self.decision.as_ref()).is_some_and(|asked| !asked.mixes.is_empty());
@@ -284,7 +284,7 @@ impl AppState {
     /// kept for "after this turn" would never reach it. A permission is only given by its buttons.
     pub fn words_go_to_question(&self) -> bool {
         let asks = |kind: DecisionKind| kind.taps_answers() || kind == DecisionKind::Stop;
-        self.asks_over_note_box()
+        self.asks_over_message_box()
             || self.has_pick()
             || matches!(self.stage_mode, StageMode::Decision(kind) if asks(kind))
     }

@@ -51,7 +51,7 @@ fn stage(state: &AppState, writes: bool) -> Stage {
 }
 
 /// The move for what the agent did since the last one: a save, else a look. `before` is the
-/// version shown until now; `writes` says that a note is being written.
+/// version shown until now; `writes` says that a message is being written.
 pub fn follow_move(
     state: &mut AppState,
     before: Option<&Document>,

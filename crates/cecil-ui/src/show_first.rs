@@ -1,4 +1,4 @@
-//! The switch behind the note box's "+": whether the agent waits for the person at the ideas, the
+//! The switch behind the message box's "+": whether the agent waits for the person at the ideas, the
 //! storyboard and the rough cut of a new video (`cecil_schema::ThreeStops`).
 
 use cecil_schema::ThreeStops;

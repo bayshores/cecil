@@ -106,7 +106,7 @@ fn steps(state: &AppState) -> [Step; 4] {
 fn steps_line(state: &AppState) -> Option<&'static str> {
     let later = state.settings.stop_on_color || state.settings.stop_on_sound;
     match (state.three_stops, state.approval_mode) {
-        // Beside the note box; it covers the storyboard and the rough cut.
+        // Beside the message box; it covers the storyboard and the rough cut.
         (ThreeStops::Off, _) => Some(STOPS_OFF),
         (_, ApprovalMode::Auto) if later => {
             Some("Auto goes on after color and sound, unless your brief asks for the stop.")
@@ -258,7 +258,7 @@ where
         )
         .child(group_title("What cecil is allowed to do", fonts))
         .children(
-            // The switch itself is beside the note box; here the mode is only said.
+            // The switch itself is beside the message box; here the mode is only said.
             (state.approval_mode == ApprovalMode::Auto)
                 .then(|| word("Auto is on: cecil goes on by itself where a row says so.")),
         )

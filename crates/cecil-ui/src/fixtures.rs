@@ -34,8 +34,8 @@ pub mod filming;
 pub const DESIGN_FIXTURES: &[&str] = &[
     "home",
     "home-files",
-    "note-files",
-    "note-menu",
+    "message-files",
+    "message-menu",
     "song-parts",
     "song-split",
     "song-pieces",
@@ -147,10 +147,10 @@ pub fn fixture(name: &str) -> Result<AppState, String> {
             ],
             ..home()
         },
-        "note-files" => {
+        "message-files" => {
             let mut s = cutting();
-            s.note_files = ["Pasted picture 1.png", "Morning ride.mov"]
-                .map(|name| crate::state::NoteFile {
+            s.message_files = ["Pasted picture 1.png", "Morning ride.mov"]
+                .map(|name| crate::state::MessageFile {
                     name: name.into(),
                     src: format!("/api/media/{name}"),
                 })
@@ -164,8 +164,8 @@ pub fn fixture(name: &str) -> Result<AppState, String> {
         "song-wrong" => song::wrong(),
         "song-point" => song::parts(Some((24.0, 28.0))),
         "song-pick" => song::pick(),
-        "note-menu" => AppState {
-            note_menu_open: true,
+        "message-menu" => AppState {
+            message_menu_open: true,
             ..cutting()
         },
         "home-projects" => {
@@ -526,7 +526,7 @@ fn say(s: &mut AppState, is_user: bool, text: &str) {
         timestamp_label: format!("10:{:02} PM", 15 + n),
         at_ms: None,
         frame_time_secs: None,
-        is_frame_note: false,
+        is_about_frame: false,
         work_steps: Vec::new(),
         earlier_steps: 0,
         project_rev: None,
@@ -862,7 +862,7 @@ fn ask(s: &mut AppState, kind: DecisionKind, question: &str, options: &[(&str, &
         watched_index: 0,
         span_start_secs: None,
         span_end_secs: None,
-        note_text: String::new(),
+        message_text: String::new(),
         primary_label: "Pick A".into(),
         secondary_label: None,
         reject_label: Some(crate::decision::NONE_OF_THESE.into()),

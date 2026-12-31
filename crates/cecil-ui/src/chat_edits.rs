@@ -44,13 +44,13 @@ pub(crate) fn chat_parts(state: &AppState) -> Vec<ChatPart<'_>> {
         turns.retain(|turn| turn_matches_filter(turn, &state.activity_filter));
         return Vec::from_iter((!turns.is_empty()).then_some(ChatPart::Edits(turns)));
     }
-    let notes_only = state.chat_notes_only;
+    let about_frames_only = state.chat_about_frames_only;
     let said: Vec<&ChatMessage> = (state.chat_messages.iter())
-        .filter(|msg| !notes_only || msg.is_frame_note)
+        .filter(|msg| !about_frames_only || msg.is_about_frame)
         .collect();
     // The edits before the first message, then those after each one.
     let mut after: Vec<Vec<&ActivityTurn>> = vec![Vec::new(); said.len() + 1];
-    if notes_only {
+    if about_frames_only {
         turns.clear();
     }
     for turn in turns {
@@ -87,7 +87,7 @@ pub(crate) fn open_turn(state: &mut AppState, find: impl Fn(&ActivityTurn) -> bo
         return false;
     };
     close_edits(state);
-    state.chat_notes_only = false;
+    state.chat_about_frames_only = false;
     state.reviewed_turn = Some(id);
     crate::turn_review::refresh_marks(state);
     true
@@ -166,8 +166,8 @@ where
     F: Fn(DrawerEvent, &mut Window, &mut App) + Clone + 'static,
 {
     let open = state.reviewed_turn.as_deref();
-    // A question over the note box takes the room: one change stands there as one row.
-    let asked = state.chat_messages.is_empty() && state.asks_over_note_box();
+    // A question over the message box takes the room: one change stands there as one row.
+    let asked = state.chat_messages.is_empty() && state.asks_over_message_box();
     let most = if asked { 1 } else { IN_SIGHT };
     let key = format!("edits-{}", turns[0].id);
     let searches = !state.activity_filter.is_empty();
@@ -750,7 +750,7 @@ mod tests {
 
         // Only the frame notes, and only the edits that match.
         close_edits(&mut state);
-        state.chat_notes_only = true;
+        state.chat_about_frames_only = true;
         assert_eq!(order(&state), ["m-3"]);
         state.activity_turns[1].summary = "The title comes in earlier".into();
         state.activity_filter = "title earlier".into();

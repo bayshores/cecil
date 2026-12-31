@@ -1,4 +1,4 @@
-//! The last lines of the chat, right over the note box: what the agent does now with Pause and Stop
+//! The last lines of the chat, right over the message box: what the agent does now with Pause and Stop
 //! beside it, and what the person sees next. The panel has one place to look at while an agent works
 //! (docs/clear-screens.md). A click on what it does shows what it did so far.
 
@@ -14,12 +14,12 @@ use crate::theme::CecilTheme;
 
 /// The bar before what goes on, with the room up to its words.
 const BAR_ROOM: f32 = 13.0;
-/// Between these lines and the note box.
+/// Between these lines and the message box.
 const OVER_BOX: f32 = 12.0;
 
-/// What stands over the note box. Every part eases its room in and out: at rest there is only the
+/// What stands over the message box. Every part eases its room in and out: at rest there is only the
 /// box.
-/// `show_controls` is false while Pause and Stop stand elsewhere, `width` what the note box has.
+/// `show_controls` is false while Pause and Stop stand elsewhere, `width` what the message box has.
 pub(crate) fn render_work_head<F>(
     state: &AppState,
     theme: &CecilTheme,
@@ -96,8 +96,8 @@ where
     let why = splits
         .map(|_| "into drums, bass and singing".into())
         .or(why);
-    // The agents on the note box say it themselves.
-    let crew = crate::timeline::crew::on_note_box(state);
+    // The agents on the message box say it themselves.
+    let crew = crate::timeline::crew::on_message_box(state);
     let crew = Some(crew).filter(|crew| works && !crew.is_empty());
     let next = why.or_else(|| state.next_to_see().filter(|_| works).map(Into::into));
     let next = next.filter(|_| crew.is_none());
@@ -136,7 +136,7 @@ where
                 div()
                     .w_full()
                     .opacity(t)
-                    .child(crate::timeline::note_box::BoxRow {
+                    .child(crate::timeline::message_box::BoxRow {
                         workers,
                         width,
                         theme,

@@ -832,7 +832,7 @@ fn main() {
             ThemeMode::Light,
         ),
         (
-            // A range pointed at on the timeline, and the note box about it.
+            // A range pointed at on the timeline, and the message box about it.
             "timeline-pointed-range",
             {
                 let mut s = AppState::demo_populated();
@@ -1113,7 +1113,7 @@ fn main() {
                     watched_index: 0,
                     span_start_secs: Some(0.0),
                     span_end_secs: Some(18.0),
-                    note_text: String::new(),
+                    message_text: String::new(),
                     primary_label: "Approve".to_string(),
                     secondary_label: Some("Approve and send".to_string()),
                     reject_label: Some("Redo".to_string()),
@@ -1143,7 +1143,7 @@ fn main() {
                     watched_index: 0,
                     span_start_secs: None,
                     span_end_secs: None,
-                    note_text: String::new(),
+                    message_text: String::new(),
                     primary_label: "Allow".to_string(),
                     secondary_label: Some("Always allow".to_string()),
                     reject_label: Some("Deny".to_string()),
@@ -1188,7 +1188,7 @@ fn main() {
                     watched_index: 0,
                     span_start_secs: Some(0.0),
                     span_end_secs: Some(4.0),
-                    note_text: String::new(),
+                    message_text: String::new(),
                     primary_label: "Pick 1".to_string(),
                     secondary_label: Some("Pick 2".to_string()),
                     reject_label: Some("Same".to_string()),
@@ -1283,7 +1283,7 @@ fn main() {
                         timestamp_label: "02:04".to_string(),
                         at_ms: None,
                         frame_time_secs: None,
-                        is_frame_note: false,
+                        is_about_frame: false,
                         work_steps: Vec::new(),
                         earlier_steps: 0,
                         project_rev: Some(4),
@@ -1315,7 +1315,7 @@ ffmpeg -i out.mp4 -af ebur128 -f null -
                         timestamp_label: "02:06".to_string(),
                         at_ms: None,
                         frame_time_secs: None,
-                        is_frame_note: false,
+                        is_about_frame: false,
                         work_steps: Vec::new(),
                         earlier_steps: 0,
                         project_rev: None,
@@ -2265,7 +2265,7 @@ fn capture_model_recorder_qa_pngs() {
             capture_workspace_png(state, 1440, height, &file).expect("model-switch png");
         }
 
-        // 2. The same agent picker on Home and over the chat's note box.
+        // 2. The same agent picker on Home and over the chat's message box.
         let mut s_home = AppState::demo_new_video(DockLayout::TahoeGlass);
         set_mode(&mut s_home);
         s_home.stage_mode = StageMode::NewVideo;

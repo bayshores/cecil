@@ -264,8 +264,8 @@ pub fn filter_palette_commands(state: &AppState, query: &str) -> Vec<PaletteComm
         .collect()
 }
 
-/// The note in a typed "hold <note>" command ("hold keep the logo"), if the words are one.
-pub fn hold_note(typed: &str) -> Option<String> {
+/// The message in a typed "hold <note>" command ("hold keep the logo"), if the words are one.
+pub fn hold_message(typed: &str) -> Option<String> {
     words_after("hold", typed)
 }
 
@@ -625,7 +625,7 @@ where
             travel_y,
             on_event,
         )),
-        // Rewind shows in the chat, in place of the note box (`rewind_inline`).
+        // Rewind shows in the chat, in place of the message box (`rewind_inline`).
         OverlayState::Rewind { .. } => None,
         OverlayState::DropTarget => Some(render_drop_target(theme, fonts, travel_y, on_event)),
     }
@@ -1426,7 +1426,7 @@ where
     // What the top bar's buttons over the video did.
     claim_control(ControlRole::FollowAgent, "topbar-follow");
     claim_control(ControlRole::ToggleTimeline, "topbar-timeline");
-    claim_control(ControlRole::ToggleNotes, "topbar-notes");
+    claim_control(ControlRole::ToggleChat, "topbar-notes");
     claim_control(ControlRole::SettingsAccess, "topbar-settings");
     let mut stage_views = vec![topbar_row(
         "topbar-follow",
@@ -1723,14 +1723,14 @@ mod tests {
 
     #[test]
     fn hold_with_a_note_is_typed_after_the_word_hold() {
-        // No command matches, so Enter runs the words as typed and the note goes with the hold.
+        // No command matches, so Enter runs the words as typed and the message goes with the hold.
         let state = AppState::demo_populated();
         assert!(filter_palette_commands(&state, "hold keep the logo").is_empty());
         assert_eq!(
-            hold_note(":Hold  keep the logo "),
+            hold_message(":Hold  keep the logo "),
             Some("keep the logo".to_string())
         );
-        assert_eq!(hold_note("hold"), None);
-        assert_eq!(hold_note("holder thing"), None);
+        assert_eq!(hold_message("hold"), None);
+        assert_eq!(hold_message("holder thing"), None);
     }
 }

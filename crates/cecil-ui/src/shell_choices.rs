@@ -9,7 +9,7 @@ use std::time::Duration;
 use gpui::{Context, IntoElement, RenderImage, Task, Window, div, prelude::*, px};
 
 use super::CecilWorkspaceView;
-use super::note::Note;
+use super::message::ToSend;
 use crate::choice_clips::{ChoiceClips, ChoiceFrame};
 use crate::live_bridge::{UiCommand, with_frame_tag};
 use crate::mix_choices::{Heard, MixView};
@@ -51,7 +51,7 @@ pub(super) struct ChoiceView {
     /// The picture that leaves the stage, over the one that came.
     leaving: Option<(Arc<RenderImage>, SoftValue, Leaves)>,
     /// Brings a question back that nobody answered (`ask_again_later`).
-    note_wait: Option<Task<()>>,
+    message_wait: Option<Task<()>>,
 }
 
 impl ChoiceView {
@@ -71,7 +71,7 @@ impl ChoiceView {
             heard: None,
             at: 0.0,
             leaving: None,
-            note_wait: None,
+            message_wait: None,
         }
     }
 }
@@ -90,12 +90,12 @@ fn edge_color(picture: &RenderImage) -> Option<gpui::Hsla> {
 }
 
 /// How long a question steps back for what the person wrote, when no agent says a word.
-const NOTE_WAIT: std::time::Duration = std::time::Duration::from_secs(3 * 60);
+const MESSAGE_WAIT: std::time::Duration = std::time::Duration::from_secs(3 * 60);
 
 impl CecilWorkspaceView {
-    /// The agent waits with a question open: a note goes to it now, whichever button sent it, and
-    /// the agent works out whether it answers the question. False when the note goes the usual way.
-    pub(super) fn write_to_question(&mut self, note: &Note) -> bool {
+    /// The agent waits with a question open: a message goes to it now, whichever button sent it, and
+    /// the agent works out whether it answers the question. False when the message goes the usual way.
+    pub(super) fn write_to_question(&mut self, note: &ToSend) -> bool {
         let asked = self.state.decision.as_ref().map(|open| open.target.clone());
         let takes = self.state.words_go_to_question() && self.state.filming.is_none();
         let Some(question) = asked.filter(|_| takes) else {
@@ -122,8 +122,8 @@ impl CecilWorkspaceView {
     /// Nobody answered what the person wrote: the question stands there again.
     pub(super) fn ask_again_later(&mut self, cx: &mut Context<Self>) {
         let asked = self.state.decision.as_ref().map(|open| open.target.clone());
-        self.choices.note_wait = Some(cx.spawn(async move |weak, cx| {
-            cx.background_executor().timer(NOTE_WAIT).await;
+        self.choices.message_wait = Some(cx.spawn(async move |weak, cx| {
+            cx.background_executor().timer(MESSAGE_WAIT).await;
             let _ = weak.update(cx, |view, cx| {
                 let open = view.state.video.decision.as_mut();
                 if let Some(open) = open.filter(|open| Some(&open.target) == asked.as_ref()) {
@@ -613,7 +613,7 @@ mod tests {
     }
 
     /// Words typed while the ideas wait go to the agent at once and leave the ideas open: it works
-    /// out whether they pick one or ask something. A note for after its turn would never be read.
+    /// out whether they pick one or ask something. A message for after its turn would never be read.
     #[gpui::test]
     fn typed_words_leave_the_ideas_open(cx: &mut gpui::TestAppContext) {
         let (_engine, bridge, mut commands) = TestEngine::start("cecil-ideas-own");
@@ -637,7 +637,7 @@ mod tests {
         assert_eq!(note.as_deref(), Some("what is different about B?"));
     }
 
-    /// A note under the storyboard has one Send button, and its question steps back until the
+    /// A message under the storyboard has one Send button, and its question steps back until the
     /// agent says something.
     #[gpui::test]
     fn a_question_steps_back_for_the_note_under_it(cx: &mut gpui::TestAppContext) {

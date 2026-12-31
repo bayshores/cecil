@@ -1,5 +1,5 @@
-//! The list behind the "+" of the note box: what a person needs now and then for a note. Files and
-//! tools to add, the moment the note is about, the side chat, the agent, and "Show me first".
+//! The list behind the "+" of the message box: what a person needs now and then for a message. Files and
+//! tools to add, the moment the message is about, the side chat, the agent, and "Show me first".
 
 use gpui::{
     Anchor, App, FontWeight, Role, SharedString, Window, anchored, deferred, div, point,
@@ -19,7 +19,7 @@ use crate::ui_rules::{ControlRole, claim_control};
 const MENU_W: f32 = 252.0;
 const ROW_H: f32 = 39.0;
 const PAD: f32 = 6.0;
-/// Between the list and the note box.
+/// Between the list and the message box.
 pub(crate) const OVER_BOX: f32 = 8.0;
 const PLUS_PLACE: &str = "note-plus";
 
@@ -33,7 +33,7 @@ pub(crate) struct MenuRow {
     pub event: DrawerEvent,
 }
 
-/// What the list has now. `moment` is the time or stretch a note can be about.
+/// What the list has now. `moment` is the time or stretch a message can be about.
 pub(crate) fn menu_rows(state: &AppState, moment: &str) -> Vec<MenuRow> {
     let row = |id, label: &'static str, event| MenuRow {
         id,
@@ -45,7 +45,7 @@ pub(crate) fn menu_rows(state: &AppState, moment: &str) -> Vec<MenuRow> {
     let asks = state.asks_quick();
     let films = state.films_on_stage();
     let mut rows = vec![
-        row("note-add-file", "Add a file", DrawerEvent::AddFile),
+        row("message-add-file", "Add a file", DrawerEvent::AddFile),
         row("chat-add-tool", "Add a tool", DrawerEvent::ToggleTools),
     ];
     if !films && !asks {
@@ -90,7 +90,7 @@ pub(crate) fn menu_rows(state: &AppState, moment: &str) -> Vec<MenuRow> {
     rows
 }
 
-/// The "+" at the left of the note box.
+/// The "+" at the left of the message box.
 pub(crate) fn render_plus<F>(open: bool, theme: &CecilTheme, on_event: F) -> impl IntoElement
 where
     F: Fn(DrawerEvent, &mut Window, &mut App) + 'static,
@@ -105,12 +105,14 @@ where
                 .width(36.0)
                 .spoken("More options")
                 .lit(if open { 0.9 } else { 0.0 })
-                .on_click(move |_, window, cx| on_event(DrawerEvent::ToggleNoteMenu, window, cx)),
+                .on_click(move |_, window, cx| {
+                    on_event(DrawerEvent::ToggleMessageMenu, window, cx)
+                }),
         )
 }
 
 /// The list, hung over its `relative` parent from the parent's left edge.
-pub(crate) fn render_note_menu<F>(
+pub(crate) fn render_message_menu<F>(
     state: &AppState,
     moment: &str,
     theme: &CecilTheme,
@@ -119,20 +121,20 @@ pub(crate) fn render_note_menu<F>(
 where
     F: Fn(DrawerEvent, &mut Window, &mut App) + Clone + 'static,
 {
-    let rows = state.note_menu_open.then(|| menu_rows(state, moment));
-    if state.note_menu_open {
+    let rows = state.message_menu_open.then(|| menu_rows(state, moment));
+    if state.message_menu_open {
         claim_control(ControlRole::ModelSwitcher, "chat-model-pill");
         if state.offers_show_first() {
             claim_control(ControlRole::ThreeStops, "chat-three-stops");
         }
     }
-    let (theme, lit) = (*theme, state.note_menu_lit);
-    presence_keep("note-menu", rows, move |rows, t| {
+    let (theme, lit) = (*theme, state.message_menu_lit);
+    presence_keep("message-menu", rows, move |rows, t| {
         let on_close = on_event.clone();
         let sheet = overlay_glass_sheet(&theme, 14.0, 0.0)
             // It lies on the conversation: none of its words may show through.
             .bg(sheet_fill(&theme).alpha(1.0))
-            .id("note-menu-sheet")
+            .id("message-menu-sheet")
             .role(Role::Menu)
             .aria_label("More options")
             .w(px(MENU_W))
@@ -144,7 +146,7 @@ where
                 let on_plus = place_on_screen(PLUS_PLACE)
                     .is_some_and(|place| place.contains(&press.position));
                 if !on_plus {
-                    on_close(DrawerEvent::CloseNoteMenu, window, cx);
+                    on_close(DrawerEvent::CloseMessageMenu, window, cx);
                 }
             })
             .children(
@@ -212,9 +214,9 @@ mod tests {
         let ids = |state: &AppState| -> Vec<&'static str> {
             menu_rows(state, "0:23").iter().map(|row| row.id).collect()
         };
-        let mut state = crate::fixtures::fixture("note-menu").expect("the fixture");
+        let mut state = crate::fixtures::fixture("message-menu").expect("the fixture");
         for id in [
-            "note-add-file",
+            "message-add-file",
             "chat-add-tool",
             "chat-comment-frame",
             "open-side-chat",

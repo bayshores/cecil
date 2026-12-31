@@ -37,7 +37,7 @@ pub(super) fn question(project_id: &str, state: &AgentState) -> Option<DecisionP
         watched_index: 0,
         span_start_secs: None,
         span_end_secs: None,
-        note_text: String::new(),
+        message_text: String::new(),
         primary_label: HAVE_IT.to_string(),
         secondary_label: None,
         reject_label: None,
@@ -65,7 +65,11 @@ pub(super) fn answer(
 }
 
 /// The files the person chose for the question are in the project: they are its answer.
-pub(super) async fn give(ctx: &mut CommandCtx<'_>, target: DecisionTarget, files: Vec<NoteFile>) {
+pub(super) async fn give(
+    ctx: &mut CommandCtx<'_>,
+    target: DecisionTarget,
+    files: Vec<MessageFile>,
+) {
     let input = json!({ "action": "needs", "project": target.project_id, "id": target.item_id,
         "answer": "have", "media": named(&files) });
     super::quick_answers::send_and_tell(ctx, target, input).await;

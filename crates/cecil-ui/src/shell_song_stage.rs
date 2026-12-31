@@ -29,7 +29,7 @@ const BEFORE_FAULT: f64 = 1.5;
 /// That many new ribbons stay bright while the agent works; more would light up everything.
 const FEW: usize = 3;
 
-/// The remix when the person sent their last note.
+/// The remix when the person sent their last message.
 struct Before {
     src: String,
     ribbons: Vec<Ribbon>,
@@ -96,9 +96,9 @@ impl SongStageView {
         }
     }
 
-    /// The person sent a note: what changes from now on is the answer to it. After a note about the
+    /// The person sent a message: what changes from now on is the answer to it. After a message about the
     /// song they want to see that, so the song stays until they go back.
-    pub fn note_is_sent(&mut self, about_song: bool) {
+    pub fn message_is_sent(&mut self, about_song: bool) {
         self.asked |= self.open && about_song;
         let ribbons = self.ribbons.iter().map(|shown| shown.ribbon.clone());
         self.before = (self.src.clone()).map(|src| Before {
@@ -108,9 +108,9 @@ impl SongStageView {
         self.made_from = None;
     }
 
-    /// The ribbons that were not there before the last note. When most are new it is another
+    /// The ribbons that were not there before the last message. When most are new it is another
     /// remix, and nothing stands out.
-    fn changed_since_note(&self) -> Vec<usize> {
+    fn changed_since_message(&self) -> Vec<usize> {
         let Some(before) = &self.before else {
             return Vec::new();
         };
@@ -383,7 +383,7 @@ impl CecilWorkspaceView {
             sections: song.sections.clone(),
             ribbons: song.ribbons.iter().map(|s| s.ribbon.clone()).collect(),
             faults: remix.map(|remix| remix.faults.clone()).unwrap_or_default(),
-            changed: song.changed_since_note(),
+            changed: song.changed_since_message(),
             splits,
             fetches,
             doing: work
@@ -496,7 +496,7 @@ impl CecilWorkspaceView {
         )
     }
 
-    /// The note is about something else now, or there is none.
+    /// The message is about something else now, or there is none.
     pub(super) fn forget_song_about(&mut self) {
         if self.state.song.about.take().is_some() {
             self.state.song.pointed = None;
@@ -543,14 +543,16 @@ impl CecilWorkspaceView {
                 self.state.song.pointed = None;
                 self.state.song.about = Some(about);
                 self.state.pointed_range = Some(range);
-                self.handle_timeline_event(TimelineEvent::NoteRange, cx);
+                self.handle_timeline_event(TimelineEvent::WriteAboutRange, cx);
             }
             SongStageEvent::PointOriginal(from, to) => {
                 self.state.song.pointed = None;
                 self.state.song.about = Some(SongAbout::Original);
                 self.state.pointed_range = Some((from, to));
             }
-            SongStageEvent::Pointed => self.handle_timeline_event(TimelineEvent::NoteRange, cx),
+            SongStageEvent::Pointed => {
+                self.handle_timeline_event(TimelineEvent::WriteAboutRange, cx)
+            }
             SongStageEvent::HearOriginal => {
                 self.handle_timeline_event(TimelineEvent::HearOriginal, cx);
                 self.play_song(cx);
@@ -626,7 +628,7 @@ mod tests {
     }
 
     /// The song comes up by itself while the agent works on it, and not again once the person went
-    /// back to the video. A note about a piece or about the recording says which one, and the chat
+    /// back to the video. A message about a piece or about the recording says which one, and the chat
     /// stays where it is.
     #[gpui::test]
     fn the_song_comes_and_goes_and_every_piece_can_be_talked_about(cx: &mut gpui::TestAppContext) {
@@ -702,13 +704,13 @@ mod tests {
         let mut said = |view: &gpui::Entity<CecilWorkspaceView>,
                         cx: &mut gpui::VisualTestContext| {
             view.update(cx, |view, cx| {
-                assert!(!view.state.chat_notes_only, "the chat stays");
+                assert!(!view.state.chat_about_frames_only, "the chat stays");
                 view.chat_draft = "more of this".into();
                 view.submit_chat(super::super::ChatSendIntent::Normal, cx);
             });
             std::iter::from_fn(|| commands.try_recv().ok()).find_map(|command| match command {
                 crate::UiCommand::QueueChat { text, range, .. } => Some((text, range)),
-                crate::UiCommand::SendRangeNote { text, start, end } => {
+                crate::UiCommand::SendRangeMessage { text, start, end } => {
                     Some((text, Some((start, end))))
                 }
                 crate::UiCommand::SendChat { text, .. } => Some((text, None)),
@@ -736,7 +738,7 @@ mod tests {
         assert_eq!(text, "[The original song, 20.0 to 40.0 s]\nmore of this");
         assert_eq!(range, None);
 
-        // What the agent changes after a note stands out, and can be heard as it was before.
+        // What the agent changes after a message stands out, and can be heard as it was before.
         let more = serde_json::json!([
             { "from": 9, "bars": 4, "why": "The loud part first" },
             { "from": 1, "bars": 2, "why": "Quiet" },

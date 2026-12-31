@@ -321,7 +321,7 @@ pub struct NotesView {
 }
 
 impl NotesView {
-    pub fn note_for(&self, message_id: &str) -> Option<&NoteRow> {
+    pub fn message_for(&self, message_id: &str) -> Option<&NoteRow> {
         self.notes.iter().find(|n| n.message_id == message_id)
     }
 }
@@ -395,7 +395,7 @@ pub enum DecisionKind {
 }
 
 impl DecisionKind {
-    /// Its answers stand over the note box, one row each (`quick_ask`).
+    /// Its answers stand over the message box, one row each (`quick_ask`).
     pub fn taps_answers(self) -> bool {
         matches!(self, Self::TryQuestion | Self::Material)
     }
@@ -774,7 +774,7 @@ impl Default for ProjectMeta {
 
 /// A file in the open video's media that goes with the note being written.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-pub struct NoteFile {
+pub struct MessageFile {
     pub name: String,
     /// Its address in the media library.
     pub src: String,
@@ -1128,7 +1128,7 @@ pub struct ChatMessage {
     #[serde(default)]
     pub at_ms: Option<i64>,
     pub frame_time_secs: Option<f64>,
-    pub is_frame_note: bool,
+    pub is_about_frame: bool,
     /// The steps taken after this message, up to the next one.
     pub work_steps: Vec<WorkStep>,
     /// Steps before those in `work_steps` that the chat no longer lists.
@@ -1175,13 +1175,13 @@ pub struct QueuedChatItem {
     pub frame_time_secs: Option<f64>,
 }
 
-/// A waiting message while the person edits it in the note box.
+/// A waiting message while the person edits it in the message box.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct EditingQueued {
     pub id: String,
     /// The line about picked clips in front of the words. It goes back there.
     pub picked: String,
-    /// What was in the note box before, given back after the edit.
+    /// What was in the message box before, given back after the edit.
     pub draft: String,
 }
 
@@ -1296,7 +1296,7 @@ pub struct DecisionPayload {
     pub watched_index: usize,
     pub span_start_secs: Option<f64>,
     pub span_end_secs: Option<f64>,
-    pub note_text: String,
+    pub message_text: String,
     pub primary_label: String,
     pub secondary_label: Option<String>,
     pub reject_label: Option<String>,
@@ -1722,7 +1722,7 @@ pub struct AppState {
     #[serde(default)]
     pub three_stops: cecil_schema::ThreeStops,
     pub recording: bool,
-    pub chat_notes_only: bool,
+    pub chat_about_frames_only: bool,
     /// The mood on screen, which waits out short changes (`situation::MoodHold`). `None` = the
     /// one the rest of the state says.
     #[serde(skip)]
@@ -1825,12 +1825,12 @@ pub struct AppState {
     /// Short live instruction shown in the header while walking a step.
     #[serde(default)]
     pub permissions_hint: Option<String>,
-    /// The list behind the note box's "+" is open.
+    /// The list behind the message box's "+" is open.
     #[serde(default)]
-    pub note_menu_open: bool,
+    pub message_menu_open: bool,
     /// The row of it the arrow keys are on.
     #[serde(default)]
-    pub note_menu_lit: Option<usize>,
+    pub message_menu_lit: Option<usize>,
     /// The chat's agent picker is open. Home's is `new_video_popover`.
     #[serde(default)]
     pub model_switch_open: bool,
@@ -2088,7 +2088,7 @@ impl AppState {
             approval_mode: cecil_schema::ApprovalMode::Ask,
             three_stops: cecil_schema::ThreeStops::On,
             recording: false,
-            chat_notes_only: false,
+            chat_about_frames_only: false,
             shown_mood: None,
             just_worked: false,
             activity_raw_calls: false,
@@ -2139,8 +2139,8 @@ impl AppState {
             permissions_active_step: None,
             permissions_active_folder: None,
             permissions_hint: None,
-            note_menu_open: false,
-            note_menu_lit: None,
+            message_menu_open: false,
+            message_menu_lit: None,
             model_switch_open: false,
             model_switch_provider: None,
             model_switch_pending: None,
@@ -2301,7 +2301,7 @@ impl AppState {
                 timestamp_label: "14:10".to_string(),
                 at_ms: None,
                 frame_time_secs: None,
-                is_frame_note: false,
+                is_about_frame: false,
                 work_steps: Vec::new(),
                 earlier_steps: 0,
                 project_rev: Some(1),
@@ -2317,7 +2317,7 @@ impl AppState {
                 timestamp_label: "14:11".to_string(),
                 at_ms: None,
                 frame_time_secs: None,
-                is_frame_note: false,
+                is_about_frame: false,
                 work_steps: vec![
                     WorkStep {
                         summary: "Added opening title typography".to_string(),
@@ -2343,7 +2343,7 @@ impl AppState {
                 timestamp_label: "14:12".to_string(),
                 at_ms: None,
                 frame_time_secs: Some(4.2),
-                is_frame_note: true,
+                is_about_frame: true,
                 work_steps: Vec::new(),
                 earlier_steps: 0,
                 project_rev: Some(2),
@@ -2639,7 +2639,7 @@ impl AppState {
             watched_index: 0,
             span_start_secs: Some(0.0),
             span_end_secs: Some(4.5),
-            note_text: String::new(),
+            message_text: String::new(),
             primary_label: "Pick A".to_string(),
             secondary_label: None,
             reject_label: Some(crate::decision::NONE_OF_THESE.to_string()),
@@ -2913,13 +2913,13 @@ mod tests {
         state.locked_beats = vec![4.0];
         state.pointed_range = Some((1.0, 2.0));
         state.pointed_spot = Some((0.5, 0.5));
-        state.note_files = vec![NoteFile {
+        state.message_files = vec![MessageFile {
             name: "a.png".into(),
             src: "/api/media/a.png".into(),
         }];
         state.show_project(other);
         assert!(state.layers.is_empty() && state.activity_turns.is_empty());
-        assert!(state.locked_beats.is_empty() && state.note_files.is_empty());
+        assert!(state.locked_beats.is_empty() && state.message_files.is_empty());
         assert_eq!((state.pointed_range, state.pointed_spot), (None, None));
         assert!(state.shot_spans().is_empty());
         assert_eq!((state.unread_changes_count, state.playhead_secs), (0, 0.0));

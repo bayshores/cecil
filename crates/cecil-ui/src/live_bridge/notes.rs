@@ -34,7 +34,7 @@ pub(super) async fn toggle_hold(ctx: &mut CommandCtx<'_>, held: bool) {
 }
 
 /// Pauses the agents' edits with the person's note for them.
-pub(super) async fn hold_with_note(ctx: &mut CommandCtx<'_>, note: String) {
+pub(super) async fn hold_with_message(ctx: &mut CommandCtx<'_>, note: String) {
     match ask_engine(
         ctx.service,
         ToolVerb::Notes,

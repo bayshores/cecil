@@ -1,4 +1,4 @@
-//! Made-up conversations: a change that was just made, a note about a spot, a long answer, and a talk
+//! Made-up conversations: a change that was just made, a message about a spot, a long answer, and a talk
 //! that went on in a terminal.
 
 use super::{coastline, say};

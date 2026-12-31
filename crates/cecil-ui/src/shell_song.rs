@@ -64,7 +64,7 @@ impl CecilWorkspaceView {
         }
     }
 
-    /// The note is about something else now.
+    /// The message is about something else now.
     pub(super) fn forget_song_range(&mut self) {
         self.forget_song_about();
         if self.state.song.pointed.take().is_some() {
@@ -73,12 +73,12 @@ impl CecilWorkspaceView {
         }
     }
 
-    /// What goes in front of a note about the song, so the agent knows which part or pieces of it
-    /// are meant. `range` is what the note points at; seconds of the recording are not the
+    /// What goes in front of a message about the song, so the agent knows which part or pieces of it
+    /// are meant. `range` is what the message points at; seconds of the recording are not the
     /// video's, so they leave it.
     pub(super) fn about_song(&mut self, range: &mut Option<(f64, f64)>) -> Option<String> {
         self.song_stage
-            .note_is_sent(self.state.song.about.is_some());
+            .message_is_sent(self.state.song.about.is_some());
         let song = &mut self.state.song;
         let (part, about) = (song.pointed.take(), song.about.take());
         let (from, to) = (*range)?;
@@ -216,7 +216,7 @@ mod tests {
         view.update_in(cx, |v, window, cx| {
             v.live_bridge = Some(bridge);
             v.handle_timeline_event(singing.clone(), cx);
-            v.handle_timeline_event(TimelineEvent::NoteRange, cx);
+            v.handle_timeline_event(TimelineEvent::WriteAboutRange, cx);
             v.chat_draft = "bring it back, but quieter".to_string();
             v.handle_drawer_event(DrawerEvent::QueueChat, window, cx);
             assert_eq!((v.state.song.pointed, v.state.pointed_range), (None, None));
@@ -224,7 +224,7 @@ mod tests {
         let mut sent = std::iter::from_fn(|| commands.try_recv().ok());
         let told = sent.find_map(|command| match command {
             UiCommand::QueueChat { text, range, .. } => Some((text, range)),
-            UiCommand::SendRangeNote { text, start, end } => Some((text, Some((start, end)))),
+            UiCommand::SendRangeMessage { text, start, end } => Some((text, Some((start, end)))),
             _ => None,
         });
         let (text, range) = told.expect("a note");

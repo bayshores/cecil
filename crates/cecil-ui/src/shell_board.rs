@@ -181,7 +181,7 @@ impl CecilWorkspaceView {
             | TimelineEvent::ZoomBy(_)
             | TimelineEvent::PanBy(_)
             | TimelineEvent::PointRange(..)
-            | TimelineEvent::NoteRange
+            | TimelineEvent::WriteAboutRange
             | TimelineEvent::ClearRange => Some(event),
             _ => None,
         }
@@ -338,7 +338,7 @@ impl CecilWorkspaceView {
         }
     }
 
-    /// The switch over the note box: whether the agent waits for the person at the ideas, the
+    /// The switch over the message box: whether the agent waits for the person at the ideas, the
     /// storyboard and the rough cut.
     pub(super) fn switch_three_stops(&mut self, stops: ThreeStops) {
         if self.engine_off() {

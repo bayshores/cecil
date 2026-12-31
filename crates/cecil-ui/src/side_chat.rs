@@ -127,7 +127,7 @@ pub enum SideChatEvent {
     Send,
     Stop,
     Focus,
-    /// Puts an answer in the main chat's note box. The person sends it.
+    /// Puts an answer in the main chat's message box. The person sends it.
     Paste(String),
     Agent(ModelSwitchEvent),
     OpenLink(String),

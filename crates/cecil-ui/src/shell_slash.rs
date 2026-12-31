@@ -1,4 +1,4 @@
-//! Slash commands in the chat's note box and in Home's prompt box, and the commands that show or
+//! Slash commands in the chat's message box and in Home's prompt box, and the commands that show or
 //! switch something in the chat. What a slash finds and how the list looks is in `slash_menu.rs`.
 
 use cecil_schema::ApprovalMode;
@@ -23,21 +23,21 @@ impl CecilWorkspaceView {
         if self.state.stage_mode == StageMode::NewVideo {
             SlashBox::Home
         } else {
-            SlashBox::Note
+            SlashBox::Message
         }
     }
 
     fn slash_words(&self) -> &str {
         match self.slash_box() {
             SlashBox::Home => &self.state.new_video_prompt,
-            SlashBox::Note => &self.chat_draft,
+            SlashBox::Message => &self.chat_draft,
         }
     }
 
     fn set_slash_words(&mut self, words: String) {
         match self.slash_box() {
             SlashBox::Home => self.state.new_video_prompt = words,
-            SlashBox::Note => self.chat_draft = words,
+            SlashBox::Message => self.chat_draft = words,
         }
     }
 
@@ -48,14 +48,14 @@ impl CecilWorkspaceView {
             SlashBox::Home => {
                 self.on_home() && self.state.new_video_popover == NewVideoPopover::None
             }
-            SlashBox::Note => {
+            SlashBox::Message => {
                 self.video_on_screen()
                     && !self.state.model_switch_open
-                    && !self.state.note_menu_open
+                    && !self.state.message_menu_open
                     && !film::film_grown(&self.state)
             }
         };
-        let typing = self.active_field == self.note_field()
+        let typing = self.active_field == self.message_field()
             && self.state.overlay == OverlayState::None
             && !self.state.tools_open;
         let words = self.slash_words();
@@ -84,14 +84,14 @@ impl CecilWorkspaceView {
     }
 
     /// New words in the box: the list opens again at its top, and a slash closes the agent menu.
-    pub(super) fn note_words_changed(&mut self) {
+    pub(super) fn message_words_changed(&mut self) {
         self.slash_cursor = SlashCursor::default();
         self.slash_scroll.scroll_to_item(0);
         if slash_rows(&self.state, self.slash_box(), self.slash_words()).is_empty() {
             return;
         }
         self.state.model_switch_open = false;
-        self.state.note_menu_open = false;
+        self.state.message_menu_open = false;
         if self.state.new_video_popover != NewVideoPopover::None {
             self.set_new_video_popover(NewVideoPopover::None);
         }
@@ -114,7 +114,7 @@ impl CecilWorkspaceView {
                     .is_some_and(|start| start.eq_ignore_ascii_case(&whole));
                 if !written {
                     self.set_slash_words(whole);
-                    self.note_words_changed();
+                    self.message_words_changed();
                 }
                 return true;
             }
@@ -152,7 +152,7 @@ impl CecilWorkspaceView {
 
     fn do_slash(&mut self, lit: Option<usize>, cx: &mut Context<Self>) -> bool {
         match slash_enter(&self.state, self.slash_box(), self.slash_words(), lit) {
-            SlashEnter::Note => return false,
+            SlashEnter::Message => return false,
             SlashEnter::Run(command) => self.run_slash_command(&command, cx),
             SlashEnter::Say(why) => {
                 self.set_slash_words(String::new());
@@ -164,7 +164,7 @@ impl CecilWorkspaceView {
 
     /// Runs one command and empties the box. The tools and clips added to it stay.
     pub(super) fn run_slash_command(&mut self, command: &str, cx: &mut Context<Self>) {
-        let field = self.note_field();
+        let field = self.message_field();
         self.set_slash_words(String::new());
         self.run_palette_command(command, cx);
         // Another page or a dialog took over: its keys are not for the box.
@@ -187,8 +187,8 @@ impl CecilWorkspaceView {
             self.say("Tell the AI agents what you want them to make.");
         }
         self.set_slash_words(format!("/swarm {words}"));
-        self.note_words_changed();
-        self.active_field = self.note_field();
+        self.message_words_changed();
+        self.active_field = self.message_field();
         self.pending_focus_window = true;
     }
 
@@ -202,7 +202,7 @@ impl CecilWorkspaceView {
                     cx,
                 );
             }
-            SlashBox::Note => {
+            SlashBox::Message => {
                 self.state.model_switch_open = false;
                 self.handle_model_switch_event(ModelSwitchEvent::TogglePopover, cx);
             }
@@ -217,7 +217,7 @@ impl CecilWorkspaceView {
                 self.close_tools(false);
                 self.set_new_video_popover(NewVideoPopover::None);
             }
-            SlashBox::Note => self.open_chat_panel(cx),
+            SlashBox::Message => self.open_chat_panel(cx),
         }
     }
 
@@ -261,7 +261,7 @@ impl CecilWorkspaceView {
         self.state.screen = AppScreen::YourVideo;
         self.state.drawer_open = true;
         self.state.drawer_tab = DrawerTab::Chat;
-        self.state.chat_notes_only = false;
+        self.state.chat_about_frames_only = false;
         chat_edits::close_edits(&mut self.state);
         self.sync_ambient_player(cx);
     }
@@ -270,7 +270,7 @@ impl CecilWorkspaceView {
         let already = self.video_on_screen()
             && self.state.stage_mode == StageMode::Live
             && self.state.drawer_open
-            && !self.state.chat_notes_only
+            && !self.state.chat_about_frames_only
             && !chat_edits::looks_at_edits(&self.state)
             && self.active_field == ActiveTextField::ChatComposer;
         if already {

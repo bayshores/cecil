@@ -285,7 +285,7 @@ fn resolve_stage_mode(state: &AppState, working: bool) -> StageModeKind {
 
     // Priority 2: Active crafting stage with its rising stream.
     if working {
-        // The open panel says what goes on, in the note box (`work_box`): once is enough.
+        // The open panel says what goes on, in the message box (`work_box`): once is enough.
         let told = state.drawer_open;
         let subtitle = if told {
             String::new()
@@ -1270,7 +1270,7 @@ mod tests {
     use crate::state::WorkStep;
     use std::time::Duration;
 
-    /// The empty stage says what the agent does, and asks for a note only when nobody works and
+    /// The empty stage says what the agent does, and asks for a message only when nobody works and
     /// nothing waits.
     #[test]
     fn the_empty_stage_asks_for_a_note_only_when_nothing_goes_on() {
@@ -1337,7 +1337,7 @@ mod tests {
             StageModeKind::Crafting { .. }
         ));
 
-        // The open panel says it in the note box; the stage says it while the panel is closed.
+        // The open panel says it in the message box; the stage says it while the panel is closed.
         s.drawer_open = true;
         assert!(matches!(
             resolve_stage_mode(&s, true),

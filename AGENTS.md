@@ -76,7 +76,7 @@ to find a failure that it shows.
 
 - Every engine feature (editing, animation, import, export, templates, collaboration) stays
   reachable by agents through the ten tools and the `cecil` CLI. People approve, hold, undo and
-  leave notes in the dashboard; they do not edit by hand.
+  write to the agent in the dashboard; they do not edit by hand.
 - A feature is done when a test shows the agent path and the rendered result, recorded in
   [COMPATIBILITY.md](COMPATIBILITY.md). A README line, a label or a unit test alone is not proof.
 - No accounts: no signup, login, profile or billing. Sharing uses capability links. OAuth only for

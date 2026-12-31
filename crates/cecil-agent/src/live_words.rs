@@ -6,34 +6,42 @@ use tokio::sync::mpsc;
 /// What the person says while a turn runs.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum LiveWord {
-    Note(String),
+    Message(String),
     /// End this helper; the agent itself goes on.
     StopHelper(String),
 }
 
 impl LiveWord {
-    /// The note, for an app that has no way to end one helper.
-    pub fn note(self) -> Option<String> {
+    /// The message, for an app that has no way to end one helper.
+    pub fn message(self) -> Option<String> {
         match self {
-            Self::Note(text) => Some(text),
+            Self::Message(text) => Some(text),
             Self::StopHelper(_) => None,
         }
     }
 }
 
 /// What the person says while a turn runs. A turn that can take it reads it from here.
-pub type NoteReceiver = mpsc::UnboundedReceiver<LiveWord>;
+pub type MessageReceiver = mpsc::UnboundedReceiver<LiveWord>;
 
-/// The next live note, or never when this step takes none.
-pub(crate) async fn next_note(notes: &mut Option<&mut NoteReceiver>) -> Option<String> {
-    let Some(rx) = notes else {
+/// The next live message, or never when this step takes none.
+pub(crate) async fn next_message(messages: &mut Option<&mut MessageReceiver>) -> Option<String> {
+    let Some(rx) = messages else {
         return std::future::pending().await;
     };
     loop {
-        if let Some(note) = rx.recv().await?.note() {
-            return Some(note);
+        if let Some(message) = rx.recv().await?.message() {
+            return Some(message);
         }
     }
+}
+
+/// The turn is over: the messages that came too late for it.
+pub fn missed(messages: &mut MessageReceiver) -> Vec<String> {
+    messages.close();
+    std::iter::from_fn(|| messages.try_recv().ok())
+        .filter_map(LiveWord::message)
+        .collect()
 }
 
 /// One message for `claude -p --input-format stream-json`: the line to write and its id.

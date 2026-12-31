@@ -30,7 +30,7 @@ pub enum VersionPart {
 /// What an answer about the storyboard or a new look says to the engine.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum BoardAnswer {
-    /// The decision, and the note the agent reads.
+    /// The decision, and the message the agent reads.
     Storyboard(StopDecision, &'static str),
     Look(LookAnswer),
 }
@@ -315,7 +315,7 @@ fn question(
         watched_index: 0,
         span_start_secs: None,
         span_end_secs: None,
-        note_text: String::new(),
+        message_text: String::new(),
         primary_label: answers[0].to_string(),
         secondary_label: None,
         reject_label: None,

@@ -57,7 +57,7 @@ Build footage-led videos cleanly on the first pass with zero gate-retry loops. E
 
 ## Rules
 
-- **Inbox & direction first**: Start with `status` and answer inbox notes first (`notes reply`). After compaction, restate `direction:` in one sentence and trust it over memory.
+- **Inbox & direction first**: Start with `status` and answer the person's messages first (`notes reply`). After compaction, restate `direction:` in one sentence and trust it over memory.
 - **One scene = one video file**: `render` writes one file per scene; omit `scene` when there is only one.
 - **No duplicate status calls**: Read each `edit` receipt instead of calling `status` again. `name` on `add_layer` is its ID (`layer:"title"`, `title.in`); short codes (`L3`, `s1`, `A2`) work too.
 - **No footage or music yet?**: Find clips with `library {topic:"footage"}` or music with `library {topic:"soundtrack"}`, or ask the person via `notes {action:"needs"}` rather than inventing dark card placeholders.
