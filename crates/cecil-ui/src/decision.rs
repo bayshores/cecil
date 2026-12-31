@@ -250,7 +250,7 @@ pub fn render_panel_question(
     }
 
     let primary = worded(&Some(decision.primary_label.clone()), "Approve");
-    let second = worded(&decision.secondary_label, "Approve with note");
+    let second = worded(&decision.secondary_label, "Approve and send");
     let reject = worded(&decision.reject_label, "Redo");
     let on_note = on_event.clone();
     let note = crate::cinema::slab(crate::cinema::SlabTone::Shade, theme)
@@ -268,7 +268,7 @@ pub fn render_panel_question(
         .on_click(move |_, _, _| on_note(StageEvent::FocusDecisionNote))
         .child(render_editable_line(
             &decision.note_text,
-            "Add a note",
+            "Add a message",
             note_focused,
             ink,
             theme,
@@ -345,7 +345,7 @@ pub(crate) fn ways_out(
 pub(crate) const THANKS: &str = "Thanks, I'll use what you picked.";
 
 /// What stands in a question's place once the person wrote to it, until the agent answers.
-const GOT_NOTE: &str = "Got your note. I'm on it.";
+const GOT_NOTE: &str = "Got your message. I'm on it.";
 
 /// The question about the storyboard, or about a look it did not have: what it is about, the
 /// question, the yes, and the other answers on one line. The note box under it is one more. In a

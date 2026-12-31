@@ -37,7 +37,7 @@ pub(crate) fn role_short_hint(role: SwarmRolePreset) -> &'static str {
         SwarmRolePreset::Director => "Pacing and story",
         SwarmRolePreset::Motion => "Visuals and type",
         SwarmRolePreset::Sound => "Music and SFX",
-        SwarmRolePreset::Critic => "Checks and notes",
+        SwarmRolePreset::Critic => "Checks the work",
         SwarmRolePreset::Research => "Refs and media",
     }
 }

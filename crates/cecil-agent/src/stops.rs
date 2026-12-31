@@ -328,7 +328,7 @@ pub(crate) fn clear_stops(state: &mut AgentState, id: Option<&str>) -> Result<us
     }
     match waits {
         Some(id) if cleared == 0 => Err(format!(
-            "{id} waits for the person, so it cannot be cleared. They answer it in the cecil app (Approve, Approve with note or Redo): wait with notes wait. Or they answer in the chat: record their words with notes answer."
+            "{id} waits for the person, so it cannot be cleared. They answer it in the cecil app (Approve, Approve and send or Redo): wait with notes wait. Or they answer in the chat: record their words with notes answer."
         )),
         _ => Ok(cleared),
     }

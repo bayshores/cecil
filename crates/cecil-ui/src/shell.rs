@@ -3018,7 +3018,7 @@ impl CecilWorkspaceView {
             self.state.status_flash = Some("Stopping what I'm doing to read this now.".to_string());
             "Reading your message"
         } else {
-            "Working on your note"
+            "Working on what you asked"
         };
         self.state.voice.start(phase.to_string());
     }
@@ -3400,7 +3400,7 @@ impl CecilWorkspaceView {
             DrawerEvent::RetryAgent => {
                 self.state.agent_missing = None;
                 self.state.voice.working = true;
-                self.state.voice.headline = "Working on your note...".to_string();
+                self.state.voice.headline = "Working on what you asked...".to_string();
                 self.send_bridge_cmd(UiCommand::RetryAgent);
             }
             DrawerEvent::OpenAgentSettings => {
@@ -5406,7 +5406,8 @@ impl CecilWorkspaceView {
     fn open_rewind_picker(&mut self, direct_message_id: Option<String>) {
         let checkpoints = crate::overlays::rewindable_messages(&self.state);
         if checkpoints.is_empty() {
-            self.state.status_flash = Some("No earlier notes to rewind to.".to_string());
+            self.state.status_flash =
+                Some("You don't have any earlier messages to go back to.".to_string());
             return;
         }
         if self.state.tools_open {
@@ -5628,7 +5629,7 @@ impl CecilWorkspaceView {
                 }
             }
             "chat" => self.show_chat(cx),
-            "notes" => {
+            "moments" => {
                 self.state.screen = AppScreen::YourVideo;
                 self.state.drawer_open = true;
                 self.state.drawer_tab = DrawerTab::Chat;

@@ -1055,9 +1055,10 @@ fn render_pin_spot_overlay(
         .inset_0()
         .cursor_crosshair()
         .aria_label(if state.pointed_spot.is_some() {
-            "The note is about this spot. Click it again to clear it, or click another.".to_string()
+            "This message is about this spot. Click it again to clear it, or click another."
+                .to_string()
         } else {
-            "Click a spot in the picture to write a note about it".to_string()
+            "Click a spot in the picture to write about it".to_string()
         })
         .on_mouse_down(MouseButton::Left, move |event, _window, cx| {
             let Some(bounds) = last_bounds.get() else {
@@ -1320,7 +1321,7 @@ fn render_redo_popover(
 
     let say_cb = on_event.cloned();
     chips = chips.child(
-        crate::cinema::button("stage-redo-say-why", "Write a note...", theme)
+        crate::cinema::button("stage-redo-say-why", "Say why...", theme)
             .size(ButtonSize::Small)
             .on_click(move |_, _, _| {
                 if let Some(h) = &say_cb {

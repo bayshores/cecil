@@ -1667,7 +1667,7 @@ fn now_iso() -> String {
 
 pub(crate) fn ask_next(id: &str, rev: u64) -> String {
     format!(
-        "it waits in cecil (Approve, Approve with note, Redo): tell the person in one line, then notes {{action:\"wait\", id:\"{id}\"}}. A reply in chat instead: notes {{action:\"answer\", id:\"{id}\", rev:{rev}, words, read_as}}. Only when your task says nobody can answer: read_as:\"no_person\", with that line of it as words."
+        "it waits in cecil (Approve, Approve and send, Redo): tell the person in one line, then notes {{action:\"wait\", id:\"{id}\"}}. A reply in chat instead: notes {{action:\"answer\", id:\"{id}\", rev:{rev}, words, read_as}}. Only when your task says nobody can answer: read_as:\"no_person\", with that line of it as words."
     )
 }
 

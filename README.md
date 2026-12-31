@@ -3,7 +3,7 @@
 # cecil
 
 **An open-source motion design engine that coding agents drive.**<br>
-Claude Code, Codex, Antigravity or any MCP client makes the video. You watch, approve, undo and leave notes.
+Claude Code, Codex, Antigravity or any MCP client makes the video. You watch, approve, undo and tell it what to change.
 
 [![Alpha v0.2.2](https://img.shields.io/badge/alpha-v0.2.2-C9D3DE?style=flat-square&labelColor=111111)](https://github.com/bayshores/cecil/releases/tag/v0.2.2)
 [![CI](https://github.com/bayshores/cecil/actions/workflows/ci.yml/badge.svg)](https://github.com/bayshores/cecil/actions/workflows/ci.yml)
@@ -29,7 +29,7 @@ picture from an image generator.
 - **Agents do the editing.** Type what you want in the app and cecil starts your own Claude Code,
   Codex or Antigravity (no plugin, no setup). Or work from the agent's own app: ten MCP tools, a
   `cecil` command line and a skill file. Several agents can share one video, each on its own part.
-- **You stay in charge.** Approve the storyboard and each stop, answer questions, pin notes to a
+- **You stay in charge.** Approve the storyboard and each stop, answer questions, write about one
   frame, pause or stop an agent, undo its turn. In Auto it asks less often.
 - **A quality checker.** 170 rules: 31 errors that block a final render, 93 warnings and 46 notes
   (reading time, contrast, flashing, safe zones, timing), with fixes the agent can apply.
@@ -80,7 +80,7 @@ cargo run --release -p cecil-app          # build and open the native Mac app
 | `cargo test --workspace` | Runs unit, integration, parity, MCP budget, and headless Metal UI tests across every Rust crate |
 
 The app opens on the dashboard, which shows what the agent is doing. The agent does
-the editing: you answer approvals and stops, leave notes on the frame, pause it, or undo its turn.
+the editing: you answer approvals and stops, write about any frame, pause it, or undo its turn.
 Projects are saved in `~/Library/Application Support/cecil/data`. Settings, data folders and
 rendering: [docs/running.md](docs/running.md).
 

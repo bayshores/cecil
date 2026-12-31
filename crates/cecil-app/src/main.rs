@@ -472,7 +472,7 @@ fn build_app_menus() -> Vec<Menu> {
                 MenuItem::action("Add a Tool", OpenTools),
                 MenuItem::separator(),
                 MenuItem::action("Toggle Timeline", ToggleTimeline),
-                MenuItem::action("Show/Hide Notes", ToggleDrawer),
+                MenuItem::action("Show/Hide Chat", ToggleDrawer),
                 MenuItem::action("Toggle Dark / Light Theme", ToggleTheme),
                 MenuItem::separator(),
                 MenuItem::action("Keyboard Shortcuts", ToggleShortcuts),

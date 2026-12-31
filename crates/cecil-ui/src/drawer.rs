@@ -610,14 +610,14 @@ where
     let filter_chip = note_chip(if notes_only { 1 } else { 0 }, theme, fonts)
         .id("chat-filter-notes")
         .role(gpui::Role::Button)
-        .aria_label("Show only frame notes")
+        .aria_label("Show messages about one part of the video")
         .tab_index(0)
         .cursor_pointer()
         .child(crate::components::control_wash(chip_r, false, theme))
         .on_click(move |_, window, cx| {
             on_notes(DrawerEvent::SetChatNotesOnly(!notes_only), window, cx);
         })
-        .child("Frame notes");
+        .child("With a time");
     // It fades in while the pointer is in the panel, while it is on, and when Tab reaches it.
     // Its row has its room at the top all the time; it stands in a layer over the whole panel,
     // which is what the pointer has to be over.
@@ -2241,7 +2241,7 @@ where
         right_meta = right_meta.child(
             div()
                 .id(SharedString::from(format!("chat-rewind-{}", msg.id)))
-                .control(gpui::Role::Button, "Rewind to this note", theme)
+                .control(gpui::Role::Button, "Go back to this message", theme)
                 .focus_visible(move |s| s.opacity(1.0).shadow(edge))
                 .px(px(5.0))
                 .rounded(px(6.0))
@@ -2496,7 +2496,7 @@ where
             div()
                 .id(SharedString::from(format!("note-status-{id}")))
                 .role(gpui::Role::Status)
-                .aria_label(format!("Note {}", note.status.word()))
+                .aria_label(format!("Message {}", note.status.word()))
                 .font_family(fonts.display.clone())
                 .text_size(px(12.0))
                 .font_weight(FontWeight::SEMIBOLD)
@@ -2515,7 +2515,7 @@ where
             .id(SharedString::from(format!("note-always-{id}")))
             .role(gpui::Role::Switch)
             .aria_label("Keep rule")
-            .aria_description("Keep this note for every later edit")
+            .aria_description("Keep this for every later edit")
             .aria_toggled(if always {
                 gpui::Toggled::True
             } else {
@@ -2845,7 +2845,7 @@ where
         removable(
             "chat-moment-chip".into(),
             moment.clone(),
-            format!("The note is about {moment}. Take that off"),
+            format!("This message is about {moment}. Take that off"),
             DrawerEvent::ToggleCommentOnFrame,
         )
     });
@@ -2872,7 +2872,7 @@ where
             removable(
                 SharedString::from(format!("chat-file-{index}")),
                 file.name.clone(),
-                format!("Take {} off the note", file.name),
+                format!("Take {} off the message", file.name),
                 DrawerEvent::RemoveNoteFile(index),
             )
         })
@@ -2902,7 +2902,7 @@ where
     let hint = if input.composer_text.is_empty() {
         composer_hint(state, input.comment_on_frame)
     } else {
-        "Your note".to_string()
+        "Your message".to_string()
     };
     let hint_ink = ink;
     let on_focus = on_event.clone();

@@ -174,7 +174,7 @@ pub fn slash_rows(state: &AppState, typed_in: SlashBox, draft: &str) -> Vec<Slas
         return vec![SlashRow {
             id: "hold",
             word: "hold",
-            hint: "Pause agent edits and leave this note",
+            hint: "Pause agent edits and leave this message",
             run: format!("hold {note}"),
         }];
     }
@@ -513,7 +513,10 @@ mod tests {
         let first = [
             "render", "side", "swarm", "model", "draft", "auto", "hold", "rewind", "tools",
         ];
-        assert_eq!(&words(&state, "/")[..10], [&first[..], &["notes"]].concat());
+        assert_eq!(
+            &words(&state, "/")[..10],
+            [&first[..], &["moments"]].concat()
+        );
         assert!(!all.iter().any(|row| row.id == "chat"));
         assert_eq!(words(&state, "/chat")[0], "chat");
         let mut in_auto = state.clone();
@@ -622,7 +625,7 @@ mod tests {
             lit: 0,
             scroll: ScrollHandle::new(),
         };
-        let rewind = "rewind. Roll back chat and video to an earlier note.";
+        let rewind = "rewind. Go back to an earlier message.";
         assert_eq!(view.spoken(), format!("{rewind} 1 of 1 command"));
         view.rows = slash_rows(&state, Note, "/re");
         view.lit = 1;

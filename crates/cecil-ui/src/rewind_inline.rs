@@ -152,7 +152,7 @@ where
                 );
             }
             (
-                "Rewind to this note",
+                "Go back to this message",
                 list.into_any_element(),
                 "1 to 3, or Enter",
                 !direct && notes.len() > 1,

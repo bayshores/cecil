@@ -839,7 +839,7 @@ pub struct VoiceState {
 }
 
 impl VoiceState {
-    /// An agent starts on `phase` ("Working on your note") now.
+    /// An agent starts on `phase` ("Working on what you asked") now.
     pub fn start(&mut self, phase: String) {
         self.working = true;
         self.work_started_at_ms = std::time::SystemTime::now()

@@ -51,7 +51,7 @@ pub(crate) fn menu_rows(state: &AppState, moment: &str) -> Vec<MenuRow> {
     if !films && !asks {
         rows.push(MenuRow {
             value: Some(moment.to_string().into()),
-            spoken: format!("Make the note about {moment}").into(),
+            spoken: format!("Make the message about {moment}").into(),
             ..row(
                 "chat-comment-frame",
                 "This moment",

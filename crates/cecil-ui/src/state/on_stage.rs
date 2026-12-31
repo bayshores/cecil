@@ -198,10 +198,10 @@ impl AppState {
     /// What a chat without a message says.
     pub fn empty_chat_words(&self) -> Option<&'static str> {
         match self.chat_notes_only {
-            true => Some("No frame notes on this cut yet."),
+            true => Some("There aren't any messages with a time yet."),
             // The question says what to do now, or the agent does what it was told.
             false if self.question_waits() || self.agent_next.is_some() => None,
-            false => Some("Ask for a cut, drop a file, or leave a note on any frame."),
+            false => Some("Tell me what you want, or drop a file in here."),
         }
     }
 

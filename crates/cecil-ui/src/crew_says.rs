@@ -55,7 +55,7 @@ pub(crate) fn words(agent: &CrewMember, tool: Tool, lately: bool) -> String {
                 Tool::Hammer => "Editing part of the video",
                 Tool::Headphones => "Working on the sound",
                 Tool::Magnifier => "Checking part of the video",
-                Tool::Paper => "Reading the notes",
+                Tool::Paper => "Reading the chat",
             }
             .to_string()
         })
