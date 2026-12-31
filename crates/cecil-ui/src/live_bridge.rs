@@ -80,6 +80,7 @@ mod material;
 mod mods;
 mod needs;
 mod notes;
+mod outside;
 mod project_title;
 mod projects;
 mod quick_answers;
@@ -1565,7 +1566,7 @@ impl BridgeRuntimeState {
                 self.agent_missing
                     .insert(project_id.to_string(), label.clone());
             }
-            AgentStart::Started(_) | AgentStart::Off => {
+            AgentStart::Started(_) | AgentStart::Outside(_) | AgentStart::Off => {
                 self.agent_missing.remove(project_id);
             }
         }
@@ -3167,6 +3168,10 @@ async fn build_workspace_snapshot_inner(
         }
         swarm_session_sync = service.old_teams().of(&pid);
         own_done = at_work::own_done(thread.as_ref());
+        // An agent in a terminal says in its log when it is done.
+        if thread.as_ref().is_none_or(|t| !t.state.is_alive()) {
+            own_done = own_done.max(service.terminals_done(&pid));
+        }
         if let Some(ref t) = thread
             && t.state.is_alive()
         {
@@ -6873,6 +6878,7 @@ mod tests {
             side: None,
             created_at: "2026-12-18T10:00:00Z".into(),
             updated_at: "2026-12-18T10:00:00Z".into(),
+            run_ended_at: None,
             messages: Vec::new(),
             queued: Vec::new(),
             permissions: Vec::new(),

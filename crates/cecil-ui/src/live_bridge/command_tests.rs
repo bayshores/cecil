@@ -1321,3 +1321,62 @@ async fn a_note_for_a_helper_goes_past_the_agent_that_leads() {
     let last = state.inbox.last().expect("the note");
     assert!(last["to"].is_null(), "{last}");
 }
+
+/// An agent outside the app works on the video: the message waits for it, and no second one starts.
+/// Once nobody works there any more, the message goes to the app's own agent.
+#[tokio::test]
+async fn a_message_goes_to_the_agent_that_works_outside_the_app() {
+    let mut desk = Desk::new("outside").await;
+    let (service, project) = (desk.service.clone(), desk.project.clone());
+    let send = |text: &str| UiCommand::SendChat {
+        text: text.to_string(),
+        frame_time: None,
+    };
+    let waiting = async || {
+        let state = service.agent_state().read(&project).await.expect("state");
+        let waits = |line: &&Value| line[outside::WAITS] == true;
+        state.inbox.iter().filter(waits).count()
+    };
+    desk.run(send("Nobody is here")).await;
+    assert_eq!(waiting().await, 0);
+
+    let caller = cecil_agent::CallerContext {
+        session_id: Some("other".to_string()),
+        client: Some("some-editor".to_string()),
+        ..cecil_agent::CallerContext::for_channel("mcp")
+    };
+    let look = json!({ "action": "list", "project": project });
+    let called = service.call(ToolVerb::Notes, look.clone(), caller.clone());
+    called.await.expect("its call");
+    let told = desk.run(send("Louder")).await;
+    assert_eq!(error_of(&told), None);
+    assert_eq!(waiting().await, 1);
+    let rt = tokio::runtime::Handle::current();
+    let answer =
+        async || outside::answer_now(&service, &rt, &project, &desk.queue, &desk.notify).await;
+    assert_eq!(answer().await, Ok(false), "it still works");
+    // Its next call brings the message, so nothing waits.
+    let heard = service.call(ToolVerb::Notes, look, caller).await;
+    assert!(heard.expect("its call").text.contains("Louder"));
+    assert_eq!(answer().await, Ok(true));
+
+    // This one was never read, and nobody works on that video.
+    let new =
+        json!({ "action": "new", "name": "Quiet", "width": 320, "height": 180, "duration": 1.0 });
+    let made = ask_engine(&service, ToolVerb::Project, new, None).await;
+    made.expect("a video");
+    let quiet = service.current_project().read().expect("the new video");
+    let chat = service.chat();
+    let thread = chat.create_thread(&service, ProviderKind::ClaudeCode, Some(&quiet));
+    thread.await.expect("a chat");
+    let put = service.agent_state().update(&quiet, |state| {
+        let mut line = json!({ "id": "M1", "text": "Softer" });
+        line[outside::WAITS] = json!(true);
+        state.inbox.push(line);
+    });
+    put.await.expect("saved");
+    let done = outside::answer_now(&service, &rt, &quiet, &desk.queue, &desk.notify).await;
+    assert_eq!(done, Ok(true));
+    let state = service.agent_state().read(&quiet).await.expect("state");
+    assert!(state.inbox.is_empty(), "the app's agent has it");
+}

@@ -240,3 +240,27 @@ async fn after_a_fresh_start_in_the_terminal_the_new_conversation_is_followed() 
     space.1.read_terminals(now + 2_000).await;
     assert_eq!(space.chat(&bell).await, ["Softer"]);
 }
+
+#[tokio::test]
+async fn an_agent_in_a_terminal_works_until_its_log_says_it_is_done() {
+    let space = Space::new();
+    let bell = space.video().await;
+    let works = || space.1.terminal_works(&bell, ProviderKind::ClaudeCode);
+    assert_eq!(works(), None);
+    let log = AgentLog {
+        app: UsageApp::ClaudeCode,
+        by: StartedBy::Terminal,
+        session: Some(SESSION.into()),
+    };
+    let now = Utc::now().timestamp_millis();
+    space.write(&[asked(now - T0 - 1_000, "Ring the bell")]);
+    space.1.hear_terminal(&log, &bell, None);
+    assert_eq!(works(), Some(true));
+    space.1.read_terminals(now).await;
+    assert_eq!(works(), Some(true));
+    space.write(&[answer(now - T0 + 500, "It rings.", "end_turn")]);
+    assert_eq!(space.1.terminals_done(&bell), None);
+    space.1.read_terminals(now + 1_000).await;
+    assert_eq!(works(), Some(false));
+    assert_eq!(space.1.terminals_done(&bell), Some(now + 1_000));
+}
