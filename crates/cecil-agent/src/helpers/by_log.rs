@@ -53,22 +53,37 @@ fn job_words(path: &str) -> String {
     }
 }
 
-/// What the helper with this log is for: Codex keeps its task secret, but not the name of it.
-fn job_in(log: &Path) -> Option<String> {
+/// Where the helper with this log stands under its leader. None for a conversation of its own.
+fn agent_path(log: &Path) -> Option<String> {
     let file = std::fs::File::open(log).ok()?;
     let mut line = String::new();
     BufReader::new(file.take(MAX_FIRST_LINE))
         .read_line(&mut line)
         .ok()?;
     let begun: Value = serde_json::from_str(&line).ok()?;
-    let job = job_words(begun["payload"]["agent_path"].as_str()?);
+    Some(begun["payload"]["agent_path"].as_str()?.to_string())
+}
+
+/// What the helper with this log is for: Codex keeps its task secret, but not the name of it.
+fn job_in(log: &Path) -> Option<String> {
+    let job = job_words(&agent_path(log)?);
     (!job.is_empty()).then_some(job)
+}
+
+/// Whether this log of Codex is that of a helper: another agent writes to it, not the person.
+pub(crate) fn is_codex_helper(log: &Path) -> bool {
+    agent_path(log).is_some()
 }
 
 /// The folder where Antigravity keeps what belongs to one conversation.
 fn agy_folder(logs: &LogHomes, id: &str) -> PathBuf {
     let own = logs.agy.with_file_name("brain").join(id);
     own.join(".system_generated")
+}
+
+/// What was said in an Antigravity conversation, line by line.
+pub(crate) fn agy_transcript(logs: &LogHomes, id: &str) -> PathBuf {
+    agy_folder(logs, id).join("logs/transcript.jsonl")
 }
 
 /// The helpers that the Antigravity conversation `by` started: the id and the job of each.
@@ -89,8 +104,7 @@ fn agy_helpers(logs: &LogHomes, by: &str) -> Vec<(String, String)> {
 
 /// True when the last thing in a helper's log is the end of its work.
 fn has_ended(logs: &LogHomes, id: &str) -> bool {
-    let log = (logs.find(UsageApp::Codex, id))
-        .unwrap_or_else(|| agy_folder(logs, id).join("logs/transcript.jsonl"));
+    let log = (logs.find(UsageApp::Codex, id)).unwrap_or_else(|| agy_transcript(logs, id));
     let end = || -> std::io::Result<Vec<u8>> {
         let mut file = std::fs::File::open(log)?;
         let long = file.metadata()?.len();

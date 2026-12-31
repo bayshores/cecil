@@ -24,12 +24,16 @@ use crate::types::AgentError;
 mod handover;
 mod queue;
 mod restart;
+mod rewind;
 mod side;
+mod terminal;
 
 pub use handover::with_conversation;
 use queue::Sending;
 pub use queue::{MAX_QUEUED_MESSAGES, QueuedClaim, QueuedMessage};
 pub use side::{AgentChoice, KEPT_SIDE_CHATS, SideState};
+pub use terminal::FromTerminal;
+pub(crate) use terminal::TerminalMessage;
 
 /// Maximum messages persisted per chat thread.
 pub const MAX_MESSAGES_KEPT: usize = 200;
@@ -166,6 +170,9 @@ pub struct ChatMessage {
     /// Project revision saved when the user sent this message, for rewind checkpoints.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub project_rev: Option<u64>,
+    /// Set for a message that was written in a terminal, not in cecil.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub terminal: Option<FromTerminal>,
 }
 
 /// Full persisted chat thread stored at `<data_dir>/agent/chat/<id>/chat.json`.
@@ -275,7 +282,8 @@ impl ChatMessage {
 impl ChatThread {
     /// The agent app's calls since the person last wrote, oldest first.
     pub fn turn_calls(&self) -> impl Iterator<Item = &ToolCallSummary> {
-        let from = (self.messages.iter()).rposition(|m| m.role == ChatRole::User);
+        let own = |m: &ChatMessage| m.role == ChatRole::User && m.terminal.is_none();
+        let from = self.messages.iter().rposition(own);
         self.messages[from.unwrap_or(0)..]
             .iter()
             .flat_map(|m| &m.tool_calls)
@@ -284,7 +292,8 @@ impl ChatThread {
 
     /// Moves the finished live calls to the message they followed. Call it before a new message.
     fn settle_steps(&mut self) {
-        let Some(last) = self.messages.last_mut() else {
+        let mut own = self.messages.iter_mut().filter(|m| m.terminal.is_none());
+        let Some(last) = own.next_back() else {
             return;
         };
         let (done, running) = std::mem::take(&mut self.live_tools)
@@ -339,8 +348,16 @@ impl ChatThread {
     /// Adds a message with the next free id, and gives a copy of it.
     fn add_message(&mut self, role: ChatRole, text: &str) -> ChatMessage {
         self.settle_steps();
-        let msg = ChatMessage {
-            id: format!("m{}", self.next_message),
+        let msg = self.new_message(role, text);
+        self.messages.push(msg.clone());
+        msg
+    }
+
+    /// A message with the next free id, for `messages`.
+    fn new_message(&mut self, role: ChatRole, text: &str) -> ChatMessage {
+        self.next_message += 1;
+        ChatMessage {
+            id: format!("m{}", self.next_message - 1),
             role,
             text: truncate_utf8(text, MAX_MESSAGE_BYTES),
             at: Utc::now().to_rfc3339(),
@@ -350,10 +367,8 @@ impl ChatThread {
             tool_calls: Vec::new(),
             earlier_calls: 0,
             project_rev: None,
-        };
-        self.next_message += 1;
-        self.messages.push(msg.clone());
-        msg
+            terminal: None,
+        }
     }
 
     /// Adds the person's message, and routes the chat to whoever it names.
@@ -518,6 +533,9 @@ fn trim_threads(threads: &mut HashMap<String, ChatThread>) {
 enum Keep {
     /// The chat's file, and memory.
     Saved,
+    /// The same, for words from a terminal: the chat's own agent did nothing, so the time of its
+    /// last work stays.
+    Beside,
     /// Memory only: what a running turn shows, which the end of the turn saves.
     InMemory,
     /// Nothing changed.
@@ -747,44 +765,6 @@ impl ChatManager {
         })?;
         self.emit_chat_event(svc, &thread, Some(&msg));
         Ok(msg)
-    }
-
-    /// Rewind a chat thread back to right before `message_id`, removing that user message and
-    /// every later message. Cancels any active run, clears the provider session so the next turn
-    /// starts fresh, and returns the removed user message so its text can be restored into the box.
-    pub fn rewind_to_message(
-        &self,
-        svc: &AgentService,
-        chat_id: &str,
-        message_id: &str,
-    ) -> Result<ChatMessage, AgentError> {
-        let _ = self.cancel_run(svc, chat_id);
-        let (thread, removed) = self.change_thread(chat_id, |thread| {
-            let Some(idx) = thread.messages.iter().position(|m| m.id == message_id) else {
-                return Err(AgentError::InvalidInput(format!(
-                    "Message \"{message_id}\" was not found in this chat."
-                )));
-            };
-            if thread.messages[idx].role != ChatRole::User {
-                return Err(AgentError::InvalidInput(
-                    "Can only rewind to one of your own notes.".to_string(),
-                ));
-            }
-            let removed = thread.messages[idx].clone();
-            thread.messages.truncate(idx);
-            thread.queued.clear();
-            thread.session = None;
-            thread.state = ChatRunState::Idle;
-            thread.active_tool = None;
-            thread.live_tools.clear();
-            thread.run_started_at_ms = None;
-            thread.streaming_words.clear();
-            thread.error = None;
-            thread.last_reply = None;
-            Ok((Keep::Saved, removed))
-        })?;
-        self.emit_chat_event(svc, &thread, None);
-        Ok(removed)
     }
 
     /// Append a completed agent message with optional tool-call summaries.
@@ -1392,8 +1372,10 @@ impl ChatManager {
         let mut thread = self.require_thread(chat_id)?;
         let (keep, answer) = change(&mut thread)?;
         match keep {
-            Keep::Saved => {
-                thread.updated_at = Utc::now().to_rfc3339();
+            Keep::Saved | Keep::Beside => {
+                if matches!(keep, Keep::Saved) {
+                    thread.updated_at = Utc::now().to_rfc3339();
+                }
                 thread.enforce_bounds();
                 self.save_thread(&thread)?;
                 self.cache_thread(thread.clone());

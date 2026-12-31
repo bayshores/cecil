@@ -335,7 +335,7 @@ pub fn rewindable_messages(state: &AppState) -> Vec<&ChatMessage> {
         .chat_messages
         .iter()
         .rev()
-        .filter(|m| m.is_user && !m.id.starts_with("note-") && m.id != "streaming")
+        .filter(|m| m.can_rewind())
         .collect()
 }
 

@@ -747,6 +747,7 @@ where
                 .find(|msg| msg.is_user)
                 .map(|msg| msg.id.clone());
             // A new message fades and rises in once; all of them arrive together, never one by one.
+            let mut said_in: Option<&str> = None;
             let before = 2 + state.notes_view.stopped.len();
             let mut pieces = before;
             for part in visible {
@@ -767,31 +768,32 @@ where
                 pieces += 2;
                 let marked = rewind_from.is_some_and(|id| id == msg.id);
                 fading |= marked;
+                let place = crate::said_in::line(&mut said_in, msg.terminal.as_deref(), theme);
                 list = list.child(
                     crate::motion::entrance(
                         SharedString::from(format!("chat-msg-{}", msg.id)),
-                        render_chat_message(
-                            msg,
-                            state.notes_view.note_for(&msg.id),
-                            &state.open_steps,
-                            &state.studying.saved,
-                            marked,
-                            theme,
-                            fonts,
-                            on_event.clone(),
-                        )
-                        .when(fading && !marked, |d| d.opacity(0.4))
-                        // A new video's prompt flies here from Home (`shell_pages.rs`).
-                        .when(
-                            first_said.take_if(|id| *id == msg.id).is_some(),
-                            |d| {
+                        div()
+                            .w_full()
+                            .children(place)
+                            .child(render_chat_message(
+                                msg,
+                                state.notes_view.note_for(&msg.id),
+                                &state.open_steps,
+                                &state.studying.saved,
+                                marked,
+                                theme,
+                                fonts,
+                                on_event.clone(),
+                            ))
+                            .when(fading && !marked, |d| d.opacity(0.4))
+                            // A new video's prompt flies here from Home (`shell_pages.rs`).
+                            .when(first_said.take_if(|id| *id == msg.id).is_some(), |d| {
                                 let place = crate::motion::FIRST_BUBBLE_PLACE;
                                 let shown = crate::motion::place_opacity(place);
                                 d.relative()
                                     .when(shown < 1.0, |d| d.opacity(shown))
                                     .child(crate::motion::remember_place(place))
-                            },
-                        ),
+                            }),
                     )
                     .duration(crate::motion::MotionSpec::ITEM_ENTER)
                     .rise(crate::motion::MotionSpec::ITEM_RISE_PX),
@@ -2230,7 +2232,7 @@ where
             ));
     }
     // Quiet rewind trigger on persisted user notes (matches Claude Code CLI rewind).
-    let has_rewind = msg.is_user && !msg.id.starts_with("note-") && msg.id != "streaming";
+    let has_rewind = msg.can_rewind();
     if has_rewind {
         let on_rewind = on_event.clone();
         let rewind_id = msg.id.clone();

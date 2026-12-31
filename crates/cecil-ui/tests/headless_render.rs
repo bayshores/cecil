@@ -1288,6 +1288,7 @@ fn main() {
                         earlier_steps: 0,
                         project_rev: Some(4),
                         answers: None,
+                        terminal: None,
                     },
                     ChatMessage {
                         id: "md-a1".to_string(),
@@ -1319,6 +1320,7 @@ ffmpeg -i out.mp4 -af ebur128 -f null -
                         earlier_steps: 0,
                         project_rev: None,
                         answers: None,
+                        terminal: None,
                     },
                 ];
                 s

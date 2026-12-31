@@ -1,4 +1,5 @@
-//! Made-up conversations: a change that was just made, a note about a spot, and a long answer.
+//! Made-up conversations: a change that was just made, a note about a spot, a long answer, and a talk
+//! that went on in a terminal.
 
 use super::{coastline, say};
 use crate::state::AppState;
@@ -9,7 +10,7 @@ the beach.\n\nThe third one starts at the beach and rises until the whole bay is
 It needs four more seconds, so the borders shot gets shorter. The song still ends on its last \
 note, and the words stay up long enough to read twice.\n\nWhich one should I keep?";
 
-/// `after-change`, `spot` or `long-answer`. The film stands still.
+/// `after-change`, `spot`, `long-answer` or `terminal-chat`. The film stands still.
 pub(super) fn fixture(name: &str) -> AppState {
     let mut s = coastline();
     s.playing = false;
@@ -17,6 +18,20 @@ pub(super) fn fixture(name: &str) -> AppState {
         "long-answer" => {
             say(&mut s, true, "show me a few ways to fly over the coast");
             say(&mut s, false, LONG);
+        }
+        "terminal-chat" => {
+            say(&mut s, true, "make the last title bigger");
+            say(&mut s, false, "I made the last title bigger.");
+            say(&mut s, true, "now cut the borders shot a second earlier");
+            say(
+                &mut s,
+                false,
+                "The borders shot ends a second earlier now, on the beat.",
+            );
+            say(&mut s, true, "and the birds louder there");
+            for msg in &mut s.chat_messages[2..] {
+                msg.terminal = Some("Claude Code".into());
+            }
         }
         "spot" => s.pointed_spot = Some((0.72, 0.4)),
         _ => {

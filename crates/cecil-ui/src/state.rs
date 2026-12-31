@@ -1140,6 +1140,19 @@ pub struct ChatMessage {
     /// The question this message answers. `text` is then only the answer.
     #[serde(default)]
     pub answers: Option<AnsweredQuestion>,
+    /// The agent app it was said in, when that was in a terminal and not here.
+    #[serde(default)]
+    pub terminal: Option<String>,
+}
+
+impl ChatMessage {
+    /// Whether the chat can go back to it: the person sent it here.
+    pub fn can_rewind(&self) -> bool {
+        self.is_user
+            && self.terminal.is_none()
+            && !self.id.starts_with("note-")
+            && self.id != "streaming"
+    }
 }
 
 /// A side chat of the open video, as the window shows it.
@@ -1425,6 +1438,8 @@ pub struct SettingsState {
     pub web_media_search: bool,
     /// Count what agents started in a terminal use on videos here.
     pub usage_from_terminal: bool,
+    /// Show what is said to an agent in a terminal in the video's chat.
+    pub show_terminal_chat: bool,
     pub freesound_key: String,
     pub external_agent_label: Option<String>,
     // Stops
@@ -1550,6 +1565,7 @@ impl Default for SettingsState {
             channels_enabled: false,
             web_media_search: true,
             usage_from_terminal: true,
+            show_terminal_chat: true,
             freesound_key: String::new(),
             external_agent_label: None,
             stop_on_storyboard: true,
@@ -2287,6 +2303,7 @@ impl AppState {
                 earlier_steps: 0,
                 project_rev: Some(1),
                 answers: None,
+                terminal: None,
             },
             ChatMessage {
                 id: "m-2".to_string(),
@@ -2313,6 +2330,7 @@ impl AppState {
                 earlier_steps: 0,
                 project_rev: None,
                 answers: None,
+                terminal: None,
             },
             ChatMessage {
                 id: "m-3".to_string(),
@@ -2327,6 +2345,7 @@ impl AppState {
                 earlier_steps: 0,
                 project_rev: Some(2),
                 answers: None,
+                terminal: None,
             },
         ];
         state.activity_turns = vec![ActivityTurn {

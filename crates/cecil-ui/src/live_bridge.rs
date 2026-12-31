@@ -6946,6 +6946,7 @@ mod tests {
             tool_calls: Vec::new(),
             earlier_calls: 0,
             project_rev: None,
+            terminal: None,
         };
         let cecil_call = |verb: &str, at: &str| cecil_agent::crew::CrewCall {
             agent_id: "a1".into(),
@@ -6996,6 +6997,21 @@ mod tests {
         // While the turn runs, what came after the newest message stands in the live list.
         thread.state = ChatRunState::Running;
         assert_eq!(feed(&thread), [first, ("Found it.".into(), Vec::new())]);
+
+        // A terminal's agent has no turn here: what it did since stands with its newest words.
+        let mut there = said("m3", ChatRole::User, "Now look", "2026-12-18T10:08:00Z");
+        there.terminal = Some(cecil_agent::chat::FromTerminal {
+            app: ProviderKind::Codex,
+            session: "t1".into(),
+            line: "l1".into(),
+        });
+        thread.messages.push(there);
+        thread.state = ChatRunState::Ended;
+        let looked = ("Now look".to_string(), went(&["look"]));
+        assert_eq!(feed(&thread).last(), Some(&looked));
+        let shown = project_chat_messages(Some(&thread), &AgentState::default(), &[], "p1", false);
+        assert_eq!(shown[2].terminal.as_deref(), Some("Codex"));
+        assert!(shown[0].can_rewind() && !shown[2].can_rewind());
     }
 
     #[test]

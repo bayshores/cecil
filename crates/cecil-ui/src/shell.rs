@@ -3008,6 +3008,7 @@ impl CecilWorkspaceView {
             // A video still to be made has no version yet.
             project_rev: (rev > 0).then_some(rev),
             answers: None,
+            terminal: None,
         });
     }
 
@@ -4976,6 +4977,11 @@ impl CecilWorkspaceView {
             SettingsEvent::Usage(event) => self.handle_usage_event(event, cx),
             SettingsEvent::ToggleUsageFromTerminal => {
                 let on = &mut self.state.settings.usage_from_terminal;
+                *on = !*on;
+                self.send_settings_sync();
+            }
+            SettingsEvent::ToggleTerminalChat => {
+                let on = &mut self.state.settings.show_terminal_chat;
                 *on = !*on;
                 self.send_settings_sync();
             }

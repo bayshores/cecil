@@ -388,6 +388,9 @@ pub async fn dispatch(
         svc.usage()
             .called(log, session, project_id.as_deref(), work);
     }
+    if let (Some(log), Some(project)) = (&caller.log, &project_id) {
+        svc.hear_terminal(log, project, caller.call_id.as_deref());
+    }
 
     if caller.side_chat {
         return crate::side_call::run(svc, verb, &input, &caller, project_id.as_deref()).await;

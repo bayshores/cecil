@@ -86,6 +86,7 @@ pub(super) fn project_chat_messages(
             // turn has none yet: the live list under the feed shows them.
             let until_ms = match t.messages.get(i + 1) {
                 Some(next) => iso_ms(&next.at),
+                None if m.terminal.is_some() => Some(i64::MAX),
                 None if t.state.is_alive() => None,
                 None => iso_ms(&t.updated_at),
             };
@@ -110,6 +111,7 @@ pub(super) fn project_chat_messages(
                 work_steps,
                 project_rev: m.project_rev,
                 answers,
+                terminal: (m.terminal.as_ref()).map(|from| from.app.label().to_string()),
             });
         }
         if t.state.is_alive() && !t.streaming_words.trim().is_empty() {
@@ -127,6 +129,7 @@ pub(super) fn project_chat_messages(
                 earlier_steps: 0,
                 project_rev: None,
                 answers: None,
+                terminal: None,
             });
         }
     }
@@ -172,6 +175,7 @@ pub(super) fn project_chat_messages(
             earlier_steps: 0,
             project_rev: None,
             answers: None,
+            terminal: None,
         });
     }
 

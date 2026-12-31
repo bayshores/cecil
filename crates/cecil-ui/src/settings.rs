@@ -105,6 +105,7 @@ pub enum SettingsEvent {
     RequestNotifyPermission,
     Usage(UsageEvent),
     ToggleUsageFromTerminal,
+    ToggleTerminalChat,
     // Storage
     OpenStorageFolder,
     CopyStoragePath,

@@ -730,6 +730,17 @@ async fn a_share_link_opens_only_its_own_project_and_saves_nothing() {
             StatusCode::FORBIDDEN,
         ),
         (Method::PUT, own, StatusCode::METHOD_NOT_ALLOWED),
+        // The chat goes out with these.
+        (
+            Method::GET,
+            "/api/dashboard/snapshot".into(),
+            StatusCode::FORBIDDEN,
+        ),
+        (
+            Method::GET,
+            "/api/dashboard/stream".into(),
+            StatusCode::FORBIDDEN,
+        ),
         (
             Method::POST,
             "/api/media".into(),

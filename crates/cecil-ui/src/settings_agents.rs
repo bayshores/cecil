@@ -283,6 +283,20 @@ where
             ),
         ))
         .child(setting_row(
+            "Bring your Terminal chats in here",
+            Some(
+                "Only chats about your video show up here, and they stay saved on your Mac.".into(),
+            ),
+            switch(
+                "settings-terminal-chat",
+                "Bring your Terminal chats in here",
+                s.show_terminal_chat,
+                SettingsEvent::ToggleTerminalChat,
+                theme,
+                on_event,
+            ),
+        ))
+        .child(setting_row(
             "Claude dev channels",
             Some("Your notes reach a running Claude session right away.".into()),
             switch(

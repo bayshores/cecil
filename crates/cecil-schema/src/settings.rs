@@ -308,8 +308,11 @@ pub struct AgentsSettings {
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub efforts: BTreeMap<String, String>,
     /// Count what agents started in a terminal use while they work with cecil.
-    #[serde(default = "counts_terminal")]
+    #[serde(default = "on")]
     pub usage_from_terminal: bool,
+    /// Show what the person and an agent in a terminal say about a video in the video's chat.
+    #[serde(default = "on")]
+    pub show_terminal_chat: bool,
     /// The model that listens for an agent that cannot hear: its id, `off`, or empty while cecil
     /// picks one.
     #[serde(default, skip_serializing_if = "String::is_empty")]
@@ -318,7 +321,7 @@ pub struct AgentsSettings {
     pub extra: BTreeMap<String, Value>,
 }
 
-fn counts_terminal() -> bool {
+fn on() -> bool {
     true
 }
 
@@ -329,7 +332,8 @@ impl Default for AgentsSettings {
             tools: AgentTools::Cecil,
             models: BTreeMap::new(),
             efforts: BTreeMap::new(),
-            usage_from_terminal: counts_terminal(),
+            usage_from_terminal: on(),
+            show_terminal_chat: on(),
             listener: String::new(),
             extra: BTreeMap::new(),
         }
