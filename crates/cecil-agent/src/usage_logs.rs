@@ -1,7 +1,8 @@
 //! Reads what an agent used from the log the agent keeps itself.
 //!
 //! Only the log of a session that called cecil is opened, and only numbers, the model, times and
-//! ids are taken from it: no words of a conversation are kept, sent or shown. A message counts from
+//! ids are taken from it here. The words that a video's chat shows are read apart from this
+//! (`terminal_words`), and the person can switch that off. A message counts from
 //! the person's words to the agent's last answer, and only when cecil was called in it.
 //! The reading is background work: a call only leaves a mark in memory.
 
@@ -202,29 +203,35 @@ pub enum Said {
 }
 
 #[derive(Deserialize)]
-struct Line<'a> {
+pub(crate) struct Line<'a> {
     #[serde(default)]
-    timestamp: Option<String>,
+    pub timestamp: Option<String>,
     #[serde(rename = "type")]
-    kind: String,
+    pub kind: String,
     // Claude Code
+    #[serde(default)]
+    pub uuid: Option<String>,
+    #[serde(default, rename = "isSidechain")]
+    pub is_sidechain: Option<bool>,
+    #[serde(default, borrow)]
+    pub attachment: Option<&'a RawValue>,
     #[serde(default, rename = "isMeta")]
     is_meta: Option<bool>,
     #[serde(default, rename = "isCompactSummary")]
-    is_summary: Option<bool>,
+    pub is_summary: Option<bool>,
     #[serde(default)]
-    origin: Option<Origin>,
+    pub origin: Option<Origin>,
     #[serde(default, borrow)]
-    message: Option<&'a RawValue>,
+    pub message: Option<&'a RawValue>,
     // Codex
     #[serde(default, borrow)]
-    payload: Option<&'a RawValue>,
+    pub payload: Option<&'a RawValue>,
 }
 
 #[derive(Deserialize)]
-struct Origin {
+pub(crate) struct Origin {
     #[serde(default)]
-    kind: String,
+    pub kind: String,
 }
 
 #[derive(Deserialize)]
@@ -340,7 +347,7 @@ struct CodexLimit {
     resets_at: i64,
 }
 
-fn ms_of(timestamp: Option<&str>) -> Option<i64> {
+pub(crate) fn ms_of(timestamp: Option<&str>) -> Option<i64> {
     let time = chrono::DateTime::parse_from_rfc3339(timestamp?).ok()?;
     Some(time.timestamp_millis())
 }
@@ -505,7 +512,7 @@ fn parts(content: Option<&RawValue>) -> Vec<Part> {
 }
 
 /// Whether a line of Claude Code's log is the person's own message.
-fn asked_claude(line: &Line) -> bool {
+pub(crate) fn asked_claude(line: &Line) -> bool {
     if line.kind != "user" || line.is_meta == Some(true) || line.is_summary == Some(true) {
         return false;
     }
@@ -590,6 +597,15 @@ pub fn read_on(
     if reader.app == UsageApp::Agy {
         return crate::usage_agy::read_on(path, offset, reader, out);
     }
+    whole_lines(path, offset, |line| reader.read(line, out))
+}
+
+/// Gives each whole line after `offset` to `take`, and answers with the new offset.
+pub(crate) fn whole_lines(
+    path: &Path,
+    offset: u64,
+    mut take: impl FnMut(&str),
+) -> std::io::Result<u64> {
     let mut file = File::open(path)?;
     file.seek(SeekFrom::Start(offset))?;
     let mut lines = BufReader::with_capacity(256 * 1024, file);
@@ -602,7 +618,7 @@ pub fn read_on(
         }
         at += size as u64;
         if let Ok(text) = std::str::from_utf8(&line) {
-            reader.read(text, out);
+            take(text);
         }
     }
 }

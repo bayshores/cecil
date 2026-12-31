@@ -60,6 +60,7 @@ impl AppState {
             earlier_steps: 0,
             project_rev: None,
             answers: None,
+            terminal: None,
         }];
         let readme = "/Users/you/Code/learnharness/README.md";
         let song_search = "mdfind -name \"Scorned\"; ls -la ~/Downloads ~/Music ~/Desktop | grep -iE \"scorn|raw\"";
@@ -88,6 +89,7 @@ impl AppState {
             work_steps,
             project_rev: None,
             answers: None,
+            terminal: None,
             ..s.chat_messages[0].clone()
         };
         let replies = [
@@ -222,6 +224,7 @@ impl AppState {
                 earlier_steps: 0,
                 project_rev: None,
                 answers: None,
+                terminal: None,
             })
             .collect();
         let edit = |id: &str, words: &str, ago: i64| ActivityTurn {

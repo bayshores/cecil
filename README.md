@@ -103,6 +103,10 @@ Agents and click **Connect**. Or run `cecil setup` using the installed app binar
 `setup` finds Claude Code and Codex, asks before every change, adds cecil's MCP server and copies
 the cecil skill. It never opens an agent's login or credential files.
 
+What you and Claude Code, Codex or Antigravity say in the terminal about a video also shows in that
+video's chat in the app. cecil reads it from the log the agent keeps on your Mac and saves it with the
+video's chat there. Settings, Agents turns it off.
+
 - **Claude Code plugin:** `/plugin marketplace add /path/to/cecil`, then `/plugin install cecil@cecil`
 - **Codex:** `codex mcp add cecil -- /Applications/cecil.app/Contents/MacOS/cecil mcp`. Codex started in this folder
   finds the skill at `.agents/skills/cecil`.

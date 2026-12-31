@@ -184,7 +184,7 @@ pub(super) async fn retry_agent(ctx: &mut CommandCtx<'_>) {
         t.messages
             .iter()
             .rev()
-            .find(|m| m.role == ChatRole::User)
+            .find(|m| m.role == ChatRole::User && m.terminal.is_none())
             .map(|m| m.text.clone())
     });
     let (Some(thread), Some(note)) = (thread, last_note) else {
@@ -854,7 +854,7 @@ pub(super) async fn rewind(
         ctx.fail("That note is no longer in this chat.".to_string());
         return;
     };
-    if target_msg.role != ChatRole::User {
+    if target_msg.role != ChatRole::User || target_msg.terminal.is_some() {
         ctx.fail("Can only rewind to one of your own notes.".to_string());
         return;
     }

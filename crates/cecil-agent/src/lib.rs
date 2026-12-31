@@ -263,6 +263,8 @@ pub mod subject_op;
 mod surface_track;
 pub mod swarm;
 mod taste_file;
+mod terminal_chat;
+mod terminal_words;
 #[cfg(test)]
 mod test_support;
 mod text_wrap;
@@ -385,6 +387,7 @@ pub struct AgentService {
     house: Arc<HouseMemory>,
     taste_log: Arc<TasteLog>,
     usage: usage_watch::UsageWatch,
+    terminal_chats: Arc<terminal_chat::TerminalChats>,
     crew: Arc<crew::CrewRegistry>,
     helpers: Arc<helpers::HelperRegistry>,
     heard_before: Arc<listener::HeardBefore>,
@@ -478,6 +481,7 @@ impl AgentService {
             house,
             taste_log,
             usage,
+            terminal_chats: Arc::default(),
             crew: crew_reg,
             helpers: Arc::default(),
             heard_before: Arc::default(),

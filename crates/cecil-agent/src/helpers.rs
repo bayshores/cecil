@@ -21,6 +21,7 @@ use cecil_store::usage::UsageApp;
 
 mod by_log;
 pub use by_log::codex_news;
+pub(crate) use by_log::{agy_transcript, is_codex_helper};
 
 /// How many helpers, and how many of their calls, are remembered. The oldest go first.
 const MAX_HELPERS: usize = 64;

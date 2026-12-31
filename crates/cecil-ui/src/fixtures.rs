@@ -90,6 +90,7 @@ pub const DESIGN_FIXTURES: &[&str] = &[
     "after-change",
     "spot",
     "long-answer",
+    "terminal-chat",
     "export",
     "export-others",
     "undo-question",
@@ -205,7 +206,9 @@ pub fn fixture(name: &str) -> Result<AppState, String> {
             });
             s
         }
-        "after-change" | "spot" | "long-answer" => crate::fixtures::chat::fixture(name),
+        "after-change" | "spot" | "long-answer" | "terminal-chat" => {
+            crate::fixtures::chat::fixture(name)
+        }
         "finished" => {
             let mut s = coastline();
             s.checks = Some(
@@ -528,6 +531,7 @@ fn say(s: &mut AppState, is_user: bool, text: &str) {
         earlier_steps: 0,
         project_rev: None,
         answers: None,
+        terminal: None,
     });
 }
 
