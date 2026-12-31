@@ -128,6 +128,7 @@ pub mod listener;
 pub mod live_words;
 mod local_models;
 pub mod look;
+mod look_draw;
 mod look_frames;
 mod look_plan;
 pub mod loudness;
@@ -296,6 +297,7 @@ mod voice_cache;
 pub mod voice_lane;
 mod voice_op;
 mod waiver_ops;
+mod watcher;
 pub mod who_asked;
 
 use std::collections::{HashMap, VecDeque};

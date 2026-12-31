@@ -56,6 +56,9 @@ Contents: Check · Looking · Review before final · Building in order
 ## Looking
 
 - CLI: pictures print as `image <path>`: Read all in one message. `next:` is on line 2 too.
+- You cannot watch video? `look {mode:"video", ask:"what moves, and when?", from?, to?}` has a model that can
+  watch it with its sound (60 s at most) and answer, with real times. The person allows it once per video. For
+  things under 0.2 s ask about 15 s or less. It says what happens, never whether it is good.
 - `sheet` (default): about 12 tiles a scene; with cuts, a tile or more a shot, labeled
   `2 · 1.42s` (24 shots at most; `from` shows the rest); several scenes: one frame each.
   `sheet {from, to}`: one stretch.

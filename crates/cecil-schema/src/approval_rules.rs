@@ -3,7 +3,7 @@
 
 use serde::{Deserialize, Serialize};
 
-pub const APPROVAL_KINDS: [&str; 12] = [
+pub const APPROVAL_KINDS: [&str; 13] = [
     "final-render",
     "delete-scene",
     "delete-project",
@@ -20,6 +20,8 @@ pub const APPROVAL_KINDS: [&str; 12] = [
     "draw-picture",
     // Sound of the video goes to a model that can hear it.
     "listen",
+    // Its picture goes too, to a model that can watch it.
+    "watch",
 ];
 
 /// The kind of a final that goes out with known problems, by the person's click.

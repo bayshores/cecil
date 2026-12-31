@@ -107,7 +107,11 @@ async fn the_ear_gets_the_sound_and_the_question_and_no_tool() {
     let says = json!({ "sessionUpdate": "agent_message_chunk", "content": { "type": "text", "text": "2 s: a bell" } });
     let ear = stub(&ws, &update(says));
     let mut opened = String::new();
-    let heard = listen(&ear, &env, vec![1, 2, 3], "What rings?", |event| {
+    let given = Given {
+        picture: Some(vec![4, 5]),
+        sound: Some(vec![1, 2, 3]),
+    };
+    let heard = listen(&ear, &env, given, "What rings?", |event| {
         if let ChatStreamEvent::Session { id } = event {
             opened.clone_from(id)
         }
@@ -126,13 +130,14 @@ async fn the_ear_gets_the_sound_and_the_question_and_no_tool() {
         "never a folder with videos: {folder}"
     );
     let parts = line("agy.asked")["params"]["prompt"].clone();
-    assert_eq!(parts[0]["mimeType"], "audio/wav");
-    assert_eq!(parts[1]["text"], "What rings?", "no rules of the chat");
+    assert_eq!(parts[0]["resource"]["mimeType"], "video/mp4");
+    assert_eq!(parts[1]["mimeType"], "audio/wav");
+    assert_eq!(parts[2]["text"], "What rings?", "no rules of the chat");
 
     let reaches =
         json!({ "sessionUpdate": "tool_call", "name": "read_file", "status": "in_progress" });
     let ear = stub(&ws, &update(reaches));
-    let ended = listen(&ear, &env, vec![1], "What rings?", |_| {}).await;
+    let ended = listen(&ear, &env, Given::default(), "What rings?", |_| {}).await;
     assert!(ended.unwrap_err().contains("wanted to use a tool"));
 }
 
@@ -142,11 +147,33 @@ async fn without_an_ear_the_agent_gets_what_cecil_measured_and_reads_that_nobody
     let svc = ws.service();
     let project = create_sample_project(&svc, "Quiet").await;
     // A cecil in a test reaches nothing outside.
-    let look = |ask: &str| {
-        let input = json!({ "project": project, "mode": "audio", "ask": ask });
+    let look = |mode: &str, ask: &str| {
+        let input = json!({ "project": project, "mode": mode, "ask": ask });
         svc.call(ToolVerb::Look, input, CallerContext::for_channel("mcp"))
     };
-    let answer = look("Is there a bell?").await.unwrap().text;
+    let answer = look("audio", "Is there a bell?").await.unwrap().text;
     assert!(answer.contains("nothing sounds here") && answer.contains("Nobody listened"));
-    assert!(look(&"a".repeat(500)).await.is_err());
+    let answer = look("video", "What moves?").await.unwrap().text;
+    assert!(answer.starts_with("Nobody watched"), "{answer}");
+    assert!(look("video", &"a".repeat(500)).await.is_err());
+}
+
+#[tokio::test]
+async fn a_watcher_gets_a_file_with_one_still_for_each_second_of_it() {
+    let ws = TempWorkspace::new("watcher");
+    let svc = ws.service();
+    let project = create_sample_project(&svc, "Seen").await;
+    let entry = svc.store().get_project_readonly(&project).await.unwrap();
+    let doc = &entry.unwrap().document;
+    let made = crate::watcher::stills(&svc, doc, &doc.scenes[0], (0.0, 0.5)).await;
+    let made = made.unwrap();
+    let file = ws.dir.join("stills.mp4");
+    std::fs::write(&file, &made.file).unwrap();
+    let probed = cecil_render_gpu::ffmpeg_pipe::probe_media(&Default::default(), &file).unwrap();
+    assert_eq!(made.a_second, 12.0);
+    let seconds = probed.duration_secs.unwrap();
+    assert!(
+        (seconds - 6.0).abs() < 0.1,
+        "half a second is six stills: {seconds}"
+    );
 }
