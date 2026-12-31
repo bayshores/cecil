@@ -38,6 +38,7 @@ missing or refused, say so to the person and go on with the task.
 ```sh
 brew install ffmpeg gifski                                               # required media tools
 cargo test --locked -p <crate>                                           # tests for a crate you touched
+cargo clippy --locked --no-deps -p <crate> --all-targets -- -D warnings  # clippy for a crate you touched
 cargo test --locked --workspace                                          # full Rust workspace test suite
 cargo fmt --all -- --check                                               # Rust formatting check
 cargo clippy --locked --no-deps --workspace --all-targets -- -D warnings # zero-warning clippy gate
@@ -46,6 +47,12 @@ cargo test --locked -p cecil-mcp default_ten_tools_match_exact_catalog_and_token
 ./scripts/package-macos-app.sh                                           # build and sign target/bundle/cecil.app
 cargo run --release -p cecil-app -- --snapshot /tmp/cecil-snap.png         # offscreen Metal UI check
 ```
+
+Test as little as proves it, as several agents often share one computer. While you work, run one test
+by name (`cargo test --locked -p <crate> <name>`). Before a push, test and lint the crates you touched
+and the ones whose behavior you changed. CI tests and lints every crate on each pull request, and it
+must pass before a merge, so run the two whole-workspace commands yourself only when CI cannot run or
+to find a failure that it shows.
 
 ## Layout rules
 
