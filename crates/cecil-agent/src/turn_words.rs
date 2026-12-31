@@ -23,7 +23,7 @@ pub fn with_chat_rules(rules: &str, text: &str) -> String {
 }
 
 /// A note for an agent that is in the middle of its job.
-pub fn live_note(text: &str) -> String {
+pub fn live_message(text: &str) -> String {
     format!(
         "The person added this while you work:\n\n{text}\n\nAnswer them first, in one or two \
          sentences. Keep what is already done and the job you are on. Fold this in now, then carry \
@@ -32,7 +32,7 @@ pub fn live_note(text: &str) -> String {
 }
 
 /// A note for an agent that had to be stopped and started again to hear it.
-pub fn restart_note(text: &str) -> String {
+pub fn restart_message(text: &str) -> String {
     format!(
         "You were stopped in the middle of your job so you could read this from the person:\n\n\
          {text}\n\nAnswer them first, in one or two sentences. Keep what is already done: check the \
@@ -41,7 +41,7 @@ pub fn restart_note(text: &str) -> String {
 }
 
 /// What an agent hears when the person answers its question after its turn had ended.
-pub fn answered_note(said: &str) -> String {
+pub fn answered_message(said: &str) -> String {
     format!(
         "The person answered your question in cecil:\n\n{said}\n\nThe first answer cecil gives you \
          now holds the details. Go on from there until the next question or the end of the job."

@@ -54,7 +54,7 @@ thread_local! {
     static HELD: RefCell<Held> = RefCell::default();
 }
 
-/// The versions to compare and the reply they belong to: the person's newest note changed the
+/// The versions to compare and the reply they belong to: the person's newest message changed the
 /// video, and the agent is done with it.
 fn change_of(state: &AppState) -> Option<(ChangeAsk, &str)> {
     if state.any_agent_working() || state.decision.is_some() || state.shows_storyboard_film() {
@@ -67,7 +67,7 @@ fn change_of(state: &AppState) -> Option<(ChangeAsk, &str)> {
     let before_rev = state.chat_messages[asked].project_rev?;
     let reply = state.chat_messages[asked..]
         .iter()
-        .rfind(|msg| !msg.is_user && !msg.is_frame_note)?;
+        .rfind(|msg| !msg.is_user && !msg.is_about_frame)?;
     (before_rev > 0 && before_rev < state.project.rev).then(|| {
         let ask = ChangeAsk {
             project_id: state.project.id.clone(),

@@ -32,14 +32,14 @@ const DRAG: f32 = 4.0;
 pub enum SongStageEvent {
     Show,
     BackToVideo,
-    /// The note is about this ribbon.
+    /// The message is about this ribbon.
     Point(usize),
-    /// The note is about these seconds of the recording. The drag goes on until `Pointed`.
+    /// The message is about these seconds of the recording. The drag goes on until `Pointed`.
     PointOriginal(f64, f64),
     Pointed,
     LetGo,
     HearOriginal,
-    /// The picked piece as the remix was before the last note.
+    /// The picked piece as the remix was before the last message.
     HearBefore,
     /// A fault, by its place in the list.
     HearFault(usize),
@@ -55,7 +55,7 @@ pub struct SongParts {
     /// The second of the remix that is heard now, or of the recording while there is no remix.
     pub playhead: Option<f64>,
     pub picked: Option<usize>,
-    /// The seconds of the recording the note is about.
+    /// The seconds of the recording the message is about.
     pub original: Option<(f64, f64)>,
 }
 
@@ -628,7 +628,7 @@ fn original_catcher(places: &Places, whole: f64, on_event: &StageEventHandler) -
     over(places.x, y, places.width, height)
         .id("song-original")
         .debug_selector(|| "song-original".into())
-        // reach: allow (a note says in words which part of the song it is about)
+        // reach: allow (a message says in words which part of the song it is about)
         .cursor_crosshair()
         .child(follow.absolute().inset_0())
         .on_mouse_down(

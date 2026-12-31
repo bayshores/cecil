@@ -35,7 +35,7 @@ use tokio::sync::mpsc;
 use crate::drawer::DrawerEvent;
 use crate::export_menu::ExportChoice;
 use crate::input::{ActiveTextField, TextKeyOutcome, apply_key_down};
-use crate::live_bridge::{FilesFor, LiveDesktopBridge, LiveEvent, UiCommand, note_with_files};
+use crate::live_bridge::{FilesFor, LiveDesktopBridge, LiveEvent, UiCommand, message_with_files};
 use crate::motion::{AnimatedFloat, MotionSpec, SoftValue, SurfaceReveal, sample_overlay_motion};
 use crate::new_video::{PromptFocusHandler, locate_stage_theme_loop_path};
 use crate::overlays::{OverlayEvent, filter_palette_commands, render_overlay_moving};
@@ -91,10 +91,10 @@ mod layout;
 mod light;
 #[path = "shell_making.rs"]
 mod making;
+#[path = "shell_message.rs"]
+mod message;
 #[path = "shell_narrow.rs"]
 mod narrow;
-#[path = "shell_note.rs"]
-mod note;
 #[path = "shell_pages.rs"]
 mod pages;
 #[path = "shell_paste.rs"]
@@ -126,7 +126,7 @@ mod waiting;
 #[path = "shell_waves.rs"]
 mod waves;
 
-use note::Note;
+use message::ToSend;
 
 pub use pages::HOME_PROMPT_PLACE;
 use pages::{Opening, PageMove, page_key_of};
@@ -142,7 +142,7 @@ enum ShellSignal {
     PressEnded,
 }
 
-/// How a note submitted from the chat composer should be delivered.
+/// How a message submitted from the chat composer should be delivered.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum ChatSendIntent {
     /// Normal send when idle (falls back to queuing if a turn is already running).
@@ -554,7 +554,7 @@ pub struct CecilWorkspaceView {
     permissions_autopilot_skip: std::sync::Arc<std::sync::atomic::AtomicBool>,
 }
 
-/// The note box after Reply on `words`: each line quoted with "> " (long words cut to about
+/// The message box after Reply on `words`: each line quoted with "> " (long words cut to about
 /// 300 characters), a blank line, then whatever was already written.
 fn reply_draft(words: &str, draft: &str) -> String {
     const MAX: usize = 300;
@@ -1519,8 +1519,8 @@ impl CecilWorkspaceView {
                         self.state.voice.inline_confirm_prompt = Some(question);
                     }
                 }
-                LiveEvent::NoteFiles { project_id, files } => {
-                    self.show_note_files(&project_id, files);
+                LiveEvent::MessageFiles { project_id, files } => {
+                    self.show_message_files(&project_id, files);
                 }
                 LiveEvent::RestoreDraft(text) => self.show_draft(text),
                 LiveEvent::MessageBack(text) => {
@@ -2197,7 +2197,7 @@ impl CecilWorkspaceView {
     }
 
     fn on_key_down(&mut self, event: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) {
-        if self.state.note_menu_open && self.note_menu_key(event, window, cx) {
+        if self.state.message_menu_open && self.message_menu_key(event, window, cx) {
             cx.stop_propagation();
             cx.notify();
             return;
@@ -2352,7 +2352,7 @@ impl CecilWorkspaceView {
                         true
                     }
                     ("a", false) => {
-                        // While a question waits, a letter typed beside the note box is no answer.
+                        // While a question waits, a letter typed beside the message box is no answer.
                         if self.state.decision.is_none() {
                             self.handle_stage_event(StageEvent::MarkGoodFrame, cx);
                         }
@@ -2365,7 +2365,7 @@ impl CecilWorkspaceView {
                         true
                     }
                     ("n", false) | ("c", false) if self.state.stage_mode == StageMode::Live => {
-                        self.handle_stage_event(StageEvent::AddFrameNote, cx);
+                        self.handle_stage_event(StageEvent::WriteAboutFrame, cx);
                         true
                     }
                     ("e", false) if self.state.stage_mode != StageMode::NewVideo => {
@@ -2469,7 +2469,7 @@ impl CecilWorkspaceView {
         }
 
         // A key pressed on one of the box's buttons is for that button.
-        let for_list = self.active_field == self.note_field()
+        let for_list = self.active_field == self.message_field()
             && self.focus_handle.is_focused(window)
             && !event.keystroke.modifiers.modified();
         if (for_list && self.slash_key(event.keystroke.key.as_str(), cx))
@@ -2508,7 +2508,7 @@ impl CecilWorkspaceView {
                 }
                 let res = apply_key_down(field, &mut self.chat_draft, event, clipboard.as_deref());
                 if matches!(res, TextKeyOutcome::Changed) {
-                    self.note_words_changed();
+                    self.message_words_changed();
                 }
                 res
             }
@@ -2558,9 +2558,9 @@ impl CecilWorkspaceView {
                 event,
                 clipboard.as_deref(),
             ),
-            ActiveTextField::DecisionNote => {
+            ActiveTextField::DecisionMessage => {
                 if let Some(dec) = &mut self.state.decision {
-                    apply_key_down(field, &mut dec.note_text, event, clipboard.as_deref())
+                    apply_key_down(field, &mut dec.message_text, event, clipboard.as_deref())
                 } else {
                     TextKeyOutcome::Blur
                 }
@@ -2621,7 +2621,7 @@ impl CecilWorkspaceView {
             TextKeyOutcome::Changed => {
                 cx.stop_propagation();
                 if field == ActiveTextField::NewVideoPrompt {
-                    self.note_words_changed();
+                    self.message_words_changed();
                     self.unlock_typed_phrase(cx);
                 }
                 cx.notify();
@@ -2737,13 +2737,13 @@ impl CecilWorkspaceView {
                 self.active_field = ActiveTextField::None;
                 self.create_share_link(role, label);
             }
-            ActiveTextField::DecisionNote => {
+            ActiveTextField::DecisionMessage => {
                 self.active_field = ActiveTextField::None;
-                // Only a checkpoint has this note box. An approval that took the checkpoint's place
+                // Only a checkpoint has this message box. An approval that took the checkpoint's place
                 // while the person typed is never answered by Enter.
                 let decision = self.state.decision.as_ref();
                 if decision.is_some_and(|d| d.kind == DecisionKind::Stop) {
-                    self.handle_stage_event(StageEvent::ApproveDecision { with_note: true }, cx);
+                    self.handle_stage_event(StageEvent::ApproveDecision { with_message: true }, cx);
                 }
             }
             ActiveTextField::SettingsPackPath => {
@@ -2847,14 +2847,14 @@ impl CecilWorkspaceView {
         let with_helpers = goal.is_some();
         let words = goal.unwrap_or_else(|| self.chat_draft.trim().to_string());
         let text = message_with_tools(&self.state.chat_tools, &words);
-        if text.is_empty() && self.state.note_files.is_empty() {
+        if text.is_empty() && self.state.message_files.is_empty() {
             return;
         }
-        // The note stays in the field: it would reach nobody without the engine.
+        // The message stays in the field: it would reach nobody without the engine.
         if self.engine_off() {
             return;
         }
-        let mut text = note_with_files(&text, &std::mem::take(&mut self.state.note_files));
+        let mut text = message_with_files(&text, &std::mem::take(&mut self.state.message_files));
         if with_helpers {
             text.insert_str(0, SWARM);
         }
@@ -2862,7 +2862,7 @@ impl CecilWorkspaceView {
         self.state.own_look = false;
         self.state.chat_tools.clear();
         self.close_tools(true);
-        // A pointed range makes the note about that stretch ("from 2.1 to 3.4 s").
+        // A pointed range makes the message about that stretch ("from 2.1 to 3.4 s").
         let mut range = self
             .comment_on_frame
             .then(|| self.state.pointed_range.take())
@@ -2873,23 +2873,23 @@ impl CecilWorkspaceView {
             None if about_song.is_some() => None,
             None => self.comment_on_frame.then_some(self.state.playhead_secs),
         };
-        // Over a drawing the note is about that drawing, whatever the video shows behind it.
+        // Over a drawing the message is about that drawing, whatever the video shows behind it.
         let drawing = self.state.about_drawing().filter(|_| range.is_none());
         let frame_time = frame_time.filter(|_| drawing.is_none());
-        // A spot clicked on the frame pins the note there.
+        // A spot clicked on the frame pins the message there.
         let spot = self
             .comment_on_frame
             .then(|| self.state.pointed_spot.take())
             .flatten()
             .filter(|_| range.is_none() && drawing.is_none());
-        // Timeline items selected via "Ask Agent" accompany the note so the agent knows which
+        // Timeline items selected via "Ask Agent" accompany the message so the agent knows which
         // clips/shots to edit, while the user's bubble stays concise.
         let pointed = std::mem::take(&mut self.state.pointed_items);
-        let part = crate::note_goes::part_of(&self.state, spot.is_some(), range, &pointed)
+        let part = crate::message_goes::part_of(&self.state, spot.is_some(), range, &pointed)
             .filter(|_| drawing.is_none() && about_song.is_none());
         // The agent that leads shares out the work, not a helper.
         let part = part.filter(|_| !with_helpers);
-        let helper = part.and_then(|part| crate::note_goes::helper_on(&self.state, &part));
+        let helper = part.and_then(|part| crate::message_goes::helper_on(&self.state, &part));
         let agent_text = if let Some(about) = &drawing {
             format!("{about}{text}")
         } else if let Some(about) = about_song {
@@ -2910,7 +2910,7 @@ impl CecilWorkspaceView {
         let spot_px =
             spot.map(|(x, y)| ((x * w as f32).round() as i64, (y * h as f32).round() as i64));
 
-        let note = Note {
+        let note = ToSend {
             text,
             for_agent: agent_text,
             frame_time,
@@ -2922,17 +2922,17 @@ impl CecilWorkspaceView {
         if !with_helpers && self.write_to_question(&note) {
             self.ask_again_later(cx);
         } else {
-            self.send_note(note, intent);
+            self.send_to_agent(note, intent);
         }
     }
 
-    /// Sends `note` to the agent: the one way a note goes, from any button or field. While an agent works the note waits for
+    /// Sends `note` to the agent: the one way a message goes, from any button or field. While an agent works the message waits for
     /// its turn, unless it steers. One about a part that a helper works on is for that helper. Without an engine to take it, cecil says so instead.
-    fn send_note(&mut self, note: Note, intent: ChatSendIntent) {
+    fn send_to_agent(&mut self, note: ToSend, intent: ChatSendIntent) {
         if self.engine_off() {
             return;
         }
-        let Note {
+        let ToSend {
             text: shown,
             for_agent: text,
             frame_time,
@@ -2943,7 +2943,7 @@ impl CecilWorkspaceView {
         } = note;
         if let Some(agent) = helper {
             self.show_as_said(shown, frame_time);
-            self.send_bridge_cmd(UiCommand::TellHelper(crate::live_bridge::HelperNote {
+            self.send_bridge_cmd(UiCommand::TellHelper(crate::live_bridge::HelperMessage {
                 agent,
                 text,
                 frame_time,
@@ -2975,7 +2975,7 @@ impl CecilWorkspaceView {
             return;
         }
         self.show_as_said(shown, frame_time);
-        self.show_note_at_work(steer);
+        self.show_message_at_work(steer);
         self.send_bridge_cmd(match (range, spot, frame_time) {
             _ if steer => UiCommand::SteerChat {
                 text,
@@ -2984,8 +2984,8 @@ impl CecilWorkspaceView {
                 spot,
                 go_on,
             },
-            (Some((start, end)), _, _) => UiCommand::SendRangeNote { text, start, end },
-            (None, Some((x, y)), Some(time)) => UiCommand::SendSpotNote { text, time, x, y },
+            (Some((start, end)), _, _) => UiCommand::SendRangeMessage { text, start, end },
+            (None, Some((x, y)), Some(time)) => UiCommand::SendSpotMessage { text, time, x, y },
             _ => UiCommand::SendChat { text, frame_time },
         });
     }
@@ -3002,7 +3002,7 @@ impl CecilWorkspaceView {
             timestamp_label: "Just now".to_string(),
             at_ms: None,
             frame_time_secs: frame_time,
-            is_frame_note: frame_time.is_some(),
+            is_about_frame: frame_time.is_some(),
             work_steps: Vec::new(),
             earlier_steps: 0,
             // A video still to be made has no version yet.
@@ -3012,8 +3012,8 @@ impl CecilWorkspaceView {
         });
     }
 
-    /// The agent starts on a note, or takes it in the middle of its turn (`steer`).
-    fn show_note_at_work(&mut self, steer: bool) {
+    /// The agent starts on a message, or takes it in the middle of its turn (`steer`).
+    fn show_message_at_work(&mut self, steer: bool) {
         let phase = if steer {
             self.state.status_flash = Some("Stopping what I'm doing to read this now.".to_string());
             "Reading your message"
@@ -3260,7 +3260,7 @@ impl CecilWorkspaceView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        self.note_menu_after(&event);
+        self.message_menu_after(&event);
         match event {
             DrawerEvent::SelectTab(tab) => {
                 self.state.drawer_tab = tab;
@@ -3268,8 +3268,8 @@ impl CecilWorkspaceView {
                     self.active_field = ActiveTextField::None;
                 }
             }
-            DrawerEvent::SetChatNotesOnly(notes_only) => {
-                crate::drawer::set_chat_notes_only(&mut self.state, notes_only);
+            DrawerEvent::SetChatAboutFramesOnly(about_frames_only) => {
+                crate::drawer::set_chat_about_frames_only(&mut self.state, about_frames_only);
             }
             DrawerEvent::ToggleWorkSteps(id) => {
                 if !self.state.open_steps.remove(&id) {
@@ -3295,7 +3295,7 @@ impl CecilWorkspaceView {
                 {
                     let item = self.state.queued_messages.remove(pos);
                     self.show_as_said(item.text, item.frame_time_secs);
-                    self.show_note_at_work(was_working);
+                    self.show_message_at_work(was_working);
                 }
                 self.send_bridge_cmd(UiCommand::SendQueuedChatNow { queued_id });
             }
@@ -3319,16 +3319,16 @@ impl CecilWorkspaceView {
             DrawerEvent::ClearPointedItems => {
                 self.state.pointed_items.clear();
             }
-            DrawerEvent::RemoveNoteFile(index) => {
-                if index < self.state.note_files.len() {
-                    self.state.note_files.remove(index);
+            DrawerEvent::RemoveMessageFile(index) => {
+                if index < self.state.message_files.len() {
+                    self.state.message_files.remove(index);
                 }
             }
             DrawerEvent::ToggleTools => {
                 // The press that led to this click already closed an open browser.
                 if self.tools_open_at_press.take().unwrap_or(false) || self.state.tools_open {
                     self.close_tools(true);
-                    self.active_field = self.note_field();
+                    self.active_field = self.message_field();
                     self.pending_focus_window = true;
                 } else {
                     self.open_tools();
@@ -3336,9 +3336,9 @@ impl CecilWorkspaceView {
             }
             DrawerEvent::CloseTools => self.close_tools(false),
             // The keys are the list's now, not the button's.
-            DrawerEvent::ToggleNoteMenu => window.focus(&self.focus_handle, cx),
-            DrawerEvent::CloseNoteMenu => {}
-            DrawerEvent::AddFile => self.choose_files(FilesFor::Note, cx),
+            DrawerEvent::ToggleMessageMenu => window.focus(&self.focus_handle, cx),
+            DrawerEvent::CloseMessageMenu => {}
+            DrawerEvent::AddFile => self.choose_files(FilesFor::Message, cx),
             DrawerEvent::Slash(event) => self.handle_slash_event(event, cx),
             DrawerEvent::SwitchThreeStops(stops) => self.switch_three_stops(stops),
             DrawerEvent::FocusToolSearch => {
@@ -3395,7 +3395,7 @@ impl CecilWorkspaceView {
                     1 => "Fix the 1 thing the check found.".to_string(),
                     n => format!("Fix the {n} things the check found."),
                 };
-                self.send_note(Note::new(text, None), ChatSendIntent::Normal);
+                self.send_to_agent(ToSend::new(text, None), ChatSendIntent::Normal);
             }
             DrawerEvent::RetryAgent => {
                 self.state.agent_missing = None;
@@ -4266,12 +4266,12 @@ impl CecilWorkspaceView {
             | TimelineEvent::PutOriginalBack => self.song_event(event),
             // Only a storyboard has versions (`board_timeline_event`).
             TimelineEvent::WatchVersion(_) => {}
-            TimelineEvent::NoteRange => {
-                // The note box opens on the pointed range, as a note on a frame does. About the
+            TimelineEvent::WriteAboutRange => {
+                // The message box opens on the pointed range, as a message on a frame does. About the
                 // song the person talks with the agent, so the chat stays.
                 self.state.drawer_open = true;
                 self.state.drawer_tab = DrawerTab::Chat;
-                self.state.chat_notes_only = self.state.song.about_name().is_none();
+                self.state.chat_about_frames_only = self.state.song.about_name().is_none();
                 self.comment_on_frame = true;
                 self.active_field = ActiveTextField::ChatComposer;
                 self.pending_focus_window = true;
@@ -4460,10 +4460,10 @@ impl CecilWorkspaceView {
                 self.active_field = ActiveTextField::ShareLabel;
                 self.pending_focus_window = true;
             }
-            StageEvent::AddFrameNote => {
+            StageEvent::WriteAboutFrame => {
                 self.state.drawer_open = true;
                 self.state.drawer_tab = DrawerTab::Chat;
-                self.state.chat_notes_only = true;
+                self.state.chat_about_frames_only = true;
                 self.comment_on_frame = true;
                 self.active_field = ActiveTextField::ChatComposer;
                 self.pending_focus_window = true;
@@ -4522,7 +4522,7 @@ impl CecilWorkspaceView {
                 if !self.engine_off() {
                     self.send_bridge_cmd(self.reaction_cmd(ReactionKind::Bad));
                 }
-                self.send_note(Note::new(msg, Some(t)), ChatSendIntent::Normal);
+                self.send_to_agent(ToSend::new(msg, Some(t)), ChatSendIntent::Normal);
             }
             StageEvent::RedoSayWhy => {
                 let ts = format_moment(self.state.playhead_secs);
@@ -4640,8 +4640,8 @@ impl CecilWorkspaceView {
                     crate::state::AgentNext::Decides.words().to_string(),
                 );
             }
-            StageEvent::FocusDecisionNote => {
-                self.active_field = ActiveTextField::DecisionNote;
+            StageEvent::FocusDecisionMessage => {
+                self.active_field = ActiveTextField::DecisionMessage;
                 self.pending_focus_window = true;
             }
             StageEvent::Board(event) => self.handle_board_event(event, cx),
@@ -4682,11 +4682,11 @@ impl CecilWorkspaceView {
                     .unwrap_or_else(|| "That option is gone.".to_string());
                 self.answer_open_decision(Some(idx), Some(true), None, picked);
             }
-            StageEvent::ApproveDecision { with_note } => {
+            StageEvent::ApproveDecision { with_message } => {
                 let decision = self.state.decision.as_ref();
                 let note = decision
-                    .filter(|_| with_note)
-                    .map(|d| d.note_text.clone())
+                    .filter(|_| with_message)
+                    .map(|d| d.message_text.clone())
                     .filter(|s| !s.trim().is_empty());
                 // A yes to a round of options is a yes to the one being watched.
                 let choice = decision
@@ -5415,7 +5415,7 @@ impl CecilWorkspaceView {
         }
         self.set_new_video_popover(NewVideoPopover::None);
         self.active_field = ActiveTextField::None;
-        // The rewind steps sit in the chat, in place of the note box.
+        // The rewind steps sit in the chat, in place of the message box.
         self.state.drawer_open = true;
         self.state.drawer_tab = DrawerTab::Chat;
         let direct = direct_message_id.is_some();
@@ -5633,7 +5633,7 @@ impl CecilWorkspaceView {
                 self.state.screen = AppScreen::YourVideo;
                 self.state.drawer_open = true;
                 self.state.drawer_tab = DrawerTab::Chat;
-                crate::drawer::set_chat_notes_only(&mut self.state, true);
+                crate::drawer::set_chat_about_frames_only(&mut self.state, true);
                 self.sync_ambient_player(cx);
             }
             "activity" | "agent" | "log" => self.show_edits(cx),
@@ -5702,10 +5702,10 @@ impl CecilWorkspaceView {
             typed => {
                 if let Some(question) = crate::overlays::side_question(typed) {
                     self.ask_on_the_side(question);
-                } else if let Some(note) = crate::overlays::hold_note(typed) {
+                } else if let Some(note) = crate::overlays::hold_message(typed) {
                     // "hold keep the logo": hold agent writes with the person's note for them.
                     self.state.held = true;
-                    self.send_bridge_cmd(UiCommand::HoldWithNote { note });
+                    self.send_bridge_cmd(UiCommand::HoldWithMessage { note });
                 } else if let goal @ Some(_) = crate::overlays::swarm_goal(typed) {
                     self.type_swarm(goal, cx);
                 } else {
@@ -6068,7 +6068,7 @@ impl CecilWorkspaceView {
             },
             ActiveTextField::ToolSearch => &mut self.state.tool_query,
             ActiveTextField::ShareLabel => &mut self.share_label_draft,
-            ActiveTextField::DecisionNote => &mut self.state.decision.as_mut()?.note_text,
+            ActiveTextField::DecisionMessage => &mut self.state.decision.as_mut()?.message_text,
             ActiveTextField::ProjectsSearch => &mut self.state.projects_query,
             ActiveTextField::SettingsPackPath => &mut self.pack_path_draft,
             ActiveTextField::SettingsExportFolder => &mut self.state.settings.export_folder,
@@ -6100,7 +6100,7 @@ impl CecilWorkspaceView {
                 self.tool_scroll.scroll_to_item(0);
             }
             ActiveTextField::ChatComposer | ActiveTextField::NewVideoPrompt => {
-                self.note_words_changed();
+                self.message_words_changed();
             }
             _ => {}
         }
@@ -6413,8 +6413,8 @@ impl CecilWorkspaceView {
         } else if self.state.tools_open {
             self.close_tools(true);
             cx.notify();
-        } else if self.state.note_menu_open {
-            self.state.note_menu_open = false;
+        } else if self.state.message_menu_open {
+            self.state.message_menu_open = false;
             cx.notify();
         } else if self.state.model_switch_open {
             // Only the menu: the agent goes on.
@@ -7711,13 +7711,13 @@ mod tests {
         cx.simulate_keystrokes("enter");
         view.read_with(cx, |v, _| assert_eq!(tools(v), ["type"]));
 
-        // Escape goes back to the note. Without the engine nothing is sent, and the tool stays.
+        // Escape goes back to the message. Without the engine nothing is sent, and the tool stays.
         cx.simulate_keystrokes("escape");
         view.read_with(cx, |v, _| {
             assert!(!v.state.tools_open);
             assert_eq!(v.active_field, ActiveTextField::ChatComposer);
         });
-        // Cut, copy and paste in the note: Cmd+A selects all, Cmd+X cuts into the clipboard,
+        // Cut, copy and paste in the message: Cmd+A selects all, Cmd+X cuts into the clipboard,
         // Cmd+V puts it back at the caret.
         view.update(cx, |v, _| v.chat_draft = "warmer colors".to_string());
         cx.simulate_keystrokes("cmd-a cmd-x");
@@ -8087,7 +8087,7 @@ mod tests {
                 watched_index: 0,
                 span_start_secs: None,
                 span_end_secs: None,
-                note_text: String::new(),
+                message_text: String::new(),
                 primary_label: String::new(),
                 secondary_label: None,
                 reject_label: None,
@@ -8098,9 +8098,9 @@ mod tests {
             let (view, cx) = cx.add_window_view(|_, cx| {
                 CecilWorkspaceView::with_exact_state(state, BundledFonts::default(), None, cx)
             });
-            // The approval case: it took a checkpoint's place while the person wrote the note.
+            // The approval case: it took a checkpoint's place while the person wrote the message.
             view.update_in(cx, |v, window, cx| {
-                v.focus_text_field(ActiveTextField::DecisionNote, window, cx);
+                v.focus_text_field(ActiveTextField::DecisionMessage, window, cx);
             });
             cx.simulate_keystrokes("enter");
             view.read_with(cx, |v, _| {
@@ -8378,7 +8378,7 @@ mod tests {
         cx.simulate_keystrokes("escape");
         view.read_with(cx, |v, _| assert_eq!(v.state.overlay, OverlayState::None));
 
-        // Reply quotes the message in the note box and puts the caret there.
+        // Reply quotes the message in the message box and puts the caret there.
         view.update_in(cx, |v, window, cx| {
             v.chat_draft = "and".to_string();
             v.handle_drawer_event(DrawerEvent::ReplyTo("m-1".to_string()), window, cx);
@@ -9183,7 +9183,7 @@ mod tests {
         });
         cx.simulate_keystrokes("backspace");
         view.read_with(cx, |v, _| assert_eq!(lit(v), "render"));
-        // Only one of the note box's menus is open at once.
+        // Only one of the message box's menus is open at once.
         view.update(cx, |v, cx| {
             v.handle_model_switch_event(crate::model_switch::ModelSwitchEvent::TogglePopover, cx);
             assert!(v.state.model_switch_open && list(v).is_empty());
@@ -9197,7 +9197,7 @@ mod tests {
             "Escape stopped the agent"
         );
 
-        // Enter runs the lit command. The note empties, and the added tool stays.
+        // Enter runs the lit command. The message empties, and the added tool stays.
         cx.simulate_keystrokes("enter");
         view.read_with(cx, |v, _| {
             assert!(v.state.voice.active_render.is_some());
@@ -9210,13 +9210,13 @@ mod tests {
             UiCommand::SendChat { .. } | UiCommand::QueueChat { .. } | UiCommand::SteerChat { .. }
         )));
 
-        // Tab writes the command out, and a hold takes a note.
+        // Tab writes the command out, and a hold takes a message.
         view.update(cx, |v, _| v.state.voice.active_render = None);
         cx.simulate_keystrokes("/ h o tab k e e p enter");
         view.read_with(cx, |v, _| assert!(v.state.held));
         assert!(matches!(
             &sent()[..],
-            [UiCommand::HoldWithNote { note }] if note == "keep"
+            [UiCommand::HoldWithMessage { note }] if note == "keep"
         ));
 
         // A click on Send runs the lit command too, and one that has nothing to do says why.
@@ -9290,7 +9290,7 @@ mod tests {
             v.show_chat(cx);
         });
 
-        // A path or an unknown word is a note, sent as typed.
+        // A path or an unknown word is a message, sent as typed.
         view.update(cx, |v, _| v.state.chat_tools.clear());
         for note in ["/Users/x/clip.mp4 use this", "/foo bar"] {
             view.update(cx, |v, _| v.chat_draft = note.to_string());
@@ -9302,7 +9302,7 @@ mod tests {
             ));
         }
 
-        // A command for another page leaves the note, so its keys do nothing there.
+        // A command for another page leaves the message, so its keys do nothing there.
         cx.simulate_keystrokes("/ s e t t enter");
         view.read_with(cx, |v, _| {
             assert!(matches!(v.state.screen, AppScreen::Settings(_)));
@@ -9358,14 +9358,14 @@ mod tests {
         // Typing a second prompt and pressing Cmd+Enter immediately steers instead of queuing.
         view.update(cx, |v, cx| {
             v.chat_draft = "switch to darker lighting now".to_string();
-            // Files pasted for another video never reach this note; those of this one go with it.
-            let file = |name: &str| crate::state::NoteFile {
+            // Files pasted for another video never reach this message; those of this one go with it.
+            let file = |name: &str| crate::state::MessageFile {
                 name: name.to_string(),
                 src: format!("/api/media/{name}"),
             };
-            v.show_note_files("another-video", vec![file("other.png")]);
+            v.show_message_files("another-video", vec![file("other.png")]);
             let here = v.state.project.id.clone();
-            v.show_note_files(&here, vec![file("light.png")]);
+            v.show_message_files(&here, vec![file("light.png")]);
             cx.notify();
         });
         let with_file =
@@ -9375,7 +9375,7 @@ mod tests {
             assert!(v.chat_draft.is_empty());
             assert_eq!(v.state.chat_messages.len(), initial_msgs + 1);
             assert_eq!(v.state.chat_messages.last().unwrap().text, with_file);
-            assert!(v.state.note_files.is_empty());
+            assert!(v.state.message_files.is_empty());
             assert_eq!(v.state.voice.work_phase, "Reading your message");
             // The previously queued item remains waiting in the queue.
             assert_eq!(v.state.queued_messages.len(), 1);
@@ -9500,8 +9500,8 @@ mod tests {
     }
 
     #[gpui::test]
-    fn a_note_from_any_button_waits_for_the_working_agent(cx: &mut gpui::TestAppContext) {
-        let (_engine, bridge, mut commands) = TestEngine::start("cecil-shell-notes");
+    fn a_message_from_any_button_waits_for_the_working_agent(cx: &mut gpui::TestAppContext) {
+        let (_engine, bridge, mut commands) = TestEngine::start("cecil-shell-messages");
         let mut sent = || std::iter::from_fn(|| commands.try_recv().ok()).collect::<Vec<_>>();
         let mut state = AppState::demo_populated();
         state.voice.working = true;
@@ -9510,7 +9510,7 @@ mod tests {
         });
 
         view.update(cx, |v, cx| {
-            // Without the engine nothing says a note was sent.
+            // Without the engine nothing says a message was sent.
             v.handle_stage_event(StageEvent::RedoWithReason("slower".into()), cx);
             assert_eq!(v.state.status_flash.as_deref(), Some(ENGINE_OFF_NOTICE));
 

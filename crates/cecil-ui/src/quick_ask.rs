@@ -1,4 +1,4 @@
-//! A question with answers to tap, over the note box: one row an answer, "You decide" as the last
+//! A question with answers to tap, over the message box: one row an answer, "You decide" as the last
 //! one, and rows with a check box when the person may take several. A question that was answered
 //! stands in the conversation as a box of its own, with "Change".
 

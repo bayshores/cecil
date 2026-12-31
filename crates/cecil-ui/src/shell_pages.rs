@@ -53,7 +53,7 @@ pub(super) struct PageMove {
     /// Its opacity.
     still_left: SoftValue,
     film: Option<Film>,
-    note: Option<Note>,
+    note: Option<Prompt>,
     /// A video opens from Home: the timeline and the side panel slide in.
     opens: bool,
     drawn: u8,
@@ -92,7 +92,7 @@ struct Film {
 }
 
 /// A new video's prompt on its way from Home's prompt box to its bubble in the side panel.
-struct Note {
+struct Prompt {
     text: String,
     from: Bounds<Pixels>,
     /// How far it is (0 to 1), and its opacity.
@@ -415,7 +415,7 @@ impl CecilWorkspaceView {
         let note = match opening {
             Some(Opening::New(text)) if opens && !text.is_empty() => {
                 motion::place_on_screen(HOME_PROMPT_PLACE).map(|from| {
-                    let mut note = Note {
+                    let mut note = Prompt {
                         text,
                         from,
                         way: SoftValue::new(0.0, MotionSpec::TRAVEL),

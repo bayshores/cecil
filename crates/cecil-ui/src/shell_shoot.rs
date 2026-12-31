@@ -191,7 +191,7 @@ impl CecilWorkspaceView {
             // The page takes the film's place.
             self.state.playing = false;
             self.state.stage_maximized = false;
-            // A note is about the filming now, not about a moment of the video.
+            // A message is about the filming now, not about a moment of the video.
             self.comment_on_frame = false;
             self.state.pointed_range = None;
             self.state.pointed_spot = None;

@@ -43,7 +43,7 @@ fn question_words(round: &Value) -> String {
 }
 
 /// What the agent hears about `words`, typed while question `id` waits in cecil.
-pub fn wrote_note(state: &AgentState, id: &str, words: &str) -> String {
+pub fn wrote_message(state: &AgentState, id: &str, words: &str) -> String {
     let tries = state.extra.get("tries").and_then(Value::as_array);
     let mut rounds = state.stops.iter().chain(tries.into_iter().flatten());
     let round = rounds.rfind(|round| round["id"] == id);
@@ -71,7 +71,7 @@ pub async fn person_wrote(
 ) -> Result<(), AgentError> {
     let kept = svc.agent_state();
     kept.update(project_id, |state| {
-        let mut line = crate::notes::inbox_entry(WROTE, wrote_note(state, id, words));
+        let mut line = crate::notes::inbox_entry(WROTE, wrote_message(state, id, words));
         line["about"] = json!(id);
         state.inbox.push(line);
     })

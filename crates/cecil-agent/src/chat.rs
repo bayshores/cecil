@@ -17,7 +17,7 @@ use uuid::Uuid;
 
 use crate::AgentService;
 use crate::crew::fallback_agent_name;
-use crate::live_words::{LiveWord, NoteReceiver};
+use crate::live_words::{LiveWord, MessageReceiver};
 use crate::providers::{ChatStreamEvent, ProviderKind};
 use crate::types::AgentError;
 
@@ -840,13 +840,13 @@ impl ChatManager {
     }
 
     /// Open the way for live notes into run `run_id`, which works in `app`.
-    pub fn open_notes(&self, chat_id: &str, run_id: u64, app: ProviderKind) -> NoteReceiver {
+    pub fn open_messages(&self, chat_id: &str, run_id: u64, app: ProviderKind) -> MessageReceiver {
         let (tx, rx) = mpsc::unbounded_channel();
         let mut cancels = self
             .active_cancels
             .write()
             .expect("active cancels lock poisoned");
-        if app.hears_live_notes()
+        if app.hears_live_messages()
             && let Some((id, handle)) = cancels.get_mut(chat_id)
             && *id == run_id
         {
@@ -866,7 +866,7 @@ impl ChatManager {
             return false;
         };
         resolve_routing(text, *app).target_provider == Some(*app)
-            && tx.send(LiveWord::Note(text.to_string())).is_ok()
+            && tx.send(LiveWord::Message(text.to_string())).is_ok()
     }
 
     /// Tells the agent's app on `chat_id` to end one of its helpers. An app that cannot hear it

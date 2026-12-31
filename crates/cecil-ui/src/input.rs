@@ -2,7 +2,7 @@
 //! highlights, and focused caret rendering.
 //!
 //! Used by `CecilWorkspaceView` across every editable surface (`NewVideoPrompt`, `ChatComposer`,
-//! `PaletteQuery`, `ToolSearch`, `ShareLabel`, `DecisionNote`, `ProjectsSearch`,
+//! `PaletteQuery`, `ToolSearch`, `ShareLabel`, `DecisionMessage`, `ProjectsSearch`,
 //! `StageNote`, `SettingsPackPath`, `SettingsExportFolder`, `SettingsFreesoundKey`,
 //! `ActivityFilter`). When any field is active, the root workspace switches its GPUI key context
 //! away from single-letter transport shortcuts so typing enters text cleanly, and selection,
@@ -43,7 +43,7 @@ pub enum ActiveTextField {
     PaletteQuery,
     ToolSearch,
     ShareLabel,
-    DecisionNote,
+    DecisionMessage,
     ProjectsSearch,
     StageNote,
     SettingsPackPath,
@@ -67,7 +67,7 @@ impl ActiveTextField {
         Self::PaletteQuery,
         Self::ToolSearch,
         Self::ShareLabel,
-        Self::DecisionNote,
+        Self::DecisionMessage,
         Self::ProjectsSearch,
         Self::StageNote,
         Self::SettingsPackPath,
@@ -88,7 +88,7 @@ impl ActiveTextField {
             | Self::PaletteQuery
             | Self::ToolSearch
             | Self::ShareLabel
-            | Self::DecisionNote
+            | Self::DecisionMessage
             | Self::ProjectsSearch
             | Self::StageNote
             | Self::SettingsPackPath

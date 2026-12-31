@@ -1,4 +1,4 @@
-//! The tools a person can add to a note: opening and closing them, picking one, and the one clip
+//! The tools a person can add to a message: opening and closing them, picking one, and the one clip
 //! that plays. They are drawn in `tool_browser.rs`, `home_tools.rs` and `home_cards.rs`.
 
 use gpui::{Context, KeyDownEvent, Window};
@@ -31,24 +31,24 @@ impl CecilWorkspaceView {
         self.pending_focus_window = true;
     }
 
-    /// Closes the tool browser. `to_note` puts the caret back in the note.
-    pub(super) fn close_tools(&mut self, to_note: bool) {
+    /// Closes the tool browser. `to_message` puts the caret back in the message.
+    pub(super) fn close_tools(&mut self, to_message: bool) {
         if !self.state.tools_open {
             return;
         }
         self.state.tools_open = false;
         self.tool_cursor = None;
         self.tool_hovered = None;
-        if to_note {
-            self.active_field = self.note_field();
+        if to_message {
+            self.active_field = self.message_field();
             self.pending_focus_window = true;
         } else if self.active_field == ActiveTextField::ToolSearch {
             self.active_field = ActiveTextField::None;
         }
     }
 
-    /// The field the tools go with: Home's prompt, or the note on a video.
-    pub(super) fn note_field(&self) -> ActiveTextField {
+    /// The field the tools go with: Home's prompt, or the message on a video.
+    pub(super) fn message_field(&self) -> ActiveTextField {
         if self.state.stage_mode == StageMode::NewVideo {
             ActiveTextField::NewVideoPrompt
         } else {
@@ -65,7 +65,7 @@ impl CecilWorkspaceView {
         }
     }
 
-    /// Adds a tool to the note, or takes it off.
+    /// Adds a tool to the message, or takes it off.
     pub(super) fn toggle_tool(&mut self, id: &str) {
         let tools = &mut self.state.chat_tools;
         match tools.iter().position(|added| added == id) {
@@ -79,23 +79,23 @@ impl CecilWorkspaceView {
         }
     }
 
-    /// Whatever is picked in the list behind the note box's "+" closes it, but a switch, which
+    /// Whatever is picked in the list behind the message box's "+" closes it, but a switch, which
     /// shows its change there.
-    pub(super) fn note_menu_after(&mut self, event: &DrawerEvent) {
+    pub(super) fn message_menu_after(&mut self, event: &DrawerEvent) {
         match event {
             DrawerEvent::SwitchThreeStops(_) | DrawerEvent::HoverTool(..) => {}
-            DrawerEvent::ToggleNoteMenu => {
-                self.state.note_menu_open = !self.state.note_menu_open;
-                self.state.note_menu_lit = None;
+            DrawerEvent::ToggleMessageMenu => {
+                self.state.message_menu_open = !self.state.message_menu_open;
+                self.state.message_menu_lit = None;
                 self.state.model_switch_open = false;
             }
-            _ => self.state.note_menu_open = false,
+            _ => self.state.message_menu_open = false,
         }
     }
 
-    /// The arrow keys go through the list behind the note box's "+", and Enter does its row.
+    /// The arrow keys go through the list behind the message box's "+", and Enter does its row.
     /// `true` when the list took the key.
-    pub(super) fn note_menu_key(
+    pub(super) fn message_menu_key(
         &mut self,
         event: &KeyDownEvent,
         window: &mut Window,
@@ -104,15 +104,15 @@ impl CecilWorkspaceView {
         if event.keystroke.modifiers.modified() {
             return false;
         }
-        let mut rows = crate::note_menu::menu_rows(&self.state, "");
-        let lit = self.state.note_menu_lit;
+        let mut rows = crate::message_menu::menu_rows(&self.state, "");
+        let lit = self.state.message_menu_lit;
         match event.keystroke.key.as_str() {
             "down" => {
-                self.state.note_menu_lit = Some(lit.map_or(0, |at| (at + 1) % rows.len()));
+                self.state.message_menu_lit = Some(lit.map_or(0, |at| (at + 1) % rows.len()));
             }
             "up" => {
                 let last = rows.len() - 1;
-                self.state.note_menu_lit = Some(lit.map_or(last, |at| (at + last) % rows.len()));
+                self.state.message_menu_lit = Some(lit.map_or(last, |at| (at + last) % rows.len()));
             }
             "enter" | "return" => {
                 let Some(at) = lit.filter(|at| *at < rows.len()) else {

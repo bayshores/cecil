@@ -14,7 +14,7 @@ use crate::timeline_paint::{Mark, Place};
 /// Drawings it takes from the shots to the ground, and points it slides in one drawing.
 const FALLS: u64 = 4;
 const SLIDES: f32 = 64.0;
-/// Where it comes in: under the note box, as a share of the row.
+/// Where it comes in: under the message box, as a share of the row.
 const FROM: f32 = 0.75;
 /// Drawings the helper bends down for it, and then holds it.
 const BENDS: u64 = 2;
@@ -140,7 +140,7 @@ impl Strips {
     }
 }
 
-/// The start of a note, on one line.
+/// The start of a message, on one line.
 fn short(note: &str) -> String {
     let line = note.split_whitespace().collect::<Vec<_>>().join(" ");
     if line.chars().count() <= LETTERS {

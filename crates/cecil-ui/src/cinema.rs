@@ -456,7 +456,7 @@ fn lit(
 }
 
 /// Tells the light of `el` where the pointer is and when it presses. As `Reach::control`, a mouse
-/// click leaves the keyboard where it was, so the next Space or Enter goes to the note being
+/// click leaves the keyboard where it was, so the next Space or Enter goes to the message being
 /// typed and does not press this again.
 fn follow_pointer(el: Stateful<Div>, state: &gpui::Entity<Lit>, cx: &App) -> Stateful<Div> {
     let reduce_motion = motion_reduced(cx);
@@ -1166,7 +1166,7 @@ mod tests {
 
     /// A button, a disabled button, a choice row and a lit box that note what was pressed.
     struct Panel {
-        /// Has the keyboard, as the note a person is writing does.
+        /// Has the keyboard, as the message a person is writing does.
         note: gpui::FocusHandle,
         pressed: Vec<String>,
         picked: usize,
@@ -1219,7 +1219,7 @@ mod tests {
         panel.read_with(cx, |panel, _| assert_eq!(panel.pressed, ["send"]));
         click(300.0, 100.0, cx);
         panel.read_with(cx, |panel, _| assert_eq!(panel.picked, 1));
-        // The mouse leaves the keyboard in the note being written.
+        // The mouse leaves the keyboard in the message being written.
         let writing = |cx: &mut gpui::VisualTestContext| {
             panel.update_in(cx, |panel, window, _| panel.note.is_focused(window))
         };

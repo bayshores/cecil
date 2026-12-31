@@ -20,7 +20,7 @@ pub(super) struct Places {
 impl Places {
     /// The places of the agents on `project`, by agent. One whose call names no part (a search in
     /// the library, a look at the whole video) stays where it was. One of `leaders` goes back to
-    /// the note box instead: it looks after the others there.
+    /// the message box instead: it looks after the others there.
     pub(super) fn follow<'a>(
         &mut self,
         agents: impl Iterator<Item = &'a LivePresence>,
@@ -161,7 +161,7 @@ mod tests {
         assert_eq!(place(&doc, None, None, Some(1.0)), None, "which scene?");
     }
     #[test]
-    fn an_agent_with_helpers_goes_back_to_the_note_box() {
+    fn an_agent_with_helpers_goes_back_to_the_message_box() {
         let (doc, codes) = (cecil_schema::create_document(), AgentCodes::default());
         let at = WorkPlace {
             tool: Tool::Hammer,

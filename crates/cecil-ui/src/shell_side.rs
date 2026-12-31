@@ -53,8 +53,8 @@ pub(super) struct PanelRoom {
     pub(super) head: bool,
     /// The agent's state with Pause and Stop is in it; in a low window it is in the floating row.
     pub(super) controls: bool,
-    /// How high the note box is, where a question may have all the room but that.
-    pub(super) note_h: Option<f32>,
+    /// How high the message box is, where a question may have all the room but that.
+    pub(super) message_h: Option<f32>,
     /// The open question is in it; else it stands under the film.
     pub(super) question: bool,
 }
@@ -143,7 +143,7 @@ impl CecilWorkspaceView {
             let on_event = on_event.clone();
             render_panel_team(&self.state, theme, team_h, on_event).into_any_element()
         };
-        let note_head = crate::work_box::render_work_head(
+        let message_head = crate::work_box::render_work_head(
             &self.state,
             theme,
             room.controls,
@@ -187,7 +187,7 @@ impl CecilWorkspaceView {
                     .overflow_y_scroll()
                     .track_scroll(&scroll)
                     .px(px(Geometry::PANEL_PAD))
-                    // The answers and the note box are one block.
+                    // The answers and the message box are one block.
                     .pb(px(if self.state.asks_quick() {
                         4.0
                     } else {
@@ -200,17 +200,17 @@ impl CecilWorkspaceView {
                         decision,
                         self.choice_pictures(),
                         theme,
-                        self.active_field == ActiveTextField::DecisionNote,
+                        self.active_field == ActiveTextField::DecisionMessage,
                         &self.stage_event_handler(),
                     ));
                 entrance(id, question).duration(MotionSpec::REVEAL)
             });
         // A question about the storyboard, or which version to take, stands where the talk ends,
-        // over the note box: the note box is one more answer.
-        let by_note_box = self.state.asks_over_note_box()
+        // over the message box: the message box is one more answer.
+        let by_message_box = self.state.asks_over_message_box()
             || self.state.picks_on_film()
             || (self.state.asks_quick() && room.controls);
-        let (question, status) = if by_note_box {
+        let (question, status) = if by_message_box {
             let both = div()
                 .id("board-question")
                 // In a low window it scrolls, so every answer can be reached.
@@ -227,22 +227,22 @@ impl CecilWorkspaceView {
             (question, status)
         };
         let parts = PanelParts {
-            over_note: room.controls.then_some(status),
-            note_head: Some(note_head),
+            over_message: room.controls.then_some(status),
+            message_head: Some(message_head),
             low: room.height < LOW_PANEL,
         };
         let chat = self.render_chat_panel(theme, width, parts, body_reveal, window, cx);
-        // While the panel asks, its answers come first: the note box and Pause and Stop stay.
+        // While the panel asks, its answers come first: the message box and Pause and Stop stay.
         let part = if asks { 0.34 } else { 0.5 };
-        let chat_h = match room.note_h {
-            Some(note_h) if self.state.chat_messages.iter().any(|m| m.is_frame_note) => {
-                note_h + CHIPS_H
+        let chat_h = match room.message_h {
+            Some(message_h) if self.state.chat_messages.iter().any(|m| m.is_about_frame) => {
+                message_h + CHIPS_H
             }
-            Some(note_h) => note_h,
+            Some(message_h) => message_h,
             None => (room.height * part).clamp(212.0, 330.0),
         };
-        // In a low window answers that go on under the edge fade out over the note box.
-        let more = (question.is_some() && room.note_h.is_some())
+        // In a low window answers that go on under the edge fade out over the message box.
+        let more = (question.is_some() && room.message_h.is_some())
             .then(|| soft_edge(Edge::Bottom, MORE_H, (below / 24.0).clamp(0.0, 1.0)));
         div()
             .w_full()
@@ -394,7 +394,7 @@ impl CecilWorkspaceView {
             aspect = size.width.0.max(1) as f32 / size.height.0.max(1) as f32;
         }
         let spot =
-            (picture.zip(self.state.pointed_spot)).map(|(picture, at)| crate::spot_note::Spot {
+            (picture.zip(self.state.pointed_spot)).map(|(picture, at)| crate::spot_message::Spot {
                 picture,
                 at,
                 aspect,
@@ -473,12 +473,12 @@ mod tests {
         (view, cx)
     }
 
-    /// R11, C13: whatever else the panel holds, the whole note box stays in it.
+    /// R11, C13: whatever else the panel holds, the whole message box stays in it.
     #[gpui::test]
     fn nothing_pushes_the_note_box_out_of_the_panel(cx: &mut gpui::TestAppContext) {
         let rest = shown("finished", cx)
             .1
-            .debug_bounds("note-box")
+            .debug_bounds("message-box")
             .expect("at rest");
         for name in [
             "cutting",
@@ -490,14 +490,14 @@ mod tests {
             "spot",
             "long-answer",
         ] {
-            let note = shown(name, cx).1.debug_bounds("note-box").expect(name);
+            let note = shown(name, cx).1.debug_bounds("message-box").expect(name);
             assert!(note.bottom() <= rest.bottom() + px(1.0), "{name}: {note:?}");
         }
     }
 
-    /// While an agent works a note can be sent in two ways, and both fit in the box.
+    /// While an agent works a message can be sent in two ways, and both fit in the box.
     #[gpui::test]
-    fn both_ways_to_send_stay_in_the_note_box(cx: &mut gpui::TestAppContext) {
+    fn both_ways_to_send_stay_in_the_message_box(cx: &mut gpui::TestAppContext) {
         let (view, cx) = shown("agent-working", cx);
         for panel_w in [280.0, 340.0, 420.0, 520.0] {
             view.update(cx, |v, cx| {
@@ -506,7 +506,7 @@ mod tests {
                 cx.notify();
             });
             cx.run_until_parked();
-            let note = cx.debug_bounds("note-box").expect("the note box");
+            let note = cx.debug_bounds("message-box").expect("the message box");
             for id in ["chat-queue", "chat-steer"] {
                 let button = cx.debug_bounds(id).expect(id);
                 let inside = button.left() >= note.left() && button.right() <= note.right();
@@ -529,8 +529,8 @@ mod tests {
             cx.update(|window, cx| window.draw(cx).clear(cx));
         };
         let open =
-            |cx: &mut gpui::VisualTestContext| view.read_with(cx, |v, _| v.state.note_menu_open);
-        let note = cx.debug_bounds("note-box").expect("the note box");
+            |cx: &mut gpui::VisualTestContext| view.read_with(cx, |v, _| v.state.message_menu_open);
+        let note = cx.debug_bounds("message-box").expect("the message box");
         assert!(note.size.height <= px(54.0), "one line: {note:?}");
         click("note-plus", cx);
         assert!(open(cx));
@@ -545,7 +545,7 @@ mod tests {
         click("note-plus", cx);
         cx.simulate_keystrokes("down up enter");
         view.read_with(cx, |v, _| {
-            assert!(!v.state.note_menu_open && v.state.model_switch_open)
+            assert!(!v.state.message_menu_open && v.state.model_switch_open)
         });
         cx.simulate_keystrokes("escape");
         click("note-plus", cx);
@@ -570,7 +570,7 @@ mod tests {
         assert!(!open(cx) && view.read_with(cx, |v, _| v.state.side_view.open));
     }
 
-    /// A click on the paused picture picks the spot and opens a note about it; the same click
+    /// A click on the paused picture picks the spot and opens a message about it; the same click
     /// again, or another frame, takes it back.
     #[gpui::test]
     fn a_click_on_the_paused_picture_starts_a_note_about_that_spot(cx: &mut gpui::TestAppContext) {

@@ -108,7 +108,7 @@ pub(crate) fn group_title(title: &str, fonts: &BundledFonts) -> Div {
 /// Widest a row's control gets; the choices of every row share this edge.
 pub(crate) const CONTROL_W: f32 = 640.0;
 
-/// A setting: its name and a note on the left, what changes it on the right. In a narrow window
+/// A setting: its name and a message on the left, what changes it on the right. In a narrow window
 /// the control goes under the name.
 pub(crate) fn setting_row(
     title: impl Into<SharedString>,
@@ -213,7 +213,7 @@ where
     noted_choices(id, title, None, options, is_on, event, theme, on_event)
 }
 
-/// `choices` with a note under the name.
+/// `choices` with a message under the name.
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn noted_choices<F>(
     id: &str,

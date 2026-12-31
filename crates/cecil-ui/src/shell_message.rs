@@ -1,7 +1,7 @@
 use std::time::Instant;
 
-/// A note for the agent.
-pub(super) struct Note {
+/// A message for the agent.
+pub(super) struct ToSend {
     /// The words as the person reads them in the chat.
     pub(super) text: String,
     /// The words as the agent gets them.
@@ -16,7 +16,7 @@ pub(super) struct Note {
     pub(super) go_on: Option<Instant>,
 }
 
-impl Note {
+impl ToSend {
     pub(super) fn new(text: String, frame_time: Option<f64>) -> Self {
         Self {
             for_agent: text.clone(),

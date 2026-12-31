@@ -1,4 +1,4 @@
-//! The agents at work without a part of the film: they stand on the note box. The one that leads
+//! The agents at work without a part of the film: they stand on the message box. The one that leads
 //! is first and says what it does.
 
 use std::time::Duration;
@@ -59,7 +59,7 @@ struct Stage {
     pointed: Pointed,
 }
 
-/// The row of agents on the note box.
+/// The row of agents on the message box.
 #[derive(IntoElement)]
 pub(crate) struct BoxRow {
     /// The one that leads first.
@@ -71,7 +71,7 @@ pub(crate) struct BoxRow {
 
 impl RenderOnce for BoxRow {
     fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
-        let stage = window.use_keyed_state("note-box-crew", cx, |_, _| Stage::default());
+        let stage = window.use_keyed_state("message-box-crew", cx, |_, _| Stage::default());
         let still = motion_reduced(cx);
         let runs = !still && window.is_window_active();
         let (xs, room) = stand(self.workers.len(), self.width);
@@ -181,7 +181,7 @@ impl RenderOnce for BoxRow {
             },
         );
         div()
-            .id("note-box-crew")
+            .id("message-box-crew")
             .role(Role::Group)
             .aria_label(spoken)
             .w_full()

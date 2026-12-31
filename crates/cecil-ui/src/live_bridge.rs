@@ -58,7 +58,7 @@ use crate::state::{
     ActiveRender, ActivityTurn, AppState, BoardView, CREW_RECENT_SHOWN, ChatMessage, CheckSeverity,
     CrewCallChip, CrewMember, DecisionKind, DecisionOption, DecisionPayload, DecisionTarget,
     DockLayout, EditState, FilmedVideo, FoundRef, InspectedFrame, InstalledStagePack, LayerKind,
-    MediaItem, NeedsItem, NoteFile, NoteRow, NoteStatus, NotesView, OpenVideo, PinnedStageNote,
+    MediaItem, MessageFile, NeedsItem, NoteRow, NoteStatus, NotesView, OpenVideo, PinnedStageNote,
     PlanProgress, PlanStepItem, ProjectMeta, QualityCheck, QueuedChatItem, REACTION_MARK_LAG_SECS,
     ReactionKind, ReactionMark, RenderRecord, SavedRefView, SceneSummary, SettingsState,
     ShareLinkItem, SideChat, StageBackgroundMode, StageMode, StageMotionMode, StopCheckpoint,
@@ -74,8 +74,8 @@ mod chat_feed;
 mod connections;
 mod decisions;
 mod engine_call;
-mod helper_note;
-pub use helper_note::HelperNote;
+mod helper_message;
+pub use helper_message::HelperMessage;
 mod material;
 mod mods;
 mod needs;
@@ -197,7 +197,7 @@ pub enum UiCommand {
         frame_time: Option<f64>,
         range: Option<(f64, f64)>,
         spot: Option<(i64, i64)>,
-        /// The pause of the camera from before this moment ends once the note is saved.
+        /// The pause of the camera from before this moment ends once the message is saved.
         go_on: Option<Instant>,
     },
     /// Promote a queued prompt to run now (steering if the agent is working).
@@ -221,8 +221,8 @@ pub enum UiCommand {
         queued_id: String,
         to: usize,
     },
-    /// A note about the stretch of time the person pointed at on the timeline.
-    SendRangeNote {
+    /// A message about the stretch of time the person pointed at on the timeline.
+    SendRangeMessage {
         text: String,
         start: f64,
         end: f64,
@@ -237,7 +237,7 @@ pub enum UiCommand {
     StopHelper(String),
     /// Approves the active project's draft plan so the agent may tick steps done and build.
     ApprovePlan,
-    /// Start the agent app again on the open video's last note (after it was not found).
+    /// Start the agent app again on the open video's last message (after it was not found).
     RetryAgent,
     /// Look up what an undo would take back, and ask the person about it (`LiveEvent::AskUndo`).
     AskUndo,
@@ -252,7 +252,7 @@ pub enum UiCommand {
         held: bool,
     },
     /// Hold agent writes with the person's note for them ("hold keep the logo").
-    HoldWithNote {
+    HoldWithMessage {
         note: String,
     },
     /// The person's answer on a note, a stopped edit or a material need (`notes` actions
@@ -298,7 +298,7 @@ pub enum UiCommand {
         picks: Vec<usize>,
     },
     /// The files the person chose for a question about missing material.
-    GiveMaterial(DecisionTarget, Vec<NoteFile>),
+    GiveMaterial(DecisionTarget, Vec<MessageFile>),
     /// Asks an answered quick question again.
     AskAgain(DecisionTarget),
     /// A permission was answered beside the bridge or outside the window: keep the address of a
@@ -335,7 +335,7 @@ pub enum UiCommand {
         entries: Vec<Value>,
     },
     /// A frame note pinned on a spot of the picture (`x`, `y` in scene pixels).
-    SendSpotNote {
+    SendSpotMessage {
         text: String,
         time: f64,
         x: i64,
@@ -377,8 +377,8 @@ pub enum UiCommand {
         question: DecisionTarget,
         text: String,
     },
-    /// A note about the part of the video that helper `agent` works on.
-    TellHelper(HelperNote),
+    /// A message about the part of the video that helper `agent` works on.
+    TellHelper(HelperMessage),
     CreateShare {
         role: String,
         label: String,
@@ -443,11 +443,11 @@ pub enum UiCommand {
 /// The person's answers in the notes lifecycle, each one `notes` call.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum NoteActionKind {
-    /// "Looks good" (or done): the note is closed.
+    /// "Looks good" (or done): the message is closed.
     Resolve { id: String },
-    /// "Not yet": the note goes back to the agent.
+    /// "Not yet": the message goes back to the agent.
     Reopen { id: String },
-    /// The note holds for every later edit, or not.
+    /// The message holds for every later edit, or not.
     Always { id: String, on: bool },
     /// A stopped edit: keep what it would remove, or let the agent remove it.
     Stopped { id: String, keep: bool },
@@ -538,7 +538,7 @@ pub struct WorkspaceSyncPayload {
     pub cuts: Vec<f64>,
     pub decision: Option<DecisionPayload>,
     pub voice: VoiceState,
-    /// The agent app (its name) that was not found for the open video's last note.
+    /// The agent app (its name) that was not found for the open video's last message.
     pub agent_missing: Option<String>,
     pub held: bool,
     /// Seconds the screen recording has run, while one runs (`project {action:"record"}`).
@@ -808,10 +808,10 @@ pub enum LiveEvent {
         outcome: RenderOutcome,
     },
     ErrorFlash(String),
-    /// Files for the note reached the media of this video.
-    NoteFiles {
+    /// Files for the message reached the media of this video.
+    MessageFiles {
         project_id: String,
-        files: Vec<NoteFile>,
+        files: Vec<MessageFile>,
     },
     /// The updater moved on (a check ended, a download percent, an error).
     UpdateChanged(AppUpdaterState),
@@ -1034,7 +1034,7 @@ struct BridgeRuntimeState {
     notice_asked_at: Option<Instant>,
     /// Renders the person started in the window (at most `MAX_ASKED_RENDERS`, oldest dropped).
     asked_renders: VecDeque<String>,
-    /// Projects whose last note found no agent app to run it, with that app's name (at most
+    /// Projects whose last message found no agent app to run it, with that app's name (at most
     /// `MAX_ELSEWHERE_ENTRIES`, cleared when full; one leaves when a turn starts there).
     agent_missing: HashMap<String, String>,
     /// True while a background task asks the agent apps for their models (one at a time).
@@ -2071,9 +2071,13 @@ impl LiveDesktopBridge {
                 FilesFor::Question(target) => {
                     let _ = commands.send(UiCommand::GiveMaterial(target, added.files));
                 }
-                FilesFor::Note => {
+                FilesFor::Message => {
                     let files = added.files;
-                    push_event(&queue, &notify, LiveEvent::NoteFiles { project_id, files });
+                    push_event(
+                        &queue,
+                        &notify,
+                        LiveEvent::MessageFiles { project_id, files },
+                    );
                 }
             }
             let event = match added.refusal {
@@ -2341,14 +2345,14 @@ pub enum FilesFor {
     Media,
     /// The agent is asked to use them, after what it does now.
     AgentNow,
-    /// The note being written: they go to the agent with it.
-    Note,
+    /// The message being written: they go to the agent with it.
+    Message,
     /// The answer to a question about missing material.
     Question(DecisionTarget),
 }
 
 /// Files as an agent needs them: each name with its address in the media library.
-pub(crate) fn named(files: &[NoteFile]) -> String {
+pub(crate) fn named(files: &[MessageFile]) -> String {
     let files: Vec<String> = files
         .iter()
         .map(|file| format!("{} ({})", file.name, file.src))
@@ -2356,8 +2360,8 @@ pub(crate) fn named(files: &[NoteFile]) -> String {
     files.join(", ")
 }
 
-/// The note as the agent gets it: its words, then the files that go with it.
-pub(crate) fn note_with_files(words: &str, files: &[NoteFile]) -> String {
+/// The message as the agent gets it: its words, then the files that go with it.
+pub(crate) fn message_with_files(words: &str, files: &[MessageFile]) -> String {
     match (words.is_empty(), files.is_empty()) {
         (_, true) => words.to_string(),
         (true, false) => format!("Use these files in this video: {}", named(files)),
@@ -2388,7 +2392,7 @@ pub(crate) fn without_addresses(text: &str) -> Cow<'_, str> {
 /// What became of files a person gave a video.
 #[derive(Default)]
 struct AddedFiles {
-    files: Vec<NoteFile>,
+    files: Vec<MessageFile>,
     /// The files that could not be added and why, in one sentence.
     refusal: Option<String>,
 }
@@ -2400,7 +2404,7 @@ async fn add_files(service: &AgentService, project_id: &str, paths: &[PathBuf]) 
         let name = path.file_name().unwrap_or_default().to_string_lossy();
         match import_for_project(service, path, None, Some(project_id.to_string())).await {
             Ok(made) => {
-                added.files.push(NoteFile {
+                added.files.push(MessageFile {
                     name: name.to_string(),
                     src: made.record.src.unwrap_or_default(),
                 });
@@ -2715,7 +2719,7 @@ async fn handle_ui_command(
             };
             chat::send(&mut ctx, message).await;
         }
-        UiCommand::SendRangeNote { text, start, end } => {
+        UiCommand::SendRangeMessage { text, start, end } => {
             let message = Outgoing {
                 text: &text,
                 range: Some((start, end)),
@@ -2723,7 +2727,7 @@ async fn handle_ui_command(
             };
             chat::send(&mut ctx, message).await;
         }
-        UiCommand::SendSpotNote { text, time, x, y } => {
+        UiCommand::SendSpotMessage { text, time, x, y } => {
             let message = Outgoing {
                 text: &text,
                 frame_time: Some(time),
@@ -2782,7 +2786,7 @@ async fn handle_ui_command(
         }
         UiCommand::StopAgent => chat::stop_agent(&mut ctx).await,
         UiCommand::StopHelper(agent) => chat::stop_helper(&mut ctx, &agent).await,
-        UiCommand::TellHelper(note) => Box::pin(helper_note::tell(&mut ctx, &note)).await,
+        UiCommand::TellHelper(note) => Box::pin(helper_message::tell(&mut ctx, &note)).await,
         UiCommand::SideChat(command) => side_chat::run(&mut ctx, command).await,
         UiCommand::WriteBack { question, text } => {
             Box::pin(chat::write_back(&mut ctx, &question, &text)).await;
@@ -2848,7 +2852,7 @@ async fn handle_ui_command(
         UiCommand::TimelineEdit(op) => timeline::edit(&mut ctx, op).await,
 
         UiCommand::ToggleHold { held } => notes::toggle_hold(&mut ctx, held).await,
-        UiCommand::HoldWithNote { note } => notes::hold_with_note(&mut ctx, note).await,
+        UiCommand::HoldWithMessage { note } => notes::hold_with_message(&mut ctx, note).await,
         UiCommand::NoteAction { action } => notes::act_on_note(&mut ctx, action).await,
         UiCommand::MarkSound { id, used } => notes::mark_sound(&mut ctx, id, used).await,
         UiCommand::MarkReaction {
@@ -3038,7 +3042,7 @@ async fn build_workspace_snapshot_inner(
         .read()
         .filter(|id| active_summaries.iter().any(|p| p.id == *id))
         .or_else(|| active_summaries.first().map(|p| p.id.clone()));
-    // The agent app the open video's last note did not find (shown until a turn starts).
+    // The agent app the open video's last message did not find (shown until a turn starts).
     let missing_agent = current_id
         .as_ref()
         .and_then(|pid| bridge_state.agent_missing.get(pid).cloned());
@@ -3585,7 +3589,7 @@ fn project_open_decision(
             watched_index: 0,
             span_start_secs: None,
             span_end_secs: None,
-            note_text: String::new(),
+            message_text: String::new(),
             primary_label: if approval.all_kinds().iter().any(|k| k == EXPORT_ANYWAY) {
                 crate::decision::EXPORT_ANYWAY
             } else {
@@ -3615,7 +3619,7 @@ fn project_open_decision(
             watched_index: 0,
             span_start_secs: None,
             span_end_secs: None,
-            note_text: String::new(),
+            message_text: String::new(),
             primary_label: "Approve".to_string(),
             secondary_label: Some("Approve and send".to_string()),
             reject_label: Some("Redo".to_string()),
@@ -3639,7 +3643,7 @@ fn project_open_decision(
             watched_index: 0,
             span_start_secs: None,
             span_end_secs: None,
-            note_text: String::new(),
+            message_text: String::new(),
             primary_label: "Approve".to_string(),
             secondary_label: Some("Approve and send".to_string()),
             reject_label: Some("Redo".to_string()),
@@ -3724,7 +3728,7 @@ fn project_open_decision(
             // From the start on, the two times are only how long the sketch is.
             span_start_secs: (round["from"].as_f64()).filter(|from| *from > 0.0),
             span_end_secs: round["to"].as_f64(),
-            note_text: String::new(),
+            message_text: String::new(),
             primary_label,
             secondary_label: None,
             reject_label: Some(crate::decision::none_of(&mixes).to_string()),
@@ -4491,7 +4495,7 @@ fn project_notes_view(agent_state: &AgentState, messages: &[ChatMessage]) -> Not
         let text = str_of(note, "text").unwrap_or_default();
         let own = format!("note-{id}");
         let Some(message) = messages.iter().find(|m| {
-            m.id == own || (m.is_frame_note && m.frame_time_secs == Some(time) && m.text == text)
+            m.id == own || (m.is_about_frame && m.frame_time_secs == Some(time) && m.text == text)
         }) else {
             continue;
         };
@@ -6330,14 +6334,14 @@ mod tests {
                 let svg = r#"<svg xmlns="http://www.w3.org/2000/svg" width="12" height="6"/>"#;
                 std::fs::write(&logo, svg).unwrap();
                 std::fs::write(&broken, b"no picture").unwrap();
-                bridge.import_files(vec![logo, broken], FilesFor::Note);
-                // Pasted files then go with the note: by name for people, with the address for
+                bridge.import_files(vec![logo, broken], FilesFor::Message);
+                // Pasted files then go with the message: by name for people, with the address for
                 // the agent.
                 let (mut files, mut in_media) = (Vec::new(), false);
                 for _ in 0..40 {
                     for event in bridge.drain_events() {
                         match event {
-                            LiveEvent::NoteFiles {
+                            LiveEvent::MessageFiles {
                                 project_id,
                                 files: added,
                             } if project_id == pid => files = added,
@@ -6355,7 +6359,7 @@ mod tests {
                 assert!(in_media, "the pasted file joins the video's media");
                 assert_eq!(files.len(), 1);
                 assert!(files[0].src.starts_with("/api/media/"));
-                let note = note_with_files("As the end card", &files);
+                let note = message_with_files("As the end card", &files);
                 assert!(note.ends_with(&format!("logo.svg ({})", files[0].src)));
                 assert_eq!(
                     without_addresses(&note),
@@ -6367,21 +6371,21 @@ mod tests {
                     text: "Tighten the fade".to_string(),
                     frame_time: Some(1.5),
                 });
-                let (patch_after_note, _) = wait_for_sync_until(&bridge, &mut wake, |p, _| {
+                let (patch_after_message, _) = wait_for_sync_until(&bridge, &mut wake, |p, _| {
                     p.chat_messages
                         .iter()
-                        .any(|m| m.is_frame_note && m.text == "Tighten the fade")
+                        .any(|m| m.is_about_frame && m.text == "Tighten the fade")
                 })
                 .await;
                 assert!(
-                    patch_after_note
+                    patch_after_message
                         .chat_messages
                         .iter()
-                        .any(|m| m.is_frame_note && m.text == "Tighten the fade")
+                        .any(|m| m.is_about_frame && m.text == "Tighten the fade")
                 );
 
                 // 3b. A note pinned on a spot of the frame comes back as a pin; a bad mark as a tick.
-                bridge.send(UiCommand::SendSpotNote {
+                bridge.send(UiCommand::SendSpotMessage {
                     text: "Logo here".to_string(),
                     time: 1.0,
                     x: 540,

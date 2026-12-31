@@ -16,7 +16,7 @@ pub(crate) mod crew;
 #[path = "timeline_layout.rs"]
 pub(crate) mod layout;
 #[path = "timeline_box.rs"]
-pub(crate) mod note_box;
+pub(crate) mod message_box;
 #[path = "timeline_says.rs"]
 mod says;
 #[path = "song_rows.rs"]
@@ -274,8 +274,8 @@ pub enum TimelineEvent {
     AskAgentAboutSelected,
     /// A drag along the ruler points at a stretch of time (start, end seconds).
     PointRange(f64, f64),
-    /// Write a note about the pointed range.
-    NoteRange,
+    /// Write a message about the pointed range.
+    WriteAboutRange,
     /// Clear the pointed range.
     ClearRange,
     /// A drag along a part of the song, or a press on a change there, points at a stretch of it.
@@ -310,7 +310,7 @@ fn dragged_range(press: (f32, f64), x_now: f32, t_now: f64) -> Option<(f64, f64)
     Some((t0.min(t_now), t0.max(t_now)))
 }
 
-/// "2.1 to 3.4 s": the words on the pointed range and on the note box's chip.
+/// "2.1 to 3.4 s": the words on the pointed range and on the message box's chip.
 pub fn range_label(start: f64, end: f64) -> String {
     format!("{start:.1} to {end:.1} s")
 }
@@ -1343,7 +1343,7 @@ fn marquee_box(rect: TimelineMarqueeRect, theme: &CecilTheme) -> impl IntoElemen
 }
 
 /// The ruler: a click moves the playhead there, a drag of the playhead's cap takes it along, and a
-/// drag anywhere else points at a stretch of time for a note.
+/// drag anywhere else points at a stretch of time for a message.
 fn ruler_catcher<F>(track: Track, playhead_x: f32, on_event: F) -> Stateful<Div>
 where
     F: Fn(TimelineEvent, &mut Window, &mut App) + Clone + 'static,
@@ -2060,8 +2060,8 @@ where
         .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
         .child(div().whitespace_nowrap().mr(px(2.0)).child(label))
         .child(
-            action("timeline-range-note", "Write").on_click(move |_, window, cx| {
-                on_note(TimelineEvent::NoteRange, window, cx);
+            action("timeline-range-write", "Write").on_click(move |_, window, cx| {
+                on_note(TimelineEvent::WriteAboutRange, window, cx);
             }),
         )
         .child(

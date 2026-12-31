@@ -1,5 +1,5 @@
 //! The agent picker: the agents on the left, the picked one's models beside them, and the effort
-//! slider under both. Home's prompt box and the chat's note box open the same one.
+//! slider under both. Home's prompt box and the chat's message box open the same one.
 //!
 //! What is lit is what the next words go to: a click on an agent picks it with the model and
 //! effort last used for it, and pointing at a row changes nothing.

@@ -215,7 +215,7 @@ pub(super) async fn mark(ctx: &mut CommandCtx<'_>, label: String) {
     ctx.tell(flash);
 }
 
-/// Takes the note about the last recording away.
+/// Takes the message about the last recording away.
 pub(super) async fn dismiss_last(ctx: &mut CommandCtx<'_>) {
     ctx.service.recorder().clear_last_saved();
     ctx.sync().await;

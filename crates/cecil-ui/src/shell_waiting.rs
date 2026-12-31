@@ -7,7 +7,7 @@ use crate::state::EditingQueued;
 const PICKED: [&str; 2] = ["[Selected on timeline: ", "[About the drawing "];
 
 impl CecilWorkspaceView {
-    /// Puts a waiting message in the note box. None is sent while it is edited.
+    /// Puts a waiting message in the message box. None is sent while it is edited.
     pub(super) fn edit_queued(&mut self, id: &str) {
         if self.engine_off() {
             return;
@@ -77,7 +77,7 @@ impl CecilWorkspaceView {
     }
 
     /// After news from the engine: an edit ends when the window shows another video, or when its
-    /// message is gone. Then the words stay in the note box.
+    /// message is gone. Then the words stay in the message box.
     pub(super) fn keep_queued_edit(&mut self, edit: Option<EditingQueued>, same_video: bool) {
         let Some(edit) = edit else {
             return;
@@ -110,7 +110,7 @@ mod tests {
     use super::*;
     use crate::shell::tests::TestEngine;
 
-    /// Edit puts the words in the note box and gives the half-typed note back after it. Escape
+    /// Edit puts the words in the message box and gives the half-typed note back after it. Escape
     /// leaves the message as it was, and the agent goes on.
     #[gpui::test]
     fn a_waiting_message_is_edited_in_the_note_box_and_moved(cx: &mut gpui::TestAppContext) {

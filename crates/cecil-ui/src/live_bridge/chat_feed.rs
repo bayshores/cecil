@@ -106,7 +106,7 @@ pub(super) fn project_chat_messages(
                 timestamp_label: format_iso_hhmm(&m.at),
                 at_ms: iso_ms(&m.at),
                 frame_time_secs: None,
-                is_frame_note: false,
+                is_about_frame: false,
                 earlier_steps: until_ms.map_or(0, |_| m.earlier_calls as usize),
                 work_steps,
                 project_rev: m.project_rev,
@@ -123,7 +123,7 @@ pub(super) fn project_chat_messages(
                 timestamp_label: "Now".to_string(),
                 at_ms: None,
                 frame_time_secs: None,
-                is_frame_note: false,
+                is_about_frame: false,
                 // The live step list under the feed shows the running call.
                 work_steps: Vec::new(),
                 earlier_steps: 0,
@@ -158,7 +158,7 @@ pub(super) fn project_chat_messages(
         let tagged = format!("[{}] {}", format_moment(frame_time), text);
         if let Some(existing) = out.iter_mut().find(|m| m.text == tagged) {
             existing.frame_time_secs = Some(frame_time);
-            existing.is_frame_note = true;
+            existing.is_about_frame = true;
             existing.text = text;
             continue;
         }
@@ -170,7 +170,7 @@ pub(super) fn project_chat_messages(
             timestamp_label: format_iso_hhmm(created),
             at_ms: iso_ms(created),
             frame_time_secs: Some(frame_time),
-            is_frame_note: true,
+            is_about_frame: true,
             work_steps: Vec::new(),
             earlier_steps: 0,
             project_rev: None,

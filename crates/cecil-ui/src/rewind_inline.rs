@@ -1,7 +1,7 @@
-//! Rewind, in the chat: Esc Esc (or a note's Rewind) swaps the note box for the rewind steps,
+//! Rewind, in the chat: Esc Esc (or a message's Rewind) swaps the message box for the rewind steps,
 //! so the conversation stays in view. Step 1 lists your notes, newest at the bottom next to
-//! where you type; step 2 asks what to roll back. The chat above rings the note and fades what
-//! the rewind would take away. Neutral tones, like the note box it stands in for.
+//! where you type; step 2 asks what to roll back. The chat above rings the message and fades what
+//! the rewind would take away. Neutral tones, like the message box it stands in for.
 
 use gpui::{
     App, Div, FontWeight, InteractiveElement, IntoElement, ParentElement, SharedString,

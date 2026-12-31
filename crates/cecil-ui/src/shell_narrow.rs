@@ -1,12 +1,12 @@
 //! The workspace in a narrow window (`w < 720px`): the film, the timeline and the side panel under
 //! each other, all in the window at once. In a low window the conversation gives its room up
-//! first, then the lanes under the shots, then the picture; the note box never does.
+//! first, then the lanes under the shots, then the picture; the message box never does.
 
 use gpui::{AnyElement, Context, Window, canvas, div, prelude::*, px};
 
 use super::side::PanelRoom;
 use super::{CecilWorkspaceView, PanelGlide, PanelResizeKind};
-use crate::drawer::{COMPOSER_INSET, NOTE_AREA_PLACE};
+use crate::drawer::{COMPOSER_INSET, MESSAGE_AREA_PLACE};
 use crate::motion::place_on_screen;
 use crate::stage::{
     FILM_SIDE, FILM_TOP, StageOptions, TRANSPORT_BELOW_H, render_stage_with_options, transport_row,
@@ -30,9 +30,9 @@ const STRIP_H: f32 = super::SHOT_STRIP_TOTAL_H;
 /// What the ideas to pick from, the versions of a shot, and the pictures of a film being saved want
 /// under the row.
 const PICK_H: f32 = 186.0;
-/// The note box as it stands empty, and the room over it.
-const NOTE_H: f32 = 72.0;
-const OVER_NOTE_H: f32 = 8.0;
+/// The message box as it stands empty, and the room over it.
+const MESSAGE_H: f32 = 72.0;
+const OVER_MESSAGE_H: f32 = 8.0;
 /// The question under the film with its answers on one line, until it was drawn once.
 const QUESTION_H: f32 = 98.0;
 const QUESTION_PLACE: &str = "question-under-film";
@@ -49,8 +49,8 @@ const ABOUT_FITS_H: f32 = 660.0;
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum PanelHas {
     Nothing,
-    /// The note box; the conversation where there is room.
-    Note,
+    /// The message box; the conversation where there is room.
+    Message,
     /// A question, the edit history or something else that has to be read there.
     Talk,
 }
@@ -70,7 +70,7 @@ enum Under {
 #[derive(Clone, Copy, Debug)]
 struct Wants {
     panel: PanelHas,
-    note_h: f32,
+    message_h: f32,
     /// The question between the transport row and the timeline; 0 without one.
     question_h: f32,
     /// The most the picture takes.
@@ -94,15 +94,15 @@ impl Shares {
     fn of(window_h: f32, wants: Wants) -> Self {
         let room = window_h - AROUND_FILM_H - wants.question_h;
         let most_panel = (room - PICTURE_LOW).max(0.0);
-        let note_h = wants.note_h.min(most_panel);
+        let message_h = wants.message_h.min(most_panel);
         let mut panel = match wants.panel {
             PanelHas::Nothing => 0.0,
-            PanelHas::Note => note_h,
-            PanelHas::Talk => TALK_H.min(most_panel).max(note_h),
+            PanelHas::Message => message_h,
+            PanelHas::Talk => TALK_H.min(most_panel).max(message_h),
         };
         let asked = wants.panel_asked.filter(|_| panel > 0.0);
-        if let Some(asked) = asked.filter(|asked| *asked >= note_h + TALK_LOW * 0.5) {
-            panel = asked.max(note_h + TALK_LOW).min(most_panel).max(panel);
+        if let Some(asked) = asked.filter(|asked| *asked >= message_h + TALK_LOW * 0.5) {
+            panel = asked.max(message_h + TALK_LOW).min(most_panel).max(panel);
         }
         let left = room - panel;
         let (mut timeline, most) = match wants.under {
@@ -130,7 +130,7 @@ impl Shares {
         }
         let picture = (left - timeline).min(wants.picture_h);
         let spare = left - timeline - picture;
-        let talks = panel > note_h || (panel > 0.0 && spare >= TALK_LOW);
+        let talks = panel > message_h || (panel > 0.0 && spare >= TALK_LOW);
         if talks {
             panel += spare;
         }
@@ -141,7 +141,7 @@ impl Shares {
         }
     }
 
-    /// The panel has no room for more than the note box and what is asked: Pause and Stop stand
+    /// The panel has no room for more than the message box and what is asked: Pause and Stop stand
     /// at the top of the window.
     fn panel_is_low(self) -> bool {
         self.panel < TALK_H
@@ -152,7 +152,7 @@ impl Shares {
 #[derive(Clone, Copy, Debug, PartialEq)]
 struct Shape {
     panel: PanelHas,
-    note_h: f32,
+    message_h: f32,
     question_h: f32,
     under: std::mem::Discriminant<Under>,
 }
@@ -203,21 +203,21 @@ impl NarrowView {
     }
 }
 
-/// How high the note box is with the room around it, and the question under the film.
+/// How high the message box is with the room around it, and the question under the film.
 fn drawn_heights() -> (f32, f32) {
     let height = |place| place_on_screen(place).map(|at| f32::from(at.size.height).round());
-    let note = height(NOTE_AREA_PLACE).map(|h| h + OVER_NOTE_H + COMPOSER_INSET);
+    let note = height(MESSAGE_AREA_PLACE).map(|h| h + OVER_MESSAGE_H + COMPOSER_INSET);
     (
-        note.unwrap_or(NOTE_H).max(NOTE_H),
+        note.unwrap_or(MESSAGE_H).max(MESSAGE_H),
         height(QUESTION_PLACE).unwrap_or(QUESTION_H),
     )
 }
 
 impl CecilWorkspaceView {
-    /// The question that stands right under the film it is about, over the note box. While the
+    /// The question that stands right under the film it is about, over the message box. While the
     /// versions of a shot are open they have its place.
     fn asks_under_film(&self) -> bool {
-        let asks = self.state.decision.is_some() && self.state.asks_over_note_box();
+        let asks = self.state.decision.is_some() && self.state.asks_over_message_box();
         asks && !self.versions_open()
     }
 
@@ -232,7 +232,7 @@ impl CecilWorkspaceView {
             return PanelHas::Nothing;
         }
         let asks = state.decision.is_some()
-            && !state.asks_over_note_box()
+            && !state.asks_over_message_box()
             && (!state.picks_on_film() || window_h >= PICK_IN_PANEL_H);
         let plan = (state.plan_progress.as_ref()).is_some_and(|plan| plan.awaiting_approval)
             || state.open_steps.contains(PLAN_STEPS_ID);
@@ -245,7 +245,7 @@ impl CecilWorkspaceView {
         if asks || plan || waits || rewinds || side || crate::chat_edits::looks_at_edits(state) {
             PanelHas::Talk
         } else {
-            PanelHas::Note
+            PanelHas::Message
         }
     }
 
@@ -306,7 +306,7 @@ impl CecilWorkspaceView {
         )
     }
 
-    /// Draws once more when the note box or the question turned out higher or lower than the frame
+    /// Draws once more when the message box or the question turned out higher or lower than the frame
     /// was laid out for.
     fn follow_heights(laid_out: (f32, f32), asks: bool) -> impl IntoElement {
         canvas(
@@ -337,13 +337,13 @@ impl CecilWorkspaceView {
         self.stage_origin = (0.0, 0.0);
         let asks = self.asks_under_film();
         let drawn = drawn_heights();
-        let most_question = viewport_h - AROUND_FILM_H - NOTE_H - PICTURE_LOW;
+        let most_question = viewport_h - AROUND_FILM_H - MESSAGE_H - PICTURE_LOW;
         let project = &self.state.project;
         let natural_h = (viewport_w - 2.0 * FILM_SIDE) * project.height.max(1) as f32
             / project.width.max(1) as f32;
         let wants = Wants {
             panel: self.panel_has(viewport_h),
-            note_h: drawn.0,
+            message_h: drawn.0,
             question_h: if asks {
                 drawn.1.min(most_question)
             } else {
@@ -357,7 +357,7 @@ impl CecilWorkspaceView {
         let to = Shares::of(viewport_h, wants);
         let shape = Shape {
             panel: wants.panel,
-            note_h: wants.note_h,
+            message_h: wants.message_h,
             question_h: wants.question_h,
             under: std::mem::discriminant(&wants.under),
         };
@@ -512,7 +512,7 @@ impl CecilWorkspaceView {
         )
     }
 
-    /// The side panel at the foot of the window. In a low window only its note box shows.
+    /// The side panel at the foot of the window. In a low window only its message box shows.
     fn narrow_panel(
         &mut self,
         theme: &CecilTheme,
@@ -526,14 +526,14 @@ impl CecilWorkspaceView {
         if !self.state.drawer_open || h < 1.0 {
             return None;
         }
-        let (note_h, _) = drawn_heights();
+        let (message_h, _) = drawn_heights();
         let low = to.panel_is_low();
-        // The conversation keeps its own room over the edge, so the note box stands at the foot.
+        // The conversation keeps its own room over the edge, so the message box stands at the foot.
         // Under a timeline what is read in the panel starts a little lower.
-        let laid_out_h = if to.panel < note_h + TALK_LOW * 0.5 {
+        let laid_out_h = if to.panel < message_h + TALK_LOW * 0.5 {
             to.panel + TALK_H
         } else if to.timeline > 0.0 {
-            to.panel - OVER_NOTE_H
+            to.panel - OVER_MESSAGE_H
         } else {
             to.panel
         };
@@ -545,9 +545,10 @@ impl CecilWorkspaceView {
             PanelRoom {
                 height: laid_out_h,
                 head: false,
-                note_h: Some(note_h),
+                message_h: Some(message_h),
                 controls: !low,
-                question: !(self.state.asks_over_note_box() || (low && self.state.picks_on_film())),
+                question: !(self.state.asks_over_message_box()
+                    || (low && self.state.picks_on_film())),
             },
             reveal,
             (w, window_h),
@@ -566,7 +567,7 @@ impl CecilWorkspaceView {
             .left_0()
             .right_0()
             .top_0()
-            .h(px(OVER_NOTE_H))
+            .h(px(OVER_MESSAGE_H))
         });
         Some(
             div()
@@ -596,11 +597,11 @@ mod tests {
 
     use super::super::CecilWorkspaceView;
     use super::{
-        AROUND_FILM_H, NOTE_H, PICTURE_LOW, PanelHas, QUESTION_H, SHOTS_H, Shares, Under, Wants,
+        AROUND_FILM_H, MESSAGE_H, PICTURE_LOW, PanelHas, QUESTION_H, SHOTS_H, Shares, Under, Wants,
     };
     use crate::fixtures::fixture;
     use crate::motion::place_on_screen;
-    use crate::slash_menu::NOTE_BOX_PLACE;
+    use crate::slash_menu::MESSAGE_BOX_PLACE;
     use crate::theme::BundledFonts;
 
     /// The windows from the smallest one up: all of one column, and the first with two.
@@ -613,8 +614,8 @@ mod tests {
         (1024.0, 640.0),
     ];
 
-    /// While the agent works, Stop and the note box are in view; while it asks, so are the
-    /// question's answers and the note box, and nothing lies over anything else.
+    /// While the agent works, Stop and the message box are in view; while it asks, so are the
+    /// question's answers and the message box, and nothing lies over anything else.
     #[gpui::test]
     fn stop_the_answers_and_the_note_box_are_in_every_window(cx: &mut gpui::TestAppContext) {
         let working = ["topbar-hold", "topbar-stop", "chat-send"];
@@ -695,11 +696,11 @@ mod tests {
         let last = cx
             .debug_bounds("decision-your-call")
             .expect("the last answer");
-        let note = place_on_screen(NOTE_BOX_PLACE).expect("the note box");
+        let note = place_on_screen(MESSAGE_BOX_PLACE).expect("the message box");
         assert!(last.bottom() <= note.top(), "{last:?} over {note:?}");
     }
 
-    /// The window makes room for a note of many lines as it is typed.
+    /// The window makes room for a message of many lines as it is typed.
     #[gpui::test]
     fn a_long_note_stays_whole_in_the_smallest_window(cx: &mut gpui::TestAppContext) {
         let (view, cx) = cx.add_window_view(|_, cx| {
@@ -718,7 +719,7 @@ mod tests {
             cx.update(|window, cx| window.draw(cx).clear(cx));
         }
         let play = cx.debug_bounds("stage-play").expect("Play");
-        let note = place_on_screen(NOTE_BOX_PLACE).expect("the note box");
+        let note = place_on_screen(MESSAGE_BOX_PLACE).expect("the message box");
         assert!(note.size.height > px(130.0), "{note:?}");
         assert!(
             note.top() >= play.bottom() && note.bottom() <= px(520.0),
@@ -748,34 +749,34 @@ mod tests {
         );
     }
 
-    /// The note box keeps its room in every window; the conversation goes first, then the lanes
+    /// The message box keeps its room in every window; the conversation goes first, then the lanes
     /// under the shots, then the timeline.
     #[test]
     fn a_low_window_gives_up_the_conversation_then_the_lanes() {
         let wants = |panel, question_h| Wants {
             panel,
-            note_h: NOTE_H,
+            message_h: MESSAGE_H,
             question_h,
             picture_h: 342.0,
             under: Under::Timeline(240.0),
             panel_asked: None,
             timeline_asked: None,
         };
-        let small = Shares::of(520.0, wants(PanelHas::Note, 0.0));
-        assert_eq!((small.timeline, small.panel), (SHOTS_H, NOTE_H));
-        let asks = Shares::of(520.0, wants(PanelHas::Note, QUESTION_H));
-        assert_eq!((asks.timeline, asks.panel), (0.0, NOTE_H));
-        let high = Shares::of(1100.0, wants(PanelHas::Note, 0.0));
+        let small = Shares::of(520.0, wants(PanelHas::Message, 0.0));
+        assert_eq!((small.timeline, small.panel), (SHOTS_H, MESSAGE_H));
+        let asks = Shares::of(520.0, wants(PanelHas::Message, QUESTION_H));
+        assert_eq!((asks.timeline, asks.panel), (0.0, MESSAGE_H));
+        let high = Shares::of(1100.0, wants(PanelHas::Message, 0.0));
         assert!(high.timeline == 240.0 && !high.panel_is_low());
         for h in 520..1200 {
-            for panel in [PanelHas::Nothing, PanelHas::Note, PanelHas::Talk] {
+            for panel in [PanelHas::Nothing, PanelHas::Message, PanelHas::Talk] {
                 for question_h in [0.0, QUESTION_H] {
                     let window_h = h as f32;
                     let shares = Shares::of(window_h, wants(panel, question_h));
                     let all = shares.stage + question_h + shares.timeline + shares.panel;
                     assert!((all - window_h).abs() < 0.01, "{h} {panel:?}: {shares:?}");
                     assert!(shares.stage >= AROUND_FILM_H + PICTURE_LOW - 0.01);
-                    assert!(panel == PanelHas::Nothing || shares.panel >= NOTE_H);
+                    assert!(panel == PanelHas::Nothing || shares.panel >= MESSAGE_H);
                 }
             }
         }

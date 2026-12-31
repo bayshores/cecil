@@ -10,7 +10,7 @@ use cecil_agent::making::{Try, Work};
 use gpui::{Context, RenderImage, ScrollHandle, Task, Window, prelude::*};
 
 use super::CecilWorkspaceView;
-use super::note::Note;
+use super::message::ToSend;
 use crate::motion::{MotionSpec, SoftValue, now, since};
 use crate::stage_drawings::{Beside, DrawingsEvent, TriesParts};
 use crate::state::tries::{self, TriesShown, TryTile};
@@ -225,7 +225,7 @@ impl CecilWorkspaceView {
         making.seen = making.seen.max(at);
         let mut shows = shows.unwrap_or_default();
         let before = shows.shown.clone();
-        // The one with a spot on it stays: the note is about that one.
+        // The one with a spot on it stays: the message is about that one.
         let stays = shows.picked || shows.plays || self.state.pointed_spot.is_some();
         if !stays || tries::made(works, &shows.shown).is_none() {
             (shows.picked, shows.beside) = (false, None);
@@ -408,10 +408,10 @@ impl CecilWorkspaceView {
             DrawingsEvent::Use => {
                 if let Some(made) = tries::made(works, &shows.shown) {
                     let words = format!("Use {} and go on from it.", shows.shown.title());
-                    let mut note = Note::new(words, None);
+                    let mut note = ToSend::new(words, None);
                     note.for_agent =
                         format!("Use the drawing \"{}\" and go on from it.", made.name);
-                    self.send_note(note, super::ChatSendIntent::Normal);
+                    self.send_to_agent(note, super::ChatSendIntent::Normal);
                 }
             }
             DrawingsEvent::Show | DrawingsEvent::BackToVideo => {}
@@ -500,7 +500,7 @@ mod tests {
             std::iter::from_fn(|| commands.try_recv().ok()).find_map(|cmd| match cmd {
                 crate::UiCommand::SendChat { text, .. }
                 | crate::UiCommand::QueueChat { text, .. }
-                | crate::UiCommand::SendSpotNote { text, .. } => Some(text),
+                | crate::UiCommand::SendSpotMessage { text, .. } => Some(text),
                 _ => None,
             })
         };
@@ -537,7 +537,7 @@ mod tests {
         with!(|view| view.state.making = vec![four.clone()]);
         press!("try-0");
 
-        // A note about a spot names the drawing, and no moment of the video.
+        // A message about a spot names the drawing, and no moment of the video.
         view.update(cx, |view, cx| {
             view.handle_stage_event(crate::stage::StageEvent::PinSpot(0.25, 0.1), cx);
             view.chat_draft = "looks like a ball".into();

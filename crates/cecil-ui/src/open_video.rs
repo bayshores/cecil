@@ -4,7 +4,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::state::{
     ActivityTurn, AppState, BoardView, ChatMessage, DecisionPayload, EditingQueued, MediaItem,
-    NoteFile, NotesView, PinnedStageNote, PlanProgress, PointedTimelineItem, ProjectMeta,
+    MessageFile, NotesView, PinnedStageNote, PlanProgress, PointedTimelineItem, ProjectMeta,
     QualityCheck, QueuedChatItem, ReactionMark, ReferencePayload, RenderRecord, SceneSummary,
     SideChat, StopCheckpoint, StoryboardShot, StudyingView, TimelineLayer, ViewerComment,
     VoiceState, WorkStep,
@@ -22,7 +22,7 @@ pub struct OpenVideo {
     /// the beginning.
     #[serde(default)]
     pub opened_on_picture: bool,
-    /// The agent app (its name) the open video's last note did not find: nothing works on it.
+    /// The agent app (its name) the open video's last message did not find: nothing works on it.
     pub agent_missing: Option<String>,
     /// What the agent does next, while there is nothing to show; `None` when it was not told.
     #[serde(default)]
@@ -62,7 +62,7 @@ pub struct OpenVideo {
     /// Prompts waiting to run automatically after the current agent turn finishes.
     #[serde(default)]
     pub queued_messages: Vec<QueuedChatItem>,
-    /// The waiting message in the note box now.
+    /// The waiting message in the message box now.
     #[serde(default)]
     pub editing_queued: Option<EditingQueued>,
     pub activity_turns: Vec<ActivityTurn>,
@@ -115,7 +115,7 @@ pub struct OpenVideo {
     /// Layers or Film shots selected on the timeline for `Ask Agent`.
     #[serde(default)]
     pub pointed_items: Vec<PointedTimelineItem>,
-    /// The time range the person pointed at on the timeline (start, end seconds); a note sent
+    /// The time range the person pointed at on the timeline (start, end seconds); a message sent
     /// while it is up is about that range.
     #[serde(default)]
     pub pointed_range: Option<(f64, f64)>,
@@ -126,9 +126,9 @@ pub struct OpenVideo {
     /// picture's width and height); the note is pinned there.
     #[serde(default)]
     pub pointed_spot: Option<(f32, f32)>,
-    /// Pasted files that go with the note being written.
+    /// Pasted files that go with the message being written.
     #[serde(default)]
-    pub note_files: Vec<NoteFile>,
+    pub message_files: Vec<MessageFile>,
     /// Provider key that owns the active chat thread (synced from `ChatThread::app`).
     #[serde(default)]
     pub active_chat_provider: Option<String>,
@@ -225,7 +225,7 @@ impl OpenVideo {
             pointed_range: None,
             song: Default::default(),
             pointed_spot: None,
-            note_files: Vec::new(),
+            message_files: Vec::new(),
             active_chat_provider: None,
             active_chat_has_session: false,
             active_chat_message_count: 0,

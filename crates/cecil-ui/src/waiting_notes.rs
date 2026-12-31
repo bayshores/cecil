@@ -1,4 +1,4 @@
-//! "Up next": the messages that wait for the agent's turn to end, over the note box. Each can be
+//! "Up next": the messages that wait for the agent's turn to end, over the message box. Each can be
 //! edited, taken out, sent at once, and dragged to another place in the line.
 
 use gpui::{

@@ -124,7 +124,7 @@ pub const AGENT_INSTRUCTIONS: &str = concat!(
     "- check finds the same slow zoom shot after shot (repetitive_motion) and 4+ titles in one spot (monotone_caption_layout).\n",
     "- Never wildcard-waive (target:\"*\") off_beat or craft errors: fix the edit instead.\n\n",
     "5-Step Cinema Workflow (First-Try Right):\n",
-    "- Start with status and answer inbox notes first. A person may be watching in the cecil app and can leave notes, approve or undo.\n",
+    "- Start with status and answer the person's messages first. They may be watching in the cecil app and can write to you, approve or undo.\n",
     "- 1) Import footage and audio (project import), then run status, notes brief {ask}, and look mode:\"source\" (usable clip spans, safe zones, speech boundaries, contrast tokens).\n",
     "- 2) Study 2 vetted references into RefDna: library {topic:\"inspire\", search} -> skip doubt:/same frames slop -> save 2 high-richnessScore refs before the first build (name:\"save yt:<a> yt:<b>\", take).\n",
     "- 3) Before any plan, list 12 ideas: look {mode:\"variants\", obvious:\"<the film most agents would make>\", ideas:[{name, on, start, middle, end}]}. cecil draws 4 by chance; sketch those on real frames (the same call with ops), each moved by a GPU program you write (library {topic:\"effects\", name:\"program\"}). The person picks: notes {action:\"tries\", ideas:[\"V1\",\"V3\"]} shows those a viewer would describe to a friend; notes wait {id:\"T1\"}.\n",
@@ -137,7 +137,7 @@ pub const AGENT_INSTRUCTIONS: &str = concat!(
 );
 
 /// Extra instruction paragraph included when `claude/channel` notifications are enabled.
-pub const CHANNEL_INSTRUCTIONS: &str = "Notes from the person watching the cecil dashboard arrive as <channel source=\"cecil\" project=\"…\" note_id=\"N1\">. Read the note, act on it with the cecil tools, then answer with notes {action:\"reply\" or \"resolve\", id, project}. Share-link comments arrive the same way with comment_id; answer them as the line says.";
+pub const CHANNEL_INSTRUCTIONS: &str = "Messages from the person watching the cecil app arrive as <channel source=\"cecil\" project=\"…\" note_id=\"N1\">. Read the message, act on it with the cecil tools, then answer with notes {action:\"reply\" or \"resolve\", id, project}. Share-link comments arrive the same way with comment_id; answer them as the line says.";
 
 const SCHEMA_KEY_ORDER: &[&str] = &[
     "type",
@@ -497,7 +497,7 @@ pub fn default_agent_tools() -> Vec<JsonNode> {
             (
                 "description",
                 JsonNode::s(
-                    "Outline of the open project: layers (code, type, box, anims; read ones counted), direction, step, deck, plan, check counts, inbox notes. No project open: lists projects.",
+                    "Outline of the open project: layers (code, type, box, anims; read ones counted), direction, step, deck, plan, check counts, messages. No project open: lists projects.",
                 ),
             ),
             (
@@ -1484,15 +1484,15 @@ mod tests {
             INSTRUCTIONS_CHAR_LIMIT
         );
         // Catalog hash for the ten cecil tools.
-        assert_eq!(tools_hash(&tools), "d0875d1569242654");
+        assert_eq!(tools_hash(&tools), "0684bb4dc1cd8c28");
         assert!(
             report.definition_tokens <= 5_400,
             "tool list is {} tokens ({} chars), over 5,400 target",
             report.definition_tokens,
             report.definition_chars
         );
-        assert_eq!(report.definition_chars, 10_893);
-        assert_eq!(report.definition_tokens, 5_188);
+        assert_eq!(report.definition_chars, 10_890);
+        assert_eq!(report.definition_tokens, 5_186);
 
         // No em dashes (U+2014) anywhere in instructions or tool definitions.
         assert!(!AGENT_INSTRUCTIONS.contains('\u{2014}'));

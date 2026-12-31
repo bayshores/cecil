@@ -8,9 +8,11 @@ use std::path::{Path, PathBuf};
 use std::process::Stdio;
 use std::time::Duration;
 
-use crate::live_words::{LiveWord, NoteReceiver, claude_input_line, claude_stop_line, next_note};
+use crate::live_words::{
+    LiveWord, MessageReceiver, claude_input_line, claude_stop_line, next_message,
+};
 use crate::tool_target::said_and_target;
-use crate::turn_words::{CHAT_RULES, live_note, with_chat_rules};
+use crate::turn_words::{CHAT_RULES, live_message, with_chat_rules};
 use cecil_store::{ensure_private_dir, write_atomic};
 use regex_lite::Regex;
 use serde::{Deserialize, Serialize};
@@ -81,7 +83,7 @@ impl ProviderKind {
     }
 
     /// Whether cecil can hand this app a note while it works, without stopping it.
-    pub const fn hears_live_notes(self) -> bool {
+    pub const fn hears_live_messages(self) -> bool {
         matches!(self, ProviderKind::ClaudeCode | ProviderKind::Agy)
     }
 
@@ -1035,7 +1037,7 @@ pub async fn run_acp_turn_over_io<W, R, F>(
     prompt: &str,
     mut on_event: F,
     mut cancel_rx: watch::Receiver<bool>,
-    notes: &mut NoteReceiver,
+    notes: &mut MessageReceiver,
 ) -> ProviderTurnResult
 where
     W: AsyncWrite + Unpin,
@@ -1099,7 +1101,7 @@ where
         on_event: &mut F2,
         cancel_rx: &mut watch::Receiver<bool>,
         cancelled: &mut bool,
-        mut notes: Option<&mut NoteReceiver>,
+        mut notes: Option<&mut MessageReceiver>,
     ) -> Result<Value, (Option<i64>, String)>
     where
         W2: AsyncWrite + Unpin,
@@ -1125,11 +1127,11 @@ where
         let mut line = Vec::new();
         loop {
             tokio::select! {
-                note = next_note(&mut notes), if !cancel_sent => {
+                note = next_message(&mut notes), if !cancel_sent => {
                     match note {
                         Some(text) if one_at_a_time => held.push(text),
                         Some(text) => {
-                            let params = prompt_params(session_for_cancel, &live_note(&text));
+                            let params = prompt_params(session_for_cancel, &live_message(&text));
                             let id = send_request(writer, next_id, "session/prompt", params)
                                 .await
                                 .map_err(|e| (None, e))?;
@@ -1198,14 +1200,14 @@ where
                         }
                         if let Some(rx) = notes.as_deref_mut() {
                             while let Ok(word) = rx.try_recv() {
-                                held.extend(word.note());
+                                held.extend(word.message());
                             }
                         }
                         if held.is_empty() || cancel_sent {
                             return Ok(msg.get("result").cloned().unwrap_or(Value::Null));
                         }
                         let text = std::mem::take(&mut held).join("\n\n");
-                        let params = prompt_params(session_for_cancel, &live_note(&text));
+                        let params = prompt_params(session_for_cancel, &live_message(&text));
                         let id = send_request(writer, next_id, "session/prompt", params)
                             .await
                             .map_err(|e| (None, e))?;
@@ -1725,14 +1727,14 @@ fn acp_streamed_error_banner(text: &str) -> Option<String> {
 }
 
 /// Run one turn for any supported provider using native Tokio subprocess I/O. Apps that can hear
-/// the person mid-turn (`ProviderKind::hears_live_notes`) take what arrives in `notes`; what is
+/// the person mid-turn (`ProviderKind::hears_live_messages`) take what arrives in `notes`; what is
 /// still in `notes` afterwards was not read.
 pub async fn run_provider_turn<F>(
     config: &ProviderConfig,
     prompt: &str,
     mut on_event: F,
     mut cancel_rx: watch::Receiver<bool>,
-    notes: &mut NoteReceiver,
+    notes: &mut MessageReceiver,
 ) -> Result<ProviderTurnResult, AgentError>
 where
     F: FnMut(ChatStreamEvent),
@@ -1876,8 +1878,8 @@ where
                     (Some(LiveWord::StopHelper(helper)), Some(pipe)) => {
                         let _ = pipe.write_all(claude_stop_line(&helper).as_bytes()).await;
                     }
-                    (Some(LiveWord::Note(text)), Some(pipe)) => {
-                        let (message, id) = claude_input_line(&live_note(&text));
+                    (Some(LiveWord::Message(text)), Some(pipe)) => {
+                        let (message, id) = claude_input_line(&live_message(&text));
                         if pipe.write_all(message.as_bytes()).await.is_ok() {
                             unread.push(id);
                         }
@@ -2592,7 +2594,7 @@ mod tests {
                             |id: &Value| json!({"id": id, "result": {"stopReason": "end_turn"}});
                         match (prompts.len(), refuses) {
                             (1, _) => tell
-                                .send(LiveWord::Note("make it blue".to_string()))
+                                .send(LiveWord::Message("make it blue".to_string()))
                                 .unwrap(),
                             (2, true) => {
                                 out.push(json!({"id": req["id"], "error": {"code": -32603, "message": "busy"}}));
@@ -2671,7 +2673,7 @@ cat > /dev/null
         .unwrap();
         let (_tx, rx) = watch::channel(false);
         let (tell, mut notes) = mpsc::unbounded_channel();
-        tell.send(LiveWord::Note("make it blue".to_string()))
+        tell.send(LiveWord::Message("make it blue".to_string()))
             .unwrap();
         let turn = run_provider_turn(&cfg, "Build intro", |_| {}, rx, &mut notes);
         let result = tokio::time::timeout(Duration::from_secs(5), turn).await;

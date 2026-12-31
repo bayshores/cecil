@@ -72,8 +72,8 @@ pub(super) fn alone(state: &AppState) -> Vec<Worker> {
         .collect()
 }
 
-/// The agents at work without such a place, who stand on the note box: the one that leads first.
-pub(crate) fn on_note_box(state: &AppState) -> Vec<Worker> {
+/// The agents at work without such a place, who stand on the message box: the one that leads first.
+pub(crate) fn on_message_box(state: &AppState) -> Vec<Worker> {
     let mut all: Vec<&CrewMember> = (at_work(state).into_iter())
         .filter(|agent| agent.working && place_of(state, agent).is_none())
         .filter(|agent| !is_leaving(state, &agent.id))
@@ -214,7 +214,7 @@ struct Stage {
 }
 
 impl Stage {
-    /// Everyone and every note at `beat`.
+    /// Everyone and every message at `beat`.
     fn draw(&self, width: f32, beat: u64, still: bool) -> (Vec<Drawn>, Vec<StripDrawn>) {
         let mut drawn = self.walks.drawn(beat, still);
         let strips = self.strips.draw(&mut drawn, width, beat);
@@ -449,9 +449,9 @@ mod tests {
         let who: Vec<(&str, Who)> = shown.iter().map(|w| (w.id.as_str(), w.who)).collect();
         assert_eq!(who, [("a", Who::Claude), ("d", Who::Agy)]);
         assert_eq!((shown[0].at_secs, shown[0].part), (3.0, (2.0, 4.0)));
-        // The others stand on the note box, the one that leads first.
+        // The others stand on the message box, the one that leads first.
         let on_box = |state: &AppState| -> Vec<String> {
-            let all = on_note_box(state);
+            let all = on_message_box(state);
             all.into_iter().map(|worker| worker.id).collect()
         };
         assert_eq!(on_box(&state), ["b", "c"]);

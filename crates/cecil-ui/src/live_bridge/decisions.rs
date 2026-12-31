@@ -435,7 +435,7 @@ pub(super) async fn answer_decision_live(
 }
 
 /// Answers the question about the storyboard or a new look: a button says which answer it is,
-/// and words from the note box ask for a change.
+/// and words from the message box ask for a change.
 async fn answer_board(
     service: &AgentService,
     target: &DecisionTarget,

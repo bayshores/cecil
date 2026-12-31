@@ -1,7 +1,7 @@
-//! The studio tools a person can add to a note, and the browser that shows them.
+//! The studio tools a person can add to a message, and the browser that shows them.
 //!
 //! The + button in the chat box opens a popover of cards. Each card plays a clip cecil made with
-//! that tool. A click adds the tool to the note as a chip, a second click takes it off.
+//! that tool. A click adds the tool to the message as a chip, a second click takes it off.
 
 use std::cell::RefCell;
 use std::collections::HashMap;

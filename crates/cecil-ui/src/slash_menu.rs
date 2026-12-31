@@ -1,4 +1,4 @@
-//! The commands behind "/" in the chat's note box and in Home's prompt box: what a typed slash
+//! The commands behind "/" in the chat's message box and in Home's prompt box: what a typed slash
 //! finds, what Enter does with it, and the list over the box. The commands themselves are the command palette's
 //! (`overlays::palette_commands`), run by the shell's `run_palette_command`.
 
@@ -11,20 +11,20 @@ use cecil_schema::ApprovalMode;
 
 use crate::motion::{MotionSpec, lerp, place_on_screen, presence_keep, tween, tween_on};
 use crate::overlays::{
-    PALETTE_PICK, PaletteCommand, hold_note, overlay_glass_sheet, palette_commands, picked_fill,
+    PALETTE_PICK, PaletteCommand, hold_message, overlay_glass_sheet, palette_commands, picked_fill,
     sheet_fill, side_question, swarm_goal,
 };
 use crate::reach::Reach;
 use crate::state::AppState;
 use crate::theme::CecilTheme;
 
-/// Where the note box was drawn, for `place_on_screen`.
-pub(crate) const NOTE_BOX_PLACE: &str = "chat-note-box";
+/// Where the message box was drawn, for `place_on_screen`.
+pub(crate) const MESSAGE_BOX_PLACE: &str = "chat-message-box";
 
 const ROW_H: f32 = 48.0;
 const ROW_GAP: f32 = 2.0;
 const PAD: f32 = 6.0;
-/// Between the list and the note box.
+/// Between the list and the message box.
 const OVER_BOX: f32 = 8.0;
 /// Six rows and the top half of the seventh's word, which shows that the list scrolls.
 const MAX_H: f32 = 328.0;
@@ -38,8 +38,8 @@ const TOP_ROOM: f32 = 48.0;
 /// The box the slash is typed in.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum SlashBox {
-    /// The note box of a video's chat.
-    Note,
+    /// The message box of a video's chat.
+    Message,
     /// Home's prompt box, before there is a video.
     Home,
 }
@@ -78,15 +78,15 @@ pub struct SlashRow {
     /// What is typed after the slash.
     pub word: &'static str,
     pub hint: &'static str,
-    /// What `run_palette_command` gets: the id, or "hold" with a note after it.
+    /// What `run_palette_command` gets: the id, or "hold" with a message after it.
     pub run: String,
 }
 
-/// What Enter does with the note box's words.
+/// What Enter does with the message box's words.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum SlashEnter {
-    /// They are a note for the agent, sent as they are.
-    Note,
+    /// They are a message for the agent, sent as they are.
+    Message,
     /// A command, in the words `run_palette_command` takes.
     Run(String),
     /// A command that cannot do anything now, and why.
@@ -103,7 +103,7 @@ pub fn typed_word(command: &PaletteCommand) -> &'static str {
     }
 }
 
-/// The words after the slash, in small letters. `None` when the note is not a slash command: the
+/// The words after the slash, in small letters. `None` when the message is not a slash command: the
 /// slash has to be its first letter, with something other than a space after it.
 fn slash_query(draft: &str) -> Option<String> {
     let typed = draft.strip_prefix('/')?;
@@ -168,8 +168,8 @@ pub fn slash_rows(state: &AppState, typed_in: SlashBox, draft: &str) -> Vec<Slas
         return Vec::new();
     };
     // "/hold keep the logo": the words after it go with the hold.
-    if typed_in == SlashBox::Note
-        && let Some(note) = hold_note(&draft[1..])
+    if typed_in == SlashBox::Message
+        && let Some(note) = hold_message(&draft[1..])
     {
         return vec![SlashRow {
             id: "hold",
@@ -179,7 +179,7 @@ pub fn slash_rows(state: &AppState, typed_in: SlashBox, draft: &str) -> Vec<Slas
         }];
     }
     // "/btw why this song?": the question goes to the side chat.
-    if typed_in == SlashBox::Note
+    if typed_in == SlashBox::Message
         && let Some(question) = side_question(&draft[1..])
     {
         return vec![SlashRow {
@@ -228,21 +228,21 @@ pub fn slash_enter(
 ) -> SlashEnter {
     // Words after "/swarm" are sent like any others.
     if typed_swarm(draft).is_some() {
-        return SlashEnter::Note;
+        return SlashEnter::Message;
     }
     let Some(query) = slash_query(draft) else {
-        return SlashEnter::Note;
+        return SlashEnter::Message;
     };
     let rows = slash_rows(state, typed_in, draft);
     if let Some(row) = lit.and_then(|lit| rows.get(lit)) {
         return SlashEnter::Run(row.run.clone());
     }
-    // A hold with a note after it is typed in full.
-    let in_note = typed_in == SlashBox::Note;
-    if in_note && let Some(note) = hold_note(&draft[1..]) {
+    // A hold with a message after it is typed in full.
+    let in_message = typed_in == SlashBox::Message;
+    if in_message && let Some(note) = hold_message(&draft[1..]) {
         return SlashEnter::Run(format!("hold {note}"));
     }
-    if in_note && let Some(question) = side_question(&draft[1..]) {
+    if in_message && let Some(question) = side_question(&draft[1..]) {
         return SlashEnter::Run(format!("side {question}"));
     }
     let in_full = commands(state, typed_in)
@@ -250,11 +250,11 @@ pub fn slash_enter(
         .find(|command| names(command).any(|name| name == query));
     match in_full {
         Some(command) => SlashEnter::Run(command.id.to_string()),
-        None if in_note && query == "hold" => {
+        None if in_message && query == "hold" => {
             SlashEnter::Say("Agent edits are on hold. Type /release.")
         }
-        None if in_note && query == "release" => SlashEnter::Say("Agent edits are not on hold."),
-        None => SlashEnter::Note,
+        None if in_message && query == "release" => SlashEnter::Say("Agent edits are not on hold."),
+        None => SlashEnter::Message,
     }
 }
 
@@ -324,7 +324,7 @@ pub struct SlashView {
 
 impl SlashView {
     /// What a screen reader says when the list opens, gets shorter or its light moves. The typing
-    /// stays in the note box, so nothing else tells about the list.
+    /// stays in the message box, so nothing else tells about the list.
     pub(crate) fn spoken(&self) -> String {
         let lit = self.lit.min(self.rows.len().saturating_sub(1));
         let Some(row) = self.rows.get(lit) else {
@@ -337,10 +337,10 @@ impl SlashView {
 }
 
 /// How high the list may be: it never reaches the top of the window.
-fn list_height(rows: usize, note_box_top: Option<f32>) -> f32 {
+fn list_height(rows: usize, message_box_top: Option<f32>) -> f32 {
     let all = rows as f32 * (ROW_H + ROW_GAP) - ROW_GAP + 2.0 * PAD;
     let two = 2.0 * ROW_H + ROW_GAP + 2.0 * PAD;
-    let room = note_box_top.map_or(MAX_H, |top| top - OVER_BOX - TOP_ROOM);
+    let room = message_box_top.map_or(MAX_H, |top| top - OVER_BOX - TOP_ROOM);
     all.min(room.clamp(two, MAX_H))
 }
 
@@ -493,11 +493,11 @@ where
 
 #[cfg(test)]
 mod tests {
-    use super::SlashBox::{Home, Note};
+    use super::SlashBox::{Home, Message};
     use super::*;
 
     fn words(state: &AppState, draft: &str) -> Vec<&'static str> {
-        slash_rows(state, Note, draft)
+        slash_rows(state, Message, draft)
             .iter()
             .map(|row| row.word)
             .collect()
@@ -508,7 +508,7 @@ mod tests {
         let state = AppState::demo_populated();
         // The slash alone lists what is used most first, then every other command but "chat", in
         // the palette's order, each as one word.
-        let all = slash_rows(&state, Note, "/");
+        let all = slash_rows(&state, Message, "/");
         assert_eq!(all.len(), palette_commands(&state).len() - 1);
         let first = [
             "render", "side", "swarm", "model", "draft", "auto", "hold", "rewind", "tools",
@@ -537,7 +537,7 @@ mod tests {
         // "Export" is a second name of the render, not only a word of the draft.
         assert_eq!(&words(&state, "/export")[..2], ["render", "draft"]);
         assert_eq!(
-            slash_enter(&state, Note, "/export", None),
+            slash_enter(&state, Message, "/export", None),
             SlashEnter::Run("render".to_string())
         );
         // The whole name works too, for the commands that are typed as one word of it.
@@ -547,7 +547,7 @@ mod tests {
         // Two names for the side chat, each with the question after it.
         for typed in ["/btw why this song?", "/side why this song?"] {
             let asks = SlashEnter::Run("side why this song?".to_string());
-            assert_eq!(slash_enter(&state, Note, typed, None), asks);
+            assert_eq!(slash_enter(&state, Message, typed, None), asks);
         }
         assert_eq!(words(&state, "/btw")[0], "side");
     }
@@ -566,20 +566,26 @@ mod tests {
             "/Users/me/clip.mp4 use this",
             "//",
         ] {
-            assert!(slash_rows(&state, Note, note).is_empty(), "{note:?} opened");
+            assert!(
+                slash_rows(&state, Message, note).is_empty(),
+                "{note:?} opened"
+            );
             assert_eq!(
-                slash_enter(&state, Note, note, None),
-                SlashEnter::Note,
+                slash_enter(&state, Message, note, None),
+                SlashEnter::Message,
                 "{note:?}"
             );
-            assert_eq!(slash_enter(&state, Note, note, Some(0)), SlashEnter::Note);
+            assert_eq!(
+                slash_enter(&state, Message, note, Some(0)),
+                SlashEnter::Message
+            );
         }
     }
 
     #[test]
     fn swarm_takes_the_words_after_it_and_home_lists_only_what_works_there() {
         let state = AppState::demo_populated();
-        for typed_in in [Note, Home] {
+        for typed_in in [Message, Home] {
             // On its own it is a command, which asks for the words.
             let alone = slash_enter(&state, typed_in, "/swarm ", Some(0));
             assert_eq!(alone, SlashEnter::Run("swarm".to_string()));
@@ -589,7 +595,7 @@ mod tests {
             assert_eq!(goal.as_deref(), Some("make a trailer\nwith two songs"));
             assert_eq!(slash_rows(&state, typed_in, typed)[0].id, "swarm");
             let enter = slash_enter(&state, typed_in, typed, Some(0));
-            assert_eq!(enter, SlashEnter::Note);
+            assert_eq!(enter, SlashEnter::Message);
         }
         assert_eq!(typed_swarm("swarm of bees"), None);
         assert_eq!(typed_swarm("/swarms of bees"), None);
@@ -600,7 +606,7 @@ mod tests {
         assert!(slash_rows(&state, Home, "/render").is_empty());
         assert_eq!(
             slash_enter(&state, Home, "/hold keep it", None),
-            SlashEnter::Note
+            SlashEnter::Message
         );
     }
 
@@ -609,45 +615,54 @@ mod tests {
         let mut state = AppState::demo_populated();
         state.held = false;
         let run = |id: &str| SlashEnter::Run(id.to_string());
-        assert_eq!(slash_enter(&state, Note, "/ren", Some(0)), run("render"));
-        assert_eq!(slash_enter(&state, Note, "/re", Some(1)), run("rewind"));
-        // The list was closed: half a command is a note, a whole one still runs.
-        assert_eq!(slash_enter(&state, Note, "/ren", None), SlashEnter::Note);
-        assert_eq!(slash_enter(&state, Note, "/render ", None), run("render"));
+        assert_eq!(slash_enter(&state, Message, "/ren", Some(0)), run("render"));
+        assert_eq!(slash_enter(&state, Message, "/re", Some(1)), run("rewind"));
+        // The list was closed: half a command is a message, a whole one still runs.
         assert_eq!(
-            slash_enter(&state, Note, "/cancel render", None),
+            slash_enter(&state, Message, "/ren", None),
+            SlashEnter::Message
+        );
+        assert_eq!(
+            slash_enter(&state, Message, "/render ", None),
+            run("render")
+        );
+        assert_eq!(
+            slash_enter(&state, Message, "/cancel render", None),
             run("cancel")
         );
 
         // A screen reader hears the lit row and how many the letters found.
         let mut view = SlashView {
-            rows: slash_rows(&state, Note, "/rew"),
+            rows: slash_rows(&state, Message, "/rew"),
             lit: 0,
             scroll: ScrollHandle::new(),
         };
         let rewind = "rewind. Go back to an earlier message.";
         assert_eq!(view.spoken(), format!("{rewind} 1 of 1 command"));
-        view.rows = slash_rows(&state, Note, "/re");
+        view.rows = slash_rows(&state, Message, "/re");
         view.lit = 1;
         assert!(view.spoken().starts_with(&format!("{rewind} 2 of ")));
 
         // A hold takes the words after it along.
         let hold = run("hold keep the logo");
-        assert_eq!(slash_enter(&state, Note, "/hold keep the logo", None), hold);
         assert_eq!(
-            slash_enter(&state, Note, "/Hold keep the logo", Some(0)),
+            slash_enter(&state, Message, "/hold keep the logo", None),
             hold
         );
-        assert_eq!(slash_enter(&state, Note, "/hold", None), run("hold"));
+        assert_eq!(
+            slash_enter(&state, Message, "/Hold keep the logo", Some(0)),
+            hold
+        );
+        assert_eq!(slash_enter(&state, Message, "/hold", None), run("hold"));
         assert!(matches!(
-            slash_enter(&state, Note, "/release", None),
+            slash_enter(&state, Message, "/release", None),
             SlashEnter::Say(_)
         ));
         // On hold the command is "release", and "/hold" must not let the agent go on.
         state.held = true;
-        assert_eq!(slash_enter(&state, Note, "/release", None), run("hold"));
+        assert_eq!(slash_enter(&state, Message, "/release", None), run("hold"));
         assert!(matches!(
-            slash_enter(&state, Note, "/hold", Some(0)),
+            slash_enter(&state, Message, "/hold", Some(0)),
             SlashEnter::Say(_)
         ));
     }

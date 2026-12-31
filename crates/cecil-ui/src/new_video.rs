@@ -698,7 +698,7 @@ pub(crate) fn render_home_page(
             ),
     );
 
-    // The commands behind "/" hang over the prompt box, as they do over a chat's note box.
+    // The commands behind "/" hang over the prompt box, as they do over a chat's message box.
     let on_slash = on_event.cloned();
     root = root.child(
         div()

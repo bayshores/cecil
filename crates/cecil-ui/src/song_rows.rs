@@ -1,6 +1,6 @@
 //! The music row opened into the song's four parts: what is heard of each, and why the agent
 //! changed it. A press on a part's name plays that part alone, a drag along a row points at a
-//! stretch of it for a note. What the shell does with a press is in `shell_song.rs`.
+//! stretch of it for a message. What the shell does with a press is in `shell_song.rs`.
 
 use std::collections::BTreeMap;
 
@@ -53,7 +53,7 @@ pub struct SongView {
     pub alone: Option<SongPart>,
     /// The song plays as recorded until this second.
     pub original_until: Option<f64>,
-    /// Until then it plays this file instead: the remix as it was before the last note.
+    /// Until then it plays this file instead: the remix as it was before the last message.
     pub before: Option<String>,
     /// What the pointed range is about, when it was pointed at on the big picture.
     #[serde(default)]
@@ -75,7 +75,7 @@ pub enum SongAbout {
 }
 
 impl SongView {
-    /// The part, or the song, a note on the pointed range is about.
+    /// The part, or the song, a message on the pointed range is about.
     pub fn about_name(&self) -> Option<&'static str> {
         match (&self.about, self.pointed) {
             (Some(SongAbout::Original), _) => Some("Original"),
@@ -308,7 +308,7 @@ where
             let point = move |on: &F, window: &mut Window, cx: &mut App| {
                 let (start, end) = range;
                 on(TimelineEvent::PointPart { part, start, end }, window, cx);
-                on(TimelineEvent::NoteRange, window, cx);
+                on(TimelineEvent::WriteAboutRange, window, cx);
             };
             let point_by_key = point;
             let why: SharedString = mark.why.clone().into();
@@ -507,7 +507,7 @@ where
                 PRESS.with(|slot| slot.set(None));
                 on_up(
                     if press.dragged {
-                        TimelineEvent::NoteRange
+                        TimelineEvent::WriteAboutRange
                     } else {
                         TimelineEvent::SeekTo(press.secs)
                     },

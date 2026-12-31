@@ -194,7 +194,7 @@ async fn a_queued_message_that_cannot_be_sent_stays_queued() {
         .create_thread(&desk.service, ProviderKind::ClaudeCode, Some(&desk.project))
         .await
         .expect("thread");
-    // The note refuses a range without length, so this message cannot be saved.
+    // The saved note refuses a range without length, so this message cannot be saved.
     let item = chat
         .enqueue_message(
             &desk.service,
@@ -275,9 +275,9 @@ async fn a_waiting_message_that_cannot_be_taken_out_says_why() {
     assert_eq!(error_of(&told), None);
 }
 
-/// Only the end of a chat turn sends the queue, so a note waits there for nobody else.
+/// Only the end of a chat turn sends the queue, so a message waits there for nobody else.
 #[tokio::test]
-async fn a_note_does_not_queue_behind_another_agents_call() {
+async fn a_message_does_not_queue_behind_another_agents_call() {
     let mut desk = Desk::new("outside").await;
     let crew = desk.service.crew();
     let on = Some(desk.project.as_str());
@@ -339,9 +339,9 @@ async fn a_new_message_that_cannot_be_sent_goes_back_into_the_chat_box() {
     assert!(error_of(&told).is_some(), "{told:?}");
     assert_eq!(given_back(&told), ["one too many"]);
 
-    // The note refuses a range without length.
+    // The saved note refuses a range without length.
     let told = desk
-        .run(UiCommand::SendRangeNote {
+        .run(UiCommand::SendRangeMessage {
             text: "warmer".to_string(),
             start: 0.5,
             end: 0.5,
@@ -795,7 +795,7 @@ async fn a_waiting_storyboard_plays_in_place_of_the_project() {
     let (seen, film) = sync(desk.run(UiCommand::KeepShareLinks).await);
     let mut window = AppState::demo_empty_1s();
     seen.apply_to(&mut window);
-    assert!(window.shows_storyboard_film() && window.asks_over_note_box());
+    assert!(window.shows_storyboard_film() && window.asks_over_message_box());
     // Of the engine's long ask only the agent's own question is there.
     let about = window
         .decision
@@ -916,7 +916,7 @@ async fn a_waiting_storyboard_plays_in_place_of_the_project() {
     seen.apply_to(&mut window);
     assert!(window.board.is_none() && own.scenes[0].layers.len() == 2);
 
-    // The rough cut asks as the storyboard does: over the note box, in plain words.
+    // The rough cut asks as the storyboard does: over the message box, in plain words.
     let now = desk.service.store().get_project(&pid).await.unwrap();
     let rev = now.expect("the project").revision;
     let rough = move |state: &mut AgentState| {
@@ -932,7 +932,7 @@ async fn a_waiting_storyboard_plays_in_place_of_the_project() {
     let (seen, _) = sync(desk.run(UiCommand::KeepShareLinks).await);
     seen.apply_to(&mut window);
     let asked = window.decision.clone().expect("the rough cut's question");
-    assert!(asked.kind == DecisionKind::RoughCut && window.asks_over_note_box());
+    assert!(asked.kind == DecisionKind::RoughCut && window.asks_over_message_box());
     assert!(!format!("{asked:?}").contains("(C4)"), "{asked:?}");
     let yes = UiCommand::AnswerDecision {
         target: asked.target,
@@ -1133,7 +1133,7 @@ async fn missing_material_is_asked_with_answers_to_click() {
         always: false,
         note: note.map(str::to_string),
     };
-    let file = NoteFile {
+    let file = MessageFile {
         name: "bell.mp4".into(),
         src: "/api/media/bell.mp4".into(),
     };
@@ -1244,12 +1244,12 @@ async fn swarm_from_home_is_one_message_and_names_nothing() {
     );
 }
 
-/// The helper that has the shot gets the note, and the chat keeps the words. Once it is done the
+/// The helper that has the shot gets the message, and the chat keeps the words. Once it is done the
 /// note waits like any other.
 #[tokio::test]
-async fn a_note_for_a_helper_goes_past_the_agent_that_leads() {
+async fn a_message_for_a_helper_goes_past_the_agent_that_leads() {
     use cecil_agent::helpers::{HelperNews, HelperState};
-    let mut desk = Desk::new("helper-note").await;
+    let mut desk = Desk::new("helper-message").await;
     let service = desk.service.clone();
     let chat = service.chat();
     let thread = chat
@@ -1282,7 +1282,7 @@ async fn a_note_for_a_helper_goes_past_the_agent_that_leads() {
     let mut live = service.crew().snapshot().live.into_iter();
     let helper = live.find(|agent| agent.role.is_some()).expect("the helper");
     let tell = || {
-        UiCommand::TellHelper(HelperNote {
+        UiCommand::TellHelper(HelperMessage {
             agent: helper.agent_id.clone(),
             text: "Make the lamp blue".to_string(),
             frame_time: Some(0.5),

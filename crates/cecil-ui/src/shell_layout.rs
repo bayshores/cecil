@@ -14,7 +14,7 @@ use crate::stage::{
 use crate::theme::{Breakpoint, CecilTheme, Geometry};
 use crate::topbar::PanelIs;
 
-/// The least height of the side panel beside the film: its head, a message and the note box.
+/// The least height of the side panel beside the film: its head, a message and the message box.
 const PANEL_BESIDE_FILM_MIN_H: f32 = 340.0;
 /// The panel ends with the film, over a timeline as wide as the window, only where a question
 /// with all its answers fits beside the film; in a lower window it takes the full height.
@@ -67,7 +67,7 @@ impl CecilWorkspaceView {
                 self.state.panel_sizes.timeline_height = Some(clamped);
             }
             PanelResizeKind::StackedDrawerHeight => {
-                // The layout keeps the note box and the picture their room (`shell_narrow.rs`).
+                // The layout keeps the message box and the picture their room (`shell_narrow.rs`).
                 self.state.panel_sizes.stacked_drawer_height = Some(next.clamp(0.0, body_h));
             }
         }
@@ -156,7 +156,7 @@ impl CecilWorkspaceView {
             show_safe_area: self.show_safe_area,
             show_grid: self.show_grid,
             show_bounds: self.show_bounds,
-            pin_armed: self.comment_on_frame || crate::spot_note::can_pick(&self.state),
+            pin_armed: self.comment_on_frame || crate::spot_message::can_pick(&self.state),
             redo_popover_t,
             frame_size: self.stage_frame_size.clone(),
             frame_place: self.stage_frame_place.clone(),
@@ -255,7 +255,7 @@ impl CecilWorkspaceView {
         let timeline_h = timeline_h * row_shown;
         // What is in the panel stays where it is while the film grows over it.
         let panel_h = if across {
-            // The room under the note box lies below the film, so both end on one line. An empty
+            // The room under the message box lies below the film, so both end on one line. An empty
             // video has no row under it: the panel reaches the window's edge.
             let below = TRANSPORT_BELOW_H - Geometry::PANEL_PAD;
             let ends_with_film = (viewport_h - timeline_h - below * row_shown).max(200.0);
@@ -401,7 +401,7 @@ impl CecilWorkspaceView {
                 PanelRoom {
                     height: panel_h,
                     head: true,
-                    note_h: None,
+                    message_h: None,
                     controls: true,
                     question: true,
                 },

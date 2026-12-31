@@ -130,7 +130,7 @@ pub fn render_panel_question(
     decision: &DecisionPayload,
     pictures: &crate::quick_ask::Pictures,
     theme: &CecilTheme,
-    note_focused: bool,
+    message_focused: bool,
     on_event: &StageEventHandler,
 ) -> Div {
     if matches!(
@@ -254,8 +254,8 @@ pub fn render_panel_question(
     let reject = worded(&decision.reject_label, "Redo");
     let on_note = on_event.clone();
     let note = crate::cinema::slab(crate::cinema::SlabTone::Shade, theme)
-        .id("decision-note-input")
-        .debug_selector(|| "decision-note-input".to_string())
+        .id("decision-message-input")
+        .debug_selector(|| "decision-message-input".to_string())
         .w_full()
         .min_h(px(44.0))
         .rounded(px(12.0))
@@ -265,11 +265,11 @@ pub fn render_panel_question(
         .items_center()
         .cursor_text()
         .text_size(px(14.0))
-        .on_click(move |_, _, _| on_note(StageEvent::FocusDecisionNote))
+        .on_click(move |_, _, _| on_note(StageEvent::FocusDecisionMessage))
         .child(render_editable_line(
-            &decision.note_text,
+            &decision.message_text,
             "Add a message",
-            note_focused,
+            message_focused,
             ink,
             theme,
         ));
@@ -278,12 +278,14 @@ pub fn render_panel_question(
         .child(answer(
             "decision-approve".into(),
             primary,
-            StageEvent::ApproveDecision { with_note: false },
+            StageEvent::ApproveDecision {
+                with_message: false,
+            },
         ))
         .child(answer(
             "decision-secondary".into(),
             second,
-            StageEvent::ApproveDecision { with_note: true },
+            StageEvent::ApproveDecision { with_message: true },
         ))
         .child(answer(
             "decision-stop-reject".into(),
@@ -345,10 +347,10 @@ pub(crate) fn ways_out(
 pub(crate) const THANKS: &str = "Thanks, I'll use what you picked.";
 
 /// What stands in a question's place once the person wrote to it, until the agent answers.
-const GOT_NOTE: &str = "Got your message. I'm on it.";
+const GOT_MESSAGE: &str = "Got your message. I'm on it.";
 
 /// The question about the storyboard, or about a look it did not have: what it is about, the
-/// question, the yes, and the other answers on one line. The note box under it is one more. In a
+/// question, the yes, and the other answers on one line. The message box under it is one more. In a
 /// low place (`low`) all the answers stand on one line.
 pub(crate) fn board_question(
     decision: &DecisionPayload,
@@ -363,7 +365,7 @@ pub(crate) fn board_question(
             .text_color(crate::cinema::ink(theme))
             .text_size(px(if low { 18.0 } else { 24.0 }))
             .font_weight(FontWeight::SEMIBOLD)
-            .child(crate::reach::says(GOT_NOTE));
+            .child(crate::reach::says(GOT_MESSAGE));
     }
     let press = |index: usize| {
         let on_event = on_event.clone();
@@ -430,7 +432,7 @@ pub(crate) fn board_question(
 pub(crate) const EXPORT_ANYWAY: &str = "Export anyway";
 
 /// The answers to a permission question, in the order Tab reaches them: Allow, then Always allow
-/// and Deny on one line. There is no note box: the chat explains a no. "Never" is in Settings.
+/// and Deny on one line. There is no message box: the chat explains a no. "Never" is in Settings.
 /// A question cecil always asks has no Always allow (its `secondary_label` is `None`).
 fn approval_answers(
     decision: &DecisionPayload,
@@ -463,7 +465,9 @@ fn approval_answers(
         .child(
             crate::cinema::button("decision-approve", yes, theme)
                 .answer()
-                .on_click(press(StageEvent::ApproveDecision { with_note: false })),
+                .on_click(press(StageEvent::ApproveDecision {
+                    with_message: false,
+                })),
         )
         .child(
             div()
@@ -965,7 +969,7 @@ mod tests {
     }
 
     #[gpui::test]
-    fn an_approval_has_three_answers_and_no_note_box(cx: &mut gpui::TestAppContext) {
+    fn an_approval_has_three_answers_and_no_message_box(cx: &mut gpui::TestAppContext) {
         for (kind, always) in [
             (DecisionKind::Approval, true),
             // A question cecil always asks: no Always allow.
@@ -982,7 +986,7 @@ mod tests {
                 watched_index: 0,
                 span_start_secs: None,
                 span_end_secs: None,
-                note_text: String::new(),
+                message_text: String::new(),
                 primary_label: String::new(),
                 secondary_label: always.then(|| "Always allow".to_string()),
                 reject_label: None,
@@ -1003,8 +1007,8 @@ mod tests {
             view.update_in(cx, |view, window, cx| window.focus(&view.focus, cx));
             cx.run_until_parked();
 
-            let note_box = cx.debug_bounds("decision-note-input").is_some();
-            assert_eq!(note_box, kind == DecisionKind::Stop, "{kind:?}");
+            let message_box = cx.debug_bounds("decision-message-input").is_some();
+            assert_eq!(message_box, kind == DecisionKind::Stop, "{kind:?}");
             if kind == DecisionKind::Stop {
                 continue;
             }
@@ -1024,10 +1028,14 @@ mod tests {
                 matches!(
                     sent.as_slice(),
                     [
-                        StageEvent::ApproveDecision { with_note: false },
+                        StageEvent::ApproveDecision {
+                            with_message: false
+                        },
                         StageEvent::AlwaysAllowDecision,
                         StageEvent::RejectDecision,
-                        StageEvent::ApproveDecision { with_note: false },
+                        StageEvent::ApproveDecision {
+                            with_message: false
+                        },
                     ]
                 ),
                 "{sent:?}"

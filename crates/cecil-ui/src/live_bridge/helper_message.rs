@@ -1,13 +1,13 @@
-//! A note about a part that a helper works on goes to that helper.
+//! A message about a part that a helper works on goes to that helper.
 
 use cecil_agent::helpers::HelperNews;
 
 use super::chat::{Outgoing, give_back, queue, with_frame_tag};
 use super::*;
 
-/// A note for helper `agent`, and what it points at.
+/// A message for helper `agent`, and what it points at.
 #[derive(Clone, Debug, PartialEq)]
-pub struct HelperNote {
+pub struct HelperMessage {
     pub agent: String,
     pub text: String,
     pub frame_time: Option<f64>,
@@ -17,7 +17,7 @@ pub struct HelperNote {
 
 /// Gives `note` to its helper. One that ended meanwhile leaves it to the agent that leads, like
 /// any other note.
-pub(super) async fn tell(ctx: &mut CommandCtx<'_>, note: &HelperNote) {
+pub(super) async fn tell(ctx: &mut CommandCtx<'_>, note: &HelperMessage) {
     let message = Outgoing {
         text: &note.text,
         frame_time: note.frame_time,
