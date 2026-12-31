@@ -46,7 +46,7 @@ pub use dashboard_state::{
     ApprovalRequest, ApprovalResult, ApprovedRunReply, DRAW_PICTURE, DashboardEvent,
     DashboardStateStore, EVENTS_KEPT, FILM_APP, FILM_RISKY, FILM_SITE, FINAL_RENDER, GO_ON,
     HoldState, LARGE_IMPORT, LISTEN, NOT_SEEN, RUNTIME_FILE_MAX_BYTES, RUNTIME_VERSION,
-    RuntimeInfo, VIA_AUTO, is_alive, read_runtime_file, write_runtime_file,
+    RuntimeInfo, VIA_AUTO, WATCH, is_alive, read_runtime_file, write_runtime_file,
 };
 pub use dna_cache::{load_ref_dna, ref_dna_path, save_ref_dna};
 pub use error::{StoreError, StoreResult};

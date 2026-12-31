@@ -117,6 +117,12 @@ fn plain_question(kinds: &[&str], facts: &Value) -> Option<String> {
                 "{who} can't hear. Okay to send the sound of this video to Gemini so it can listen?"
             ))
         }
+        ["watch"] => {
+            let who = if yes("deaf") { "Claude" } else { "Your agent" };
+            Some(format!(
+                "{who} can't watch video. Okay to send this one to Gemini so it can watch it for {who}?"
+            ))
+        }
         ["film-risky"] => {
             let press = format!(
                 "Press {} on {}?",

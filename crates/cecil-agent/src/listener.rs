@@ -1,10 +1,12 @@
 //! `look {mode:"audio", ask:"<question>"}`: an agent whose model hears nothing asks one that does.
+//! `look {mode:"video", ask}`: one whose model cannot watch asks the same one, with the picture too.
 //!
-//! cecil makes one stretch of the video's sound and gives it with the question to a model of
-//! Antigravity, for one turn. That turn gets no tool, no file and no other word of the video, and
-//! is ended when it reaches for one. The person is asked once per video, because the sound leaves
-//! this Mac. What cecil measured stands beside what the model heard: its times are rough, and
-//! whether a sound is right is for the person to say.
+//! cecil makes one stretch of the video's sound (and its stills, `watcher`) and gives it with the
+//! question to a model of Antigravity, for one turn. That turn gets no tool, no file and no other
+//! word of the video, and is ended when it reaches for one. The person is asked once per video for
+//! the sound and once for the video, because it leaves this Mac. What cecil measured stands beside
+//! what the model heard: its times are rough there, and whether something is right is for the
+//! person to say.
 
 use std::collections::{BTreeMap, VecDeque};
 use std::path::{Path, PathBuf};
@@ -14,7 +16,7 @@ use std::time::Duration;
 
 use cecil_schema::{Document, Scene};
 use cecil_store::usage::{StartedBy, UsageApp, WorkKind};
-use cecil_store::{AgentCodes, LISTEN};
+use cecil_store::{AgentCodes, LISTEN, WATCH};
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 use tokio::sync::{mpsc, watch};
@@ -24,7 +26,7 @@ use crate::call_work::{CallWork, Tool};
 use crate::crew::{CallHints, CrewMember, Leaves};
 use crate::provider_models::{BinaryKey, ModelCache, ModelListEntry, ask_models, now_secs};
 use crate::providers::{
-    ChatStreamEvent, McpServerSpec, ProviderConfig, ProviderKind, ProviderToolsMode,
+    ChatStreamEvent, Given, McpServerSpec, ProviderConfig, ProviderKind, ProviderToolsMode,
     run_provider_turn,
 };
 use crate::types::{AgentError, CallerContext, ToolResponse, ToolVerb};
@@ -184,11 +186,11 @@ fn alone(env: &BTreeMap<String, String>, folder: &Path) -> BTreeMap<String, Stri
     env
 }
 
-/// One turn of `ear` with the sound and the question.
+/// One turn of `ear` with what it hears and watches, and the question.
 async fn listen(
     ear: &Ear,
     env: &BTreeMap<String, String>,
-    sound: Vec<u8>,
+    given: Given,
     asked: &str,
     mut tell: impl FnMut(&ChatStreamEvent),
 ) -> Result<String, String> {
@@ -208,7 +210,7 @@ async fn listen(
         watches_video: false,
         side_chat: false,
         helpers: 0,
-        hears: Some(Arc::new(sound)),
+        given: Some(Arc::new(given)),
         env_overrides: alone(env, &folder),
     };
     let (stop, stopped) = watch::channel(false);
@@ -249,8 +251,10 @@ fn asked(input: &Value) -> Result<Option<&str>, AgentError> {
     }
 }
 
-/// One call for the sound of the video, with all it needs.
-pub(crate) struct SoundCall<'a> {
+/// One call for the sound of the video, or for the whole of it, with all it needs.
+pub(crate) struct AskCall<'a> {
+    /// The picture is asked about too.
+    pub watches: bool,
     pub svc: &'a AgentService,
     pub caller: &'a CallerContext,
     pub project: &'a str,
@@ -274,7 +278,26 @@ struct ReadyEar {
     env: BTreeMap<String, String>,
 }
 
-impl SoundCall<'_> {
+/// The question of a call for the whole video. Without one the agent gets the file itself.
+pub(crate) fn asks_a_watcher(input: &Value) -> bool {
+    matches!(asked(input), Ok(Some(_)) | Err(_))
+}
+
+impl AskCall<'_> {
+    /// What a model that watches says about the video.
+    pub(crate) async fn watch(&self) -> Result<ToolResponse, AgentError> {
+        let ask = asked(self.input)?.unwrap_or_default();
+        let ready = match self.ready().await? {
+            Ready::Waits(answer) => return Ok(*answer),
+            ready => ready,
+        };
+        let data = json!({ "mode": "video", "project": self.project, "rev": self.rev, "scene": self.scene.id });
+        let mut answer = ToolResponse::ok(data, String::new());
+        self.add_heard(ask, ready, &mut answer).await?;
+        answer.text = answer.text.trim_start().to_string();
+        Ok(answer)
+    }
+
     /// The picture and the numbers of the sound and, with `ask`, what a model that hears says.
     pub(crate) async fn look(&self) -> Result<ToolResponse, AgentError> {
         let ask = asked(self.input)?;
@@ -306,7 +329,7 @@ impl SoundCall<'_> {
         let span = crate::review::stretch(self.input, self.scene)?.unwrap_or(whole);
         if span.1 - span.0 > MOST_SECONDS {
             return Err(AgentError::InvalidInput(format!(
-                "one question is about {MOST_SECONDS} s of sound or less: give from and to."
+                "one question is about {MOST_SECONDS} s or less: give from and to."
             )));
         }
         Ok(span)
@@ -341,14 +364,33 @@ impl SoundCall<'_> {
             Ok(ear) => ear,
             Err(why) => return Ok(Ready::Nobody(why)),
         };
-        let mut question = crate::approvals::ask(
-            LISTEN,
-            "sending sound of this video to a model that can hear it (Gemini, in Antigravity)",
-            Some(vec![APP.as_str().to_string()]),
-        );
+        let to_app = vec![APP.as_str().to_string()];
+        let known = svc.dashboard_state();
+        // A yes to the whole video is one to its sound. A yes to the sound is none to the picture.
+        if !self.watches && known.person_allowed(self.project, WATCH, &to_app) {
+            return Ok(Ready::Ear(Box::new(ReadyEar { ear, env })));
+        }
+        let (kind, what) = match self.watches {
+            true => (
+                WATCH,
+                "sending picture and sound of this video to a model that can watch it (Gemini, in Antigravity)",
+            ),
+            false => (
+                LISTEN,
+                "sending sound of this video to a model that can hear it (Gemini, in Antigravity)",
+            ),
+        };
+        let mut question = crate::approvals::ask(kind, what, Some(to_app));
         let app = (self.caller.client.as_deref()).and_then(ProviderKind::parse);
         question.spec = Some(json!({ "deaf": app == Some(ProviderKind::ClaudeCode) }));
-        let after = "Nothing was sent yet. look {mode:\"audio\"} without ask shows what cecil measures by itself.";
+        let after = match self.watches {
+            true => {
+                "Nothing was sent yet. look {mode:\"review\"} shows you stills of the same video."
+            }
+            false => {
+                "Nothing was sent yet. look {mode:\"audio\"} without ask shows what cecil measures by itself."
+            }
+        };
         let project = Some(self.project);
         let (caller, input) = (self.caller, self.input);
         let waits = crate::record_ask::person_allows(
@@ -380,20 +422,34 @@ impl SoundCall<'_> {
         match said {
             Ok((name, heard)) => {
                 let (from, to) = self.span()?;
-                answer.text.push_str(&format!(
-                    "\n{name} listened to {from:.1}-{to:.1} s (its seconds count from {from:.1}) and says:\n{heard}\nIts times can be off by a second: take them from the sharp starts above. It names sounds; whether one is right is for the person's ear."
-                ));
+                let says = match self.watches {
+                    true => format!(
+                        "\n{name} watched {from:.1}-{to:.1} s and says (its times are the video's):\n{heard}\nIt names what happens; whether the video is good is for the person to say."
+                    ),
+                    false => format!(
+                        "\n{name} listened to {from:.1}-{to:.1} s (its seconds count from {from:.1}) and says:\n{heard}\nIts times can be off by a second: take them from the sharp starts above. It names sounds; whether one is right is for the person's ear."
+                    ),
+                };
+                answer.text.push_str(&says);
                 answer.data["heard"] = json!({ "by": name, "text": heard });
                 // Of a call the person allowed, the agent is told the first line.
                 if self.caller.approved.is_some() {
                     let heard = heard.split_whitespace().collect::<Vec<_>>().join(" ");
+                    let did = if self.watches { "saw" } else { "heard" };
                     let first =
-                        format!("{name} heard (the same call again has all of it): {heard}\n");
+                        format!("{name} {did} (the same call again has all of it): {heard}\n");
                     answer.text.insert_str(0, &first);
                 }
             }
             Err(why) => {
-                let note = format!("\nNobody listened: {why}. Above is what cecil measured.");
+                let note = match self.watches {
+                    true => format!(
+                        "\nNobody watched: {why}. look {{mode:\"review\"}} shows you stills, and {{mode:\"audio\"}} what cecil measured of the sound."
+                    ),
+                    false => {
+                        format!("\nNobody listened: {why}. Above is what cecil measured.")
+                    }
+                };
                 answer.text.push_str(&note);
                 answer.data["heard"] = Value::Null;
             }
@@ -410,20 +466,37 @@ impl SoundCall<'_> {
         let layer = crate::sound_sheet::asked_layer(self.doc, self.codes, self.input)?;
         let (samples, rate) =
             crate::sound_sheet::stretch_sound(svc, self.scene, layer, span).await?;
-        if samples.iter().all(|level| level.abs() < 0.0005) {
+        let silent = samples.iter().all(|level| level.abs() < 0.0005);
+        if silent && !self.watches {
             return Ok(Err("nothing sounds here".to_string()));
         }
-        let sound = wav(&samples, rate);
-        let asked = question(ask, span.1 - span.0);
+        let sound = (!silent).then(|| wav(&samples, rate));
+        // The app shows who watches while its stills are drawn.
+        let shown = self.show(ask, ear, span.0);
+        let stills = match self.watches {
+            true => match crate::watcher::stills(svc, self.doc, self.scene, span).await {
+                Ok(stills) => Some(stills),
+                Err(error) => {
+                    svc.crew().helper_left(svc, &shown.0, Leaves::AtOnce);
+                    return Err(error);
+                }
+            },
+            false => None,
+        };
+        let asked = match &stills {
+            Some(made) => crate::watcher::question(ask, span, made.a_second, !silent),
+            None => question(ask, span.1 - span.0),
+        };
         let mut key = Sha256::new();
-        key.update(&sound);
+        key.update(sound.as_deref().unwrap_or_default());
+        key.update(stills.as_ref().map_or("", |made| &made.key));
         key.update(format!("{:?} {:?} {asked}", ear.model, ear.effort));
         let key = format!("{:x}", key.finalize());
         let _turn = svc.heard_before().turn.lock().await;
         if let Some(heard) = svc.heard_before().get(&key) {
+            svc.crew().helper_left(svc, &shown.0, Leaves::Done);
             return Ok(Ok((ear.name.clone(), heard)));
         }
-        let shown = self.show(ask, ear, span.0);
         // Its tokens count for this video.
         let tell = |event: &ChatStreamEvent| {
             svc.usage().from_run(APP, Some(self.project), event);
@@ -437,14 +510,18 @@ impl SoundCall<'_> {
                 svc.usage().called(&log, None, Some(self.project), work);
             }
         };
-        let heard = listen(ear, &ready.env, sound, &asked, tell).await;
+        let given = Given {
+            picture: stills.map(|made| made.file),
+            sound,
+        };
+        let heard = listen(ear, &ready.env, given, &asked, tell).await;
         let (id, member) = shown;
         if let Ok(heard) = &heard {
             let first = heard.lines().next().unwrap_or_default().trim();
             svc.crew().helper_says(&member, first);
             let said = json!({ "heard": first });
             let project = Some(self.project);
-            (svc.crew()).record_call(&member, project, "listen", None, true, Some(&said));
+            (svc.crew()).record_call(&member, project, self.job(), None, true, Some(&said));
         }
         let how = match heard {
             Ok(_) => Leaves::Done,
@@ -455,6 +532,11 @@ impl SoundCall<'_> {
             svc.heard_before().keep(key, heard.clone());
             (ear.name.clone(), heard)
         }))
+    }
+
+    /// What the app calls this work.
+    fn job(&self) -> &'static str {
+        if self.watches { "watch" } else { "listen" }
     }
 
     /// The app shows who listens, at the seconds it listens to. Gives its id and who it is.
@@ -472,7 +554,10 @@ impl SoundCall<'_> {
             project,
         );
         let work = CallWork {
-            tool: Tool::Headphones,
+            tool: match self.watches {
+                true => Tool::Magnifier,
+                false => Tool::Headphones,
+            },
             layers: (self.input["layer"].as_str().into_iter())
                 .map(str::to_string)
                 .collect(),
@@ -489,7 +574,7 @@ impl SoundCall<'_> {
             work: Some(&work),
         };
         svc.crew()
-            .presence_start(svc, &member, project, "listen", hints);
+            .presence_start(svc, &member, project, self.job(), hints);
         (id, member)
     }
 }

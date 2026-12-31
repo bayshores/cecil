@@ -23,11 +23,11 @@ use cecil_render_gpu::look::{
     CheckProxyManager, CropRect, LookCanvas, LookTile, POSTER_CACHE_BYTES, POSTER_SAMPLES,
     POSTER_WIDTH, PosterGenerator, TILE_LONG_EDGE, ZOOM_EDGE, ZoomGridSpec, compose_sheet,
     compose_strip, compose_zoom, even_times, frames_are_empty, measure_poster_stats, middle_times,
-    pick_representative_poster, render_single_frame, tile_size,
+    pick_representative_poster, render_single_frame,
 };
 use cecil_render_gpu::shot_detect::{ShotDetectionOptions, StreamingShotDetector};
 use cecil_render_gpu::{
-    CompositorFrameRenderer, FfmpegPipeConfig, GpuCompositor, RenderError, RenderFrameOptions,
+    CompositorFrameRenderer, FfmpegPipeConfig, GpuCompositor, RenderFrameOptions,
 };
 use cecil_schema::{Document, LayerType, Scene};
 use cecil_store::{AgentCodes, AgentState, CHECK_PROXY_LIMIT_BYTES, CachePruner, MediaLibrary};
@@ -77,75 +77,7 @@ pub const LOOK_MODES: [&str; 30] = [
     "video",
 ];
 
-/// Render a list of `(time_secs)` samples using `GpuCompositor`.
-pub(crate) fn render_times(
-    media: &StageMedia,
-    doc: &Document,
-    scene: &Scene,
-    times: &[f64],
-    long_edge: u32,
-    transparent: bool,
-) -> Result<(Vec<RgbaFrameBuffer>, u32, u32), RenderError> {
-    let (w, h, _) = tile_size(scene.width, scene.height, long_edge);
-    let opts = RenderFrameOptions {
-        fps: doc.fps.map(|r| r.as_f64()).unwrap_or(30.0),
-        transparent_background: transparent,
-        ..RenderFrameOptions::default()
-    };
-
-    let mut comp = media.compositor(doc)?;
-    let mut renderer =
-        CompositorFrameRenderer::new(&mut comp, doc, scene.id.clone(), opts, Some(media));
-    let frames = times
-        .iter()
-        .map(|&t| render_single_frame(&mut renderer, t, scene.width, scene.height, long_edge))
-        .collect::<Result<Vec<_>, _>>()?;
-    Ok((frames, w, h))
-}
-
-/// The scene at `times`, small, without the layers in `hide`.
-pub(crate) fn render_hidden(
-    media: &StageMedia,
-    doc: &Document,
-    scene: &Scene,
-    times: &[f64],
-    long_edge: u32,
-    hide: &[String],
-) -> Result<Vec<RgbaFrameBuffer>, RenderError> {
-    let opts = RenderFrameOptions {
-        fps: doc.fps.map(|r| r.as_f64()).unwrap_or(30.0),
-        hide: hide.to_vec(),
-        ..RenderFrameOptions::default()
-    };
-    let mut comp = media.compositor(doc)?;
-    let mut renderer =
-        CompositorFrameRenderer::new(&mut comp, doc, scene.id.clone(), opts, Some(media));
-    times
-        .iter()
-        .map(|&t| render_single_frame(&mut renderer, t, scene.width, scene.height, long_edge))
-        .collect()
-}
-
-/// Each `(time, long edge)` drawn in order with one renderer (look versus draws its rows at the
-/// tile size and again at 640 px for the softness and accent lines).
-pub(crate) fn render_sized(
-    media: &StageMedia,
-    doc: &Document,
-    scene: &Scene,
-    wanted: &[(f64, u32)],
-) -> Result<Vec<RgbaFrameBuffer>, RenderError> {
-    let opts = RenderFrameOptions {
-        fps: doc.fps.map(|r| r.as_f64()).unwrap_or(30.0),
-        ..RenderFrameOptions::default()
-    };
-    let mut comp = media.compositor(doc)?;
-    let mut renderer =
-        CompositorFrameRenderer::new(&mut comp, doc, scene.id.clone(), opts, Some(media));
-    wanted
-        .iter()
-        .map(|&(t, edge)| render_single_frame(&mut renderer, t, scene.width, scene.height, edge))
-        .collect()
-}
+pub(crate) use crate::look_draw::{render_each, render_hidden, render_sized, render_times};
 
 /// What the app shows for a sound or video reference: its real waveform, tempo and beats.
 #[derive(Debug, Clone, PartialEq)]
@@ -983,6 +915,20 @@ pub async fn handle_look(
     }
     let watch = should_watch_video(caller, input);
     let include_frames = wants_frames(input);
+    if mode == "video" && crate::listener::asks_a_watcher(input) {
+        let call = crate::listener::AskCall {
+            watches: true,
+            svc,
+            caller,
+            project: &project_id,
+            rev,
+            doc: &doc,
+            scene: &scene,
+            codes: &codes,
+            input,
+        };
+        return Box::pin(call.watch()).await;
+    }
     if mode == "video" {
         let (info, cached) =
             ensure_watch_video(svc, &project_id, rev, Arc::clone(&doc), &scene, &data_dir).await?;
@@ -1215,7 +1161,8 @@ pub async fn handle_look(
         return Ok(answer);
     }
     if mode == "audio" {
-        let call = crate::listener::SoundCall {
+        let call = crate::listener::AskCall {
+            watches: false,
             svc,
             caller,
             project: &project_id,

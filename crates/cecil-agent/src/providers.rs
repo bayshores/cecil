@@ -217,12 +217,21 @@ pub struct ProviderConfig {
     /// How many helper agents it may have at work at once; 0: it works alone.
     #[serde(default)]
     pub helpers: u8,
-    /// A sound (WAV) that the one message of this turn is about. The turn then gets no tool and no
-    /// rules of the chat (`listener`).
+    /// What the one message of this turn is about. The turn then gets no tool and no rules of the
+    /// chat (`listener`).
     #[serde(skip)]
-    pub hears: Option<std::sync::Arc<Vec<u8>>>,
+    pub given: Option<std::sync::Arc<Given>>,
     #[serde(default)]
     pub env_overrides: BTreeMap<String, String>,
+}
+
+/// A stretch of a video for a model that hears and watches.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Given {
+    /// Stills as an MP4 (`watcher`).
+    pub picture: Option<Vec<u8>>,
+    /// WAV.
+    pub sound: Option<Vec<u8>>,
 }
 
 fn default_true() -> bool {
@@ -1431,7 +1440,7 @@ where
         "args": config.mcp.args,
         "env": env_entries,
     }]);
-    let mcp_servers = match config.hears {
+    let mcp_servers = match config.given {
         Some(_) => json!([]),
         None => own_server,
     };
@@ -1747,7 +1756,7 @@ where
     }
     let config = &effective_config;
     // Claude Code takes the chat's rules as a system prompt (`build_claude_args`).
-    let ruled = (config.kind != ProviderKind::ClaudeCode && config.hears.is_none()).then(|| {
+    let ruled = (config.kind != ProviderKind::ClaudeCode && config.given.is_none()).then(|| {
         let about_helpers = crate::helpers::helper_rules(config.kind, config.helpers);
         with_chat_rules(&format!("{}{about_helpers}", rules_of(config)), prompt)
     });
@@ -2000,7 +2009,7 @@ mod tests {
             watches_video: false,
             side_chat: false,
             helpers: 0,
-            hears: None,
+            given: None,
             env_overrides: BTreeMap::new(),
         }
     }

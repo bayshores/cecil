@@ -240,6 +240,7 @@ pub(super) fn build_synced_settings(
     s.approval_film_risky = pol_str("film-risky");
     s.approval_draw_picture = pol_str("draw-picture");
     s.approval_listen = pol_str("listen");
+    s.approval_watch = pol_str("watch");
     s.listener.clone_from(&dash.agents.listener);
     s.limit_final_render_frames = dash.limits.final_render_frames as u32;
     s.limit_import_mb = dash.limits.import_megabytes as u32;
@@ -378,6 +379,7 @@ pub(super) fn apply_ui_settings_to_schema(
         ("film-risky", &ui.approval_film_risky),
         ("draw-picture", &ui.approval_draw_picture),
         ("listen", &ui.approval_listen),
+        ("watch", &ui.approval_watch),
     ] {
         dst.approvals.insert(kind.to_string(), parse_pol(policy));
     }

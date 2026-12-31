@@ -45,6 +45,8 @@ pub const FILM_RISKY: &str = "film-risky";
 pub const DRAW_PICTURE: &str = "draw-picture";
 /// Sound of the video goes to a model that can hear it.
 pub const LISTEN: &str = "listen";
+/// Picture and sound of the video go to a model that can watch it.
+pub const WATCH: &str = "watch";
 
 /// Outcome recorded on an approval once executed or closed.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]

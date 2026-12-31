@@ -39,14 +39,20 @@ pub(crate) fn acp_tool_said_and_target(update: &Value) -> (Option<String>, Optio
     (said, target)
 }
 
-/// The first message of a turn, with the sound it is about in front of its words.
+/// The first message of a turn, with the picture and the sound it is about in front of its words.
 pub(crate) fn first_message(mut params: Value, config: &ProviderConfig) -> Value {
-    if let Some(sound) = &config.hears
+    if let Some(given) = &config.given
         && let Some(parts) = params["prompt"].as_array_mut()
     {
-        let data = base64::engine::general_purpose::STANDARD.encode(sound.as_slice());
-        let sound = json!({ "type": "audio", "mimeType": "audio/wav", "data": data });
-        parts.insert(0, sound);
+        let text = |file: &[u8]| base64::engine::general_purpose::STANDARD.encode(file);
+        // Antigravity takes a video as an attached file only, not as a picture or a sound.
+        let picture = given.picture.iter().map(|file| {
+            json!({ "type": "resource", "resource": {
+                "uri": "attached:///video.mp4", "mimeType": "video/mp4", "blob": text(file) } })
+        });
+        let sound = (given.sound.iter())
+            .map(|file| json!({ "type": "audio", "mimeType": "audio/wav", "data": text(file) }));
+        parts.splice(0..0, picture.chain(sound));
     }
     params
 }
