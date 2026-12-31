@@ -117,14 +117,15 @@ pub(super) async fn asked_from_outside(
     if app.is_some_and(|app| app != thread.app) {
         return true;
     }
-    let Some(own_done) = super::at_work::own_done(Some(thread)) else {
+    if thread.state.is_alive() {
         return false;
-    };
+    }
+    let own_done = super::at_work::own_done(Some(thread));
     let now = i64::try_from(now_epoch_ms()).unwrap_or(i64::MAX);
     let live = service.crew().snapshot().live;
     let here = super::at_work::agents_on(&live, Some(project), now);
     here.iter()
-        .any(|agent| super::at_work::works(agent, Some(own_done)))
+        .any(|agent| super::at_work::works(agent, own_done))
 }
 
 /// One answer of the person, as `UiCommand::AnswerDecision` brings it.

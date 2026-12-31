@@ -192,6 +192,9 @@ pub struct ChatThread {
     pub side: Option<SideState>,
     pub created_at: String,
     pub updated_at: String,
+    /// When the chat's own agent was done last.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub run_ended_at: Option<String>,
     #[serde(default)]
     pub messages: Vec<ChatMessage>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
@@ -626,6 +629,7 @@ impl ChatManager {
             side,
             created_at: now.clone(),
             updated_at: now,
+            run_ended_at: None,
             messages: Vec::new(),
             queued: Vec::new(),
             permissions: Vec::new(),
@@ -1370,7 +1374,11 @@ impl ChatManager {
         };
         let _changing = lock.lock().expect("chat lock poisoned");
         let mut thread = self.require_thread(chat_id)?;
+        let ran = thread.state.is_alive();
         let (keep, answer) = change(&mut thread)?;
+        if ran && !thread.state.is_alive() {
+            thread.run_ended_at = Some(Utc::now().to_rfc3339());
+        }
         match keep {
             Keep::Saved | Keep::Beside => {
                 if matches!(keep, Keep::Saved) {

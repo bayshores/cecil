@@ -28,6 +28,8 @@ const QUIET_MS: i64 = 60_000;
 const GIVE_UP_MS: i64 = 60 * 60 * 1000;
 /// The log says what a call belongs to, and what came after it, a moment later.
 const LOG_WAIT_MS: i64 = 30_000;
+/// An agent that wrote nothing for so long may be gone: a closed terminal says no goodbye.
+const GONE_MS: i64 = 10 * 60 * 1000;
 /// How much later than a call its log can have it.
 const LOG_LATE_MS: i64 = 6_000;
 /// How much of the end of a log is searched for a call.
@@ -184,9 +186,18 @@ struct New {
     id: Option<String>,
 }
 
+/// The last a conversation did for a video.
+#[derive(Debug)]
+struct Turn {
+    project: String,
+    rests: bool,
+    last_heard: i64,
+}
+
 #[derive(Debug, Default)]
 struct Calls {
     new: Vec<New>,
+    turns: HashMap<Key, Turn>,
     reading: bool,
 }
 
@@ -294,7 +305,16 @@ impl AgentService {
             at: Utc::now().timestamp_millis(),
             project: project.to_string(),
         };
+        let turn = Turn {
+            project: project.to_string(),
+            rests: false,
+            last_heard: call.at,
+        };
         let mut calls = self.terminal_chats.calls();
+        if calls.turns.len() >= MAX_TALKS {
+            calls.turns.retain(|_, turn| !turn.rests);
+        }
+        calls.turns.insert((app, session.clone()), turn);
         calls.new.push(New {
             key: (app, session.clone()),
             call,
@@ -304,6 +324,25 @@ impl AgentService {
             let service = self.clone();
             tokio::spawn(async move { service.follow_terminals().await });
         }
+    }
+
+    /// Whether the agents of `app` in terminals work on `project`. None when no log says it.
+    pub fn terminal_works(&self, project: &str, app: ProviderKind) -> Option<bool> {
+        let now = Utc::now().timestamp_millis();
+        let calls = self.terminal_chats.calls();
+        let own = calls.turns.iter().filter(|((of, _), _)| *of == app);
+        own.filter(|(_, turn)| turn.project == project)
+            .map(|(_, turn)| !turn.rests && now - turn.last_heard < GONE_MS)
+            .reduce(|one, other| one || other)
+    }
+
+    /// When the last agent in a terminal was done with `project`. None while one works there.
+    pub fn terminals_done(&self, project: &str) -> Option<i64> {
+        let calls = self.terminal_chats.calls();
+        let here = calls.turns.values().filter(|turn| turn.project == project);
+        here.map(|turn| turn.rests.then_some(turn.last_heard))
+            .reduce(|one, other| Some(one?.max(other?)))
+            .flatten()
     }
 
     fn shows_terminal_chat(&self) -> bool {
@@ -358,6 +397,11 @@ impl AgentService {
                 if talks.went_on.len() >= MAX_TALKS {
                     talks.went_on.clear();
                 }
+                let mut calls = self.terminal_chats.calls();
+                if let Some(turn) = calls.turns.remove(&named) {
+                    calls.turns.insert(key.clone(), turn);
+                }
+                drop(calls);
                 talks.went_on.insert(named, key.clone());
             }
             let talks = &mut talks.all;
@@ -391,6 +435,10 @@ impl AgentService {
                 continue;
             };
             *talk = read;
+            if let Some(turn) = self.terminal_chats.calls().turns.get_mut(key) {
+                turn.rests = talk.rests;
+                turn.last_heard = turn.last_heard.max(talk.last_heard);
+            }
             if let Err(error) = self.show_told(key, told).await {
                 eprintln!("[chat] what was said in the terminal could not be saved: {error}");
             }

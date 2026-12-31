@@ -52,7 +52,7 @@ pub(super) fn works(agent: &LivePresence, own_done: Option<i64>) -> bool {
 /// When the app's own agent on a video was done last. `None` while it works, or without one.
 pub(super) fn own_done(thread: Option<&cecil_agent::chat::ChatThread>) -> Option<i64> {
     let rests = thread.filter(|thread| !thread.state.is_alive())?;
-    iso_ms(&rests.updated_at)
+    iso_ms(rests.run_ended_at.as_deref()?)
 }
 
 /// The video of the agent that called last.

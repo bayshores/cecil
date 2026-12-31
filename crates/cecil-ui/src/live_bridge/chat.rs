@@ -208,6 +208,7 @@ pub(super) async fn retry_agent(ctx: &mut CommandCtx<'_>) {
             let flash = match start {
                 AgentStart::Started(label) => format!("Sent to {label}."),
                 AgentStart::Missing(label) => format!("{label} is still not found."),
+                AgentStart::Outside(label) => outside::gets_it(&label),
                 AgentStart::Off => "External agents are off.".to_string(),
             };
             ctx.say(flash);
@@ -467,6 +468,9 @@ pub(super) async fn send_chat_message_live(
     }
     .map_err(|e| format!("Could not save chat message: {e}"))?;
 
+    // One outside the app that works on this video gets it, and no second agent starts beside it.
+    let outside = outside::agent_on(service, &thread, project_id);
+
     // 3. Enqueue an inbox message so any connected external MCP/CLI agent sees it immediately.
     let inbox_text = match spot {
         Some((x, y)) => format!("{display_text} (pinned at {x},{y} on the frame)"),
@@ -489,6 +493,9 @@ pub(super) async fn send_chat_message_live(
             });
             if steer {
                 entry["steer"] = json!(true);
+            }
+            if outside.is_some() {
+                entry[outside::WAITS] = json!(true);
             }
             st.inbox.push(entry);
         })
@@ -516,14 +523,21 @@ pub(super) async fn send_chat_message_live(
     } else {
         for_agent
     };
-    let start = start_agent_run(service, rt, &thread, &prompt, queue, notify)
-        .await
-        .map_err(|why| Unsent { why, saved: true })?;
+    let start = match outside {
+        Some(label) if told.is_ok() => {
+            outside::answer_if_unread(service, rt, project_id, queue, notify);
+            AgentStart::Outside(label)
+        }
+        _ => start_agent_run(service, rt, &thread, &prompt, queue, notify)
+            .await
+            .map_err(|why| Unsent { why, saved: true })?,
+    };
     let flash = match (&start, frame_time, steer) {
         (AgentStart::Started(_), _, true) => {
             "Stopping what I'm doing to read this now.".to_string()
         }
         (AgentStart::Started(label), _, false) => format!("Sent to {label}."),
+        (AgentStart::Outside(label), _, _) => outside::gets_it(label),
         (AgentStart::Missing(label), _, _) => format!("{label} is not set up on this Mac."),
         (AgentStart::Off, _, true) => "Steer note saved for Agent.".to_string(),
         (AgentStart::Off, Some(t), false) => format!("Pinned note at {}.", format_moment(t)),
@@ -584,6 +598,8 @@ pub(super) enum AgentStart {
     Started(String),
     /// The agent app (its name) was not found on this Mac, so nothing works on the note yet.
     Missing(String),
+    /// An agent outside the app (its name) works on the video, and gets the note with its next call.
+    Outside(String),
     /// Outside agents are switched off: an agent connected to cecil reads the note itself.
     Off,
 }

@@ -88,7 +88,7 @@ async fn ask(
     let thread = sides.load_thread(&chat_id).ok().flatten();
     let thread = thread.ok_or("That side chat is gone.")?;
     match start_agent_run(service, ctx.rt, &thread, text, ctx.queue, ctx.notify).await? {
-        AgentStart::Started(_) => Ok(()),
+        AgentStart::Started(_) | AgentStart::Outside(_) => Ok(()),
         AgentStart::Missing(label) => Err(format!("{label} is not set up on this Mac.")),
         AgentStart::Off => Err("Agents are switched off, so nobody can answer.".to_string()),
     }

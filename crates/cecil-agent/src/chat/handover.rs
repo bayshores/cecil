@@ -1,5 +1,6 @@
 //! What an agent that remembers nothing gets of the chat so far: after a switch to another agent
-//! app, after a rewind, or after a session was lost.
+//! app, after a rewind, or after a session was lost. One that remembers gets only what was said to
+//! another agent in a terminal meanwhile.
 
 use super::{ChatMessage, ChatRole, ChatThread, truncate_utf8};
 
@@ -8,14 +9,23 @@ const HANDOVER_BYTES: usize = 24_000;
 /// The most of one message, so that a long one does not push all others out.
 const ONE_MESSAGE_BYTES: usize = 4_000;
 
-/// `prompt` with the conversation so far in front, for a chat without a session. `None` when the
-/// agent app still has its session, or when nothing was said before `prompt`.
+/// `prompt` with the conversation so far in front, for a chat without a session. With one it is
+/// what was said in a terminal since the agent's last words. `None` when there is nothing to tell.
 ///
 /// The first request always goes along, then the newest messages that fit. A message at the end
 /// that `prompt` already holds is the one being sent now, and is not said twice.
 pub fn with_conversation(thread: &ChatThread, prompt: &str) -> Option<String> {
     if thread.session.is_some() {
-        return None;
+        let own = |m: &ChatMessage| m.role == ChatRole::Agent && m.terminal.is_none();
+        let since = thread.messages.iter().rposition(own).map_or(0, |at| at + 1);
+        let there = thread.messages[since..].iter();
+        let there: Vec<_> = there.filter(|m| m.terminal.is_some()).cloned().collect();
+        let said = so_far(&there, HANDOVER_BYTES)?;
+        return Some(format!(
+            "Since your last answer the person worked on this video with another agent, in a \
+             terminal. This was said there, oldest first:\n\n{said}\n\nCheck the project's \
+             current state before you change anything. Now:\n\n{prompt}"
+        ));
     }
     let mut messages = &thread.messages[..];
     while let Some((last, earlier)) = messages.split_last()
@@ -111,6 +121,19 @@ mod tests {
 
         thread.session = Some("kept".to_string());
         assert_eq!(with_conversation(&thread, "Go on"), None);
+        thread.add_message(ChatRole::User, "Louder in the terminal");
+        let there = thread.messages.last_mut().expect("just added");
+        there.terminal = Some(crate::chat::FromTerminal {
+            app: ProviderKind::Codex,
+            session: "t1".into(),
+            line: "l1".into(),
+        });
+        thread.add_message(ChatRole::User, "Go on");
+        let told = with_conversation(&thread, "Go on").expect("what was said there");
+        assert!(told.contains("Person: Louder in the terminal") && !told.contains("step 19"));
+        assert!(told.ends_with("Now:\n\nGo on"));
+        thread.add_message(ChatRole::Agent, "Done.");
+        assert_eq!(with_conversation(&thread, "More"), None);
         let _ = std::fs::remove_dir_all(dir);
     }
 }
