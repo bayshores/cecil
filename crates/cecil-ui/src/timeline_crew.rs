@@ -40,12 +40,10 @@ pub(super) fn now_ms() -> i64 {
     i64::try_from(crate::live_bridge::now_epoch_ms()).unwrap_or(i64::MAX)
 }
 
-/// Everyone at work on the video, those that were done a moment ago too. One alone has the big
-/// picture to itself (`stage_follow`) and is not drawn.
+/// Everyone at work on the video, those that were done a moment ago too.
 fn at_work(state: &AppState) -> Vec<&CrewMember> {
     let working = state.crew.iter().filter(|agent| agent.working);
-    let all: Vec<_> = working.chain(&state.crew_leaving).collect();
-    if all.len() < 2 { Vec::new() } else { all }
+    working.chain(&state.crew_leaving).collect()
 }
 
 /// The part of the scene on the timeline where `agent` works.
@@ -61,7 +59,7 @@ pub(crate) fn workers(state: &AppState) -> Vec<Worker> {
         .collect()
 }
 
-/// The one agent at work, which is not drawn: only its part has its color.
+/// The one agent at work, where the timeline has no room for it: only its part has its color.
 pub(super) fn alone(state: &AppState) -> Vec<Worker> {
     let mut working = state.crew.iter().filter(|agent| agent.working);
     let (Some(agent), None) = (working.next(), working.next()) else {
@@ -73,8 +71,13 @@ pub(super) fn alone(state: &AppState) -> Vec<Worker> {
 }
 
 /// The agents at work without such a place, who stand on the message box: the one that leads first.
+/// One alone does not: the panel itself says there what it does and what comes next.
 pub(crate) fn on_message_box(state: &AppState) -> Vec<Worker> {
-    let mut all: Vec<&CrewMember> = (at_work(state).into_iter())
+    let all = at_work(state);
+    if all.len() < 2 {
+        return Vec::new();
+    }
+    let mut all: Vec<&CrewMember> = (all.into_iter())
         .filter(|agent| agent.working && place_of(state, agent).is_none())
         .filter(|agent| !is_leaving(state, &agent.id))
         .collect();
@@ -97,7 +100,9 @@ pub(crate) fn on_message_box(state: &AppState) -> Vec<Worker> {
 
 /// True while `agent` is drawn as a character, so no other row has to say what it does.
 pub(crate) fn is_drawn(state: &AppState, agent: &CrewMember) -> bool {
-    who(agent).is_some() && at_work(state).iter().any(|one| one.id == agent.id)
+    let all = at_work(state);
+    let stands = all.len() > 1 || place_of(state, agent).is_some();
+    who(agent).is_some() && stands && all.iter().any(|one| one.id == agent.id)
 }
 
 /// What an agent works with, and at which seconds.
@@ -417,7 +422,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn agents_stand_at_real_places_of_this_scene_and_one_alone_does_not() {
+    fn agents_stand_at_real_places_of_this_scene_one_alone_too() {
         let mut state = AppState::demo_populated();
         let scene = state.scenes[state.active_scene_index].id.clone();
         let at = |scene_id: &str| {
@@ -437,7 +442,15 @@ mod tests {
             ..one.clone()
         };
         state.crew = vec![agent("a", "Claude Code", at(&scene))];
-        assert!(workers(&state).is_empty(), "the big picture follows it");
+        assert_eq!(workers(&state).len(), 1);
+        assert!(is_drawn(&state, &state.crew[0]));
+        // Without a place the panel says what it does, not a character on the message box.
+        let nowhere = AppState {
+            crew: vec![agent("a", "Claude Code", None)],
+            ..state.clone()
+        };
+        assert!(workers(&nowhere).is_empty() && on_message_box(&nowhere).is_empty());
+        assert!(!is_drawn(&nowhere, &nowhere.crew[0]));
         // A helper that was done a moment ago still counts.
         state.crew_leaving = vec![agent("h", "Claude Code", at(&scene))];
         assert_eq!(workers(&state).len(), 2);

@@ -31,10 +31,12 @@ Nothing to install or set up: no plugin, no `cecil setup`, no terminal.
   already allowed in Antigravity's own settings still runs without asking, and your own MCP
   servers stay available to it. cecil's server is named `cecil_app` there, so it cannot be mixed up
   with a `cecil` entry of your own.
-- **Who listens.** An agent that cannot hear, such as Claude, can ask a Gemini model of Antigravity
-  what a stretch of the sound is like. cecil sends only that sound (60 s at most) and the question,
-  after you allow it for the video, and ends the turn when the model reaches for a tool. It counts
-  toward your Antigravity plan. Pick the model, or Off, under Settings, Agents.
+- **Who watches and listens.** An agent that cannot, such as Claude, can ask a model that does
+  (Gemini in Antigravity, or Codex with a model that hears) what happens in a stretch of the video,
+  or what it sounds like. cecil sends only that stretch (60 s at most, as stills with its sound, or
+  the sound alone) and the question, after you allow it for the video, and ends the turn when the
+  model reaches for a tool. It counts toward your plan of that app. Pick the model, or Nobody, in
+  the agent menu.
 - **How often it asks.** Ask mode stops for you at the storyboard, the rough cut, color and sound,
   and before big steps. Auto mode goes on by itself where Settings, "Stop to check" says so; share
   links, deleting a video, overwriting an export, recording your screen and opening a Mac app to

@@ -14,7 +14,7 @@ pub mod song_stage;
 pub mod tries;
 
 pub use board_view::{BoardMoment, BoardVersion, BoardView, OpenVersions};
-pub use crew::{CREW_RECENT_SHOWN, CrewCallChip, CrewMember, WorkPlace};
+pub use crew::{Asked, CREW_RECENT_SHOWN, CrewCallChip, CrewMember, WorkPlace};
 pub use edits::{ActivityTurn, EditState, InspectedFrame, ToolCallItem};
 pub use film_stage::{
     AddressChange, FilmAsk, FilmDesk, FilmMoment, FilmScene, ShootOver, film_place, plain_address,
@@ -2404,6 +2404,8 @@ impl AppState {
         }];
         state.crew = vec![
             CrewMember {
+                name: String::new(),
+                asks: None,
                 cut_off: false,
                 helper: false,
                 note: None,
@@ -2436,6 +2438,8 @@ impl AppState {
                     .collect(),
             },
             CrewMember {
+                name: String::new(),
+                asks: None,
                 cut_off: false,
                 helper: false,
                 note: None,

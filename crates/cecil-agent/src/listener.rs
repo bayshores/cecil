@@ -2,7 +2,7 @@
 //! `look {mode:"video", ask}`: one whose model cannot watch asks the same one, with the picture too.
 //!
 //! cecil makes one stretch of the video's sound (and its stills, `watcher`) and gives it with the
-//! question to a model of Antigravity, for one turn. That turn gets no tool, no file and no other
+//! question to a model of another app, for one turn. That turn gets no tool, no file and no other
 //! word of the video, and is ended when it reaches for one. The person is asked once per video for
 //! the sound and once for the video, because it leaves this Mac. What cecil measured stands beside
 //! what the model heard: its times are rough there, and whether something is right is for the
@@ -15,7 +15,7 @@ use std::sync::{Arc, Mutex as StdMutex, PoisonError};
 use std::time::Duration;
 
 use cecil_schema::{Document, Scene};
-use cecil_store::usage::{StartedBy, UsageApp, WorkKind};
+use cecil_store::usage::{StartedBy, WorkKind};
 use cecil_store::{AgentCodes, LISTEN, WATCH};
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
@@ -31,16 +31,19 @@ use crate::providers::{
 };
 use crate::types::{AgentError, CallerContext, ToolResponse, ToolVerb};
 use crate::usage_logs::AgentLog;
+use crate::watcher::Shape;
 
-/// The app whose models listen: the only one here that takes a sound inside a message.
-const APP: ProviderKind = ProviderKind::Agy;
+/// The apps that take a sound and stills inside a message, the one that is picked first at first.
+const APPS: [ProviderKind; 2] = [ProviderKind::Agy, ProviderKind::Codex];
 /// `agents.listener` of the settings when nobody may listen.
 pub const NOBODY: &str = "off";
 /// The longest stretch for one question.
 const MOST_SECONDS: f64 = 60.0;
+const GONE: &str = "the model the person picked is not here now; they pick one in the agent menu";
 const NO_MODEL: &str = "no app on this computer has a model that hears";
 const MOST_ASK: usize = 400;
 const MOST_HEARD: usize = 1_500;
+const MOST_STARTS: usize = 40;
 const LONGEST: Duration = Duration::from_secs(90);
 /// Answers kept: the same sound and question get the same words, without a new turn.
 const MOST_KEPT: usize = 32;
@@ -72,6 +75,7 @@ impl HeardBefore {
 /// The model that listens.
 #[derive(Debug, Clone, PartialEq, Eq)]
 struct Ear {
+    app: ProviderKind,
     name: String,
     model: Option<String>,
     effort: Option<String>,
@@ -95,15 +99,61 @@ pub fn hearing_models<'a>(
     if known.is_empty() { hears } else { known }
 }
 
-/// The model that listens with this setting. Without a choice it is the fast one.
-fn pick(setting: &str, cache: &ModelCache, program: PathBuf) -> Result<Ear, &'static str> {
-    let listed = cache.models(APP).iter();
-    let models = hearing_models(listed.map(|m| (&*m.id, &*m.name, m.watches_video)));
-    let chosen = (models.iter().find(|(id, _)| id == setting)).or_else(|| models.first());
-    let (id, name) = chosen.ok_or(NO_MODEL)?;
-    let launch = cache.launch(APP, Some(id), Some("medium"));
+/// A model that can watch and listen for others.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Watcher {
+    pub app: ProviderKind,
+    pub id: String,
+    /// What the person knows it by.
+    pub name: String,
+}
+
+/// Who can watch for the others among the models (id, name, watches) of each app, in the order
+/// they are offered.
+pub fn watchers<'a, I>(models: impl Fn(ProviderKind) -> I) -> Vec<Watcher>
+where
+    I: Iterator<Item = (&'a str, &'a str, bool)>,
+{
+    let of = |app: ProviderKind| {
+        let mut found = hearing_models(models(app));
+        if app == ProviderKind::Codex {
+            // Its newest one, by the name of the app: its models have no other name people know.
+            found.truncate(1);
+            found
+                .iter_mut()
+                .for_each(|(_, name)| *name = app.label().to_string());
+        }
+        (found.into_iter()).map(move |(id, name)| Watcher { app, id, name })
+    };
+    APPS.into_iter().flat_map(of).collect()
+}
+
+/// The model that listens with this setting: the agent's own app when that can, and without a
+/// choice the fast one.
+fn pick(
+    setting: &str,
+    own: Option<ProviderKind>,
+    cache: &ModelCache,
+    programs: &BTreeMap<&'static str, PathBuf>,
+) -> Result<Ear, &'static str> {
+    let listed = |app| {
+        let models = cache.models(app).iter();
+        models.map(|m| (&*m.id, &*m.name, m.watches_video))
+    };
+    let mut all = watchers(listed);
+    all.retain(|one| programs.contains_key(one.app.as_str()));
+    let chosen = match all.iter().find(|one| Some(one.app) == own) {
+        Some(own) => own,
+        None if setting == NOBODY => return Err("the person picked Nobody in the agent menu"),
+        None if setting.is_empty() => all.first().ok_or(NO_MODEL)?,
+        // Never another one than the person picked: it may be another company's.
+        None => all.iter().find(|one| one.id == setting).ok_or(GONE)?,
+    };
+    let launch = cache.launch(chosen.app, Some(&chosen.id), Some("medium"));
+    let program = programs.get(chosen.app.as_str()).ok_or(NO_MODEL)?.clone();
     Ok(Ear {
-        name: name.clone(),
+        app: chosen.app,
+        name: chosen.name.clone(),
         model: launch.model,
         effort: launch.effort,
         program,
@@ -112,12 +162,13 @@ fn pick(setting: &str, cache: &ModelCache, program: PathBuf) -> Result<Ear, &'st
 
 /// Adds the app's list of models, which cecil has not kept yet.
 async fn ask_for_models(
+    app: ProviderKind,
     program: &Path,
     env: &BTreeMap<String, String>,
     mut cache: ModelCache,
 ) -> ModelCache {
     let folder = crate::import_jobs::download_folder("models");
-    let list = ask_models(APP, program, &folder, &alone(env, &folder)).await;
+    let list = ask_models(app, program, &folder, &alone(env, &folder)).await;
     let _ = std::fs::remove_dir_all(&folder);
     if let (Ok(list), Some(key)) = (list, BinaryKey::of(program)) {
         let entry = ModelListEntry {
@@ -127,7 +178,7 @@ async fn ask_for_models(
             default_efforts: list.default_efforts,
             version: 0,
         };
-        cache.entries.insert(APP.as_str().to_string(), entry);
+        cache.entries.insert(app.as_str().to_string(), entry);
     }
     cache
 }
@@ -165,6 +216,16 @@ fn wav(samples: &[f32], rate: f64) -> Vec<u8> {
     file
 }
 
+/// When the sharpest sounds start, in seconds of the video.
+fn starts(samples: &[f32], rate: f64, from: f64) -> Vec<f64> {
+    let mut found = crate::sound_code::sharp_starts(samples, rate.round() as usize);
+    found.sort_by(|a, b| b.1.total_cmp(&a.1));
+    found.truncate(MOST_STARTS);
+    found.sort_by_key(|(tick, _)| *tick);
+    let seconds = found.iter().map(|(tick, _)| from + *tick as f64 / 100.0);
+    seconds.collect()
+}
+
 fn question(ask: &str, seconds: f64) -> String {
     format!(
         "You are the ears of someone who cannot hear. Listen to the attached sound ({seconds:.1} s) \
@@ -197,7 +258,7 @@ async fn listen(
     let folder = crate::import_jobs::download_folder("listen");
     std::fs::create_dir_all(&folder).map_err(|e| e.to_string())?;
     let config = ProviderConfig {
-        kind: APP,
+        kind: ear.app,
         program: ear.program.clone(),
         cwd: folder.clone(),
         folder: folder.clone(),
@@ -283,6 +344,12 @@ pub(crate) fn asks_a_watcher(input: &Value) -> bool {
     matches!(asked(input), Ok(Some(_)) | Err(_))
 }
 
+/// The model's short answer, which is its first line, for the bubble of the agent that asked.
+pub(crate) fn in_short(answer: &Value) -> Option<String> {
+    let mut lines = answer["heard"]["text"].as_str()?.lines().map(str::trim);
+    lines.find(|line| !line.is_empty()).map(str::to_string)
+}
+
 impl AskCall<'_> {
     /// What a model that watches says about the video.
     pub(crate) async fn watch(&self) -> Result<ToolResponse, AgentError> {
@@ -344,45 +411,50 @@ impl AskCall<'_> {
         }
         let env = svc.ready_probe().effective_env().await;
         let setting = svc.dashboard_state().settings().agents.listener;
-        if setting == NOBODY {
-            return Ok(Ready::Nobody("the person turned it off in Settings"));
-        }
-        let Some(program) = crate::ready::find_provider(APP, &env) else {
-            return Ok(Ready::Nobody(NO_MODEL));
-        };
+        let programs: BTreeMap<&'static str, PathBuf> = (APPS.into_iter())
+            .filter_map(|app| Some((app.as_str(), crate::ready::find_provider(app, &env)?)))
+            .collect();
         let env: BTreeMap<String, String> = (["PATH", "HOME"].into_iter())
             .filter_map(|key| Some((key.to_string(), env.get(key)?.clone())))
             .collect();
         let kept = ModelCache::path_in(&svc.config().data_dir);
         let mut cache = ModelCache::load(&kept);
-        if cache.models(APP).is_empty() {
-            cache = ask_for_models(&program, &env, cache).await;
-            // Kept, so Settings can offer them. Without it they are asked for again.
-            let _ = cache.save(&kept);
+        for app in APPS {
+            if let Some(program) = programs.get(app.as_str())
+                && cache.models(app).is_empty()
+            {
+                cache = ask_for_models(app, program, &env, cache).await;
+                // Kept, so the agent menu can offer them. Without it they are asked for again.
+                let _ = cache.save(&kept);
+            }
         }
-        let ear = match pick(&setting, &cache, program) {
+        let own = (self.caller.client.as_deref()).and_then(ProviderKind::parse);
+        let ear = match pick(&setting, own, &cache, &programs) {
             Ok(ear) => ear,
             Err(why) => return Ok(Ready::Nobody(why)),
         };
-        let to_app = vec![APP.as_str().to_string()];
+        let to_app = vec![ear.app.as_str().to_string()];
         let known = svc.dashboard_state();
         // A yes to the whole video is one to its sound. A yes to the sound is none to the picture.
         if !self.watches && known.person_allowed(self.project, WATCH, &to_app) {
             return Ok(Ready::Ear(Box::new(ReadyEar { ear, env })));
         }
-        let (kind, what) = match self.watches {
-            true => (
-                WATCH,
-                "sending picture and sound of this video to a model that can watch it (Gemini, in Antigravity)",
-            ),
-            false => (
-                LISTEN,
-                "sending sound of this video to a model that can hear it (Gemini, in Antigravity)",
-            ),
+        let (kind, what, can) = match self.watches {
+            true => (WATCH, "picture and sound", "watch"),
+            false => (LISTEN, "sound", "hear"),
         };
-        let mut question = crate::approvals::ask(kind, what, Some(to_app));
-        let app = (self.caller.client.as_deref()).and_then(ProviderKind::parse);
-        question.spec = Some(json!({ "deaf": app == Some(ProviderKind::ClaudeCode) }));
+        let (name, app) = (&ear.name, ear.app.label());
+        let whose = match name == app {
+            true => name.clone(),
+            false => format!("{name}, in {app}"),
+        };
+        let what = format!("sending {what} of this video to a model that can {can} it ({whose})");
+        let mut question = crate::approvals::ask(kind, &what, Some(to_app));
+        question.spec = Some(json!({
+            "deaf": own == Some(ProviderKind::ClaudeCode),
+            "to": ear.name,
+            "own": own == Some(ear.app),
+        }));
         let after = match self.watches {
             true => {
                 "Nothing was sent yet. look {mode:\"review\"} shows you stills of the same video."
@@ -471,10 +543,15 @@ impl AskCall<'_> {
             return Ok(Err("nothing sounds here".to_string()));
         }
         let sound = (!silent).then(|| wav(&samples, rate));
+        let starts = (!silent && self.watches).then(|| starts(&samples, rate, span.0));
         // The app shows who watches while its stills are drawn.
         let shown = self.show(ask, ear, span.0);
+        let shape = match ear.app {
+            ProviderKind::Codex => Shape::Sheets,
+            _ => Shape::Film,
+        };
         let stills = match self.watches {
-            true => match crate::watcher::stills(svc, self.doc, self.scene, span).await {
+            true => match crate::watcher::stills(svc, self.doc, self.scene, span, shape).await {
                 Ok(stills) => Some(stills),
                 Err(error) => {
                     svc.crew().helper_left(svc, &shown.0, Leaves::AtOnce);
@@ -484,7 +561,9 @@ impl AskCall<'_> {
             false => None,
         };
         let asked = match &stills {
-            Some(made) => crate::watcher::question(ask, span, made.a_second, !silent),
+            Some(made) => {
+                crate::watcher::question(ask, span, made.a_second, starts.as_deref(), shape)
+            }
             None => question(ask, span.1 - span.0),
         };
         let mut key = Sha256::new();
@@ -499,10 +578,10 @@ impl AskCall<'_> {
         }
         // Its tokens count for this video.
         let tell = |event: &ChatStreamEvent| {
-            svc.usage().from_run(APP, Some(self.project), event);
+            svc.usage().from_run(ear.app, Some(self.project), event);
             if let ChatStreamEvent::Session { id } = event {
                 let log = AgentLog {
-                    app: UsageApp::Agy,
+                    app: ear.app.usage_app(),
                     by: StartedBy::Cecil,
                     session: Some(id.clone()),
                 };
@@ -510,8 +589,10 @@ impl AskCall<'_> {
                 svc.usage().called(&log, None, Some(self.project), work);
             }
         };
+        let (picture, sheets) = stills.map_or((None, Vec::new()), |made| (made.film, made.sheets));
         let given = Given {
-            picture: stills.map(|made| made.file),
+            picture,
+            sheets,
             sound,
         };
         let heard = listen(ear, &ready.env, given, &asked, tell).await;
@@ -550,7 +631,7 @@ impl AskCall<'_> {
             Some(&session),
             None,
             Some(&ear.name),
-            Some(APP.as_str()),
+            Some(ear.app.as_str()),
             project,
         );
         let work = CallWork {

@@ -4,7 +4,7 @@ use cecil_agent::crew::LivePresence;
 use cecil_agent::service::THE_APP;
 
 use super::*;
-use crate::state::WorkPlace;
+use crate::state::{Asked, WorkPlace};
 
 /// How long an agent is still listed after its last call. It thinks between two calls, and one
 /// that left does not say so.
@@ -152,6 +152,12 @@ fn member_of(
                 scene: presence.focused_scene.clone(),
                 time_secs,
             }),
+        name: presence.name.clone(),
+        asks: match presence.active_tool.as_deref().filter(|_| busy) {
+            Some("ask-watch") => Some(Asked::Watch),
+            Some("ask-listen") => Some(Asked::Listen),
+            _ => None,
+        },
         app: agent_app_label(&presence.kind).to_string(),
         model: presence.model.clone().unwrap_or_default(),
         role: presence.role.clone().unwrap_or_default(),

@@ -1,5 +1,6 @@
 //! The agent picker: the agents on the left, the picked one's models beside them, and the effort
-//! slider under both. Home's prompt box and the chat's message box open the same one.
+//! slider under both, and who watches the video for one that cannot. Home's prompt box and the
+//! chat's message box open the same one.
 //!
 //! What is lit is what the next words go to: a click on an agent picks it with the model and
 //! effort last used for it, and pointing at a row changes nothing.
@@ -9,6 +10,7 @@ use gpui::{
     div, linear_color_stop, linear_gradient, prelude::*, px,
 };
 
+use crate::agent_watcher::{WATCHER_H, watcher_row};
 use crate::components::{agent_app_mark, control_wash, picked_weight, steady_words};
 use crate::model_switch::{
     ModelSwitchEvent, PROVIDER_KEYS, normalize_provider_key, provider_installed, provider_label,
@@ -22,7 +24,7 @@ use crate::theme::{CecilTheme, Geometry, hex};
 /// The picker's width where there is room: the same for every agent, so a pick never resizes it.
 pub(crate) const PICKER_W: f32 = 400.0;
 /// Its height without the question a switch in a running chat asks.
-pub(crate) const PICKER_H: f32 = 2.0 * PAD + COLUMNS_H + GAP + EFFORT_H;
+pub(crate) const PICKER_H: f32 = 2.0 * PAD + COLUMNS_H + GAP + EFFORT_H + GAP + WATCHER_H;
 
 const PAD: f32 = 10.0;
 const GAP: f32 = 8.0;
@@ -176,6 +178,7 @@ where
 
     let mut model_layers = Vec::new();
     let mut effort_layers = Vec::new();
+    let mut watcher_layers = Vec::new();
     for key in PROVIDER_KEYS {
         let shown = shown_for(state, picking.picked, key);
         let (models, effort) = if provider_installed(state, key) {
@@ -188,6 +191,8 @@ where
             let setup = not_installed(key, palette, theme, on_event.clone());
             (setup.into_any_element(), None)
         };
+        let watcher = watcher_row(state, key, shown.model, palette, theme, on_event.clone());
+        watcher_layers.push((key, Some(watcher.into_any_element())));
         model_layers.push((key, Some(models)));
         effort_layers.push((key, effort));
     }
@@ -222,6 +227,19 @@ where
                 .h(px(EFFORT_H))
                 .mt(px(GAP))
                 .child(cross_fade_layers("agent-effort-fade", kind, effort_layers)),
+        )
+        .child(
+            div()
+                .relative()
+                .h(px(WATCHER_H))
+                .mt(px(GAP))
+                .rounded(px(12.0))
+                .bg(palette.ink.opacity(0.05))
+                .child(cross_fade_layers(
+                    "agent-watcher-fade",
+                    kind,
+                    watcher_layers,
+                )),
         )
         .children(
             (picking.asks).then(|| crate::model_switch::switch_question(state, theme, on_event)),

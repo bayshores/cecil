@@ -193,6 +193,8 @@ impl CecilWorkspaceView {
                     }
                 }
             }
+            // One for every chat.
+            ModelSwitchEvent::PickWatcher(_) => self.handle_model_switch_event(event, cx),
             ModelSwitchEvent::ConfirmSwitch { .. } | ModelSwitchEvent::CancelPending => {}
         }
     }

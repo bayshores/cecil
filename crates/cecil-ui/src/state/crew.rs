@@ -2,10 +2,23 @@
 
 use serde::{Deserialize, Serialize};
 
+/// What an agent asked another model to do for it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub enum Asked {
+    Watch,
+    Listen,
+}
+
 /// Active agent session. Its card shows for one agent too; the multi-agent controls (watch,
 /// pause, stop) only appear when `crew.len() >= 2`.
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 pub struct CrewMember {
+    /// What it is called, such as the model that watches for another.
+    #[serde(default)]
+    pub name: String,
+    /// What it waits for another model to do.
+    #[serde(default)]
+    pub asks: Option<Asked>,
     pub id: String,
     pub index: usize,
     pub status: String,

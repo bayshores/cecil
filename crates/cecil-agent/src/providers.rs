@@ -232,6 +232,8 @@ pub struct ProviderConfig {
 pub struct Given {
     /// Stills as an MP4 (`watcher`).
     pub picture: Option<Vec<u8>>,
+    /// The same as pictures of twelve each, for an app that takes no video file.
+    pub sheets: Vec<Vec<u8>>,
     /// WAV.
     pub sound: Option<Vec<u8>>,
 }
@@ -1763,6 +1765,10 @@ where
         with_chat_rules(&format!("{}{about_helpers}", rules_of(config)), prompt)
     });
     let prompt = ruled.as_deref().unwrap_or(prompt);
+    if let (ProviderKind::Codex, Some(given)) = (config.kind, &config.given) {
+        return crate::codex_watch::turn(config, given, prompt, &child_env, on_event, cancel_rx)
+            .await;
+    }
 
     if config.kind == ProviderKind::Agy {
         let mut cmd = Command::new(&config.program);

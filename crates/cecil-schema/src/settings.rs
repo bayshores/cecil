@@ -5,7 +5,7 @@ use std::sync::OnceLock;
 
 use regex_lite::Regex;
 use serde::{Deserialize, Serialize};
-use serde_json::Value;
+use serde_json::{Map, Value};
 
 use crate::fps::FrameRate;
 use crate::stage_themes::{DockLayoutId, StageMode, StageMotion};
@@ -538,6 +538,83 @@ fn parse_stage_id_list(value: &Value, field: &str) -> Result<Vec<String>, String
     Ok(cleaned)
 }
 
+/// The saved settings of the agents, each checked by itself.
+fn load_agents(map: &Map<String, Value>, agents: &mut AgentsSettings, dropped: &mut Vec<String>) {
+    for (field, field_val) in map {
+        match field.as_str() {
+            "app" => match field_val
+                .as_str()
+                .filter(|s| s.is_empty() || AGENT_APP_KINDS.contains(s))
+            {
+                Some(app) => agents.app = app.to_string(),
+                None => dropped.push("agents.app: unsupported agent app".to_string()),
+            },
+            "tools" => match serde_json::from_value::<AgentTools>(field_val.clone()) {
+                Ok(t) => agents.tools = t,
+                Err(_) => dropped.push("agents.tools: must be cecil or read".to_string()),
+            },
+            "models" => {
+                let Some(models) = field_val.as_object() else {
+                    dropped.push("agents.models: not an object of models".to_string());
+                    continue;
+                };
+                for (app, model) in models {
+                    let ok = model.as_str().filter(|m| {
+                        !m.is_empty()
+                            && m.len() <= 128
+                            && !m.chars().any(|c| c.is_whitespace() || c.is_control())
+                    });
+                    match ok {
+                        Some(m) if AGENT_APP_KINDS.contains(&app.as_str()) => {
+                            agents.models.insert(app.clone(), m.to_string());
+                        }
+                        _ => dropped.push(format!("agents.models.{app}: invalid model")),
+                    }
+                }
+            }
+            "efforts" => {
+                let Some(efforts) = field_val.as_object() else {
+                    dropped.push("agents.efforts: not an object of levels".to_string());
+                    continue;
+                };
+                for (app, effort) in efforts {
+                    let ok = effort.as_str().filter(|e| {
+                        !e.is_empty()
+                            && e.len() <= 16
+                            && e.chars().all(|c| {
+                                c.is_ascii_lowercase() || c.is_ascii_digit() || c == '-' || c == '_'
+                            })
+                    });
+                    match ok {
+                        Some(e) if AGENT_APP_KINDS.contains(&app.as_str()) => {
+                            agents.efforts.insert(app.clone(), e.to_string());
+                        }
+                        _ => dropped.push(format!("agents.efforts.{app}: invalid level")),
+                    }
+                }
+            }
+            "listener" => match field_val.as_str().filter(|id| {
+                id.len() <= 128 && !id.chars().any(|c| c.is_whitespace() || c.is_control())
+            }) {
+                Some(id) => agents.listener = id.to_string(),
+                None => dropped.push("agents.listener: invalid model".to_string()),
+            },
+            "usageFromTerminal" | "showTerminalChat" => match field_val.as_bool() {
+                Some(on) if field == "usageFromTerminal" => {
+                    agents.usage_from_terminal = on;
+                }
+                Some(on) => agents.show_terminal_chat = on,
+                None => {
+                    dropped.push(format!("agents.{field}: must be true or false"));
+                }
+            },
+            _ => dropped.push(format!(
+                "agents.{field}: not a setting this version of cecil knows"
+            )),
+        }
+    }
+}
+
 /// Forgiving settings loader: keeps valid fields and drops invalid
 /// or unknown fields with descriptive messages.
 pub fn load_settings(stored: &Value) -> (DashboardSettings, Vec<String>) {
@@ -865,79 +942,10 @@ pub fn load_settings(stored: &Value) -> (DashboardSettings, Vec<String>) {
                     }
                 }
             }
-            "agents" => {
-                let Some(map) = val.as_object() else {
-                    dropped.push("agents: not an object of settings".to_string());
-                    continue;
-                };
-                for (field, field_val) in map {
-                    match field.as_str() {
-                        "app" => match field_val
-                            .as_str()
-                            .filter(|s| s.is_empty() || AGENT_APP_KINDS.contains(s))
-                        {
-                            Some(app) => settings.agents.app = app.to_string(),
-                            None => dropped.push("agents.app: unsupported agent app".to_string()),
-                        },
-                        "tools" => match serde_json::from_value::<AgentTools>(field_val.clone()) {
-                            Ok(t) => settings.agents.tools = t,
-                            Err(_) => {
-                                dropped.push("agents.tools: must be cecil or read".to_string())
-                            }
-                        },
-                        "models" => {
-                            let Some(models) = field_val.as_object() else {
-                                dropped.push("agents.models: not an object of models".to_string());
-                                continue;
-                            };
-                            for (app, model) in models {
-                                let ok = model.as_str().filter(|m| {
-                                    !m.is_empty()
-                                        && m.len() <= 128
-                                        && !m.chars().any(|c| c.is_whitespace() || c.is_control())
-                                });
-                                match ok {
-                                    Some(m) if AGENT_APP_KINDS.contains(&app.as_str()) => {
-                                        settings.agents.models.insert(app.clone(), m.to_string());
-                                    }
-                                    _ => {
-                                        dropped.push(format!("agents.models.{app}: invalid model"))
-                                    }
-                                }
-                            }
-                        }
-                        "efforts" => {
-                            let Some(efforts) = field_val.as_object() else {
-                                dropped.push("agents.efforts: not an object of levels".to_string());
-                                continue;
-                            };
-                            for (app, effort) in efforts {
-                                let ok = effort.as_str().filter(|e| {
-                                    !e.is_empty()
-                                        && e.len() <= 16
-                                        && e.chars().all(|c| {
-                                            c.is_ascii_lowercase()
-                                                || c.is_ascii_digit()
-                                                || c == '-'
-                                                || c == '_'
-                                        })
-                                });
-                                match ok {
-                                    Some(e) if AGENT_APP_KINDS.contains(&app.as_str()) => {
-                                        settings.agents.efforts.insert(app.clone(), e.to_string());
-                                    }
-                                    _ => {
-                                        dropped.push(format!("agents.efforts.{app}: invalid level"))
-                                    }
-                                }
-                            }
-                        }
-                        _ => dropped.push(format!(
-                            "agents.{field}: not a setting this version of cecil knows"
-                        )),
-                    }
-                }
-            }
+            "agents" => match val.as_object() {
+                Some(map) => load_agents(map, &mut settings.agents, &mut dropped),
+                None => dropped.push("agents: not an object of settings".to_string()),
+            },
             "appearance" => {
                 let Some(map) = val.as_object() else {
                     dropped.push("appearance: not an object of settings".to_string());
@@ -1026,4 +1034,30 @@ pub fn load_settings(stored: &Value) -> (DashboardSettings, Vec<String>) {
     }
 
     (settings, dropped)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn every_setting_of_the_agents_is_the_same_after_it_was_saved() {
+        let entry = |value: &str| BTreeMap::from([("codex".to_string(), value.to_string())]);
+        let agents = AgentsSettings {
+            app: "codex".into(),
+            tools: AgentTools::Read,
+            models: entry("codex-one"),
+            efforts: entry("high"),
+            usage_from_terminal: false,
+            show_terminal_chat: false,
+            listener: "off".into(),
+            extra: BTreeMap::new(),
+        };
+        let saved = DashboardSettings {
+            agents: agents.clone(),
+            ..DashboardSettings::default()
+        };
+        let (loaded, dropped) = load_settings(&serde_json::to_value(&saved).unwrap());
+        assert_eq!((loaded.agents, dropped), (agents, Vec::new()));
+    }
 }

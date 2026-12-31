@@ -4,6 +4,7 @@
 //! Drawer + the Settings screen + Lightweight Utility Overlays + `CecilWorkspaceView`.
 
 mod agent_picker;
+mod agent_watcher;
 mod app_icons;
 mod approval_words;
 pub mod away;

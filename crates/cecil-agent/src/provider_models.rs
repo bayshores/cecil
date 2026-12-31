@@ -231,6 +231,11 @@ impl ModelCache {
         resolved_id: Option<&str>,
         saved_id: Option<&str>,
     ) -> bool {
+        // It takes pictures and sound in a message, and no file: its model watches when asked to
+        // (`listener`).
+        if kind == ProviderKind::Codex {
+            return false;
+        }
         let models = self.models(kind);
         if let Some(id) = resolved_id
             && let Some(m) = models

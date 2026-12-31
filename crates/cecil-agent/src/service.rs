@@ -338,6 +338,10 @@ fn shown_name(verb: ToolVerb, input: &Value) -> &'static str {
         ToolVerb::Project if action == Some("record") => "record",
         ToolVerb::Project if action == Some("draw") => "draw",
         ToolVerb::Notes => crate::notes::shown_name(action),
+        ToolVerb::Look if crate::call_work::asks_another(input) => match input["mode"].as_str() {
+            Some("audio") => "ask-listen",
+            _ => "ask-watch",
+        },
         ToolVerb::Look if input["mode"] == "audio" => "look-sound",
         _ => verb.as_str(),
     }
@@ -444,8 +448,20 @@ pub async fn dispatch(
     // 3. Dispatch to the verb handler.
     let result = run_verb(svc, verb, &input, &caller).await;
 
+    // Who asked another model says what that one saw.
+    let answer = (result.as_ref().ok())
+        .filter(|_| crate::call_work::asks_another(&input))
+        .and_then(|answer| crate::listener::in_short(&answer.data));
+    let done = match answer.as_deref() {
+        Some(_) => crate::crew::CallHints {
+            why: answer.as_deref(),
+            next: None,
+            ..hints
+        },
+        None => hints,
+    };
     svc.crew()
-        .presence_done(svc, &member, project_id.as_deref(), shown_name, hints);
+        .presence_done(svc, &member, project_id.as_deref(), shown_name, done);
     if caller.channel != "desktop" {
         svc.crew().record_call(
             &member,
@@ -659,6 +675,15 @@ mod tests {
         assert_eq!(
             shown_name(ToolVerb::Project, &json!({ "action": "record" })),
             "record"
+        );
+        let look = |mode: &str, ask: &str| {
+            shown_name(ToolVerb::Look, &json!({ "mode": mode, "ask": ask }))
+        };
+        assert_eq!(look("video", "Does the ball fall?"), "ask-watch");
+        assert_eq!(look("audio", "Is it loud?"), "ask-listen");
+        assert_eq!(
+            (look("audio", ""), look("video", " ")),
+            ("look-sound", "look")
         );
     }
 
