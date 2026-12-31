@@ -205,10 +205,14 @@ where
             "Draw with Codex",
             s.approval_draw_picture.as_str(),
         ),
-        ("listen", "Send sound to Gemini", s.approval_listen.as_str()),
+        (
+            "listen",
+            "Let another AI listen to the video",
+            s.approval_listen.as_str(),
+        ),
         (
             "watch",
-            "Let Gemini watch the video",
+            "Another AI can watch your video",
             s.approval_watch.as_str(),
         ),
     ] {

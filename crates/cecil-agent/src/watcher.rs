@@ -8,7 +8,7 @@ use std::path::Path;
 
 use cecil_render_gpu::FfmpegPipeConfig;
 use cecil_render_gpu::ffmpeg_pipe::{
-    FfmpegPipeEncoder, Mp4CodecChoice, PipeEncodeSpec, RgbaFrameBuffer,
+    FfmpegPipeEncoder, Mp4CodecChoice, PipeEncodeSpec, RgbaFrameBuffer, write_still_image,
 };
 use cecil_render_gpu::look::LookCanvas;
 use cecil_schema::{Document, Scene};
@@ -29,9 +29,23 @@ const BITRATE: u64 = 400_000;
 const BLACK: [u8; 4] = [0, 0, 0, 0xff];
 const WHITE: [u8; 4] = [0xff, 0xff, 0xff, 0xff];
 
-/// The stills of one stretch, as a file a model can take.
+/// The stills on one sheet, in rows of four: each keeps enough of its size to be read.
+const ON_A_SHEET: usize = 12;
+const IN_A_ROW: u32 = 4;
+const SHEET_EDGE: u32 = 320;
+const SHEET_QUALITY: u8 = 85;
+
+/// How an app takes the stills.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Shape {
+    Film,
+    Sheets,
+}
+
+/// The stills of one stretch, as files a model can take.
 pub(crate) struct Stills {
-    pub file: Vec<u8>,
+    pub film: Option<Vec<u8>>,
+    pub sheets: Vec<Vec<u8>>,
     pub a_second: f64,
     /// The same for the same pictures.
     pub key: String,
@@ -90,12 +104,55 @@ fn write(
     Ok(format!("{:x}", key.finalize()))
 }
 
+/// Draws the stills of `span` onto sheets in `folder`.
+fn write_sheets(
+    media: &StageMedia,
+    doc: &Document,
+    scene: &Scene,
+    times: &[f64],
+    folder: &Path,
+) -> Result<(String, Vec<Vec<u8>>), AgentError> {
+    let mut key = Sha256::new();
+    let mut sheets = Vec::new();
+    let mut open: Vec<RgbaFrameBuffer> = Vec::new();
+    let mut at = times.iter().enumerate();
+    crate::look::render_each(media, doc, scene, times, SHEET_EDGE, false, |frame| {
+        let (index, time) = at.next().unwrap_or((0, &0.0));
+        let still = with_clock(&frame, *time)?;
+        key.update(&still.data);
+        open.push(still);
+        if open.len() == ON_A_SHEET || index + 1 == times.len() {
+            let path = folder.join(format!("{}.jpg", sheets.len()));
+            write_still_image(&sheet(&open)?, &path, Some(SHEET_QUALITY))?;
+            sheets.push(std::fs::read(&path)?);
+            open.clear();
+        }
+        Ok::<_, AgentError>(())
+    })?;
+    Ok((format!("{:x}", key.finalize()), sheets))
+}
+
+/// `stills` side by side, left to right and then down.
+fn sheet(stills: &[RgbaFrameBuffer]) -> Result<RgbaFrameBuffer, AgentError> {
+    const GAP: u32 = 6;
+    let (w, h) = stills.first().map_or((2, 2), |one| (one.width, one.height));
+    let count = stills.len() as u32;
+    let (across, down) = (count.min(IN_A_ROW), count.div_ceil(IN_A_ROW));
+    let mut canvas = LookCanvas::new(across * (w + GAP), down * (h + GAP), WHITE)?;
+    for (index, still) in (0u32..).zip(stills) {
+        let (x, y) = (index % IN_A_ROW * (w + GAP), index / IN_A_ROW * (h + GAP));
+        canvas.draw_rgba(still, None, x as i32, y as i32, w, h)?;
+    }
+    Ok(canvas.into_rgba())
+}
+
 /// The stills of `span` of the scene.
 pub(crate) async fn stills(
     svc: &AgentService,
     doc: &Document,
     scene: &Scene,
     span: (f64, f64),
+    shape: Shape,
 ) -> Result<Stills, AgentError> {
     let media = StageMedia::new(svc.media());
     let (doc, scene) = (doc.clone(), scene.clone());
@@ -105,6 +162,18 @@ pub(crate) async fn stills(
         let path = folder.join("stills.mp4");
         let a_second = a_second(span.1 - span.0);
         let times = times(span, a_second);
+        if shape == Shape::Sheets {
+            let made = write_sheets(&media, &doc, &scene, &times, &folder);
+            let _ = std::fs::remove_dir_all(&folder);
+            let (key, sheets) = made?;
+            let film = None;
+            return Ok(Stills {
+                film,
+                sheets,
+                a_second,
+                key,
+            });
+        }
         // A Mac whose own encoder is not free uses the other one.
         let made = write(&media, &doc, &scene, &times, (&path, Mp4CodecChoice::Auto))
             .or_else(|_| {
@@ -120,7 +189,8 @@ pub(crate) async fn stills(
         let _ = std::fs::remove_dir_all(&folder);
         let (key, file) = made?;
         Ok::<_, AgentError>(Stills {
-            file,
+            film: Some(file),
+            sheets: Vec::new(),
             a_second,
             key,
         })
@@ -130,22 +200,47 @@ pub(crate) async fn stills(
 }
 
 /// What the model is told with the stills of `span`, and with the sound when there is one.
-pub(crate) fn question(ask: &str, span: (f64, f64), a_second: f64, sounds: bool) -> String {
+pub(crate) fn question(
+    ask: &str,
+    span: (f64, f64),
+    a_second: f64,
+    // Where the sharp sounds start, in seconds of the video; `None` without a sound.
+    starts: Option<&[f64]>,
+    shape: Shape,
+) -> String {
     let (from, to) = span;
-    let given = match sounds {
-        true => "Attached are the picture and the sound of the same stretch of a video",
-        false => "Attached is the picture of a stretch of a video, which has no sound",
+    let given = match starts {
+        Some(_) => "Attached are the picture and the sound of the same stretch of a video",
+        None => "Attached is the picture of a stretch of a video, which has no sound",
     };
-    let sound = match sounds {
-        true => {
-            format!(" The sound plays at its real speed; its start is {from:.2} s on the clock.")
+    let sound = match starts {
+        Some(starts) => {
+            // Models hear what a sound is better than when it is.
+            let when: Vec<String> = starts.iter().map(|at| format!("{at:.2}")).collect();
+            let measured = match when.is_empty() {
+                true => "no sound in it starts sharply".to_string(),
+                false => format!("its sharp sounds start at {} s", when.join(", ")),
+            };
+            format!(
+                " The sound plays at its real speed; its start is {from:.2} s on the clock. A \
+                 computer measured that {measured}: take the times of sounds from there."
+            )
         }
-        false => String::new(),
+        None => String::new(),
+    };
+    let laid = match shape {
+        Shape::Film => format!(
+            "The picture is slowed down: each second of the file is one still, {a_second:.0} \
+             stills for each real second."
+        ),
+        Shape::Sheets => format!(
+            "The picture is given as sheets of stills, read left to right and then down: \
+             {a_second:.0} stills for each real second."
+        ),
     };
     format!(
         "You are the eyes and ears of someone who cannot watch video. {given} ({from:.2} to \
-         {to:.2} s). The picture is slowed down: each second of the file is one still, \
-         {a_second:.0} stills for each real second. The strip under it is a clock with the real \
+         {to:.2} s). {laid} The strip under it is a clock with the real \
          time and no part of the video: read every time from it.{sound} Answer their question \
          about it.\n\nTheir question: {ask}\n\nUse no tool, and do not look for files. Your first \
          line, alone: the answer in at most 8 everyday words. Then the details. Say only what you \
@@ -177,7 +272,10 @@ mod tests {
         assert_eq!(at(10, 10), 200, "the picture is whole");
         let ink = |x: usize| (366..390).any(|y| at(x, y) == 255);
         assert!((8..130).any(ink) && !(200..640).any(ink));
-        let asks = question("What moves?", (2.0, 4.0), 12.0, false);
+        let asks = question("What moves?", (2.0, 4.0), 12.0, None, Shape::Film);
         assert!(asks.contains("What moves?") && asks.contains("no sound"));
+        let heard = |starts: &[f64]| question("?", (2.0, 4.0), 12.0, Some(starts), Shape::Sheets);
+        assert!(heard(&[2.5, 3.0]).contains("sharp sounds start at 2.50, 3.00 s"));
+        assert!(heard(&[]).contains("no sound in it starts sharply"));
     }
 }

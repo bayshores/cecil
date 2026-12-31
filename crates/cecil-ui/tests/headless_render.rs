@@ -2205,7 +2205,7 @@ fn capture_model_recorder_qa_pngs() {
                     id: "gpt-5-codex".into(),
                     name: "GPT-5 Codex".into(),
                     efforts: vec!["medium".into(), "high".into(), "xhigh".into()],
-                    watches_video: false,
+                    watches_video: true,
                 }],
                 default_efforts: vec!["medium".into(), "high".into()],
             },
@@ -2213,12 +2213,14 @@ fn capture_model_recorder_qa_pngs() {
         lists.insert(
             "agy".to_string(),
             AgentModelList {
-                models: vec![AgentModelChoice {
-                    id: "gemini-3-pro".into(),
-                    name: "Gemini 3 Pro".into(),
-                    efforts: vec!["low".into(), "high".into()],
-                    watches_video: true,
-                }],
+                models: (["Helium", "Neon"].iter())
+                    .map(|name| AgentModelChoice {
+                        id: format!("gemini-{}", name.to_lowercase()),
+                        name: format!("Gemini {name}"),
+                        efforts: vec!["low".into(), "high".into()],
+                        watches_video: true,
+                    })
+                    .collect(),
                 default_efforts: vec!["low".into(), "high".into()],
             },
         );
@@ -2275,13 +2277,26 @@ fn capture_model_recorder_qa_pngs() {
         let mut s_chat = AppState::demo_populated();
         set_mode(&mut s_chat);
         s_chat.model_switch_open = true;
-        for (state, place, width) in [
-            (s_home, "home", 1440),
-            (s_chat.clone(), "chat", 1440),
-            (s_chat, "narrow", 860),
+        for state in [&mut s_home, &mut s_chat] {
+            // One that cannot watch video, so the picker asks who does.
+            let models = &mut state.settings.agent_models;
+            models.insert("claude-code".to_string(), "sonnet-4.6".to_string());
+        }
+        // Without Antigravity the picker says who could watch, and leads to it.
+        let mut s_alone = s_chat.clone();
+        s_alone
+            .agent_model_lists
+            .retain(|app, _| app == "claude-code");
+        for (state, place, width, height) in [
+            (s_home.clone(), "home", 1440, 900),
+            (s_home, "home-least", 640, 520),
+            (s_chat.clone(), "chat", 1440, 900),
+            (s_chat.clone(), "chat-least", 640, 520),
+            (s_chat, "narrow", 860, 900),
+            (s_alone, "alone", 1440, 900),
         ] {
             let file = out_dir.join(format!("agent-picker-{place}-{suffix}.png"));
-            capture_workspace_png(state, width, 900, &file).expect("agent picker png");
+            capture_workspace_png(state, width, height, &file).expect("agent picker png");
         }
 
         // 3. Unified Screen Recorder topbar pod + open setup popover with last-saved notice.

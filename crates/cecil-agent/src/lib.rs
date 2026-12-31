@@ -37,6 +37,7 @@ pub mod check_facts;
 mod clean_background;
 mod clip_reading;
 mod clip_sounds;
+mod codex_watch;
 mod color_match;
 mod commons;
 pub mod connections;

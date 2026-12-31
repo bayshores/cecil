@@ -3561,6 +3561,10 @@ impl CecilWorkspaceView {
                 self.state.model_switch_open = false;
                 self.state.model_switch_pending = None;
             }
+            ModelSwitchEvent::PickWatcher(who) => {
+                self.state.settings.listener = who;
+                self.send_settings_sync();
+            }
             ModelSwitchEvent::BrowseProvider(key) => {
                 self.state.model_switch_provider = Some(key);
                 self.state.model_switch_pending = None;
@@ -5059,10 +5063,6 @@ impl CecilWorkspaceView {
             SettingsEvent::RemoveMod(key) => self.send_bridge_cmd(UiCommand::RemoveMod(key)),
             SettingsEvent::SetMaxHelperAgents(max_helpers) => {
                 self.state.settings.max_helper_agents = max_helpers.clamp(1, 6);
-                self.send_settings_sync();
-            }
-            SettingsEvent::SetListener(who) => {
-                self.state.settings.listener = who;
                 self.send_settings_sync();
             }
             SettingsEvent::ToggleStopStoryboard => {
@@ -7845,6 +7845,9 @@ mod tests {
         for on_home in [true, false] {
             let mut state = AppState::demo_populated();
             with_agents(&mut state);
+            let mut watches = state.agent_model_lists["codex"].clone();
+            watches.models[0].watches_video = true;
+            state.agent_model_lists.insert("agy".into(), watches);
             state.screen = AppScreen::YourVideo;
             if on_home {
                 state.stage_mode = StageMode::NewVideo;
@@ -7884,6 +7887,15 @@ mod tests {
                 assert_eq!(settings.agent_efforts["codex"], "high");
             });
             assert!(cx.debug_bounds("codex-model-1").is_some());
+
+            // Nobody watches the video for it: that is saved, and the agent stays picked.
+            let nobody = cx.debug_bounds("watcher-off").expect("Nobody").center();
+            cx.simulate_click(nobody, gpui::Modifiers::default());
+            settle(cx);
+            view.read_with(cx, |v, _| {
+                assert_eq!(v.state.settings.listener, "off");
+                assert_eq!(v.state.settings.selected_agent_app, "Codex");
+            });
 
             // Default clears the model, and keeps the level its default model takes too.
             let first = cx.debug_bounds("codex-model-0").expect("Default").center();

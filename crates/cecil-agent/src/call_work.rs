@@ -152,9 +152,25 @@ fn layers_of(value: &Value) -> impl Iterator<Item = &str> {
         .chain(list.filter_map(Value::as_str))
 }
 
+/// True for a look that asks another model what it sees or hears.
+pub(crate) fn asks_another(input: &Value) -> bool {
+    let mode = input["mode"].as_str();
+    let ask = input["ask"].as_str().unwrap_or_default();
+    matches!(mode, Some("audio" | "video")) && !ask.trim().is_empty()
+}
+
 impl CallWork {
     /// `None` for a call that is no job a person could see, like reading the outline.
     pub fn of(verb: ToolVerb, input: &Value) -> Option<Self> {
+        if verb == ToolVerb::Look && asks_another(input) {
+            // The other one stands at the part; who asked waits for what it says.
+            return Some(Self {
+                tool: Tool::Paper,
+                layers: Vec::new(),
+                scene: None,
+                time: None,
+            });
+        }
         let ops: &[Value] = input["ops"].as_array().map_or(&[], Vec::as_slice);
         let action = input["action"].as_str();
         let tool = match verb {
@@ -243,6 +259,10 @@ mod tests {
         let hears = tool(ToolVerb::Look, json!({ "mode": "audio" }));
         assert_eq!(hears, Some(Tool::Headphones));
         assert_eq!(tool(ToolVerb::Check, json!({})), Some(Tool::Magnifier));
+        // Who asks another model waits; that one stands at the part.
+        let ask = json!({ "mode": "video", "from": 2, "ask": "Does the ball fall?" });
+        let work = CallWork::of(ToolVerb::Look, &ask).expect("a job");
+        assert_eq!((work.tool, work.time), (Tool::Paper, None));
         assert_eq!(tool(ToolVerb::Status, json!({})), None);
         let plan = tool(ToolVerb::Notes, json!({ "action": "set_plan" }));
         assert_eq!(plan, Some(Tool::Paper));

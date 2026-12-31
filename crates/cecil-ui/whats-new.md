@@ -14,8 +14,13 @@ newest day's big changes once, one at a time; Settings > Updates has every day.
 
 ## 2026-12-30
 
-- Claude can't hear, so now Gemini can listen for it.
-- Claude can't watch video, so now Gemini does it.
+### You can see your agent now
+
+It's a little character that stands on the part of the video it's working on.
+
+![agent-draws 440 474 560; wait 3500](whats-new/2026-12-30-timeline.jpg)
+
+- If Claude can't watch your video, Gemini or Codex can.
 - The timeline is just your shots now. Click for more.
 - You can stop one agent and let the others keep going.
 - Chats from Terminal now show up in the video's chat.

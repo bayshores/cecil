@@ -113,15 +113,22 @@ fn plain_question(kinds: &[&str], facts: &Value) -> Option<String> {
         ),
         ["listen"] => {
             let who = if yes("deaf") { "Claude" } else { "Your agent" };
-            Some(format!(
-                "{who} can't hear. Okay to send the sound of this video to Gemini so it can listen?"
-            ))
+            let to = short(text("to")?);
+            let sends = format!("send the video's sound to {to}, so {to} can listen?");
+            Some(match yes("own") {
+                true => format!("Is it okay to {sends}"),
+                false => format!("{who} can't hear. Is it okay to {sends}"),
+            })
         }
         ["watch"] => {
             let who = if yes("deaf") { "Claude" } else { "Your agent" };
-            Some(format!(
-                "{who} can't watch video. Okay to send this one to Gemini so it can watch it for {who}?"
-            ))
+            let to = short(text("to")?);
+            Some(match yes("own") {
+                true => format!("Okay to send this whole video to {to} so it can watch it?"),
+                false => format!(
+                    "{who} can't watch video. Okay to send this one to {to} so it can watch it for {who}?"
+                ),
+            })
         }
         ["film-risky"] => {
             let press = format!(
@@ -443,8 +450,16 @@ mod tests {
             "Okay to send words and a few pictures from this video to Codex so it can draw?"
         );
         assert_eq!(
-            asked(&["listen"], json!({ "deaf": true })),
-            "Claude can't hear. Okay to send the sound of this video to Gemini so it can listen?"
+            asked(&["listen"], json!({ "deaf": true, "to": "Codex" })),
+            "Claude can't hear. Is it okay to send the video's sound to Codex, so Codex can listen?"
+        );
+        assert_eq!(
+            asked(&["watch"], json!({ "deaf": true, "to": "Gemini Helium" })),
+            "Claude can't watch video. Okay to send this one to Gemini Helium so it can watch it for Claude?"
+        );
+        assert_eq!(
+            asked(&["watch"], json!({ "own": true, "to": "Codex" })),
+            "Okay to send this whole video to Codex so it can watch it?"
         );
         // The stage shows the same facts, when the question is to film clips.
         let site = json!({ "site": "a.dev", "clips": ["Home", "Prices"], "instead": "b.dev" });

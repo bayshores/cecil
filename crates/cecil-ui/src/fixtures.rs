@@ -111,6 +111,7 @@ pub(crate) const BASE_FIXTURES: &[&str] = &[
     "agent-working",
     "agent-working-file",
     "agent-draws",
+    "agent-asks",
     "new",
     "decision",
     "reference",
@@ -306,6 +307,7 @@ fn base(name: &str) -> AppState {
     match name {
         "empty" => return AppState::demo_empty_1s(),
         "agent-draws" => return AppState::demo_agent_draws(),
+        "agent-asks" => return AppState::demo_agent_asks(),
         "agent-working" | "agent-working-file" => {
             return AppState::demo_agent_working(name == "agent-working");
         }

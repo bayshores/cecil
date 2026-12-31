@@ -188,12 +188,58 @@ impl AppState {
         s
     }
 
+    /// The agent asked another model to watch a shot, and tells what that one saw.
+    pub fn demo_agent_asks() -> Self {
+        let mut s = Self::demo_agent_draws();
+        s.crew[0].place = None;
+        s.crew[0].tool = Some(cecil_agent::call_work::Tool::Paper);
+        s.crew[0].leads = true;
+        s.crew[0].asks = Some(crate::state::Asked::Watch);
+        s.crew[0].next = String::new();
+        s.crew[0].why = "Yes, the title comes in before the bike.".into();
+        s.crew.push(crate::state::CrewMember {
+            id: "watcher".into(),
+            app: "Antigravity".into(),
+            name: "Gemini Helium".into(),
+            helper: true,
+            leads: false,
+            asks: None,
+            why: "Does the title come in before the bike?".into(),
+            tool: Some(cecil_agent::call_work::Tool::Magnifier),
+            place: Some(crate::state::WorkPlace {
+                tool: cecil_agent::call_work::Tool::Magnifier,
+                scene_id: s.scenes[s.active_scene_index].id.clone(),
+                start_secs: 4.5,
+                end_secs: 7.0,
+            }),
+            ..s.crew[0].clone()
+        });
+        s.voice.work_phase = "Had another agent watch the video".into();
+        for step in s.live_steps.iter_mut().filter(|step| !step.done) {
+            step.summary = "Had another agent watch the video".into();
+            step.detail = "does the title come in first".into();
+        }
+        s
+    }
+
     /// Two edits stand in the chat, and the agent draws the next thing.
     pub fn demo_agent_draws() -> Self {
         let mut s = Self::demo_populated();
         let now = i64::try_from(crate::live_bridge::now_epoch_ms()).unwrap_or(i64::MAX);
         let before = |seconds: i64| Some(now - seconds * 1000);
         s.crew.truncate(1);
+        let scene = s.scenes[s.active_scene_index].id.clone();
+        for agent in &mut s.crew {
+            agent.working = true;
+            agent.last_call_ms = now;
+            agent.since_ms = Some(now - 37_000);
+            agent.place = Some(crate::state::WorkPlace {
+                tool: cecil_agent::call_work::Tool::Brush,
+                scene_id: scene.clone(),
+                start_secs: 4.5,
+                end_secs: 13.0,
+            });
+        }
         s.voice.working = true;
         s.voice.work_phase = "Drawing".into();
         s.voice.work_started_at_ms = before(160);

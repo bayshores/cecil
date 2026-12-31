@@ -9,7 +9,7 @@ use crate::drawer::{DrawerEvent, PanelEvent, agent_can_pause, turn_steps};
 use crate::motion::presence_keep_h;
 use crate::reach::Reach;
 use crate::situation::{Situation, Work, just_saved, situation_of};
-use crate::state::{AppState, LIVE_STEPS_ID, LayerKind, WorkStep};
+use crate::state::{AppState, Asked, LIVE_STEPS_ID, LayerKind, WorkStep};
 use crate::theme::CecilTheme;
 
 /// The bar before what goes on, with the room up to its words.
@@ -359,6 +359,14 @@ fn team_words(state: &AppState, team: usize) -> String {
     match leader.map(|agent| agent.app.as_str()) {
         Some(app) if !app.is_empty() => {
             let app = if app == "Claude Code" { "Claude" } else { app };
+            // The other one changes nothing.
+            let other = state.crew.iter().find(|agent| agent.helper);
+            let name = other.map_or("another agent", |agent| agent.name.as_str());
+            match leader.and_then(|agent| agent.asks).filter(|_| team == 2) {
+                Some(Asked::Watch) => return format!("{app} asked {name} to watch the video"),
+                Some(Asked::Listen) => return format!("{app} asked {name} how the video sounds"),
+                None => {}
+            }
             match team - 1 {
                 1 => format!("{app} and 1 other are editing your video"),
                 others => format!("{app} and {others} others are editing your video"),
@@ -663,5 +671,16 @@ mod tests {
             ..Default::default()
         });
         assert_eq!(work_title(&state), "Remixing");
+    }
+
+    #[test]
+    fn one_that_only_watches_does_not_edit_the_video() {
+        let mut state = AppState::demo_agent_asks();
+        assert_eq!(
+            team_words(&state, 2),
+            "Claude asked Gemini Helium to watch the video"
+        );
+        state.crew[0].asks = None;
+        assert!(team_words(&state, 2).ends_with("1 other are editing your video"));
     }
 }

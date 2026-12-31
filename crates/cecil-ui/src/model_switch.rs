@@ -33,6 +33,8 @@ pub enum ModelSwitchEvent {
         stop_active: bool,
     },
     CancelPending,
+    /// Who watches and listens for an agent that cannot: a model id, or `off`.
+    PickWatcher(String),
 }
 
 /// Snapshot of the current model/provider state fed into `analyze_model_switch`.
